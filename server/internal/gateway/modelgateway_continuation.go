@@ -25,6 +25,8 @@ import (
 //
 // 只有声明了 modelgateway.CapabilityResponsesContinuation 的插件（自有内核）的回复登记绑定；三个外部后端不能保证把 continuation
 // 发回保存它的上游账户，经它们的回复不登记（继续得到 CONTINUATION_EXPIRED），此前登记的这类绑定继续时为 CONTINUATION_UNSUPPORTED。
+// 例外（第 195 项）：租户管理员确认 New API / Sub2API 连接的模型在后端只有一个上游账户（single_upstream_account）时，该连接的回复
+// 与自有连接一样登记绑定、按同样的规则继续；确认撤销后不再登记，已有的绑定继续时为 CONTINUATION_UNSUPPORTED。
 //
 // Anthropic Messages 与 Chat Completions 没有服务端保存的状态（每次请求带完整上下文），总是无状态请求。
 var (
@@ -67,8 +69,9 @@ type ContinuationResolver interface {
 	// LookupContinuation 返回调用方在 now 仍有效的绑定；没有时返回 ErrContinuationNotFound。
 	LookupContinuation(ctx context.Context, c ContinuationCaller, responseHash string, now time.Time) (ContinuationBinding, error)
 	// ResolveContinuationRoute 按绑定读取其发布版本快照中的那个成员，并按当前状态校验（与 ModelRouteResolver.ResolveModelRoute 相同的
-	// 过滤，路由组必须仍是发布状态且允许 caller 的项目，model 必须是路由组当前的模型 slug）：返回只含该成员与绑定账户的路由
-	// （RevisionID 为绑定的版本）。不可用时返回 ErrContinuationRevoked，模型不同返回 ErrContinuationModelMismatch。
+	// 过滤，路由组必须仍是发布状态且允许 caller 的项目，model 必须是路由组当前的模型 slug，租户策略 continuation_model_mismatch=ignore
+	// 时除外）：返回只含该成员与绑定账户的路由（RevisionID 为绑定的版本）。不可用时返回 ErrContinuationRevoked，模型不同返回
+	// ErrContinuationModelMismatch。
 	ResolveContinuationRoute(ctx context.Context, caller Upstream, model string, b ContinuationBinding) (ModelRoute, error)
 }
 
@@ -108,12 +111,17 @@ func (g *ModelGateway) continuationRoute(ctx context.Context, p *CredentialProxy
 	return rt, nil
 }
 
-// keepsContinuations 报告插件是否声明有状态 continuation（modelgateway.CapabilityResponsesContinuation）：只有它保证上游保存回复的
-// 账户就是之后继续它的账户。自有内核声明（Host 选定账户）；外部后端在自己的渠道 / 账户之间调度（New API 按渠道亲和缓存、Sub2API
-// 按 1 小时的粘性会话，被绑定的渠道 / 账户不可用时都改发到别处；CLIProxyAPI 把 Responses 转成 Chat），不声明，经它们的回复不登记
-// 绑定（plan §5.2“后端不能保证时，不发布该有状态能力”）。
-func keepsContinuations(plugin modelgateway.Plugin) bool {
-	return plugin.Manifest().CapabilityStatus(modelgateway.CapabilityResponsesContinuation) == modelgateway.CapabilitySupported
+// keepsContinuations 报告候选的回复能否被继续：插件声明有状态 continuation（modelgateway.CapabilityResponsesContinuation），即保证
+// 上游保存回复的账户就是之后继续它的账户；或者外部连接经租户管理员确认后端只有一个上游账户（singleAccount，第 195 项，只有 New API
+// 与 Sub2API 能开启，见 domain.SingleUpstreamAccountPlugin）。自有内核声明（Host 选定账户）；外部后端在自己的渠道 / 账户之间调度
+// （New API 按渠道亲和缓存、Sub2API 按 1 小时的粘性会话，被绑定的渠道 / 账户不可用时都改发到别处；CLIProxyAPI 把 Responses 转成
+// Chat），不声明，未确认时经它们的回复不登记绑定（plan §5.2“后端不能保证时，不发布该有状态能力”）。
+func keepsContinuations(plugin modelgateway.Plugin, singleAccount bool) bool {
+	m := plugin.Manifest()
+	if m.CapabilityStatus(modelgateway.CapabilityResponsesContinuation) == modelgateway.CapabilitySupported {
+		return true
+	}
+	return singleAccount && m.Kind == modelgateway.KindExternalConnector && domain.SingleUpstreamAccountPlugin(m.PluginKey)
 }
 
 // memberIndex 是候选成员在发布版本快照中的序号（ModelRoute.MemberIndexes；没有时按 Members 的序号）。

@@ -334,8 +334,10 @@
       "revision": "Revision",
       "members": "Members",
       "publishedAt": "Published",
-      "publishedBy": "Published by"
-    }
+      "publishedBy": "Published by",
+      "activeContinuations": "Active continuations"
+    },
+    "activeContinuationsHelp": "Responses continuations (previous_response_id) bound to this revision that have not expired: their follow-up requests are still routed by this revision. Counts only, no members or instances."
   },
   "validation": {
     "name": "Enter a name (up to 100 characters).",
@@ -507,11 +509,11 @@
       },
       "new-api": {
         "upstream_error_text_logged": "On upstream errors New API writes upstream error messages and non-JSON error bodies to its own stdout (cannot be turned off); prompts and answers are not written. DEBUG=false and ERROR_LOG_ENABLED=false are recommended.",
-        "responses_continuation_unsupported": "New API passes store and previous_response_id through but picks the channel per request (channel affinity only by prompt_cache_key, for 1 hour; a disabled channel is replaced), so a continuation can reach another upstream account. Stateful continuation is not available through it; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input."
+        "responses_continuation_unsupported": "New API passes store and previous_response_id through but picks the channel per request (channel affinity only by prompt_cache_key, for 1 hour; a disabled channel is replaced), so a continuation can reach another upstream account. Stateful continuation is not available through it by default; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input. When the connection's models have a single channel, confirm \"Single upstream account on the backend\" on the connection to enable continuations."
       },
       "sub2api": {
         "upstream_error_text_logged": "On upstream errors Sub2API writes the upstream error text to its own stdout and its ops_system_logs table (cannot be turned off); prompts and answers are not written.",
-        "responses_continuation_unsupported": "Sub2API passes store and previous_response_id through and keeps a continuation on the account that stored the reply for 1 hour only; when that account is unschedulable it uses another one. Stateful continuation is not available through it; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input."
+        "responses_continuation_unsupported": "Sub2API passes store and previous_response_id through and keeps a continuation on the account that stored the reply for 1 hour only; when that account is unschedulable it uses another one. Stateful continuation is not available through it by default; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input. When the group has a single account, confirm \"Single upstream account on the backend\" on the connection to enable continuations."
       }
     },
     "actions": {

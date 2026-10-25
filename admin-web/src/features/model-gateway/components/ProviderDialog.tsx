@@ -39,6 +39,10 @@ import {
   EffortRoundingField,
 } from "~/features/model-gateway/components/EffortRoundingField";
 import {
+  SINGLE_ACCOUNT_PLUGINS,
+  SingleUpstreamAccountField,
+} from "~/features/model-gateway/components/SingleUpstreamAccountField";
+import {
   API_KEY_RE,
   type GatewayProvider,
   gatewayPluginsQuery,
@@ -126,6 +130,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       effort_rounding: z.enum(EFFORT_ROUNDINGS),
       management_scope: z.enum(MANAGEMENT_SCOPES),
       dedicated_attestation: z.string().max(128),
+      single_upstream_account: z.boolean(),
     })
     .superRefine((v, ctx) => {
       const issue = (path: string, message: string) =>
@@ -199,6 +204,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       effort_rounding: initial?.effort_rounding ?? "inherit",
       management_scope: initial?.management_scope ?? "none",
       dedicated_attestation: "",
+      single_upstream_account: initial?.single_upstream_account ?? false,
     },
   });
   const pluginKey = useWatch({ control: form.control, name: "plugin_key" });
@@ -210,6 +216,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
   const watchedManagement = useWatch({ control: form.control, name: "management_base_url" });
   const attestation = useWatch({ control: form.control, name: "dedicated_attestation" });
   const native = pluginKey === "opengent";
+  // 第 195 项：只有 New API 与 Sub2API 的连接能确认"后端只有一个上游账户"
+  const singleAccountOffered = SINGLE_ACCOUNT_PLUGINS.includes(pluginKey);
   // self 级别只对提供它的插件（New API）可选；dedicated（全局管理凭据）对三个 connector 提供，但要平台为该插件打开"允许专属管理"
   // 才能新选（plan §6.1.1）。
   const selfTier = connectorCompat(pluginKey)?.selfTier ?? false;
@@ -279,6 +287,11 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                     scopeOf(v) === "dedicated" && attestationNeeded(v)
                       ? v.dedicated_attestation.trim()
                       : undefined,
+                  single_upstream_account:
+                    singleAccountOffered &&
+                    v.single_upstream_account !== (initial.single_upstream_account ?? false)
+                      ? v.single_upstream_account
+                      : undefined,
                 }),
           },
         });
@@ -311,6 +324,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                 management_scope: scopeOf(v) === "none" ? undefined : scopeOf(v),
                 dedicated_attestation:
                   scopeOf(v) === "dedicated" ? v.dedicated_attestation.trim() : undefined,
+                single_upstream_account:
+                  singleAccountOffered && v.single_upstream_account ? true : undefined,
               }),
         },
       });
@@ -623,6 +638,18 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                     />
                     <FieldError errors={[errors.backend_version]} />
                   </Field>
+                  {singleAccountOffered ? (
+                    <Controller
+                      control={form.control}
+                      name="single_upstream_account"
+                      render={({ field }) => (
+                        <SingleUpstreamAccountField
+                          checked={field.value}
+                          onChange={field.onChange}
+                        />
+                      )}
+                    />
+                  ) : null}
                 </>
               )}
               <Field>

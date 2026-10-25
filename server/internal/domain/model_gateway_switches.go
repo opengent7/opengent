@@ -45,6 +45,9 @@ type ModelKeySwitches struct {
 	ModelVirtualKeyIssuers string `json:"model_virtual_key_issuers"`
 	// ModelVirtualKeyMemberLimit 是每个成员在租户内同时有效的 Key 数上限（1–1000，默认 20）。
 	ModelVirtualKeyMemberLimit int `json:"model_virtual_key_member_limit"`
+	// ModelVirtualKeyProjectAdminsLoosen 允许项目管理员在租户策略为 project_admins 时把本项目放宽为 all_members（第 157 项，默认
+	// false：放宽需要租户管理员）。
+	ModelVirtualKeyProjectAdminsLoosen bool `json:"model_virtual_key_project_admins_loosen"`
 }
 
 // DefaultModelKeySwitches 是未设置时的取值：与开关出现之前的行为相同。
@@ -118,6 +121,65 @@ func CanIssueModelKey(issuers string, who ModelKeyIssuer) bool {
 		return true
 	}
 	return who.ProjectRole == "project_admin"
+}
+
+// CanLoosenModelKeyIssuers 判定把项目的签发人范围设为 all_members 是否被允许（第 151、157 项）：租户管理员总是可以；租户策略
+// 不是 project_admins 时与租户策略相同、不算放宽；租户策略为 project_admins 时只有开启了 model_virtual_key_project_admins_loosen
+// 的租户里的项目管理员可以。调用方已校验调用者能修改该项目（项目管理员或租户管理员）。
+func CanLoosenModelKeyIssuers(policy ModelKeySwitches, tenantAdmin bool) bool {
+	return tenantAdmin || policy.lenient().ModelVirtualKeyIssuers != ModelKeyIssuersProjectAdmins || policy.ModelVirtualKeyProjectAdminsLoosen
+}
+
+// continuation 请求的模型名与绑定的路由组不同时的处理（第 191 项）。
+const (
+	// ContinuationModelMismatchReject：拒绝（INVALID_ARGUMENT，默认）。
+	ContinuationModelMismatchReject = "reject"
+	// ContinuationModelMismatchIgnore：忽略请求中的模型名，按绑定的路由组、发布版本与成员继续。
+	ContinuationModelMismatchIgnore = "ignore"
+)
+
+// ErrInvalidContinuationSwitch 是 continuation 开关的校验错误。
+var ErrInvalidContinuationSwitch = errors.New("invalid model continuation setting")
+
+// ModelContinuationSwitches 是租户安全策略中模型网关有状态 continuation 的可选行为（D-085 之后的第 191 项）。零值表示默认值。
+type ModelContinuationSwitches struct {
+	// ContinuationModelMismatch 是 reject（默认）或 ignore。
+	ContinuationModelMismatch string `json:"continuation_model_mismatch"`
+}
+
+// DefaultModelContinuationSwitches 是未设置时的取值：与开关出现之前的行为相同。
+func DefaultModelContinuationSwitches() ModelContinuationSwitches {
+	return ModelContinuationSwitches{ContinuationModelMismatch: ContinuationModelMismatchReject}
+}
+
+// lenient 规范化已保存的取值：缺少或不认识的取值取更严的 reject。
+func (m ModelContinuationSwitches) lenient() ModelContinuationSwitches {
+	if m.ContinuationModelMismatch != ContinuationModelMismatchIgnore {
+		m.ContinuationModelMismatch = ContinuationModelMismatchReject
+	}
+	return m
+}
+
+// Validate 校验 API 输入（空值表示默认值）。
+func (m ModelContinuationSwitches) Validate() error {
+	switch m.ContinuationModelMismatch {
+	case "", ContinuationModelMismatchReject, ContinuationModelMismatchIgnore:
+		return nil
+	}
+	return fmt.Errorf("%w: continuation_model_mismatch must be reject or ignore", ErrInvalidContinuationSwitch)
+}
+
+// IgnoreContinuationModelMismatch 报告 continuation 是否忽略请求中与绑定不同的模型名。
+func (m ModelContinuationSwitches) IgnoreContinuationModelMismatch() bool {
+	return m.lenient().ContinuationModelMismatch == ContinuationModelMismatchIgnore
+}
+
+// SingleUpstreamAccountPlugin 报告插件的外部连接能否开启“模型在后端只有一个上游账户”的确认（第 195 项）：New API 与 Sub2API 把
+// store 与 previous_response_id 原样转给上游，后端只有一个上游账户时 continuation 一定回到保存回复的账户。CLIProxyAPI 把 Responses
+// 转成 Chat Completions（丢弃 previous_response_id，回复 ID 是 chat completion ID），即使只有一个上游账户也不能继续，不提供；自有
+// 内核本身就登记绑定。
+func SingleUpstreamAccountPlugin(pluginKey string) bool {
+	return pluginKey == GatewayPluginNewAPI || pluginKey == GatewayPluginSub2API
 }
 
 // ModelGatewaySettings 是模型网关的平台设置（platform_settings.model_gateway，超级管理员）。

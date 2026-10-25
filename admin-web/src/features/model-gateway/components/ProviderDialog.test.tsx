@@ -500,3 +500,36 @@ it("asks for the connection name again when a dedicated connection moves", async
     ),
   );
 });
+
+it("offers the single-upstream-account confirmation for New API and Sub2API only (item 195)", async () => {
+  const user = userEvent.setup();
+  const { update } = setup({ ...EXTERNAL, plugin_key: "new-api" });
+  const dialog = within(await screen.findByRole("dialog"));
+  const single = dialog.getByRole("switch", { name: "后端只有一个上游账户" });
+  expect(single).not.toBeChecked();
+  expect(dialog.queryByTestId("single-account-warning")).toBeNull();
+  await user.click(single);
+  expect(dialog.getByTestId("single-account-warning")).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ single_upstream_account: true }) }),
+    ),
+  );
+});
+
+it("keeps the single-upstream-account confirmation out of the request when unchanged", async () => {
+  const user = userEvent.setup();
+  const { update } = setup({ ...EXTERNAL, plugin_key: "sub2api", single_upstream_account: true });
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByRole("switch", { name: "后端只有一个上游账户" })).toBeChecked();
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(update).toHaveBeenCalled());
+  expect(update.mock.calls[0]?.[0].body.single_upstream_account).toBeUndefined();
+});
+
+it("does not offer the confirmation for CLIProxyAPI", async () => {
+  setup(EXTERNAL);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.queryByRole("switch", { name: "后端只有一个上游账户" })).toBeNull();
+});

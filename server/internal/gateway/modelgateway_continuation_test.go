@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
@@ -38,6 +39,9 @@ type fakeContinuations struct {
 	base     *url.URL
 	// external binds to an external connection (Sub2API, credential on the connection) instead of a native one
 	external bool
+	// single is the external connection's single_upstream_account attestation (item 195); plugin overrides Sub2API
+	single bool
+	plugin string
 }
 
 func contKey(c ContinuationCaller, hash string) string {
@@ -78,7 +82,10 @@ func (f *fakeContinuations) ResolveContinuationRoute(_ context.Context, _ Upstre
 		Accounts: []string{b.AccountID},
 	}
 	if f.external {
-		m.PluginKey, m.Accounts, m.ConnectionCredential = sub2api.PluginKey, nil, true
+		m.PluginKey, m.Accounts, m.ConnectionCredential, m.SingleUpstreamAccount = sub2api.PluginKey, nil, true, f.single
+		if f.plugin != "" {
+			m.PluginKey = f.plugin
+		}
 	}
 	return ModelRoute{
 		RouteGroupID: b.RouteGroupID, RevisionID: b.RevisionID, Strategy: route.StrategyOrder,
@@ -580,17 +587,24 @@ type extRespRoutes struct {
 	base       *url.URL
 	protocol   wire.Protocol
 	conversion string
+	// single is the connection's single_upstream_account attestation (item 195); plugin overrides Sub2API
+	single bool
+	plugin string
 }
 
 func (f *extRespRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model string) (ModelRoute, error) {
 	if caller.TenantID != "tnt_x" || model != "gpt-slug" {
 		return ModelRoute{}, ErrModelRouteNotFound
 	}
+	plugin := sub2api.PluginKey
+	if f.plugin != "" {
+		plugin = f.plugin
+	}
 	return ModelRoute{
 		RouteGroupID: "mrg_1", RevisionID: "mrr_new", Strategy: route.StrategyOrder,
 		Members: []route.Member{{
-			ProviderID: "mgw_ext", PluginKey: sub2api.PluginKey, Conversion: f.conversion, Protocol: f.protocol, BackendModel: "gpt-backend",
-			Weight: 1, ConnectionCredential: true,
+			ProviderID: "mgw_ext", PluginKey: plugin, Conversion: f.conversion, Protocol: f.protocol, BackendModel: "gpt-backend",
+			Weight: 1, ConnectionCredential: true, SingleUpstreamAccount: f.single,
 		}},
 		MemberIndexes: []int{0},
 		BaseURLs:      map[string]*url.URL{"mgw_ext": f.base},
@@ -610,7 +624,7 @@ func (f *extRespRoutes) ModelCredential(_ context.Context, tenantID, providerID,
 // 非流式）照常返回但不登记绑定，继续它们得到 400 CONTINUATION_EXPIRED、不调用后端；此前登记到外部连接的绑定继续时 400
 // CONTINUATION_UNSUPPORTED（账本 failed / bad_request），不发往后端。自有内核声明该能力。
 func TestModelGatewayExternalConnectorsOfferNoContinuation(t *testing.T) {
-	if !keepsContinuations(native.New(native.Options{})) {
+	if !keepsContinuations(native.New(native.Options{}), false) {
 		t.Fatal("the native kernel does not declare responses.continuation")
 	}
 	for _, tc := range []struct {
@@ -623,7 +637,7 @@ func TestModelGatewayExternalConnectorsOfferNoContinuation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newContinuationEnv(t, wire.Responses, nil)
 			plugin := sub2api.New(connector.Options{Logger: e.proxy.Logger})
-			if keepsContinuations(plugin) {
+			if keepsContinuations(plugin, false) {
 				t.Fatal("the Sub2API connector declares responses.continuation")
 			}
 			e.proxy.ModelGateway.Plugins[sub2api.PluginKey] = plugin
@@ -675,4 +689,100 @@ func TestModelGatewayExternalConnectorsOfferNoContinuation(t *testing.T) {
 			assertNoLeak(t, e.credEnv, raw)
 		})
 	}
+}
+
+// TestModelGatewaySingleUpstreamAccountContinuation（第 195 项）：租户管理员确认 New API / Sub2API 连接的模型在后端只有一个上游账户
+// 后，经该连接同协议直通的 store=true 回复与自有连接一样登记绑定（只有哈希、按调用方、没有账户），continuation 只发往这个连接一次并带上
+// previous_response_id；模型名不同照样拒绝（调用方隔离、哈希与有效期由 service 实现，见集成测试）。撤销确认后不再登记，已有的绑定继续时 CONTINUATION_UNSUPPORTED、不调用后端。
+// CLIProxyAPI 即使带着确认也不登记（它把 Responses 转成 Chat）。
+func TestModelGatewaySingleUpstreamAccountContinuation(t *testing.T) {
+	if keepsContinuations(sub2api.New(connector.Options{}), true) != true ||
+		keepsContinuations(cliproxyapi.New(connector.Options{}), true) || keepsContinuations(sub2api.New(connector.Options{}), false) {
+		t.Fatal("keepsContinuations: only an attested New API / Sub2API connection keeps continuations")
+	}
+	for _, tc := range []struct {
+		name, conversion string
+		member           wire.Protocol
+	}{
+		{"same protocol", domain.GatewayConversionOpenGent, wire.Responses},
+		{"backend pass-through", domain.GatewayConversionBackend, wire.Chat},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newContinuationEnv(t, wire.Responses, nil)
+			e.proxy.ModelGateway.Plugins[sub2api.PluginKey] = sub2api.New(connector.Options{Logger: e.proxy.Logger})
+			routes := &extRespRoutes{base: e.conts.base, protocol: tc.member, conversion: tc.conversion, single: true}
+			e.proxy.ModelGateway.Routes = routes
+			e.conts.external, e.conts.single = true, true
+
+			s, raw := mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody(""))
+			if s != http.StatusOK || !strings.Contains(raw, "resp_FAKE0001") {
+				t.Fatalf("reply: %d %s", s, raw)
+			}
+			<-e.seen
+			_ = nextEvent(t, e.sink)
+			got := e.conts.all()
+			if len(got) != 1 || got[0].ResponseHash != domain.ContinuationHash("resp_FAKE0001") || got[0].ProviderID != "mgw_ext" ||
+				got[0].AccountID != "" || got[0].RevisionID != "mrr_new" {
+				t.Fatalf("binding %+v", got)
+			}
+			if ttl := got[0].ExpiresAt.Sub(got[0].CreatedAt); ttl != time.Hour { // the configured TTL, as for native bindings
+				t.Fatalf("binding TTL %s", ttl)
+			}
+			// the continuation goes to the bound connection once, with previous_response_id
+			s, raw = mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody(`,"previous_response_id":"resp_FAKE0001"`))
+			if s != http.StatusOK {
+				t.Fatalf("continuation: %d %s", s, raw)
+			}
+			if seen := <-e.seen; seen.previous != "resp_FAKE0001" || seen.key != mgKeyA {
+				t.Fatalf("backend saw %+v", seen)
+			}
+			_ = nextEvent(t, e.sink)
+			// another model name: refused like a native continuation (the fake resolver applies the default)
+			s, raw = mgPost(t, e.credEnv, "/m/responses/v1/responses",
+				strings.Replace(respBody(`,"previous_response_id":"resp_FAKE0001"`), "gpt-slug", "gpt-other", 1))
+			if s != http.StatusBadRequest || errorCode(t, raw) != "INVALID_ARGUMENT" {
+				t.Fatalf("another model: %d %s", s, raw)
+			}
+			_ = nextEvent(t, e.sink)
+
+			// the attestation is withdrawn: no new bindings, and existing ones are refused without a call
+			routes.single, e.conts.single = false, false
+			before := len(e.conts.all())
+			s, _ = mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody(""))
+			if s != http.StatusOK {
+				t.Fatalf("reply after withdrawal: %d", s)
+			}
+			<-e.seen
+			_ = nextEvent(t, e.sink)
+			if len(e.conts.all()) != before {
+				t.Fatal("a reply was bound after the attestation was withdrawn")
+			}
+			s, raw = mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody(`,"previous_response_id":"resp_FAKE0001"`))
+			if s != http.StatusBadRequest || errorCode(t, raw) != "CONTINUATION_UNSUPPORTED" {
+				t.Fatalf("after withdrawal: %d %s", s, raw)
+			}
+			_ = nextEvent(t, e.sink)
+			select {
+			case got := <-e.seen:
+				t.Fatalf("a refused continuation reached the backend: %+v", got)
+			default:
+			}
+			assertNoLeak(t, e.credEnv, raw)
+		})
+	}
+	t.Run("cliproxyapi", func(t *testing.T) {
+		e := newContinuationEnv(t, wire.Responses, nil)
+		e.proxy.ModelGateway.Plugins[cliproxyapi.PluginKey] = cliproxyapi.New(connector.Options{Logger: e.proxy.Logger})
+		e.proxy.ModelGateway.Routes = &extRespRoutes{
+			base: e.conts.base, protocol: wire.Responses, conversion: domain.GatewayConversionOpenGent, single: true, plugin: cliproxyapi.PluginKey,
+		}
+		if s, raw := mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody("")); s != http.StatusOK {
+			t.Fatalf("reply: %d %s", s, raw)
+		}
+		<-e.seen
+		_ = nextEvent(t, e.sink)
+		if got := e.conts.all(); len(got) != 0 {
+			t.Fatalf("a CLIProxyAPI reply was bound: %+v", got)
+		}
+	})
 }

@@ -68,6 +68,8 @@ type Querier interface {
 	ConsumeOIDCVerification(ctx context.Context, arg ConsumeOIDCVerificationParams) (OidcEmailVerification, error)
 	// 平台作用域：各租户进行中（已派发）的构建数。
 	CountActiveImageBuildsByTenant(ctx context.Context) ([]CountActiveImageBuildsByTenantRow, error)
+	// 路由组各发布版本仍有效的 continuation 绑定数（第 189 项，只有计数）：之后带 previous_response_id 的请求仍按这些版本路由。
+	CountActiveModelContinuationsByRevision(ctx context.Context, arg CountActiveModelContinuationsByRevisionParams) ([]CountActiveModelContinuationsByRevisionRow, error)
 	// 成员在租户内未吊销、未过期的 Key 数（签发上限）。
 	CountActiveModelVirtualKeys(ctx context.Context, arg CountActiveModelVirtualKeysParams) (int64, error)
 	// 服务账号不计入（"至少保留一个有效租户管理员"指人类成员）。
@@ -1109,6 +1111,8 @@ type Querier interface {
 	// 连接的管理级别（plan §6.1.1，PR E.3）与探测状态：修改级别、管理凭据、管理地址或隔离范围引用时与连接的其他字段在同一事务中写入，
 	// 探测状态复位（pending 或空），身份与后端报告的对外地址清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
 	SetModelGatewayProviderManagementScope(ctx context.Context, arg SetModelGatewayProviderManagementScopeParams) (ModelGatewayProvider, error)
+	// 外部连接的“模型在后端只有一个上游账户”确认（第 195 项）：开启后为这个连接登记 Responses 的 continuation 绑定。
+	SetModelGatewayProviderSingleUpstreamAccount(ctx context.Context, arg SetModelGatewayProviderSingleUpstreamAccountParams) (ModelGatewayProvider, error)
 	// 模型同步的两个开关（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
 	SetModelGatewayProviderSyncOptions(ctx context.Context, arg SetModelGatewayProviderSyncOptionsParams) (ModelGatewayProvider, error)
 	SetModelGatewaySettings(ctx context.Context, modelGateway []byte) ([]byte, error)

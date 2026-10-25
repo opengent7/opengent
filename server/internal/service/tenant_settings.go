@@ -32,6 +32,10 @@ type SecurityPolicyOptions struct {
 	// ModelKeyIssuers 与 ModelKeyMemberLimit 是模型 API Key 的签发人范围与每人上限（D-084 第 151 项），nil 保持当前值。
 	ModelKeyIssuers     *string
 	ModelKeyMemberLimit *int
+	// ModelKeyProjectAdminsLoosen 允许项目管理员放宽本项目的签发人范围（第 157 项），nil 保持当前值。
+	ModelKeyProjectAdminsLoosen *bool
+	// ContinuationModelMismatch 是 continuation 的模型名与绑定不同时的处理（reject / ignore，第 191 项），nil 保持当前值。
+	ContinuationModelMismatch *string
 }
 
 // applyModelKeySwitches 把设置了的签发人范围与每人上限覆盖到当前值上并校验，参数写入审计。
@@ -48,10 +52,28 @@ func (o SecurityPolicyOptions) applyModelKeySwitches(cur domain.ModelKeySwitches
 		}
 		out.ModelVirtualKeyMemberLimit = *o.ModelKeyMemberLimit
 	}
+	if o.ModelKeyProjectAdminsLoosen != nil {
+		out.ModelVirtualKeyProjectAdminsLoosen = *o.ModelKeyProjectAdminsLoosen
+	}
 	if err := out.Validate(); err != nil {
 		return cur, invalidArgument(domain.ModelKeySwitchField(err), err)
 	}
 	params["model_virtual_key_issuers"], params["model_virtual_key_member_limit"] = out.ModelVirtualKeyIssuers, out.ModelVirtualKeyMemberLimit
+	params["model_virtual_key_project_admins_loosen"] = out.ModelVirtualKeyProjectAdminsLoosen
+	return out, nil
+}
+
+// applyContinuationSwitches 把设置了的 continuation 开关覆盖到当前值上并校验（第 191 项），参数写入审计。
+func (o SecurityPolicyOptions) applyContinuationSwitches(cur domain.ModelContinuationSwitches, params map[string]any) (domain.ModelContinuationSwitches, error) {
+	out := cur
+	if o.ContinuationModelMismatch != nil {
+		out.ContinuationModelMismatch = *o.ContinuationModelMismatch
+		if err := out.Validate(); err != nil || out.ContinuationModelMismatch == "" {
+			return cur, invalidArgument("continuation_model_mismatch", fmt.Errorf("%w: continuation_model_mismatch must be reject or ignore",
+				domain.ErrInvalidContinuationSwitch))
+		}
+	}
+	params["continuation_model_mismatch"] = out.ContinuationModelMismatch
 	return out, nil
 }
 
@@ -185,6 +207,9 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			return err
 		}
 		if p.ModelKeySwitches, err = opt.applyModelKeySwitches(cur.ModelKeySwitches, params); err != nil {
+			return err
+		}
+		if p.ModelContinuationSwitches, err = opt.applyContinuationSwitches(cur.ModelContinuationSwitches, params); err != nil {
 			return err
 		}
 		if p.BreakGlassApproval != cur.BreakGlassApproval {

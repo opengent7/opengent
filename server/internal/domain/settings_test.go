@@ -71,6 +71,7 @@ func TestSecurityPolicy(t *testing.T) {
 		want.RuntimeSwitches = DefaultRuntimeSwitches()   // 缺少的开关取默认值（policy_switches_test.go）
 		want.SandboxSwitches = DefaultSandboxSwitches()   // sandbox_switches_test.go
 		want.ModelKeySwitches = DefaultModelKeySwitches() // model_gateway_switches_test.go
+		want.ModelContinuationSwitches = DefaultModelContinuationSwitches()
 		got, err := ParseSecurityPolicy([]byte(raw))
 		if err != nil || got != want {
 			t.Errorf("ParseSecurityPolicy(%q) = %+v, %v", raw, got, err)

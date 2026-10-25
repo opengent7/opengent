@@ -34,7 +34,8 @@ class ProjectUpdate:
             standard_image_choice (Union[Unset, bool]): 是否允许项目成员在创建实例时显式选择平台标准镜像（第 77 项）
             model_key_issuers (Union[Unset, ProjectUpdateModelKeyIssuers]): 本项目谁能签发模型 API Key（D-084 第 151
                 项），省略时不修改。项目管理员可以设为 `project_admins`（收紧）或 `inherit`；租户策略为
-                `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`）。
+                `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`），
+                租户策略 `model_virtual_key_project_admins_loosen` 开启时项目管理员也可以（第 157 项）。
      """
 
     name: Union[Unset, str] = UNSET

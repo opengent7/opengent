@@ -51,8 +51,10 @@ type Candidate struct {
 	BackendModel string
 	// EffortRoundDown is the member's effort rounding (Member.EffortRoundDown).
 	EffortRoundDown bool
-	Priority        int32
-	Weight          int32
+	// SingleUpstreamAccount is the member's attestation (Member.SingleUpstreamAccount).
+	SingleUpstreamAccount bool
+	Priority              int32
+	Weight                int32
 	// Rank 是账户在其连接账户列表中的位置（order 策略同一成员内按它依次尝试）。
 	Rank   int
 	Limits Limits

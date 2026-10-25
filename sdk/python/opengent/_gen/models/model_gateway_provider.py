@@ -102,6 +102,13 @@ class ModelGatewayProvider:
             rotation_delete_original_key (Union[Unset, bool]): 第一次托管轮换后删除管理员原有的推理 Key（第 182 项，默认 `true`）。`false` 时原 Key
                 留在后端照常可用（操作带警告
                 `original_key_kept`），之后的轮换与删除连接都只删除 OpenGent 新建的 Key。总是返回。
+            single_upstream_account (Union[Unset, bool]): 租户管理员确认“这个连接的模型在后端只有一个上游账户”（第 195 项，默认 false；只用于 New API 与 Sub2API
+                的外部连接）。
+                外部后端在自己的渠道 / 账户之间调度，默认不登记 Responses 的 continuation 绑定（继续得到 `CONTINUATION_EXPIRED`）。开启后
+                同协议直通、`store` 不为 false 的 Responses 回复与自有连接一样登记绑定（只存响应 ID 的哈希、按调用方隔离、有效期
+                `model_gateway.continuation_ttl`、模型名与撤销校验相同），continuation 只发往这个连接一次。后端实际上有多个上游账户时，
+                continuation 可能到达没有保存该回复的账户，成员会看到上游的“previous response not found”一类错误。关闭后不再登记，已登记的
+                绑定继续时 `CONTINUATION_UNSUPPORTED`（不调用后端；重新开启后在有效期内恢复）。
             last_synced_at (Union[Unset, datetime.datetime]): 最近一次同步尝试的时间（定期或手动）；从未同步时省略
             last_sync_result (Union[Unset, ModelGatewaySyncResult]): 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway
                 不可达；其余为读取上游模型列表失败的分类，取值与含义同
@@ -140,6 +147,7 @@ class ModelGatewayProvider:
     reconcile_quota_per_unit: Union[Unset, bool] = UNSET
     reconcile_scope: Union[Unset, ModelGatewayProviderReconcileScope] = UNSET
     rotation_delete_original_key: Union[Unset, bool] = UNSET
+    single_upstream_account: Union[Unset, bool] = UNSET
     last_synced_at: Union[Unset, datetime.datetime] = UNSET
     last_sync_result: Union[Unset, ModelGatewaySyncResult] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -225,6 +233,8 @@ class ModelGatewayProvider:
 
         rotation_delete_original_key = self.rotation_delete_original_key
 
+        single_upstream_account = self.single_upstream_account
+
         last_synced_at: Union[Unset, str] = UNSET
         if not isinstance(self.last_synced_at, Unset):
             last_synced_at = self.last_synced_at.isoformat()
@@ -278,6 +288,8 @@ class ModelGatewayProvider:
             field_dict["reconcile_scope"] = reconcile_scope
         if rotation_delete_original_key is not UNSET:
             field_dict["rotation_delete_original_key"] = rotation_delete_original_key
+        if single_upstream_account is not UNSET:
+            field_dict["single_upstream_account"] = single_upstream_account
         if last_synced_at is not UNSET:
             field_dict["last_synced_at"] = last_synced_at
         if last_sync_result is not UNSET:
@@ -417,6 +429,8 @@ class ModelGatewayProvider:
 
         rotation_delete_original_key = d.pop("rotation_delete_original_key", UNSET)
 
+        single_upstream_account = d.pop("single_upstream_account", UNSET)
+
         _last_synced_at = d.pop("last_synced_at", UNSET)
         last_synced_at: Union[Unset, datetime.datetime]
         if isinstance(_last_synced_at,  Unset):
@@ -470,6 +484,7 @@ class ModelGatewayProvider:
             reconcile_quota_per_unit=reconcile_quota_per_unit,
             reconcile_scope=reconcile_scope,
             rotation_delete_original_key=rotation_delete_original_key,
+            single_upstream_account=single_upstream_account,
             last_synced_at=last_synced_at,
             last_sync_result=last_sync_result,
         )

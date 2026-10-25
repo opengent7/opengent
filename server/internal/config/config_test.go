@@ -467,3 +467,24 @@ func TestPluginDigestMismatchPolicy(t *testing.T) {
 		t.Fatalf("gateway invalid value: %v", err)
 	}
 }
+
+// TestManagementLockoutRecovery（第 172 项）：model_gateway.management_lockout_recovery 默认 restart（暂停直到重启，解除时间 0），
+// cooldown 时 30 分钟后自动解除，其他取值拒绝启动。
+func TestManagementLockoutRecovery(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	gw, err := LoadGateway("")
+	if err != nil || gw.ModelGateway.ManagementLockoutRecovery != ManagementLockoutRestart || gw.ModelGateway.ManagementLockoutCooldownDuration() != 0 {
+		t.Fatalf("default: %q, %v", gw.ModelGateway.ManagementLockoutRecovery, err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__MANAGEMENT_LOCKOUT_RECOVERY", "cooldown")
+	if gw, err = LoadGateway(""); err != nil || gw.ModelGateway.ManagementLockoutCooldownDuration() != 30*time.Minute {
+		t.Fatalf("cooldown: %q, %v", gw.ModelGateway.ManagementLockoutRecovery, err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__MANAGEMENT_LOCKOUT_RECOVERY", "never")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "management_lockout_recovery") {
+		t.Fatalf("invalid value: %v", err)
+	}
+}

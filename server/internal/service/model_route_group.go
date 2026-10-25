@@ -47,6 +47,34 @@ type RouteRevision struct {
 	sqlc.ModelRouteRevision
 	Strategy string
 	Members  []domain.RouteMember
+	// ActiveContinuations 是仍有效、绑定到这个版本的 continuation 数（第 189 项）；为 nil 时不返回（发布接口）。
+	ActiveContinuations *int64
+}
+
+// withActiveContinuations 为发布版本填入仍有效的 continuation 绑定数（第 189 项，只有计数：不含响应 ID、成员或实例）。
+func withActiveContinuations(ctx context.Context, q *sqlc.Queries, tenantID, groupID string, now time.Time, revs []*RouteRevision) error {
+	if len(revs) == 0 {
+		return nil
+	}
+	ids := make([]string, len(revs))
+	for i, r := range revs {
+		ids[i] = r.ID
+	}
+	rows, err := q.CountActiveModelContinuationsByRevision(ctx, sqlc.CountActiveModelContinuationsByRevisionParams{
+		TenantID: tenantID, RouteGroupID: groupID, RevisionIds: ids, Now: pgtype.Timestamptz{Time: now.UTC(), Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("count continuations of %s: %w", groupID, err)
+	}
+	counts := make(map[string]int64, len(rows))
+	for _, r := range rows {
+		counts[r.RevisionID] = r.Active
+	}
+	for _, r := range revs {
+		n := counts[r.ID]
+		r.ActiveContinuations = &n
+	}
+	return nil
 }
 
 // RouteGroupInput 是新建或修改路由组的参数；修改时 nil 表示不修改。Members 不为 nil 时整体替换草稿成员（顺序即优先级）。
@@ -532,7 +560,7 @@ func (s *ModelRouteGroupService) ListRevisions(ctx context.Context, id string, p
 			}
 			out.Items = append(out.Items, v)
 		}
-		return nil
+		return withActiveContinuations(ctx, q, tenantID, id, s.clock.Now(), out.Items)
 	})
 	return out, err
 }
@@ -548,8 +576,10 @@ func (s *ModelRouteGroupService) GetRevision(ctx context.Context, id, revisionID
 		if err != nil {
 			return err
 		}
-		out, err = revisionView(r)
-		return err
+		if out, err = revisionView(r); err != nil {
+			return err
+		}
+		return withActiveContinuations(ctx, q, tenantID, id, s.clock.Now(), []*RouteRevision{out})
 	})
 	return out, err
 }

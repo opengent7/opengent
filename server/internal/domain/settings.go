@@ -113,6 +113,8 @@ type SecurityPolicy struct {
 	ModelVirtualKeyMaxTTLDays int `json:"model_virtual_key_max_ttl_days"`
 	// ModelKeySwitches 是模型 API Key 的签发人范围与每人上限（D-084 第 151 项），见 model_gateway_switches.go。
 	ModelKeySwitches
+	// ModelContinuationSwitches 是模型网关有状态 continuation 的可选行为（第 191 项），见 model_gateway_switches.go。
+	ModelContinuationSwitches
 	// RuntimeSwitches 是实例与 Runtime 的可选行为（产品负责人 2026-10-24），见 policy_switches.go。
 	RuntimeSwitches
 	// SandboxSwitches 是沙箱实例的可选行为（D-084，第 145 项），见 sandbox_switches.go。
@@ -154,8 +156,9 @@ func DefaultSecurityPolicy() SecurityPolicy {
 	return SecurityPolicy{
 		MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
 		ModelVirtualKeyMaxTTLDays: VirtualKeyDefaultMaxTTLDays, RuntimeSwitches: DefaultRuntimeSwitches(),
-		SandboxSwitches:  DefaultSandboxSwitches(),
-		ModelKeySwitches: DefaultModelKeySwitches(),
+		SandboxSwitches:           DefaultSandboxSwitches(),
+		ModelKeySwitches:          DefaultModelKeySwitches(),
+		ModelContinuationSwitches: DefaultModelContinuationSwitches(),
 	}
 }
 
@@ -177,6 +180,7 @@ func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
 	p.RuntimeSwitches = p.RuntimeSwitches.lenient()
 	p.SandboxSwitches = p.normalized()
 	p.ModelKeySwitches = p.ModelKeySwitches.lenient()
+	p.ModelContinuationSwitches = p.ModelContinuationSwitches.lenient()
 	return p, nil
 }
 
@@ -197,12 +201,15 @@ func (p SecurityPolicy) Validate() error {
 	if err := p.ModelKeySwitches.Validate(); err != nil {
 		return err
 	}
+	if err := p.ModelContinuationSwitches.Validate(); err != nil {
+		return err
+	}
 	return ValidateSandboxLevel(p.MinSandboxLevel)
 }
 
 // JSON 返回存储用的 JSON。
 func (p SecurityPolicy) JSON() []byte {
-	raw, _ := json.Marshal(p) // 只含基本类型字段（RuntimeSwitches、SandboxSwitches、ModelKeySwitches 的字段内嵌展开），不会失败
+	raw, _ := json.Marshal(p) // 只含基本类型字段（RuntimeSwitches、SandboxSwitches、ModelKeySwitches、ModelContinuationSwitches 的字段内嵌展开），不会失败
 	return raw
 }
 

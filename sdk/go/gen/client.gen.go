@@ -5855,16 +5855,16 @@ func (e SandboxTargetInputHosting) Valid() bool {
 
 // Defines values for SandboxTargetSettingsResourceShape.
 const (
-	Reject  SandboxTargetSettingsResourceShape = "reject"
-	RoundUp SandboxTargetSettingsResourceShape = "round_up"
+	SandboxTargetSettingsResourceShapeReject  SandboxTargetSettingsResourceShape = "reject"
+	SandboxTargetSettingsResourceShapeRoundUp SandboxTargetSettingsResourceShape = "round_up"
 )
 
 // Valid indicates whether the value is a known member of the SandboxTargetSettingsResourceShape enum.
 func (e SandboxTargetSettingsResourceShape) Valid() bool {
 	switch e {
-	case Reject:
+	case SandboxTargetSettingsResourceShapeReject:
 		return true
-	case RoundUp:
+	case SandboxTargetSettingsResourceShapeRoundUp:
 		return true
 	default:
 		return false
@@ -6852,6 +6852,24 @@ func (e TenantSecurityPolicyBreakGlassApproval) Valid() bool {
 	case TenantSecurityPolicyBreakGlassApprovalNotify:
 		return true
 	case TenantSecurityPolicyBreakGlassApprovalOwnerApproval:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantSecurityPolicyContinuationModelMismatch.
+const (
+	TenantSecurityPolicyContinuationModelMismatchIgnore TenantSecurityPolicyContinuationModelMismatch = "ignore"
+	TenantSecurityPolicyContinuationModelMismatchReject TenantSecurityPolicyContinuationModelMismatch = "reject"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicyContinuationModelMismatch enum.
+func (e TenantSecurityPolicyContinuationModelMismatch) Valid() bool {
+	switch e {
+	case TenantSecurityPolicyContinuationModelMismatchIgnore:
+		return true
+	case TenantSecurityPolicyContinuationModelMismatchReject:
 		return true
 	default:
 		return false
@@ -9014,9 +9032,14 @@ type CreateModelGatewayProviderRequest struct {
 	ReconcileScope *CreateModelGatewayProviderRequestReconcileScope `json:"reconcile_scope,omitempty"`
 
 	// RotationDeleteOriginalKey 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变
-	RotationDeleteOriginalKey *bool                                    `json:"rotation_delete_original_key,omitempty"`
-	Status                    *CreateModelGatewayProviderRequestStatus `json:"status,omitempty"`
-	UpstreamBaseUrl           *string                                  `json:"upstream_base_url,omitempty"`
+	RotationDeleteOriginalKey *bool `json:"rotation_delete_original_key,omitempty"`
+
+	// SingleUpstreamAccount 确认这个连接的模型在后端只有一个上游账户，登记 Responses 的 continuation 绑定（第 195 项），见
+	// `ModelGatewayProvider.single_upstream_account`；省略时新建为 false、修改时不变。只能对 New API 与 Sub2API 的外部连接开启
+	// （否则 `INVALID_ARGUMENT`，`details.field=single_upstream_account`）。写入审计参数。
+	SingleUpstreamAccount *bool                                    `json:"single_upstream_account,omitempty"`
+	Status                *CreateModelGatewayProviderRequestStatus `json:"status,omitempty"`
+	UpstreamBaseUrl       *string                                  `json:"upstream_base_url,omitempty"`
 
 	// UpstreamProvider 自有类型必填
 	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
@@ -11832,9 +11855,17 @@ type ModelGatewayProvider struct {
 
 	// RotationDeleteOriginalKey 第一次托管轮换后删除管理员原有的推理 Key（第 182 项，默认 `true`）。`false` 时原 Key 留在后端照常可用（操作带警告
 	// `original_key_kept`），之后的轮换与删除连接都只删除 OpenGent 新建的 Key。总是返回。
-	RotationDeleteOriginalKey *bool                      `json:"rotation_delete_original_key,omitempty"`
-	Status                    ModelGatewayProviderStatus `json:"status"`
-	UpdatedAt                 time.Time                  `json:"updated_at"`
+	RotationDeleteOriginalKey *bool `json:"rotation_delete_original_key,omitempty"`
+
+	// SingleUpstreamAccount 租户管理员确认“这个连接的模型在后端只有一个上游账户”（第 195 项，默认 false；只用于 New API 与 Sub2API 的外部连接）。
+	// 外部后端在自己的渠道 / 账户之间调度，默认不登记 Responses 的 continuation 绑定（继续得到 `CONTINUATION_EXPIRED`）。开启后
+	// 同协议直通、`store` 不为 false 的 Responses 回复与自有连接一样登记绑定（只存响应 ID 的哈希、按调用方隔离、有效期
+	// `model_gateway.continuation_ttl`、模型名与撤销校验相同），continuation 只发往这个连接一次。后端实际上有多个上游账户时，
+	// continuation 可能到达没有保存该回复的账户，成员会看到上游的“previous response not found”一类错误。关闭后不再登记，已登记的
+	// 绑定继续时 `CONTINUATION_UNSUPPORTED`（不调用后端；重新开启后在有效期内恢复）。
+	SingleUpstreamAccount *bool                      `json:"single_upstream_account,omitempty"`
+	Status                ModelGatewayProviderStatus `json:"status"`
+	UpdatedAt             time.Time                  `json:"updated_at"`
 
 	// UpstreamBaseUrl 自有类型的上游地址；为空表示官方地址
 	UpstreamBaseUrl string `json:"upstream_base_url"`
@@ -12454,9 +12485,12 @@ type ModelRouteMemberInputProtocol string
 
 // ModelRouteRevision 路由组的不可变发布版本（完整的策略与成员快照，不含凭据）
 type ModelRouteRevision struct {
-	Id          string             `json:"id"`
-	Members     []ModelRouteMember `json:"members"`
-	PublishedAt time.Time          `json:"published_at"`
+	// ActiveContinuations 仍在有效期内、绑定到这个发布版本的 Responses continuation 数（第 189 项）：之后带 `previous_response_id` 的请求仍按这个版本
+	// 路由。只有计数，不含响应 ID、成员或实例。发布版本的列表与详情返回；发布接口的响应中省略。
+	ActiveContinuations *int64             `json:"active_continuations,omitempty"`
+	Id                  string             `json:"id"`
+	Members             []ModelRouteMember `json:"members"`
+	PublishedAt         time.Time          `json:"published_at"`
 
 	// PublishedBy 发布者；用户已删除时为空
 	PublishedBy  string `json:"published_by"`
@@ -13074,7 +13108,8 @@ type ProjectUpdate struct {
 	MemberImageChoice *bool `json:"member_image_choice,omitempty"`
 
 	// ModelKeyIssuers 本项目谁能签发模型 API Key（D-084 第 151 项），省略时不修改。项目管理员可以设为 `project_admins`（收紧）或 `inherit`；租户策略为
-	// `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`）。
+	// `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`），
+	// 租户策略 `model_virtual_key_project_admins_loosen` 开启时项目管理员也可以（第 157 项）。
 	ModelKeyIssuers *ProjectUpdateModelKeyIssuers `json:"model_key_issuers,omitempty"`
 	Name            *string                       `json:"name,omitempty"`
 
@@ -13083,7 +13118,8 @@ type ProjectUpdate struct {
 }
 
 // ProjectUpdateModelKeyIssuers 本项目谁能签发模型 API Key（D-084 第 151 项），省略时不修改。项目管理员可以设为 `project_admins`（收紧）或 `inherit`；租户策略为
-// `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`）。
+// `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`），
+// 租户策略 `model_virtual_key_project_admins_loosen` 开启时项目管理员也可以（第 157 项）。
 type ProjectUpdateModelKeyIssuers string
 
 // PromoteRuntimeRolloutRequest defines model for PromoteRuntimeRolloutRequest.
@@ -14682,6 +14718,12 @@ type TenantSecurityPolicy struct {
 	// 30 分钟内批准，超时自动拒绝。
 	BreakGlassApproval *TenantSecurityPolicyBreakGlassApproval `json:"break_glass_approval,omitempty"`
 
+	// ContinuationModelMismatch Responses 的 continuation（`previous_response_id`）请求的模型名不是绑定的路由组的模型名时（第 191 项）：`reject`（默认）
+	// `INVALID_ARGUMENT`，不调用上游；`ignore` 忽略请求中的模型名，照常按绑定的连接、账户与发布版本继续（上游模型取绑定成员的
+	// 后端模型，账本的请求模型仍是请求中的名字）。绑定的归属、哈希、有效期与撤销校验不受影响；虚拟 Key 的模型名限制仍按请求中的
+	// 名字判断。省略时保持当前值；下一个请求即生效。
+	ContinuationModelMismatch *TenantSecurityPolicyContinuationModelMismatch `json:"continuation_model_mismatch,omitempty"`
+
 	// IdeExtensionGalleryUrl `ide_extension_marketplace=custom` 时必填：Open VSX 兼容市场的根地址（如 `https://open-vsx.example.com`），必须为
 	// `https`，不能带用户信息、查询参数或片段；平台据此拼出 `/vscode/gallery`、`/vscode/item` 与 `/vscode/unpkg/…`。
 	// 省略时保持当前值；传空字符串清除。
@@ -14723,6 +14765,11 @@ type TenantSecurityPolicy struct {
 	// ModelVirtualKeyMemberLimit 每个成员（含服务账号）在本租户内同时有效的模型 API Key 数上限，默认 20；省略时保持当前值。只约束之后的签发，已有的 Key 不吊销。
 	ModelVirtualKeyMemberLimit *int `json:"model_virtual_key_member_limit,omitempty"`
 
+	// ModelVirtualKeyProjectAdminsLoosen 允许项目管理员放宽本项目的签发人范围（第 157 项），默认 false：租户策略 `model_virtual_key_issuers` 为 `project_admins` 时，
+	// 项目 `model_key_issuers` 改为 `all_members` 需要租户管理员（`PERMISSION_DENIED`，`details.reason=tenant_admin_required`）；
+	// 开启后该项目的项目管理员也可以。收紧与回到 `inherit` 一直不受限制。修改写在 `updateProject` 的审计参数中。省略时保持当前值。
+	ModelVirtualKeyProjectAdminsLoosen *bool `json:"model_virtual_key_project_admins_loosen,omitempty"`
+
 	// RebuildSnapshotFallback 原为 `failed` 的 OpenSandbox 沙箱重建、重建前快照做不出来时（待确认第 30 项，D-079）：`auto_restore_latest`（默认）自动
 	// 从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（`rebuild_from_earlier_snapshot`）；`require_confirmation` 时操作
 	// 以 `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败、不删除任何数据（实例警告 `rebuild_data_not_protected`，`reason=confirmation_required`，
@@ -14743,6 +14790,12 @@ type TenantSecurityPolicy struct {
 // TenantSecurityPolicyBreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
 // 30 分钟内批准，超时自动拒绝。
 type TenantSecurityPolicyBreakGlassApproval string
+
+// TenantSecurityPolicyContinuationModelMismatch Responses 的 continuation（`previous_response_id`）请求的模型名不是绑定的路由组的模型名时（第 191 项）：`reject`（默认）
+// `INVALID_ARGUMENT`，不调用上游；`ignore` 忽略请求中的模型名，照常按绑定的连接、账户与发布版本继续（上游模型取绑定成员的
+// 后端模型，账本的请求模型仍是请求中的名字）。绑定的归属、哈希、有效期与撤销校验不受影响；虚拟 Key 的模型名限制仍按请求中的
+// 名字判断。省略时保持当前值；下一个请求即生效。
+type TenantSecurityPolicyContinuationModelMismatch string
 
 // TenantSecurityPolicyIdeExtensionMarketplace code-server 的扩展市场（待确认第 29 项③）：`default`（默认，Open VSX）、`disabled`（扩展视图中不能搜索与安装市场扩展；
 // 仍可安装本地 VSIX 文件，不是安全边界）、`custom`（`ide_extension_gallery_url` 指定的 Open VSX 兼容市场）。扩展下载照常
@@ -14983,9 +15036,14 @@ type UpdateModelGatewayProviderRequest struct {
 	ReconcileScope *UpdateModelGatewayProviderRequestReconcileScope `json:"reconcile_scope,omitempty"`
 
 	// RotationDeleteOriginalKey 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变
-	RotationDeleteOriginalKey *bool                                    `json:"rotation_delete_original_key,omitempty"`
-	Status                    *UpdateModelGatewayProviderRequestStatus `json:"status,omitempty"`
-	UpstreamBaseUrl           *string                                  `json:"upstream_base_url,omitempty"`
+	RotationDeleteOriginalKey *bool `json:"rotation_delete_original_key,omitempty"`
+
+	// SingleUpstreamAccount 确认这个连接的模型在后端只有一个上游账户，登记 Responses 的 continuation 绑定（第 195 项），见
+	// `ModelGatewayProvider.single_upstream_account`；省略时新建为 false、修改时不变。只能对 New API 与 Sub2API 的外部连接开启
+	// （否则 `INVALID_ARGUMENT`，`details.field=single_upstream_account`）。写入审计参数。
+	SingleUpstreamAccount *bool                                    `json:"single_upstream_account,omitempty"`
+	Status                *UpdateModelGatewayProviderRequestStatus `json:"status,omitempty"`
+	UpstreamBaseUrl       *string                                  `json:"upstream_base_url,omitempty"`
 }
 
 // UpdateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`

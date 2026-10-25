@@ -35,18 +35,42 @@ it("reads defaults, compares and validates", () => {
   ).toEqual({
     issuers: "all_members",
     memberLimit: "20",
+    projectAdminsLoosen: false,
   });
   const policy = TENANT.security_policy;
-  expect(modelKeySwitchesDirty({ issuers: "all_members", memberLimit: "20" }, policy)).toBe(false);
-  expect(modelKeySwitchesDirty({ issuers: "project_admins", memberLimit: "20" }, policy)).toBe(
-    true,
-  );
-  expect(modelKeySwitchesDirty({ issuers: "all_members", memberLimit: "5" }, policy)).toBe(true);
+  expect(
+    modelKeySwitchesDirty(
+      { issuers: "all_members", memberLimit: "20", projectAdminsLoosen: false },
+      policy,
+    ),
+  ).toBe(false);
+  expect(
+    modelKeySwitchesDirty(
+      { issuers: "project_admins", memberLimit: "20", projectAdminsLoosen: false },
+      policy,
+    ),
+  ).toBe(true);
+  expect(
+    modelKeySwitchesDirty(
+      { issuers: "all_members", memberLimit: "5", projectAdminsLoosen: false },
+      policy,
+    ),
+  ).toBe(true);
+  expect(
+    modelKeySwitchesDirty(
+      { issuers: "all_members", memberLimit: "20", projectAdminsLoosen: true },
+      policy,
+    ),
+  ).toBe(true);
   for (const bad of ["0", "1001", "", "2.5", "-1"]) {
-    expect(memberLimitValid({ issuers: "all_members", memberLimit: bad })).toBe(false);
+    expect(
+      memberLimitValid({ issuers: "all_members", memberLimit: bad, projectAdminsLoosen: false }),
+    ).toBe(false);
   }
   for (const ok of ["1", "20", "1000"]) {
-    expect(memberLimitValid({ issuers: "all_members", memberLimit: ok })).toBe(true);
+    expect(
+      memberLimitValid({ issuers: "all_members", memberLimit: ok, projectAdminsLoosen: false }),
+    ).toBe(true);
   }
 });
 
@@ -84,4 +108,68 @@ it("saves who may issue and the per-member limit with the security policy", asyn
       }),
     }),
   );
+});
+
+function renderCard(tenant = TENANT) {
+  const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(tenant);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <SecurityCard tenant={tenant} />
+    </QueryClientProvider>,
+  );
+  return save;
+}
+
+it("lets project admins loosen their project only when switched on (item 157)", async () => {
+  const user = userEvent.setup();
+  const save = renderCard();
+  const loosen = screen.getByRole("switch", { name: "允许项目管理员放宽本项目" });
+  expect(loosen).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  await user.click(loosen);
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      path: { tenant: "acme" },
+      body: expect.objectContaining({ model_virtual_key_project_admins_loosen: true }),
+    }),
+  );
+});
+
+it("reads and saves the continuation model-name rule (item 191)", async () => {
+  const user = userEvent.setup();
+  const save = renderCard();
+  const select = screen.getByRole("combobox", { name: "会话续接的模型名不一致时" });
+  expect(select).toHaveTextContent("拒绝（默认）");
+  await user.click(select);
+  await user.click(await screen.findByRole("option", { name: "忽略模型名，按原会话继续" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      path: { tenant: "acme" },
+      body: expect.objectContaining({
+        continuation_model_mismatch: "ignore",
+        model_virtual_key_project_admins_loosen: false,
+      }),
+    }),
+  );
+});
+
+it("shows the saved continuation rule and loosen switch", () => {
+  renderCard({
+    ...TENANT,
+    security_policy: {
+      ...TENANT.security_policy,
+      continuation_model_mismatch: "ignore",
+      model_virtual_key_project_admins_loosen: true,
+    },
+  });
+  expect(screen.getByRole("combobox", { name: "会话续接的模型名不一致时" })).toHaveTextContent(
+    "忽略模型名，按原会话继续",
+  );
+  expect(screen.getByRole("switch", { name: "允许项目管理员放宽本项目" })).toBeChecked();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 });

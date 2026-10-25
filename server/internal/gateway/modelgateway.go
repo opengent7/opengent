@@ -434,7 +434,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		if up != proto {
 			return false
 		}
-		if !keepsContinuations(plugin) {
+		if !keepsContinuations(plugin, m.SingleUpstreamAccount) {
 			stateless = true
 			return false
 		}
@@ -538,7 +538,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 		var dst http.ResponseWriter = cw
 		var bw *continuationWriter
-		if bindable && upstreamProtocol == wire.Responses && keepsContinuations(plugin) {
+		if bindable && upstreamProtocol == wire.Responses && keepsContinuations(plugin, c.SingleUpstreamAccount) {
 			// only a reply the upstream stored on the same protocol can be continued there (a translated one cannot), and
 			// only through a plugin that keeps the continuation on that upstream account (plan §4.4: otherwise the
 			// stateful capability is not offered and continuing the reply gets CONTINUATION_EXPIRED)

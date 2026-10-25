@@ -58,6 +58,25 @@ export function RevisionsTable({ tenant, group }: RevisionsTableProps) {
       cell: ({ row }) => <span className="tabular-nums">{row.original.members.length}</span>,
     },
     {
+      // 第 189 项：仍有效、绑定到这个版本的 Responses continuation 数（只有计数），旧版本因此仍在服务时可以看到
+      id: "activeContinuations",
+      header: () => (
+        <span title={t("modelGateway:revisions.activeContinuationsHelp")}>
+          {t("modelGateway:revisions.fields.activeContinuations")}
+        </span>
+      ),
+      meta: {
+        className: "text-right",
+        label: t("modelGateway:revisions.fields.activeContinuations"),
+      },
+      cell: ({ row }) =>
+        row.original.active_continuations === undefined ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <span className="tabular-nums">{row.original.active_continuations}</span>
+        ),
+    },
+    {
       id: "publishedAt",
       header: t("modelGateway:revisions.fields.publishedAt"),
       cell: ({ row }) => (

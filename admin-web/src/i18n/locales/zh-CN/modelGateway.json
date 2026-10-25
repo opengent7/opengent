@@ -334,8 +334,10 @@
       "revision": "版本",
       "members": "成员",
       "publishedAt": "发布时间",
-      "publishedBy": "发布者"
-    }
+      "publishedBy": "发布者",
+      "activeContinuations": "仍在继续的会话"
+    },
+    "activeContinuationsHelp": "仍在有效期内、绑定到这个版本的 Responses 会话续接（previous_response_id）数：这些会话之后的请求仍按这个版本路由。只有计数，不含成员或实例。"
   },
   "validation": {
     "name": "请输入名称（不超过 100 个字符）。",
@@ -507,11 +509,11 @@
       },
       "new-api": {
         "upstream_error_text_logged": "上游出错时 New API 会把上游错误消息与非 JSON 错误体写到它自己的标准输出（无配置可关）；提示词与回答不写入。建议 DEBUG=false、ERROR_LOG_ENABLED=false。",
-        "responses_continuation_unsupported": "New API 透传 store 与 previous_response_id，但按请求选择渠道（渠道亲和只按 prompt_cache_key，有效 1 小时；渠道停用后改用其他渠道），继续请求可能到另一个上游账户。经它不提供有状态 continuation；继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。"
+        "responses_continuation_unsupported": "New API 透传 store 与 previous_response_id，但按请求选择渠道（渠道亲和只按 prompt_cache_key，有效 1 小时；渠道停用后改用其他渠道），继续请求可能到另一个上游账户。经它默认不提供有状态 continuation；继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。连接的模型只有一个渠道时，可以在连接上确认“后端只有一个上游账户”开启续接。"
       },
       "sub2api": {
         "upstream_error_text_logged": "上游出错时 Sub2API 会把上游错误文本写到它自己的标准输出与 ops_system_logs 表（无配置可关）；提示词与回答不写入。",
-        "responses_continuation_unsupported": "Sub2API 透传 store 与 previous_response_id，只在 1 小时内把继续请求粘在保存回复的账户上；该账户不可调度时改用其他账户。经它不提供有状态 continuation；继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。"
+        "responses_continuation_unsupported": "Sub2API 透传 store 与 previous_response_id，只在 1 小时内把继续请求粘在保存回复的账户上；该账户不可调度时改用其他账户。经它默认不提供有状态 continuation；继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。分组只有一个账号时，可以在连接上确认“后端只有一个上游账户”开启续接。"
       }
     },
     "actions": {

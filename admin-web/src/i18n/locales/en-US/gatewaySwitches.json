@@ -34,6 +34,8 @@
     "description": "Who may issue model API keys and how many each member may hold.",
     "issuers": "Who may issue",
     "issuersHelp": "With project admins only, project members can't issue or rotate keys in that project (service accounts are not limited; revoking is not affected). Projects can override this.",
+    "projectAdminsLoosen": "Let project admins loosen their project",
+    "projectAdminsLoosenHelp": "Off by default: with \"Project admins only\" above, opening a project to every member needs a tenant admin. When on, that project's project admins can do it too. Tightening and going back to the tenant policy are always allowed.",
     "allMembers": "Any project member (default)",
     "projectAdmins": "Project admins only",
     "memberLimit": "Active keys per member",
@@ -45,14 +47,20 @@
     "description": "Who may issue model API keys in this project (overrides the tenant policy).",
     "label": "Who may issue",
     "inherit": "Follow the tenant policy ({value})",
-    "help": "Project admins can tighten this to project admins only; opening it to every member while the tenant policy is project admins only takes a tenant admin."
+    "help": "Project admins can tighten this to \"Project admins only\"; when the tenant policy is \"Project admins only\", opening it to every member needs a tenant admin (or a project admin, if the tenant lets project admins loosen their project)."
   },
   "connection": {
     "effortRounding": "Reasoning effort rounding",
     "inherit": "Follow the platform setting",
     "up": "Round up",
     "down": "Round down",
-    "help": "Which level to send when the upstream model doesn't accept the client's reasoning effort and two levels are equally near. Only affects conversion done by OpenGent."
+    "help": "Which level to send when the upstream model doesn't accept the client's reasoning effort and two levels are equally near. Only affects conversion done by OpenGent.",
+    "singleAccount": "Single upstream account on the backend",
+    "singleAccountHelp": "Confirm that the backend serves this connection's models from a single upstream account (for example one New API channel, or one account in the Sub2API group). When on, Responses replies can be continued (previous_response_id) as on OpenGent's built-in connections; when off, clients send the full input. Off by default.",
+    "singleAccountWarningTitle": "Make sure the backend really has one upstream account",
+    "singleAccountWarning": "If the backend has several channels or accounts for these models, a continuation may reach an account that did not store the reply and members will see upstream errors such as \"previous response not found\". Turning this off later refuses continuations of existing conversations (continuation unsupported); members start a new conversation.",
+    "singleAccountOn": "Confirmed (Responses replies can be continued)",
+    "singleAccountOff": "Not confirmed (no continuations)"
   },
   "dedicated": {
     "label": "Allow dedicated management",
@@ -62,5 +70,11 @@
     "confirmTitle": "Turn off dedicated management for {name}?",
     "confirmDescription": "{count, plural, =0 {No connection requests the dedicated level now.} one {# connection loses the dedicated level from the next request: reads return \"isolation required\" and the Gateway no longer uses its global management credential; the setting is kept and comes back when this is turned on again.} other {# connections lose the dedicated level from the next request: reads return \"isolation required\" and the Gateway no longer uses their global management credentials; the settings are kept and come back when this is turned on again.}}",
     "confirmLabel": "Turn off"
+  },
+  "continuation": {
+    "label": "When a continuation names another model",
+    "reject": "Reject (default)",
+    "ignore": "Ignore the model name and continue",
+    "help": "When a Responses continuation (previous_response_id) names a model other than the route group of the conversation it continues: reject it, or ignore the name and continue on the connection and revision the conversation is bound to. Member, instance, expiry and revocation checks are unchanged."
   }
 }

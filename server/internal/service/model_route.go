@@ -146,6 +146,8 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		if p.ProviderKind == domain.GatewayKindExternal {
 			// an external connection's inference credential is on the connection; its accounts are the backend's
 			member.Accounts, member.ConnectionCredential = nil, true
+			// item 195: the tenant admin attests the backend serves the connection's models from one upstream account
+			member.SingleUpstreamAccount = p.SingleUpstreamAccount && domain.SingleUpstreamAccountPlugin(p.PluginKey)
 		}
 		out.Members = append(out.Members, member)
 		out.MemberIndexes = append(out.MemberIndexes, i)

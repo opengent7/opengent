@@ -26,3 +26,9 @@ UPDATE model_gateway_providers SET reconcile_quota_per_unit = sqlc.arg('reconcil
     reconcile_scope = sqlc.arg('reconcile_scope'), rotation_delete_original_key = sqlc.arg('rotation_delete_original_key'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
+
+-- name: SetModelGatewayProviderSingleUpstreamAccount :one
+-- 外部连接的“模型在后端只有一个上游账户”确认（第 195 项）：开启后为这个连接登记 Responses 的 continuation 绑定。
+UPDATE model_gateway_providers SET single_upstream_account = sqlc.arg('single_upstream_account'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;

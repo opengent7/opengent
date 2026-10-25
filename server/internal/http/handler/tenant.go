@@ -162,7 +162,7 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 		DefaultLocale: gen.TenantDefaultLocale(t.DefaultLocale), DefaultTimezone: t.DefaultTimezone,
 		QuotaOverrides: quotasDTO(v.Overrides), Quotas: quotasDTO(v.Quotas), CreatedAt: t.CreatedAt.Time,
 		Branding: brandingDTO(v.Branding),
-		SecurityPolicy: withModelKeySwitches(withRuntimeSwitches(gen.TenantSecurityPolicy{
+		SecurityPolicy: withContinuationSwitches(withModelKeySwitches(withRuntimeSwitches(gen.TenantSecurityPolicy{
 			MinSandboxLevel:           gen.TenantSecurityPolicyMinSandboxLevel(v.SecurityPolicy.MinSandboxLevel),
 			AllowMemberCapabilities:   v.SecurityPolicy.AllowMemberCapabilities,
 			AllowDirectModelKeys:      &v.SecurityPolicy.AllowDirectModelKeys,
@@ -172,6 +172,7 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 			AllowModelVirtualKeys:     &v.SecurityPolicy.AllowModelVirtualKeys,
 			ModelVirtualKeyMaxTtlDays: &v.SecurityPolicy.ModelVirtualKeyMaxTTLDays,
 		}, v.SecurityPolicy.RuntimeSwitches, v.SecurityPolicy.SandboxSwitches), v.SecurityPolicy.ModelKeySwitches),
+			v.SecurityPolicy.ModelContinuationSwitches),
 		DeleteAfter: timePtr(t.DeleteAfter), DefaultCustomImageId: optString(t.DefaultCustomImageID.String),
 	}
 }

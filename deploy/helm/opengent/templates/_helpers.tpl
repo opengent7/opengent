@@ -188,6 +188,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ $mg.affinityTTL | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__CONTINUATION_TTL
   value: {{ $mg.continuationTTL | default "168h" | toString | quote }}
+{{- $lockout := $mg.managementLockoutRecovery | default "restart" }}
+{{- if not (has $lockout (list "restart" "cooldown")) }}
+{{- fail "modelGateway.managementLockoutRecovery must be restart or cooldown" }}
+{{- end }}
+- name: OPENGENT_MODEL_GATEWAY__MANAGEMENT_LOCKOUT_RECOVERY
+  value: {{ $lockout | quote }}
 {{- if gt (int $mg.metricsPort) 0 }}
 - name: OPENGENT_MODEL_GATEWAY__METRICS_LISTEN_ADDR
   value: 0.0.0.0:{{ $mg.metricsPort | int }}

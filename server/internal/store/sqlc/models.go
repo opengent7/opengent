@@ -933,6 +933,7 @@ type ModelGatewayProvider struct {
 	ReconcileQuotaPerUnit     bool
 	ReconcileScope            string
 	RotationDeleteOriginalKey bool
+	SingleUpstreamAccount     bool
 }
 
 type ModelProvider struct {

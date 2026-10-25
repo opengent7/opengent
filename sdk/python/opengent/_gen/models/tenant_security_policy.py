@@ -16,6 +16,9 @@ from attrs import field as _attrs_field
 from ..models.tenant_security_policy_break_glass_approval import (
     TenantSecurityPolicyBreakGlassApproval,
 )
+from ..models.tenant_security_policy_continuation_model_mismatch import (
+    TenantSecurityPolicyContinuationModelMismatch,
+)
 from ..models.tenant_security_policy_ide_extension_marketplace import (
     TenantSecurityPolicyIdeExtensionMarketplace,
 )
@@ -105,6 +108,15 @@ class TenantSecurityPolicy:
                 与租户管理员可以（服务账号不受限制）。项目可以用 `model_key_issuers` 覆盖。已签发的 Key 不受影响；吊销不受限制。省略时保持当前值。
             model_virtual_key_member_limit (Union[Unset, int]): 每个成员（含服务账号）在本租户内同时有效的模型 API Key 数上限，默认
                 20；省略时保持当前值。只约束之后的签发，已有的 Key 不吊销。
+            model_virtual_key_project_admins_loosen (Union[Unset, bool]): 允许项目管理员放宽本项目的签发人范围（第 157 项），默认 false：租户策略
+                `model_virtual_key_issuers` 为 `project_admins` 时，
+                项目 `model_key_issuers` 改为 `all_members` 需要租户管理员（`PERMISSION_DENIED`，`details.reason=tenant_admin_required`）；
+                开启后该项目的项目管理员也可以。收紧与回到 `inherit` 一直不受限制。修改写在 `updateProject` 的审计参数中。省略时保持当前值。
+            continuation_model_mismatch (Union[Unset, TenantSecurityPolicyContinuationModelMismatch]): Responses 的
+                continuation（`previous_response_id`）请求的模型名不是绑定的路由组的模型名时（第 191 项）：`reject`（默认）
+                `INVALID_ARGUMENT`，不调用上游；`ignore` 忽略请求中的模型名，照常按绑定的连接、账户与发布版本继续（上游模型取绑定成员的
+                后端模型，账本的请求模型仍是请求中的名字）。绑定的归属、哈希、有效期与撤销校验不受影响；虚拟 Key 的模型名限制仍按请求中的
+                名字判断。省略时保持当前值；下一个请求即生效。
      """
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
@@ -123,6 +135,8 @@ class TenantSecurityPolicy:
     sandbox_upgrade_apply: Union[Unset, TenantSecurityPolicySandboxUpgradeApply] = UNSET
     model_virtual_key_issuers: Union[Unset, TenantSecurityPolicyModelVirtualKeyIssuers] = UNSET
     model_virtual_key_member_limit: Union[Unset, int] = UNSET
+    model_virtual_key_project_admins_loosen: Union[Unset, bool] = UNSET
+    continuation_model_mismatch: Union[Unset, TenantSecurityPolicyContinuationModelMismatch] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -183,6 +197,13 @@ class TenantSecurityPolicy:
 
         model_virtual_key_member_limit = self.model_virtual_key_member_limit
 
+        model_virtual_key_project_admins_loosen = self.model_virtual_key_project_admins_loosen
+
+        continuation_model_mismatch: Union[Unset, str] = UNSET
+        if not isinstance(self.continuation_model_mismatch, Unset):
+            continuation_model_mismatch = self.continuation_model_mismatch.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -218,6 +239,10 @@ class TenantSecurityPolicy:
             field_dict["model_virtual_key_issuers"] = model_virtual_key_issuers
         if model_virtual_key_member_limit is not UNSET:
             field_dict["model_virtual_key_member_limit"] = model_virtual_key_member_limit
+        if model_virtual_key_project_admins_loosen is not UNSET:
+            field_dict["model_virtual_key_project_admins_loosen"] = model_virtual_key_project_admins_loosen
+        if continuation_model_mismatch is not UNSET:
+            field_dict["continuation_model_mismatch"] = continuation_model_mismatch
 
         return field_dict
 
@@ -317,6 +342,18 @@ class TenantSecurityPolicy:
 
         model_virtual_key_member_limit = d.pop("model_virtual_key_member_limit", UNSET)
 
+        model_virtual_key_project_admins_loosen = d.pop("model_virtual_key_project_admins_loosen", UNSET)
+
+        _continuation_model_mismatch = d.pop("continuation_model_mismatch", UNSET)
+        continuation_model_mismatch: Union[Unset, TenantSecurityPolicyContinuationModelMismatch]
+        if isinstance(_continuation_model_mismatch,  Unset):
+            continuation_model_mismatch = UNSET
+        else:
+            continuation_model_mismatch = TenantSecurityPolicyContinuationModelMismatch(_continuation_model_mismatch)
+
+
+
+
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
@@ -334,6 +371,8 @@ class TenantSecurityPolicy:
             sandbox_upgrade_apply=sandbox_upgrade_apply,
             model_virtual_key_issuers=model_virtual_key_issuers,
             model_virtual_key_member_limit=model_virtual_key_member_limit,
+            model_virtual_key_project_admins_loosen=model_virtual_key_project_admins_loosen,
+            continuation_model_mismatch=continuation_model_mismatch,
         )
 
 

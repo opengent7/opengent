@@ -8,6 +8,7 @@ from typing import (
   Optional,
   TextIO,
   TypeVar,
+  Union,
   cast,
 )
 
@@ -41,6 +42,9 @@ class ModelRouteRevision:
             members (list['ModelRouteMember']):
             published_by (str): 发布者；用户已删除时为空
             published_at (datetime.datetime):
+            active_continuations (Union[Unset, int]): 仍在有效期内、绑定到这个发布版本的 Responses continuation 数（第 189 项）：之后带
+                `previous_response_id` 的请求仍按这个版本
+                路由。只有计数，不含响应 ID、成员或实例。发布版本的列表与详情返回；发布接口的响应中省略。
      """
 
     id: str
@@ -50,6 +54,7 @@ class ModelRouteRevision:
     members: list['ModelRouteMember']
     published_by: str
     published_at: datetime.datetime
+    active_continuations: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -77,6 +82,8 @@ class ModelRouteRevision:
 
         published_at = self.published_at.isoformat()
 
+        active_continuations = self.active_continuations
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -89,6 +96,8 @@ class ModelRouteRevision:
             "published_by": published_by,
             "published_at": published_at,
         })
+        if active_continuations is not UNSET:
+            field_dict["active_continuations"] = active_continuations
 
         return field_dict
 
@@ -126,6 +135,8 @@ class ModelRouteRevision:
 
 
 
+        active_continuations = d.pop("active_continuations", UNSET)
+
         model_route_revision = cls(
             id=id,
             route_group_id=route_group_id,
@@ -134,6 +145,7 @@ class ModelRouteRevision:
             members=members,
             published_by=published_by,
             published_at=published_at,
+            active_continuations=active_continuations,
         )
 
 

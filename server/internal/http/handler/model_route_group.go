@@ -163,5 +163,6 @@ func routeRevisionDTO(r *service.RouteRevision) gen.ModelRouteRevision {
 	return gen.ModelRouteRevision{
 		Id: r.ID, RouteGroupId: r.RouteGroupID, RevisionNo: r.RevisionNo, Strategy: gen.ModelRouteRevisionStrategy(r.Strategy),
 		Members: routeMembersDTO(r.Members), PublishedBy: r.PublishedBy.String, PublishedAt: r.PublishedAt.Time.UTC(),
+		ActiveContinuations: r.ActiveContinuations,
 	}
 }
