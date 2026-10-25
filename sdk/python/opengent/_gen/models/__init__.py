@@ -274,6 +274,13 @@ from .image_policy_switches_blocked_runtime_action import (
 )
 from .image_policy_switches_verification_mode import ImagePolicySwitchesVerificationMode
 from .instance import Instance
+from .instance_agent_version_choice import InstanceAgentVersionChoice
+from .instance_agent_version_choice_not_applied_reason import (
+    InstanceAgentVersionChoiceNotAppliedReason,
+)
+from .instance_agent_version_option import InstanceAgentVersionOption
+from .instance_agent_version_option_channel import InstanceAgentVersionOptionChannel
+from .instance_agent_version_options import InstanceAgentVersionOptions
 from .instance_agent_versions import InstanceAgentVersions
 from .instance_capability import InstanceCapability
 from .instance_capability_list import InstanceCapabilityList
@@ -1259,6 +1266,11 @@ __all__ = (
     "ImagePolicySwitchFloor",
     "ImagePolicySwitchFloorVerificationMinMode",
     "Instance",
+    "InstanceAgentVersionChoice",
+    "InstanceAgentVersionChoiceNotAppliedReason",
+    "InstanceAgentVersionOption",
+    "InstanceAgentVersionOptionChannel",
+    "InstanceAgentVersionOptions",
     "InstanceAgentVersions",
     "InstanceCapability",
     "InstanceCapabilityList",

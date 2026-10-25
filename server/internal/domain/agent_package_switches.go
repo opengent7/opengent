@@ -235,3 +235,41 @@ func CheckArtifactVerified(status string, verifiedOnly bool) error {
 	}
 	return nil
 }
+
+// ---------- 成员选择版本的界面数据（第 249、321 项） ----------
+
+// 成员的版本选择对实例不起作用的原因（getInstanceAgentVersions 的 not_applied_reason）。
+const (
+	// MemberVersionNotAppliedImage：实例使用镜像中的 CLI（Agent CLI 来源为 image，或部署没有配置对象存储）。
+	MemberVersionNotAppliedImage = "cli_source_image"
+	// MemberVersionNotAppliedRuntime：实例的 Runtime 版本没有声明 agent-packages。
+	MemberVersionNotAppliedRuntime = "runtime_unsupported"
+	// MemberVersionNotAppliedTarget：机器不能挂载制品（K8s、沙箱平台）。
+	MemberVersionNotAppliedTarget = "target_unsupported"
+)
+
+// MemberVersionNotApplied 返回成员的版本选择对实例不起作用的原因，起作用时返回空串。判断顺序与制品解析
+// （AgentPackageDelivery.resolve）一致：Agent CLI 来源、Runtime 特性、目标类型。
+func MemberVersionNotApplied(cliSource string, objectStorage bool, runtimeFeatures []string, targetType string) string {
+	switch {
+	case cliSource != AgentCLISourcePackage || !objectStorage:
+		return MemberVersionNotAppliedImage
+	case !slices.Contains(runtimeFeatures, RuntimeFeatureAgentPackages):
+		return MemberVersionNotAppliedRuntime
+	case !TargetSupportsAgentPackages(targetType):
+		return MemberVersionNotAppliedTarget
+	}
+	return ""
+}
+
+// MemberAgentVersionOptions 返回成员可以选择的版本：已发布并满足 compatible（与实例下次启动的 Runtime 兼容），保持
+// versions 的顺序（按创建时间倒序）。
+func MemberAgentVersionOptions(versions []AgentVersionRef, compatible func(AgentVersionRef) bool) []AgentVersionRef {
+	out := []AgentVersionRef{}
+	for _, v := range versions {
+		if v.Status == AgentVersionPublished && compatible(v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}

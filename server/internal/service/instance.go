@@ -47,6 +47,8 @@ type InstanceService struct {
 	// buildEnabled / enqueueBuild 由 SetImageBuilds 注入（构建服务开启时）：:upgrade 等待镜像构建（第 76 项）。
 	buildEnabled bool
 	enqueueBuild func(context.Context) error
+	// agentPackages 由 SetAgentPackageDelivery 注入：getInstanceAgentVersions 判断成员的版本选择是否起作用（第 321 项）。
+	agentPackages *AgentPackageDelivery
 }
 
 // SandboxCapabilities 返回沙箱目标的能力；目标不是 tenantID 的沙箱目标时 ok 为 false（TargetService.SandboxCapabilities）。

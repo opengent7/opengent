@@ -258,9 +258,9 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	rv := r.str("id")
 	expect(t, c.do(http.MethodPost, "/runtimes/"+rv+":publish", nil, bearer(w.super)), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/runtimes/"+rv+":set-default", runtimeTestOverride(), bearer(w.super)), http.StatusOK, "")
-	publish := func() string {
+	publishWith := func(compatible string) string {
 		v := strings.ReplaceAll(uniqueSlug("8"), "-", ".")
-		expect(t, c.do(http.MethodPost, "/agents/claude-code/versions", map[string]any{"version": v}, bearer(w.super)), http.StatusCreated, "")
+		expect(t, c.do(http.MethodPost, "/agents/claude-code/versions", map[string]any{"version": v, "compatible_runtime": compatible}, bearer(w.super)), http.StatusCreated, "")
 		expect(t, c.do(http.MethodPost, "/agents/claude-code/versions/"+v+":verify", nil, bearer(w.super)), http.StatusOK, "")
 		expect(t, c.do(http.MethodPost, "/agents/claude-code/versions/"+v+":publish", map[string]any{"channel": "stable"}, bearer(w.super)), http.StatusOK, "")
 		for _, p := range []string{"linux-x64", "linux-arm64"} {
@@ -268,7 +268,9 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 		}
 		return v
 	}
+	publish := func() string { return publishWith("") }
 	chosen := publish()
+	incompatible := publishWith(">=rt-999.0.0")
 	latest := publish()
 	draft := strings.ReplaceAll(uniqueSlug("8"), "-", ".")
 	expect(t, c.do(http.MethodPost, "/agents/claude-code/versions", map[string]any{"version": draft}, bearer(w.super)), http.StatusCreated, "")
@@ -304,6 +306,19 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 		t.Fatalf("disabled details: %v", r.body)
 	}
 	expect(t, setVersions(w.memberA, w.slugA, map[string]string{}), http.StatusOK, "") // 清除总是允许
+	// 界面数据（第 321 项）：开关关闭时只给出开关与是否起作用，不给候选版本。
+	choice := func(token, tenant string) response {
+		return c.do(http.MethodGet, "/instances/"+instID+"/agent-versions", nil, bearer(token), tenantHeader(tenant))
+	}
+	r = choice(w.memberA, w.slugA)
+	expect(t, r, http.StatusOK, "")
+	if r.body["member_version_choice"] != false || r.body["applies"] != true || r.body["not_applied_reason"] != nil {
+		t.Fatalf("choice when disabled: %v", r.body)
+	}
+	if agents, _ := r.body["agents"].([]any); len(agents) != 0 {
+		t.Fatalf("choice agents when disabled: %v", r.body)
+	}
+	expect(t, choice(w.memberB, w.slugB), http.StatusNotFound, "NOT_FOUND")
 
 	expect(t, c.do(http.MethodPatch, "/agent-package-policy", map[string]any{"member_version_choice": true}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, setVersions(w.memberA, w.slugA, map[string]string{"claude-code": draft}), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -316,6 +331,35 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	}
 	if n := auditCount(t, "setInstanceAgentVersions", instID, "success"); n != 2 {
 		t.Fatalf("agent version audits: %d", n)
+	}
+	// 开关打开：每个内置 Agent 的选择、默认版本与可选版本（已发布且与 Runtime 兼容，不含草稿与不兼容的版本）。
+	r = choice(w.memberA, w.slugA)
+	expect(t, r, http.StatusOK, "")
+	if r.body["member_version_choice"] != true || r.body["applies"] != true || r.str("runtime_version") == "" {
+		t.Fatalf("choice when enabled: %v", r.body)
+	}
+	var claude map[string]any
+	for _, a := range r.body["agents"].([]any) {
+		if m := a.(map[string]any); m["agent_key"] == "claude-code" {
+			claude = m
+		}
+	}
+	if claude == nil || claude["selected_version"] != chosen || claude["default_version"] != latest || claude["display_name"] == "" {
+		t.Fatalf("claude-code choice: %v", r.body)
+	}
+	offered := map[string]bool{}
+	for _, v := range claude["versions"].([]any) {
+		m := v.(map[string]any)
+		offered[m["version"].(string)] = m["ready"] == true && m["channel"] == "stable"
+	}
+	if !offered[chosen] || !offered[latest] {
+		t.Fatalf("offered versions: %v", claude["versions"])
+	}
+	if _, ok := offered[incompatible]; ok {
+		t.Fatalf("incompatible version offered: %v", claude["versions"])
+	}
+	if _, ok := offered[draft]; ok {
+		t.Fatalf("unpublished version offered: %v", claude["versions"])
 	}
 
 	// 等待方式与镜像结构检查随 Ensure 下发。

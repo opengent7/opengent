@@ -4009,7 +4009,16 @@ export interface paths {
       };
       cookie?: never;
     };
-    get?: never;
+    /**
+     * 实例可选的 Agent 版本
+     * @description 成员选择版本（需求文档 §9.5"成员选择"，待确认第 249、321 项）的界面数据：租户是否允许成员选择（`member_version_choice`），
+     *     选择对这个实例是否起作用（`applies`；Agent CLI 来源不是 `package`、Runtime 不支持制品或机器不是 Docker / SSH 时不起作用，
+     *     原因见 `not_applied_reason`），以及每个可以改用制品的内置 Agent（`claude-code`、`codex`）的当前选择、不选择时使用的版本
+     *     （租户的固定版本或通道）与可选版本：已发布（`published`）并与实例下次启动使用的 Runtime 版本（有待生效的 Runtime 版本时取它）
+     *     兼容的版本，按创建时间倒序，`ready` 表示已有就绪的制品。租户没有打开 `member_version_choice` 时 `agents` 为空。
+     *     所有者、所在项目的项目管理员与租户管理员可以读取，其他人 `NOT_FOUND`。错误码：`NOT_FOUND`。
+     */
+    get: operations["getInstanceAgentVersions"];
     /**
      * 为实例选择 Agent 版本
      * @description 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
@@ -9082,6 +9091,43 @@ export interface components {
     };
     SetInstanceAgentVersionsRequest: {
       agent_versions: components["schemas"]["InstanceAgentVersions"];
+    };
+    /** @description 实例可选的 Agent 版本（第 249、321 项，`getInstanceAgentVersions`）。 */
+    InstanceAgentVersionChoice: {
+      /** @description 租户是否允许成员为自己的实例选择版本（租户的 Agent 制品策略 `member_version_choice`） */
+      member_version_choice: boolean;
+      /** @description 选择是否对这个实例起作用（实际的 Agent CLI 来源为 `package`、Runtime 声明了 agent-packages、机器是 Docker 或 SSH） */
+      applies: boolean;
+      /**
+       * @description `applies` 为 false 的原因：`cli_source_image` 实例使用镜像中的 CLI（Agent CLI 来源为 `image` 或部署没有配置对象存储），
+       *     `runtime_unsupported` 实例的 Runtime 版本不支持制品，`target_unsupported` 机器不能挂载制品（K8s、沙箱平台）。
+       *     `applies` 为 true 时省略
+       * @enum {string}
+       */
+      not_applied_reason?: "cli_source_image" | "runtime_unsupported" | "target_unsupported";
+      /** @description 判断兼容性所用的 Runtime 版本（实例下次启动使用的版本）；读取不到时为空 */
+      runtime_version: string;
+      agents: components["schemas"]["InstanceAgentVersionOptions"][];
+    };
+    InstanceAgentVersionOptions: {
+      /** @example claude-code */
+      agent_key: string;
+      /** @example Claude Code */
+      display_name: string;
+      /** @description 成员当前的选择（`agent_versions`）；没有选择时为空。可能已不在 `versions` 中（之后被弃用、拉黑或不再兼容） */
+      selected_version: string;
+      /** @description 不选择时使用的版本（租户的固定版本或通道推荐版本，按租户的不兼容回退设置）；没有可用的发布版本时为空 */
+      default_version: string;
+      versions: components["schemas"]["InstanceAgentVersionOption"][];
+    };
+    InstanceAgentVersionOption: {
+      version: string;
+      /** @enum {string} */
+      channel: "stable" | "beta";
+      /** Format: date-time */
+      released_at?: string;
+      /** @description 是否已有就绪的制品；没有时实例启动会使用镜像中的 CLI 并发出实例警告 `agent_package_unavailable` */
+      ready: boolean;
     };
     /** @description 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。 */
     InstanceAgentVersions: {
@@ -22007,6 +22053,75 @@ export interface operations {
       400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getInstanceAgentVersions: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 实例可选的 Agent 版本 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "member_version_choice": true,
+           *       "applies": true,
+           *       "runtime_version": "rt-1.4.0",
+           *       "agents": [
+           *         {
+           *           "agent_key": "claude-code",
+           *           "display_name": "Claude Code",
+           *           "selected_version": "2.1.300",
+           *           "default_version": "2.1.286",
+           *           "versions": [
+           *             {
+           *               "version": "2.1.300",
+           *               "channel": "beta",
+           *               "released_at": "2026-10-20T08:00:00Z",
+           *               "ready": true
+           *             },
+           *             {
+           *               "version": "2.1.286",
+           *               "channel": "stable",
+           *               "released_at": "2026-10-11T08:00:00Z",
+           *               "ready": true
+           *             }
+           *           ]
+           *         },
+           *         {
+           *           "agent_key": "codex",
+           *           "display_name": "Codex",
+           *           "selected_version": "",
+           *           "default_version": "0.130.0",
+           *           "versions": [
+           *             {
+           *               "version": "0.130.0",
+           *               "channel": "stable",
+           *               "ready": false
+           *             }
+           *           ]
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["InstanceAgentVersionChoice"];
+        };
+      };
+      401: components["responses"]["Error"];
       404: components["responses"]["Error"];
     };
   };

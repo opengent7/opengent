@@ -158,7 +158,7 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 | --- | --- | --- | --- |
 | 243 | 平台 `allow_tenant_override` + 租户策略 `cli_source`（inherit / image / package） | 关 / inherit：只有平台开关 | 平台允许时租户覆盖 Agent CLI 来源 |
 | 248 | 平台 `start_wait`（bounded / always / never）与 `start_wait_seconds`，经 Ensure 下发 | bounded，180 秒 | 一直等到下载完成，或从不等待 |
-| 249 | 租户策略 `member_version_choice`；`setInstanceAgentVersions`、`createInstance.agent_versions` | 关 | 成员为自己的实例选择已发布的版本（成员界面在 T3 客户端，本轮只提供 API 与 SDK） |
+| 249 | 租户策略 `member_version_choice`；`setInstanceAgentVersions`、`createInstance.agent_versions` | 关 | 成员为自己的实例选择已发布的版本（T3 客户端实例详情，t3code#63；界面数据 `getInstanceAgentVersions`） |
 | 250 | 平台 `compatible_fallback` + 租户策略覆盖（inherit / enabled / disabled） | 关 | 不兼容时选用通道中兼容的最新发布版本 |
 | 251 | 平台 `gc_unreferenced_objects`，River 任务 `agent_artifact_gc`（每 6 小时） | 关 | 删除不再被任何制品记录引用的对象（写入前登记、24 小时宽限，写审计） |
 | 252 | 平台 `fetch_verified_only` | 关 | 只允许为已验证的版本拉取或上传制品 |
@@ -171,7 +171,6 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 
 - K8s 与沙箱目标的制品（PRD §8.3 把 K8s 节点缓存列为 P1；沙箱只能每实例下载，第 247 项）。
 - 自动发现上游新版本（§9.3）、`when-idle` 升级策略。
-- 成员在 T3 客户端中选择版本的界面（第 249 项的 API 与 SDK 已提供）。
 
 **改默认值之前的真实验收**（测试机，Docker 与 SSH 节点各一次）：登记声明 `agent-packages` 的 Runtime 镜像并设为默认；开关改为 `package`；拉取 Claude Code 与 Codex 的制品；启动、休眠后唤醒、重启实例，确认 `claude --version` / `codex --version` 是制品的版本且 T3 中两个 Provider 可用；租户改通道或固定版本后重启，确认容器 / 单元按新版本挂载；对象存储不可达或制品未拉取时实例照常启动、使用镜像版本并出现 `agent_package_unavailable` 提示；arm64 与 amd64 节点各验证一次。
 
