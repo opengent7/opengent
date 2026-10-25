@@ -244,6 +244,9 @@ type fakeRuntime struct {
 	// ideOptions 让 GET /v1/status 报告支持租户的 IDE 设置；lastIDE 是最近一次 POST /v1/ide 的请求体。
 	ideOptions atomic.Bool
 	lastIDE    runtimeagent.IDEOptions
+	// noLogs 模拟没有 GET /v1/logs 的旧版 Runtime Agent；lastLogTail 是最近一次请求的行数。
+	noLogs      atomic.Bool
+	lastLogTail atomic.Int32
 }
 
 func (r *fakeRuntime) recordEvent(event string) {
@@ -390,6 +393,17 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		n := rt.ideStarts.Add(1)
 		_ = json.NewEncoder(w).Encode(runtimeagent.IDEStatus{Running: true, Port: 13337, Started: n == 1})
+	})
+	mux.HandleFunc("GET /v1/logs", func(w http.ResponseWriter, r *http.Request) {
+		if rt.noLogs.Load() {
+			http.NotFound(w, r)
+			return
+		}
+		tail, _ := strconv.Atoi(r.URL.Query().Get("tail"))
+		rt.lastLogTail.Store(int32(tail)) //nolint:gosec // 测试值
+		_ = json.NewEncoder(w).Encode(runtimeagent.LogTail{
+			Lines: []string{`{"level":"INFO","msg":"process started","component":"og-init"}`, `{"level":"INFO","msg":"runtime ready"}`},
+		})
 	})
 	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
 		rt.recordEvent("drain")

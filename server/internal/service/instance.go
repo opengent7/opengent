@@ -97,6 +97,8 @@ type ConnectOptions struct {
 	IDE IDEStarter
 	// Sessions 吊销运行中实例内的 T3 会话（`:revoke-sessions`）；为 nil 时只记下待吊销标记。
 	Sessions SessionRevoker
+	// Logs 读取运行中实例的系统日志（`GET /instances/{id}/logs`）；为 nil 时不可用。
+	Logs RuntimeLogReader
 }
 
 // NewInstanceService 创建 InstanceService。

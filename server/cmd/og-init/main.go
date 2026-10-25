@@ -138,19 +138,22 @@ func main() {
 		return
 	}
 	cfg, cfgErr := config.LoadOGInitEnv()
-	logger := logx.New(os.Stdout, "json", cfg.LogLevel).With("component", "og-init")
+	// og-init、Runtime Agent 与 T3 的系统日志同时进入内存缓冲，供管理员在实例详情查看（code-server 的输出不进入）。
+	logs := oginit.NewLogRing(oginit.LogRingLines, oginit.LogLineMax)
+	out := oginit.Tee(oginit.Stdout, logs)
+	logger := logx.New(out, "json", cfg.LogLevel).With("component", "og-init")
 	if cfgErr != nil {
 		logger.Error("invalid configuration", "error", cfgErr)
 		os.Exit(2)
 	}
 	logger.Info("starting", "version", version.Version)
-	if err := run(logger, cfg); err != nil {
+	if err := run(logger, cfg, out, logs); err != nil {
 		logger.Error("og-init exited", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(logger *slog.Logger, cfg config.OGInitEntrypoint) error {
+func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *oginit.LogRing) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -159,7 +162,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint) error {
 		UID: uint32(cfg.AgentUID), GID: uint32(cfg.AgentGID), Home: agentHome, T3Home: t3Home, //nolint:gosec // 已校验范围
 		T3Bin: cfg.T3Bin, Self: self, Port: cfg.T3Port,
 	}
-	t3 := oginit.NewProc("t3", oginit.Stdout, logger)
+	t3 := oginit.NewProc("t3", out, logger)
 	t3.Signal = oginit.SignalAs(self)
 	runtime := &oginit.T3Runtime{Proc: t3, Agent: agent, Grace: 10 * time.Second}
 
@@ -184,14 +187,14 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint) error {
 		Proc: ideProc, Agent: agent, Bin: cfg.CodeServerBin, Workspace: workspaceDir, Port: cfg.IDEPort,
 		Clock: clock.Real{}, Logger: logger.With("process", "code-server"),
 	}
-	srv := &oginit.Server{Runtime: runtime, Agent: agent, IDE: ide, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger} //nolint:gosec // 已校验范围
+	srv := &oginit.Server{Runtime: runtime, Agent: agent, IDE: ide, Logs: logs, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger} //nolint:gosec // 已校验范围
 	go func() {
 		if err := srv.Serve(lis); err != nil {
 			logger.Error("init.sock stopped", "error", err)
 		}
 	}()
 
-	ra := oginit.NewProc("runtime-agent", oginit.Stdout, logger)
+	ra := oginit.NewProc("runtime-agent", out, logger)
 	ra.Signal = oginit.SignalAs(self)
 	ra.Run(oginit.ProcSpec{
 		Path: cfg.RuntimeAgentBin,

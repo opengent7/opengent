@@ -26,6 +26,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -168,6 +169,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("PUT /v1/capabilities", a.platformOnly(a.putCapabilities))
 	mux.HandleFunc("PUT /v1/models", a.platformOnly(a.putModels))
 	mux.HandleFunc("GET /v1/selfcheck", a.platformOnly(a.selfCheck))
+	mux.HandleFunc("GET /v1/logs", a.platformOnly(a.logs))
 	mux.HandleFunc("POST /v1/pairing", a.platformOnly(a.issuePairing))
 	mux.HandleFunc("POST /v1/sessions:revoke", a.platformOnly(a.revokeSessions))
 	mux.HandleFunc("GET /v1/status", a.status)
@@ -612,6 +614,28 @@ func selfSigned() (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}
+
+// logs 返回实例系统日志缓冲中最近的行（GET /v1/logs?tail=N，只接受平台证书）：og-init、Runtime Agent 与 T3 写到标准
+// 输出的系统日志，不含会话内容（R12）。
+func (a *Agent) logs(w http.ResponseWriter, r *http.Request) {
+	tail := 0
+	if v := r.URL.Query().Get("tail"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > oginit.LogTailMax {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid tail"})
+			return
+		}
+		tail = n
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpLogs, Tail: tail})
+	if err != nil || resp == nil || !resp.OK || resp.Logs == nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "logs are not available"})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp.Logs)
 }
 
 func (a *Agent) selfCheck(w http.ResponseWriter, r *http.Request) {

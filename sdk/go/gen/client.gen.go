@@ -10063,6 +10063,17 @@ type InstanceList struct {
 	NextPageToken *string    `json:"next_page_token,omitempty"`
 }
 
+// InstanceLogs defines model for InstanceLogs.
+type InstanceLogs struct {
+	CollectedAt time.Time `json:"collected_at"`
+
+	// Lines 系统日志行（旧的在前；通常是 JSON 结构化日志，超长的行被截断）
+	Lines []string `json:"lines"`
+
+	// Truncated 更早的行没有返回（超出 `tail`、实例内缓冲已丢弃或超出大小上限）
+	Truncated bool `json:"truncated"`
+}
+
 // InstanceOperation defines model for InstanceOperation.
 type InstanceOperation struct {
 	Instance  Instance  `json:"instance"`
@@ -15699,6 +15710,15 @@ type CreateGatewayTicketParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetInstanceLogsParams defines parameters for GetInstanceLogs.
+type GetInstanceLogsParams struct {
+	// Tail 返回最近多少行
+	Tail *int `form:"tail,omitempty" json:"tail,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListInstanceOperationsParams defines parameters for ListInstanceOperations.
 type ListInstanceOperationsParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -19567,6 +19587,21 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /instances/{instance}/gateway-tickets (the `CreateGatewayTicket` operationId).
 	CreateGatewayTicket(ctx context.Context, instance InstancePath, params *CreateGatewayTicketParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetInstanceLogs 实例的 Runtime 系统日志
+	//
+	// 所在项目的项目管理员或租户管理员（需求文档 §10.2.3"Runtime 运行日志"）；实例所有者（非管理员）`PERMISSION_DENIED`。
+	// 返回实例内 og-init、Runtime Agent 与 T3 Runtime 写到标准输出的最近 `tail` 行系统日志（旧的在前），与节点日志采集看到的
+	// 内容相同：只含系统日志，不含会话正文、提示词、文件内容与密钥（需求文档 §4.2、§13.2，R12）。日志只在实例内存中保留最近
+	// 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
+	// `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
+	// （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
+	// 对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+	// 错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
+	// `INSTANCE_UNAVAILABLE`。
+	//
+	// Corresponds with GET /instances/{instance}/logs (the `GetInstanceLogs` operationId).
+	GetInstanceLogs(ctx context.Context, instance InstancePath, params *GetInstanceLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListInstanceOperations 实例的操作记录
 	//
@@ -25796,6 +25831,31 @@ func (c *Client) ListInstanceEvents(ctx context.Context, instance InstancePath, 
 // Corresponds with POST /instances/{instance}/gateway-tickets (the `CreateGatewayTicket` operationId).
 func (c *Client) CreateGatewayTicket(ctx context.Context, instance InstancePath, params *CreateGatewayTicketParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateGatewayTicketRequest(c.Server, instance, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetInstanceLogs 实例的 Runtime 系统日志
+//
+// 所在项目的项目管理员或租户管理员（需求文档 §10.2.3"Runtime 运行日志"）；实例所有者（非管理员）`PERMISSION_DENIED`。
+// 返回实例内 og-init、Runtime Agent 与 T3 Runtime 写到标准输出的最近 `tail` 行系统日志（旧的在前），与节点日志采集看到的
+// 内容相同：只含系统日志，不含会话正文、提示词、文件内容与密钥（需求文档 §4.2、§13.2，R12）。日志只在实例内存中保留最近
+// 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
+// `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
+// （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
+// 对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+// 错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
+// `INSTANCE_UNAVAILABLE`。
+//
+// Corresponds with GET /instances/{instance}/logs (the `GetInstanceLogs` operationId).
+func (c *Client) GetInstanceLogs(ctx context.Context, instance InstancePath, params *GetInstanceLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetInstanceLogsRequest(c.Server, instance, params)
 	if err != nil {
 		return nil, err
 	}
@@ -38758,6 +38818,80 @@ func NewCreateGatewayTicketRequest(server string, instance InstancePath, params 
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetInstanceLogsRequest constructs an http.Request for the GetInstanceLogs method
+func NewGetInstanceLogsRequest(server string, instance InstancePath, params *GetInstanceLogsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s/logs", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Tail != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tail", *params.Tail, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -56272,6 +56406,23 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /instances/{instance}/gateway-tickets (the `CreateGatewayTicket` operationId).
 	CreateGatewayTicketWithResponse(ctx context.Context, instance InstancePath, params *CreateGatewayTicketParams, reqEditors ...RequestEditorFn) (*CreateGatewayTicketResp, error)
 
+	// GetInstanceLogsWithResponse 实例的 Runtime 系统日志
+	//
+	// 所在项目的项目管理员或租户管理员（需求文档 §10.2.3"Runtime 运行日志"）；实例所有者（非管理员）`PERMISSION_DENIED`。
+	// 返回实例内 og-init、Runtime Agent 与 T3 Runtime 写到标准输出的最近 `tail` 行系统日志（旧的在前），与节点日志采集看到的
+	// 内容相同：只含系统日志，不含会话正文、提示词、文件内容与密钥（需求文档 §4.2、§13.2，R12）。日志只在实例内存中保留最近
+	// 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
+	// `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
+	// （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
+	// 对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+	// 错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
+	// `INSTANCE_UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /instances/{instance}/logs (the `GetInstanceLogs` operationId).
+	GetInstanceLogsWithResponse(ctx context.Context, instance InstancePath, params *GetInstanceLogsParams, reqEditors ...RequestEditorFn) (*GetInstanceLogsResp, error)
+
 	// ListInstanceOperationsWithResponse 实例的操作记录
 	//
 	// 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §10.2.3 "操作记录"）。实例全部生命周期操作（用户发起与系统发起，
@@ -66409,6 +66560,82 @@ func (r CreateGatewayTicketResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateGatewayTicketResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetInstanceLogsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InstanceLogs
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetInstanceLogsResp) GetJSON200() *InstanceLogs {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetInstanceLogsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetInstanceLogsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetInstanceLogsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetInstanceLogsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetInstanceLogsResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r GetInstanceLogsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetInstanceLogsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetInstanceLogsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetInstanceLogsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -86551,6 +86778,29 @@ func (c *ClientWithResponses) CreateGatewayTicketWithResponse(ctx context.Contex
 	return ParseCreateGatewayTicketResp(rsp)
 }
 
+// GetInstanceLogsWithResponse 实例的 Runtime 系统日志
+//
+// 所在项目的项目管理员或租户管理员（需求文档 §10.2.3"Runtime 运行日志"）；实例所有者（非管理员）`PERMISSION_DENIED`。
+// 返回实例内 og-init、Runtime Agent 与 T3 Runtime 写到标准输出的最近 `tail` 行系统日志（旧的在前），与节点日志采集看到的
+// 内容相同：只含系统日志，不含会话正文、提示词、文件内容与密钥（需求文档 §4.2、§13.2，R12）。日志只在实例内存中保留最近
+// 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
+// `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
+// （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
+// 对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+// 错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
+// `INSTANCE_UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /instances/{instance}/logs (the `GetInstanceLogs` operationId).
+func (c *ClientWithResponses) GetInstanceLogsWithResponse(ctx context.Context, instance InstancePath, params *GetInstanceLogsParams, reqEditors ...RequestEditorFn) (*GetInstanceLogsResp, error) {
+	rsp, err := c.GetInstanceLogs(ctx, instance, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetInstanceLogsResp(rsp)
+}
+
 // ListInstanceOperationsWithResponse 实例的操作记录
 //
 // 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §10.2.3 "操作记录"）。实例全部生命周期操作（用户发起与系统发起，
@@ -97439,6 +97689,67 @@ func ParseCreateGatewayTicketResp(rsp *http.Response) (*CreateGatewayTicketResp,
 			return nil, err
 		}
 		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetInstanceLogsResp parses an HTTP response from a GetInstanceLogsWithResponse call
+func ParseGetInstanceLogsResp(rsp *http.Response) (*GetInstanceLogsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetInstanceLogsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InstanceLogs
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

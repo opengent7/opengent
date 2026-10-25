@@ -60,3 +60,12 @@ func (a *API) ListInstanceOperations(ctx context.Context, req gen.ListInstanceOp
 	}
 	return resp, nil
 }
+
+// GetInstanceLogs 返回运行中实例的 Runtime 系统日志。
+func (a *API) GetInstanceLogs(ctx context.Context, req gen.GetInstanceLogsRequestObject) (gen.GetInstanceLogsResponseObject, error) {
+	out, err := a.Instances.Logs(ctx, req.Instance, req.Params.Tail)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetInstanceLogs200JSONResponse{Lines: out.Lines, Truncated: out.Truncated, CollectedAt: out.CollectedAt}, nil
+}

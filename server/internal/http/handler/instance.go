@@ -33,6 +33,7 @@ type InstanceService interface {
 	RevokeSessions(ctx context.Context, instanceID string) (service.SessionRevocation, error)
 	ListEvents(ctx context.Context, instanceID string, types []string, pageSize int, pageToken string) (*service.InstanceEventPage, error)
 	ListOperations(ctx context.Context, instanceID string, pageSize int, pageToken string) (*service.OperationPage, error)
+	Logs(ctx context.Context, instanceID string, tail *int) (*service.InstanceLogs, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error)
 	Rename(ctx context.Context, instanceID, name string) (sqlc.AgentInstance, error)

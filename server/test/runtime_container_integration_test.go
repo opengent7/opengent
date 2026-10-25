@@ -348,6 +348,25 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 		t.Fatalf("expected runtime agent logs:\n%s", logs)
 	}
 
+	// 系统日志缓冲（GET /v1/logs）：与容器日志相同的系统日志（og-init、Runtime Agent、T3），同样不含凭据与密钥。
+	resp, err = api.Get("https://instance/v1/logs?tail=1000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tail runtimeagent.LogTail
+	_ = json.NewDecoder(resp.Body).Decode(&tail)
+	_ = resp.Body.Close()
+	joined := strings.Join(tail.Lines, "\n")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(joined, "runtime agent listening") ||
+		!strings.Contains(joined, `"component":"og-init"`) {
+		t.Fatalf("runtime logs: %d %v", resp.StatusCode, tail)
+	}
+	for _, leak := range []string{"fake-startup-secret-token", "sk-test-secret-value", "fake-pairing-credential"} {
+		if strings.Contains(joined, leak) {
+			t.Fatalf("secrets leaked into runtime logs:\n%s", joined)
+		}
+	}
+
 	// 优雅停止：og-init 先停 T3 再停 Runtime Agent，容器正常退出。
 	if err := prov.Stop(ctx, spec.InstanceID, 15*time.Second); err != nil {
 		t.Fatal(err)

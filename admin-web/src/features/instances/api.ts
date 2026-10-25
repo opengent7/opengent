@@ -101,3 +101,12 @@ export const instanceEventsQuery = (tenant: string, id: string, transitional: bo
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: transitional ? 3000 : false,
   });
+
+/** 运行中实例的 Runtime 系统日志（最近 tail 行，只含系统日志）；读取写审计，所以只在用户请求时加载。 */
+export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>
+  queryOptions({
+    queryKey: [...instanceKeys.detail(tenant, id), "logs", tail] as const,
+    queryFn: () => api.instances.getLogs({ path: { instance: id }, query: { tail } }),
+    staleTime: Infinity,
+    gcTime: 0,
+  });

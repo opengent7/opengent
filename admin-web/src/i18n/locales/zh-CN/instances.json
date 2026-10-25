@@ -288,5 +288,16 @@
     "retention": "事件保留 24 小时；更早的记录见操作记录。",
     "warning": "警告",
     "more": "加载更多"
+  },
+  "logs": {
+    "title": "运行日志",
+    "description": "实例内 Runtime 的最近系统日志（og-init、Runtime Agent、T3），不含会话内容；实例重启后清空。查看会记录审计。",
+    "load": "查看日志",
+    "refresh": "刷新",
+    "notRunning": "实例运行时才能查看运行日志。",
+    "empty": "暂无日志",
+    "count": "共 {count} 行",
+    "truncated": "显示最近 {count} 行，更早的日志未显示",
+    "collectedAt": "获取于 {time}"
   }
 }

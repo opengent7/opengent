@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -133,6 +134,8 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		return &oginit.Response{OK: true, Pairing: &oginit.Pairing{ID: "p1", Credential: "cred-1", Scopes: oginit.MemberScopes}}, nil
 	case oginit.OpRevokeSessions:
 		return &oginit.Response{OK: true, Revoked: 2}, nil
+	case oginit.OpLogs:
+		return &oginit.Response{OK: true, Logs: &oginit.LogTail{Lines: []string{"line " + strconv.Itoa(req.Tail)}, Truncated: true}}, nil
 	case oginit.OpSelfCheck:
 		return &oginit.Response{OK: true, Checks: []oginit.Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}}}, nil
 	case oginit.OpStatus:

@@ -109,6 +109,7 @@ from ._gen.models.instance_class_list import InstanceClassList
 from ._gen.models.instance_event_list import InstanceEventList
 from ._gen.models.instance_ide import InstanceIde
 from ._gen.models.instance_list import InstanceList
+from ._gen.models.instance_logs import InstanceLogs
 from ._gen.models.instance_operation import InstanceOperation
 from ._gen.models.instance_secret_binding_list import InstanceSecretBindingList
 from ._gen.models.instance_session_revocation import InstanceSessionRevocation
@@ -696,6 +697,10 @@ from ._gen.api.instances.delete_instance import (
 from ._gen.api.instances.get_instance import (
     sync_detailed as _get_instance_sync,
     asyncio_detailed as _get_instance_async,
+)
+from ._gen.api.instances.get_instance_logs import (
+    sync_detailed as _get_instance_logs_sync,
+    asyncio_detailed as _get_instance_logs_async,
 )
 from ._gen.api.instances.get_operation import (
     sync_detailed as _get_operation_sync,
@@ -2754,6 +2759,14 @@ class InstancesResource:
     def get(self, instance: str) -> Instance:
         """getInstance（GET /instances/{instance}）。"""
         return _ok(_get_instance_sync(instance, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
+    def get_logs(self, instance: str, *, tail: Union[Unset, int] = 200) -> InstanceLogs:
+        """getInstanceLogs（GET /instances/{instance}/logs）。"""
+        return _ok(
+            _get_instance_logs_sync(
+                instance, client=self._c._raw, tail=tail, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
 
     def get_operation(self, operation: str) -> Operation:
         """getOperation（GET /operations/{operation}）。"""
@@ -6366,6 +6379,14 @@ class AsyncInstancesResource:
         """getInstance（GET /instances/{instance}）。"""
         return _ok(await _get_instance_async(instance, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
+    async def get_logs(self, instance: str, *, tail: Union[Unset, int] = 200) -> InstanceLogs:
+        """getInstanceLogs（GET /instances/{instance}/logs）。"""
+        return _ok(
+            await _get_instance_logs_async(
+                instance, client=self._c._raw, tail=tail, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_operation(self, operation: str) -> Operation:
         """getOperation（GET /operations/{operation}）。"""
         return _ok(
@@ -9129,6 +9150,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "openInstanceIde": ("POST", "/instances/{instance}:open-ide"),
     "revokeInstanceSessions": ("POST", "/instances/{instance}:revoke-sessions"),
     "listInstanceEvents": ("GET", "/instances/{instance}/events"),
+    "getInstanceLogs": ("GET", "/instances/{instance}/logs"),
     "listInstanceOperations": ("GET", "/instances/{instance}/operations"),
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
     "openInstancePreview": ("POST", "/instances/{instance}/previews"),

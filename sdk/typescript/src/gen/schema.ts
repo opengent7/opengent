@@ -3832,6 +3832,39 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/instances/{instance}/logs": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 实例的 Runtime 系统日志
+     * @description 所在项目的项目管理员或租户管理员（需求文档 §10.2.3"Runtime 运行日志"）；实例所有者（非管理员）`PERMISSION_DENIED`。
+     *     返回实例内 og-init、Runtime Agent 与 T3 Runtime 写到标准输出的最近 `tail` 行系统日志（旧的在前），与节点日志采集看到的
+     *     内容相同：只含系统日志，不含会话正文、提示词、文件内容与密钥（需求文档 §4.2、§13.2，R12）。日志只在实例内存中保留最近
+     *     2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
+     *     `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
+     *     （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
+     *     对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+     *     错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
+     *     `INSTANCE_UNAVAILABLE`。
+     */
+    get: operations["getInstanceLogs"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/instances/{instance}/operations": {
     parameters: {
       query?: never;
@@ -9858,6 +9891,14 @@ export interface components {
     InstanceEventList: {
       items: components["schemas"]["InstanceEvent"][];
       next_page_token?: string;
+    };
+    InstanceLogs: {
+      /** @description 系统日志行（旧的在前；通常是 JSON 结构化日志，超长的行被截断） */
+      lines: string[];
+      /** @description 更早的行没有返回（超出 `tail`、实例内缓冲已丢弃或超出大小上限） */
+      truncated: boolean;
+      /** Format: date-time */
+      collected_at: string;
     };
     InstanceSessionRevocation: {
       /**
@@ -20924,6 +20965,49 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+    };
+  };
+  getInstanceLogs: {
+    parameters: {
+      query?: {
+        /** @description 返回最近多少行 */
+        tail?: number;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 系统日志 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "lines": [
+           *         "{\"time\":\"2026-10-25T08:00:00Z\",\"level\":\"INFO\",\"msg\":\"process started\",\"component\":\"og-init\",\"process\":\"t3\"}",
+           *         "{\"time\":\"2026-10-25T08:00:02Z\",\"level\":\"INFO\",\"msg\":\"runtime agent listening\",\"component\":\"runtime-agent\"}"
+           *       ],
+           *       "truncated": false,
+           *       "collected_at": "2026-10-25T08:05:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["InstanceLogs"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   listInstanceOperations: {
