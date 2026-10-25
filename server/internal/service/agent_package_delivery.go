@@ -22,7 +22,7 @@ import (
 )
 
 // Agent 制品的下发（PRD §9.5、§9.7，plan-execution-runtime.md 6.1）：平台开关为 package、实例的 Runtime 声明了
-// agent-packages、目标支持制品（Docker 节点）时，按租户的固定版本或通道解析每个内置 Agent 的版本，检查兼容性与就绪的
+// agent-packages、目标支持制品（Docker 与 SSH 节点）时，按租户的固定版本或通道解析每个内置 Agent 的版本，检查兼容性与就绪的
 // 制品。Ensure 时把制品（含预签名地址）交给节点挂载；配置时告诉 Runtime Agent 期望的制品。任何一步不满足都不阻止启动，
 // 该 Agent 使用镜像中的 CLI（没有改用制品的原因随配置交给控制器发出实例警告）。
 

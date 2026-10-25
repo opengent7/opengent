@@ -62,9 +62,11 @@ const RuntimeFeatureAgentPackages = "agent-packages"
 // AgentPackageAgents 是声明 agent-packages 的 Runtime 镜像中带有包装脚本、可以改用制品的内置 Agent。
 var AgentPackageAgents = []string{"claude-code", "codex"}
 
-// TargetSupportsAgentPackages 报告执行目标能否挂载制品：Docker 节点用节点缓存只读挂载（待确认第 246 项）；SSH、K8s 与
-// 沙箱平台本轮不支持，实例使用镜像 CLI（第 247 项）。
-func TargetSupportsAgentPackages(targetType string) bool { return targetType == "docker" }
+// TargetSupportsAgentPackages 报告执行目标能否挂载制品：Docker 与 SSH 节点用节点缓存只读挂载（待确认第 246 项）；K8s
+// 与沙箱平台不支持，实例使用镜像 CLI（第 247 项）。
+func TargetSupportsAgentPackages(targetType string) bool {
+	return targetType == "docker" || targetType == "ssh"
+}
 
 // AgentPackageEnvName 返回包装脚本读取的制品目录变量名，例如 claude-code → OPENGENT_AGENT_HOME_CLAUDE_CODE。
 func AgentPackageEnvName(agent string) string {

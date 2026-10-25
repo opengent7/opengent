@@ -314,8 +314,18 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 		return errors.New("ssh mode always enforces egress rules (instances run in isolated network namespaces); --egress=open is not supported")
 	}
 	hostEgress := systemd.NewHostEgress(logger.With("component", "egress"))
+	// Agent 制品的节点缓存（PRD §9.7）：默认与展平的 rootfs 同在 runtimes/ 下（SELinux bin_t，实例能执行其中的 CLI）。
+	pkgDir := opts.AgentPackageDir
+	if pkgDir == "" {
+		dataDir := opts.DataDir
+		if dataDir == "" {
+			dataDir = "/var/lib/opengent"
+		}
+		pkgDir = filepath.Join(dataDir, "runtimes", ".agent-packages")
+	}
 	prov, err := systemd.New(systemd.Options{
 		DataDir: opts.DataDir, InsecureRegistries: opts.InsecureRegistries, CreateUsers: true, Egress: hostEgress,
+		AgentPackageDir: pkgDir,
 	})
 	if err != nil {
 		return err
@@ -347,14 +357,22 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 	agent.SetImageGC(func(p nodeagent.ImageGCPolicy) { prov.SetRootfsUnreferencedTTL(p.RootfsTTL) })
 	images := &nodeagent.ImageReclaimer{Source: prov, Logger: logger.With("component", "image-gc")}
 	go images.Run(ctx)
+	packages := &nodeagent.PackageCache{Dir: pkgDir, Logger: logger.With("component", "agent-packages")}
+	agent.SetPackageCache(packages)
+	go runPackageCacheSweep(ctx, packages, prov, logger)
 	logger.Info("node agent started", "mode", ModeSSH, "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
 	err = tun.Run(ctx)
 	agent.Wait()
 	return err
 }
 
+// packagesInUse 列出实例仍在使用的 Agent 制品（*docker.Provider、*systemd.Provider 满足）。
+type packagesInUse interface {
+	AgentPackagesInUse(ctx context.Context) (map[string]bool, error)
+}
+
 // runPackageCacheSweep 每小时回收节点缓存中不再使用的 Agent 制品，直到 ctx 取消。
-func runPackageCacheSweep(ctx context.Context, cache *nodeagent.PackageCache, prov *docker.Provider, logger *slog.Logger) {
+func runPackageCacheSweep(ctx context.Context, cache *nodeagent.PackageCache, prov packagesInUse, logger *slog.Logger) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
@@ -376,5 +394,5 @@ func runPackageCacheSweep(ctx context.Context, cache *nodeagent.PackageCache, pr
 	}
 }
 
-// reconcileListTimeout 限制列出容器的时间。
+// reconcileListTimeout 限制列出实例的时间。
 const reconcileListTimeout = 30 * time.Second

@@ -546,7 +546,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetRuntimeRolloutSweeper(runtimeRollouts)
 	// Runtime 版本发布后为自动重建的自定义镜像排队构建（CI5；构建服务关闭时什么也不做）。
 	catalog := service.NewCatalogService(db, rec, clk)
-	// 平台开关为 package 时按版本挂载制品（只在 Docker 节点上，其他目标使用镜像中的 CLI）。
+	// 平台开关为 package 时按版本挂载制品（Docker 与 SSH 节点；K8s 与沙箱目标使用镜像中的 CLI）。
 	agentPackages = service.NewAgentPackageDelivery(db, artifactObjects, func(ctx context.Context, inst sqlc.AgentInstance) string {
 		if !inst.TargetID.Valid {
 			return ""

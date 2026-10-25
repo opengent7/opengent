@@ -12,7 +12,9 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -54,6 +56,10 @@ type Options struct {
 	NetNS NetNS
 	// Egress 在实例的命名空间中提供出站入口；为空时实例没有任何出站（测试）。
 	Egress EgressEntries
+	// AgentPackageDir 是 Agent 制品的节点缓存（PRD §9.7），由 Node Agent 准备；为空时不挂载制品。默认放在
+	// <DataDir>/runtimes/.agent-packages：与展平的 rootfs 同在 SELinux bin_t 目录下（实例能执行其中的 CLI），rootfs 回收
+	// 跳过以 . 开头的目录。
+	AgentPackageDir string
 }
 
 // NetNS 创建、删除并进入命名网络命名空间（*netns 包的函数满足）。
@@ -85,6 +91,8 @@ type record struct {
 	Rootfs      string `json:"rootfs"`
 	CPUMillis   int64  `json:"cpu_millis"`
 	MemoryBytes int64  `json:"memory_bytes"`
+	// AgentPackages 是单元挂载的制品（SHA-256），节点缓存回收时跳过。
+	AgentPackages []string `json:"agent_packages,omitempty"`
 }
 
 // Provider 实现 nodeagent.Provider（SSH 目标）。
@@ -299,8 +307,17 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 	if err := os.WriteFile(envFile, []byte(envText), 0o600); err != nil {
 		return err
 	}
+	packages, err := p.agentPackageBinds(rootfs, spec.AgentPackages)
+	if err != nil {
+		return err
+	}
+	r.AgentPackages = nil
+	for _, b := range packages {
+		r.AgentPackages = append(r.AgentPackages, filepath.Base(b.Source))
+	}
 	unit := RenderUnit(UnitSpec{
-		InstanceID: spec.InstanceID, Rootfs: rootfs, Home: home, Workspace: ws,
+		AgentPackages: packages,
+		InstanceID:    spec.InstanceID, Rootfs: rootfs, Home: home, Workspace: ws,
 		Passwd: filepath.Join(dir, "passwd"), Group: filepath.Join(dir, "group"), EnvFile: envFile,
 		Resolv: filepath.Join(dir, "resolv.conf"), Hosts: filepath.Join(dir, "hosts"), NetNS: p.o.NetNS.Path(ns),
 		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, TasksMax: p.o.TasksMax,
@@ -572,5 +589,44 @@ func (p *Provider) VolumeUsage(ctx context.Context) ([]docker.VolumeUsage, error
 		out = append(out, docker.VolumeUsage{InstanceID: id, TenantID: r.TenantID, Bytes: size})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].InstanceID < out[j].InstanceID })
+	return out, nil
+}
+
+// agentPackageBinds 返回制品的只读挂载（PRD §9.7）：节点缓存中的目录挂到 /opt/opengent/agents/{agent}/{version}。挂载点在
+// 共享的 rootfs 中预先创建（SELinux 主机上 systemd 不能在 bin_t 目录中创建挂载点），空目录对其他实例无影响。
+func (p *Provider) agentPackageBinds(rootfs string, mounts []docker.AgentPackageMount) ([]ReadOnlyBind, error) {
+	if p.o.AgentPackageDir == "" || len(mounts) == 0 {
+		return nil, nil
+	}
+	var out []ReadOnlyBind
+	for _, m := range mounts {
+		if !agentPackageKey.MatchString(m.Agent) || !agentPackageVersion.MatchString(m.Version) || !agentPackageSHA.MatchString(m.SHA256) {
+			continue
+		}
+		target := path.Join(docker.AgentPackagesTarget, m.Agent, m.Version)
+		if err := os.MkdirAll(filepath.Join(rootfs, filepath.FromSlash(target)), 0o755); err != nil { //nolint:gosec // 挂载点，实例只读
+			return nil, fmt.Errorf("create mount point for agent package %s: %w", m.Agent, err)
+		}
+		out = append(out, ReadOnlyBind{Source: filepath.Join(p.o.AgentPackageDir, m.SHA256), Target: target})
+	}
+	return out, nil
+}
+
+var (
+	agentPackageKey     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	agentPackageVersion = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`)
+	agentPackageSHA     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// AgentPackagesInUse 返回本节点实例的单元挂载的制品，节点缓存回收时跳过它们。
+func (p *Provider) AgentPackagesInUse(context.Context) (map[string]bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := map[string]bool{}
+	for _, r := range p.recs {
+		for _, sha := range r.AgentPackages {
+			out[sha] = true
+		}
+	}
 	return out, nil
 }

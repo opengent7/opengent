@@ -555,7 +555,7 @@
     },
     "sourceHelp": {
       "image": "Use the versions preinstalled in the Runtime image; the agent catalog only records versions (default).",
-      "package": "Mount fetched packages for each tenant's pinned version or channel (currently on Docker machines only, for Runtime versions that declare agent-packages). When no package is available, the version is incompatible or the download fails, the instance uses the version in the image and the member is notified; startup is not affected."
+      "package": "Mount fetched packages for each tenant's pinned version or channel (on Docker and SSH machines, for Runtime versions that declare agent-packages; Kubernetes and sandbox platforms always use the image's version). When no package is available, the version is incompatible or the download fails, the instance uses the version in the image and the member is notified; startup is not affected."
     },
     "autoFetch": "Fetch packages when a version is published",
     "autoFetchHelp": "When a version is published to a channel, platforms without a ready package start fetching automatically."
