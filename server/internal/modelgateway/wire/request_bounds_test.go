@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -70,6 +71,28 @@ func TestRequestBodySocketTimeout(t *testing.T) {
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusRequestTimeout {
 		t.Fatalf("slow body: status %d", res.StatusCode)
+	}
+}
+
+type headerTimeoutReader struct{}
+
+func (headerTimeoutReader) Read([]byte) (int, error) {
+	return 0, &net.DNSError{Err: "SECRET_TIMEOUT_DETAIL", IsTimeout: true}
+}
+
+func TestGzipHeaderTimeout(t *testing.T) {
+	for _, encoding := range []string{"gzip", "x-gzip"} {
+		t.Run(encoding, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/", headerTimeoutReader{})
+			r.Header.Set("Content-Encoding", encoding)
+			_, status, err := ReadRequestBody(httptest.NewRecorder(), r, Limits{})
+			if status != http.StatusRequestTimeout || !errors.Is(err, ErrBodyTimeout) {
+				t.Fatalf("gzip header timeout: status %d, error %v", status, err)
+			}
+			if strings.Contains(err.Error(), "SECRET_") {
+				t.Fatal("timeout error contains reader details")
+			}
+		})
 	}
 }
 

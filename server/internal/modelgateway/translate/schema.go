@@ -138,13 +138,17 @@ func objectRootIn(root, ps map[string]any, depth int) bool {
 			common = append(common, br...)
 			continue
 		}
-		in := map[any]bool{}
+		// Required entries come from the client's schema; malformed objects or
+		// arrays must not become map keys while intersecting property names.
+		in := map[string]bool{}
 		for _, r := range br {
-			in[r] = true
+			if name, ok := r.(string); ok {
+				in[name] = true
+			}
 		}
 		kept := common[:0]
 		for _, r := range common {
-			if in[r] {
+			if name, ok := r.(string); ok && in[name] {
 				kept = append(kept, r)
 			}
 		}

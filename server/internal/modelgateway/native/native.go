@@ -323,7 +323,8 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 	defer cancel()
 	// the client's own anthropic-* headers are for its protocol, not the upstream's
 	res, err := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, p.extra(req), body, true)
-	clear(body)
+	// RoundTripper may still read the request body after returning response headers.
+	// Keep its backing bytes immutable until the transport releases them, including GetBody replays.
 	if err != nil {
 		return modelgateway.CallResult{}, err
 	}
@@ -360,9 +361,9 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(reply)
+	_, werr := w.Write(reply)
 	out.StatusCode, out.Wrote = http.StatusOK, true
-	return out, nil
+	return out, p.streamError(ctx, werr)
 }
 
 // streamError is the class of a translated reply's failure: the client gone, or the upstream's stream failed
@@ -501,7 +502,10 @@ func copyFlush(ctx context.Context, w http.ResponseWriter, r io.Reader, settled 
 				return delivered, werr
 			}
 			ferr := rc.Flush()
-			if !delivered && settled != nil && live && (ferr == nil || errors.Is(ferr, http.ErrNotSupported)) {
+			if ferr != nil && !errors.Is(ferr, http.ErrNotSupported) {
+				return delivered, ferr
+			}
+			if !delivered && settled != nil && live {
 				delivered = settled()
 			}
 		}

@@ -185,15 +185,21 @@ type AdminUsage struct {
 
 // GET /v1/usage 的三种回复。
 const (
+	// UsageQuotaLimited 选择设有 Key 额度或速率限制的用量回复。
 	UsageQuotaLimited = "quota_limited"
+	// UsageSubscription 选择订阅额度模式的用量回复。
 	UsageSubscription = "subscription"
-	UsageBalance      = "balance"
+	// UsageBalance 选择钱包余额模式的用量回复。
+	UsageBalance = "balance"
 )
 
 // 推理 Key 可读的管理端点与公开设置。
 const (
-	UsagePath          = "/v1/usage"
-	BillingPath        = "/v1/sub2api/billing"
+	// UsagePath 是模拟推理 Key 读取自身额度与用量的端点。
+	UsagePath = "/v1/usage"
+	// BillingPath 是模拟推理 Key 读取计费倍率的端点。
+	BillingPath = "/v1/sub2api/billing"
+	// PublicSettingsPath 是模拟无需认证的版本与对外地址读取的端点。
 	PublicSettingsPath = "/api/v1/settings/public"
 )
 
