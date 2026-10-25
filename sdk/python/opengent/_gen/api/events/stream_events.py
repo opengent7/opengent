@@ -104,7 +104,7 @@ def sync_detailed(
     last_event_id_header: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[ErrorBody, str]]:
-    """ 实例事件流（SSE）
+    r""" 实例事件流（SSE）
 
      Server-Sent Events：当前租户中调用者可见实例的变化（需求文档 §6.4、§7.4）。`scope=mine`（默认）只推送自己的实例；
     `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
@@ -119,7 +119,10 @@ def sync_detailed(
     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
     `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`）；同时保存在实例的
     `rebuild_warning` 上）、
-    `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+    `no_model_route`、`agent_package_unavailable`（平台开关\"Agent CLI 来源\"为 `package` 时这个内置 Agent 仍使用镜像中的
+    CLI，
+    `agent`、`version`，`reason` 为 `no_version` / `incompatible` / `not_fetched` /
+    `not_installed`）、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
     `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
@@ -172,7 +175,7 @@ def sync(
     last_event_id_header: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[ErrorBody, str]]:
-    """ 实例事件流（SSE）
+    r""" 实例事件流（SSE）
 
      Server-Sent Events：当前租户中调用者可见实例的变化（需求文档 §6.4、§7.4）。`scope=mine`（默认）只推送自己的实例；
     `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
@@ -187,7 +190,10 @@ def sync(
     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
     `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`）；同时保存在实例的
     `rebuild_warning` 上）、
-    `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+    `no_model_route`、`agent_package_unavailable`（平台开关\"Agent CLI 来源\"为 `package` 时这个内置 Agent 仍使用镜像中的
+    CLI，
+    `agent`、`version`，`reason` 为 `no_version` / `incompatible` / `not_fetched` /
+    `not_installed`）、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
     `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
@@ -235,7 +241,7 @@ async def asyncio_detailed(
     last_event_id_header: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[ErrorBody, str]]:
-    """ 实例事件流（SSE）
+    r""" 实例事件流（SSE）
 
      Server-Sent Events：当前租户中调用者可见实例的变化（需求文档 §6.4、§7.4）。`scope=mine`（默认）只推送自己的实例；
     `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
@@ -250,7 +256,10 @@ async def asyncio_detailed(
     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
     `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`）；同时保存在实例的
     `rebuild_warning` 上）、
-    `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+    `no_model_route`、`agent_package_unavailable`（平台开关\"Agent CLI 来源\"为 `package` 时这个内置 Agent 仍使用镜像中的
+    CLI，
+    `agent`、`version`，`reason` 为 `no_version` / `incompatible` / `not_fetched` /
+    `not_installed`）、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
     `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
@@ -303,7 +312,7 @@ async def asyncio(
     last_event_id_header: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[ErrorBody, str]]:
-    """ 实例事件流（SSE）
+    r""" 实例事件流（SSE）
 
      Server-Sent Events：当前租户中调用者可见实例的变化（需求文档 §6.4、§7.4）。`scope=mine`（默认）只推送自己的实例；
     `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
@@ -318,7 +327,10 @@ async def asyncio(
     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
     `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`）；同时保存在实例的
     `rebuild_warning` 上）、
-    `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+    `no_model_route`、`agent_package_unavailable`（平台开关\"Agent CLI 来源\"为 `package` 时这个内置 Agent 仍使用镜像中的
+    CLI，
+    `agent`、`version`，`reason` 为 `no_version` / `incompatible` / `not_fetched` /
+    `not_installed`）、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
     `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的

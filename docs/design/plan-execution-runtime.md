@@ -1,7 +1,7 @@
 # OpenGent 实施设计：执行层与 Runtime
 
 > 状态：进行中
-> 最后核对：2026-10-25（基线提交 a9a48d58；按代码核对：第 1、3、4 节已实现，现状见 `docs/runtime/arch-provider.md`、`arch-k8s.md`、`arch-platform.md`；第 5 节已被 M4 的实现取代（D-065，`docs/runtime/ops-ssh-target.md`）；第 6 节的 Agent Package 分发按 6.1 已实施，平台开关默认仍使用 Runtime 镜像预装的 CLI，真实测试机验收待做）。此前 2026-10-17（基线提交 a606755；第 3 节补充 K1 的渲染实现与加固）
+> 最后核对：2026-10-25（基线提交 a9a48d58；按代码核对：第 1、3、4 节已实现，现状见 `docs/runtime/arch-provider.md`、`arch-k8s.md`、`arch-platform.md`；第 5 节已被 M4 的实现取代（D-065，`docs/runtime/ops-ssh-target.md`）；第 6 节的 Agent Package 分发按 6.1 已实施，平台开关默认仍使用 Runtime 镜像预装的 CLI；同日家用测试机上 amd64 的 Docker 与 SSH 节点真实验收通过，修复 #311，arm64 只做了制品级验证）。此前 2026-10-17（基线提交 a606755；第 3 节补充 K1 的渲染实现与加固）
 > 关联代码：server/proto/、server/cmd/、server/internal/tunnel/、server/internal/lifecycle/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
@@ -159,6 +159,23 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 - 自动发现上游新版本（§9.3）、`when-idle` 升级策略、对象存储中旧制品的回收（第 251 项）。
 
 **改默认值之前的真实验收**（测试机，Docker 与 SSH 节点各一次）：登记声明 `agent-packages` 的 Runtime 镜像并设为默认；开关改为 `package`；拉取 Claude Code 与 Codex 的制品；启动、休眠后唤醒、重启实例，确认 `claude --version` / `codex --version` 是制品的版本且 T3 中两个 Provider 可用；租户改通道或固定版本后重启，确认容器 / 单元按新版本挂载；对象存储不可达或制品未拉取时实例照常启动、使用镜像版本并出现 `agent_package_unavailable` 提示；arm64 与 amd64 节点各验证一次。
+
+**验收结果（2026-10-25，家用测试机 Debian 12 amd64 + Docker 29.6；SSH 节点为同机 libvirt 中的 Rocky 9.8 虚拟机，SELinux enforcing）：** `scripts/e2e-m1a.sh` 起平台（`E2E_RUNTIME_FEATURES=agent-packages`、`E2E_OBJECTSTORE=1`，T3 制品 d026d67361），镜像预装 Claude Code 2.1.300、Codex 0.162.1；目录中发布 Claude Code 2.1.308（stable）/ 2.1.310（beta）与 Codex 0.163.0 / 0.164.0（stable），从 registry.npmjs.org 拉取全部 8 个制品（每个 135–170 MB）。确认事项第 269–276 项。
+
+| 检查 | Docker 节点 | SSH 节点 |
+| --- | --- | --- |
+| 拉取制品 | 首次全部失败：`GuardTransport` 复制未设置 TLS 的 Transport 后在 ALPN 中带 h2 却不启用 HTTP/2（"malformed HTTP response"），#311 修复后全部就绪 | 同左（控制面共用） |
+| 创建 / 休眠后唤醒 / 重启 | 通过：只读挂载 `/opt/opengent/agents/{agent}/{version}`，T3 进程环境带 `OPENGENT_AGENT_HOME_*`，`--version` 为制品版本（入口解析到制品目录），T3 的 Provider 状态为 ready 且版本相同；写入挂载目录被拒（只读） | 通过：单元带 `BindReadOnlyPaths=`，其余同左 |
+| 订阅登录拦截 | `claude login` / `auth login` / `setup-token`、`codex login` 均被包装脚本拒绝 | `claude login`、`codex login` 被拒绝 |
+| 改通道 / 固定版本 | 运行中不变，重启后改为 2.1.310 / 0.163.0（含 Codex 降级） | 同左 |
+| 制品未拉取 | 照常启动，镜像 CLI，`reason=not_fetched` | — |
+| 对象存储停止（连接被拒） | 照常启动，镜像 CLI，`reason=not_installed`；恢复后下次启动改用制品 | 同左 |
+| 对象存储丢包（连接超时） | 启动多等约 2 分钟（TCP 连接超时，早于 3 分钟上限）后用镜像 CLI 与警告；下次启动正常（第 272 项） | 未测 |
+| 真实模型回合（凭据代换 `/p/`） | 成员 Web 中两个 Agent 各一回合，T3 拉起的进程是制品中的 CLI；另以 T3 的进程环境直接运行 `claude -p` / `codex exec`；账本有对应记录 | 同左 |
+| 节点缓存 7 天回收 | 没有时钟钩子，把缓存目录与 `.used` 的时间改到 8 天前：下一次每小时回收删除未被引用的制品，保留被已停止容器引用的 | 同左（按实例记录的摘要保留） |
+| arm64 | 制品级：在 arm64 Linux（Apple 芯片上的 OrbStack）解压 Codex 0.164.0 与 Claude Code 2.1.308 的 linux-arm64 制品，清单正确，`opengent-entry --version` 正常；没有 arm64 节点的整套验收（第 273 项） | — |
+
+结论：amd64 的 Docker 与 SSH 节点满足改默认值的条件；代码默认值暂不改，建议见第 270 项。
 
 ## 7. 关键时序（原 PRD 附录 A）
 
