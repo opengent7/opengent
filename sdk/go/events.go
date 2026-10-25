@@ -86,10 +86,10 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 				}
 				continue
 			}
+			connectedAt := time.Now()
+			body := &eventStreamReader{Reader: resp.Body}
 			stop := false
-			for e := range parseSSE(resp.Body) {
-				// 收到事件才恢复初始间隔，避免空流反复断开时持续快速重连。
-				delay = initialDelay
+			for e := range parseSSE(body) {
 				if e.ID != "" {
 					lastID = e.ID
 				}
@@ -102,11 +102,27 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 			if stop {
 				return
 			}
+			// 心跳或稳定保持的安静连接也表示健康；仅瞬间关闭的空流继续退避。
+			if body.received || time.Since(connectedAt) >= initialDelay {
+				delay = initialDelay
+				continue
+			}
 			if !backoff() {
 				return
 			}
 		}
 	}
+}
+
+type eventStreamReader struct {
+	io.Reader
+	received bool
+}
+
+func (r *eventStreamReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.received = r.received || n > 0
+	return n, err
 }
 
 // parseSSE 解析 text/event-stream：忽略注释（心跳），按空行分隔事件。

@@ -104,13 +104,6 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	go built.K8sAPI.Run(ctx)
 	go built.SandboxRenewer.Run(ctx)
 	go reapplyEgressOnStartup(ctx, built.Targets, logger)
-	defer func() {
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
-		defer cancel()
-		if err := built.Lifecycle.Runner.Stop(stopCtx); err != nil {
-			logger.Warn("stop lifecycle workers", "error", err)
-		}
-	}()
 	srv := &http.Server{
 		Addr:              cfg.HTTP.Addr,
 		Handler:           built.Handler,
@@ -125,9 +118,23 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 		close(errCh)
 	}()
 
+	return waitServerShutdown(ctx, srv, cfg.HTTP.ShutdownTimeout, built.Lifecycle.Runner.Stop, errCh, enrollErr, logger)
+}
+
+// waitServerShutdown drains HTTP and lifecycle workers before RunServer cancels their context.
+func waitServerShutdown(ctx context.Context, srv *http.Server, timeout time.Duration,
+	stopWorkers func(context.Context) error, httpErr, enrollErr <-chan error, logger *slog.Logger,
+) error {
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		if err := stopWorkers(stopCtx); err != nil {
+			logger.Warn("stop lifecycle workers", "error", err)
+		}
+	}()
 	var runErr error
 	select {
-	case err := <-errCh:
+	case err := <-httpErr:
 		if err != nil {
 			runErr = fmt.Errorf("http server: %w", err)
 		}
@@ -135,9 +142,8 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 		runErr = fmt.Errorf("node enrollment: %w", err)
 	case <-ctx.Done():
 	}
-	cancelRun()
 	logger.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	return errors.Join(runErr, shutdownHTTP(shutdownCtx, srv))
 }
