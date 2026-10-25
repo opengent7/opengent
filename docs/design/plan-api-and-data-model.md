@@ -1,7 +1,7 @@
 # OpenGent 实施设计：接口与数据模型
 
 > 状态：进行中
-> 最后核对：2026-10-25（第 1 节未出现接口的取舍：已实现、已由其他接口覆盖与暂不实现；同日基线提交 a9a48d58；第 1 节与 `openapi.yaml` 对照，记录改名与未出现的接口；第 3 节 Runtime Agent 接口按代码补齐）。此前 2026-10-17（基线提交 356d02c；execution_targets 增加沙箱平台字段）
+> 最后核对：2026-10-25（`:fetch` 已随 Agent Package 分发实现；同日第 1 节未出现接口的取舍：已实现、已由其他接口覆盖与暂不实现；同日基线提交 a9a48d58；第 1 节与 `openapi.yaml` 对照，记录改名与未出现的接口；第 3 节 Runtime Agent 接口按代码补齐）。此前 2026-10-17（基线提交 356d02c；execution_targets 增加沙箱平台字段）
 > 关联代码：server/api/、server/proto/、server/internal/store/migrations/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。表中的 API 路径是相对 `/api/v1` 的简写，最终以 `server/api/openapi.yaml`、`server/proto/` 和迁移 SQL 为准，本文只保留它们表达不了的设计说明。
@@ -14,7 +14,7 @@
 >
 > - 已实现：`GET /instances/{id}/events`（读取事件流保留期内（24 小时）的实例事件，可按类型筛选）；`GET /instances/{id}/logs`（返回最近至多 1000 行的 JSON，不是 SSE；经 Runtime Agent 读取 og-init 内存中的系统日志缓冲，对所有执行目标相同，没有新增 Provider `Logs`；只有项目管理员与租户管理员可以读取）；`POST /instances/{id}:revoke-sessions`（同步返回，不产生 Operation：实例运行中时立即吊销，否则下次启动前吊销）；`POST /model-providers/{id}:test`（经 Gateway 内部端点 `/internal/model-providers/test` 执行）。另外新增 `GET /instances/{id}/operations`，对应 PRD §10.2.3 的"操作记录"。
 > - 已由其他接口覆盖：兼容矩阵 `/compatibility` 由 `GET /runtimes`（`agent_constraints`、`min_client_version`）与 `GET /agents/{agent}/versions`（`compatible_runtime`）提供，Admin Web 的 Runtime 与 Agent 版本页已展示这些字段。通道回滚 `/agents/{agent}/channels/{channel}:rollback` 由 `:deprecate` 实现：通道的推荐版本是该通道中最新发布的版本，弃用它即回退到上一版本。租户内回滚改 `/tenant-agents/{agent}` 的固定版本。
-> - 暂不实现：`/targets/{id}:upgrade-agent`。PRD §8.7 的自更新（下载、校验签名、原子替换）需要签名的 Node Agent 发布制品与分发渠道，目前没有；Operator 走 Helm 升级（P1）。`/agents/{agent}/versions/{v}:fetch` 归 Agent Package 分发的工作（PRD §9.3、§9.7），不在本次范围内。
+> - 暂不实现：`/targets/{id}:upgrade-agent`。PRD §8.7 的自更新（下载、校验签名、原子替换）需要签名的 Node Agent 发布制品与分发渠道，目前没有；Operator 走 Helm 升级（P1）。`/agents/{agent}/versions/{v}:fetch` 归 Agent Package 分发的工作（PRD §9.3、§9.7），不在本次范围内（同日已随 Agent Package 分发实现：`:fetch`、`PUT /agents/{agent}/versions/{version}/artifacts/{platform}` 与 `GET/PUT /platform/agent-package-settings`，见 `plan-execution-runtime.md` 6.1）。
 
 **认证与用户**
 

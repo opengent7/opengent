@@ -131,9 +131,10 @@ def sync_detailed(
     被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
     指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
     `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-    （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATI
-    ON_IN_PROGRESS`、
-    `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+    （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWE
+    D`、`CONFLICT`、
+    `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILA
+    BLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -182,9 +183,10 @@ def sync(
     被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
     指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
     `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-    （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATI
-    ON_IN_PROGRESS`、
-    `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+    （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWE
+    D`、`CONFLICT`、
+    `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILA
+    BLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -228,9 +230,10 @@ async def asyncio_detailed(
     被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
     指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
     `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-    （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATI
-    ON_IN_PROGRESS`、
-    `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+    （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWE
+    D`、`CONFLICT`、
+    `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILA
+    BLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -279,9 +282,10 @@ async def asyncio(
     被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
     指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
     `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-    （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATI
-    ON_IN_PROGRESS`、
-    `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+    （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWE
+    D`、`CONFLICT`、
+    `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILA
+    BLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.

@@ -36,6 +36,66 @@ func (e AddProjectMemberRequestRole) Valid() bool {
 	}
 }
 
+// Defines values for AgentArtifactPlatform.
+const (
+	AgentArtifactPlatformLinuxArm64 AgentArtifactPlatform = "linux-arm64"
+	AgentArtifactPlatformLinuxX64   AgentArtifactPlatform = "linux-x64"
+)
+
+// Valid indicates whether the value is a known member of the AgentArtifactPlatform enum.
+func (e AgentArtifactPlatform) Valid() bool {
+	switch e {
+	case AgentArtifactPlatformLinuxArm64:
+		return true
+	case AgentArtifactPlatformLinuxX64:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentArtifactSource.
+const (
+	AgentArtifactSourceFetch  AgentArtifactSource = "fetch"
+	AgentArtifactSourceUpload AgentArtifactSource = "upload"
+)
+
+// Valid indicates whether the value is a known member of the AgentArtifactSource enum.
+func (e AgentArtifactSource) Valid() bool {
+	switch e {
+	case AgentArtifactSourceFetch:
+		return true
+	case AgentArtifactSourceUpload:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentArtifactStatus.
+const (
+	AgentArtifactStatusFailed   AgentArtifactStatus = "failed"
+	AgentArtifactStatusFetching AgentArtifactStatus = "fetching"
+	AgentArtifactStatusPending  AgentArtifactStatus = "pending"
+	AgentArtifactStatusReady    AgentArtifactStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the AgentArtifactStatus enum.
+func (e AgentArtifactStatus) Valid() bool {
+	switch e {
+	case AgentArtifactStatusFailed:
+		return true
+	case AgentArtifactStatusFetching:
+		return true
+	case AgentArtifactStatusPending:
+		return true
+	case AgentArtifactStatusReady:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentDefinitionKind.
 const (
 	AgentDefinitionKindAcp     AgentDefinitionKind = "acp"
@@ -72,6 +132,24 @@ func (e AgentKind) Valid() bool {
 	case AgentKindCursor:
 		return true
 	case AgentKindOpencode:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentPackageSettingsCliSource.
+const (
+	Image   AgentPackageSettingsCliSource = "image"
+	Package AgentPackageSettingsCliSource = "package"
+)
+
+// Valid indicates whether the value is a known member of the AgentPackageSettingsCliSource enum.
+func (e AgentPackageSettingsCliSource) Valid() bool {
+	switch e {
+	case Image:
+		return true
+	case Package:
 		return true
 	default:
 		return false
@@ -1587,6 +1665,24 @@ func (e EgressTranslationLossCode) Valid() bool {
 	case WildcardIncludesApex:
 		return true
 	case WildcardUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FetchAgentArtifactsRequestPlatforms.
+const (
+	FetchAgentArtifactsRequestPlatformsLinuxArm64 FetchAgentArtifactsRequestPlatforms = "linux-arm64"
+	FetchAgentArtifactsRequestPlatformsLinuxX64   FetchAgentArtifactsRequestPlatforms = "linux-x64"
+)
+
+// Valid indicates whether the value is a known member of the FetchAgentArtifactsRequestPlatforms enum.
+func (e FetchAgentArtifactsRequestPlatforms) Valid() bool {
+	switch e {
+	case FetchAgentArtifactsRequestPlatformsLinuxArm64:
+		return true
+	case FetchAgentArtifactsRequestPlatformsLinuxX64:
 		return true
 	default:
 		return false
@@ -4580,16 +4676,16 @@ func (e OperationType) Valid() bool {
 
 // Defines values for PackageSourceType.
 const (
-	Git    PackageSourceType = "git"
-	Upload PackageSourceType = "upload"
+	PackageSourceTypeGit    PackageSourceType = "git"
+	PackageSourceTypeUpload PackageSourceType = "upload"
 )
 
 // Valid indicates whether the value is a known member of the PackageSourceType enum.
 func (e PackageSourceType) Valid() bool {
 	switch e {
-	case Git:
+	case PackageSourceTypeGit:
 		return true
-	case Upload:
+	case PackageSourceTypeUpload:
 		return true
 	default:
 		return false
@@ -5075,22 +5171,25 @@ func (e RoleMappingRole) Valid() bool {
 
 // Defines values for RuntimeFeature.
 const (
-	AcpQwenCode   RuntimeFeature = "acp:qwen-code"
-	IdeCodeServer RuntimeFeature = "ide:code-server"
-	McpAssertion  RuntimeFeature = "mcp_assertion"
-	TrustedIssuer RuntimeFeature = "trusted_issuer"
+	RuntimeFeatureAcpQwenCode   RuntimeFeature = "acp:qwen-code"
+	RuntimeFeatureAgentPackages RuntimeFeature = "agent-packages"
+	RuntimeFeatureIdeCodeServer RuntimeFeature = "ide:code-server"
+	RuntimeFeatureMcpAssertion  RuntimeFeature = "mcp_assertion"
+	RuntimeFeatureTrustedIssuer RuntimeFeature = "trusted_issuer"
 )
 
 // Valid indicates whether the value is a known member of the RuntimeFeature enum.
 func (e RuntimeFeature) Valid() bool {
 	switch e {
-	case AcpQwenCode:
+	case RuntimeFeatureAcpQwenCode:
 		return true
-	case IdeCodeServer:
+	case RuntimeFeatureAgentPackages:
 		return true
-	case McpAssertion:
+	case RuntimeFeatureIdeCodeServer:
 		return true
-	case TrustedIssuer:
+	case RuntimeFeatureMcpAssertion:
+		return true
+	case RuntimeFeatureTrustedIssuer:
 		return true
 	default:
 		return false
@@ -6276,6 +6375,24 @@ func (e TenantStatus) Valid() bool {
 	}
 }
 
+// Defines values for TenantAgentChannel.
+const (
+	TenantAgentChannelBeta   TenantAgentChannel = "beta"
+	TenantAgentChannelStable TenantAgentChannel = "stable"
+)
+
+// Valid indicates whether the value is a known member of the TenantAgentChannel enum.
+func (e TenantAgentChannel) Valid() bool {
+	switch e {
+	case TenantAgentChannelBeta:
+		return true
+	case TenantAgentChannelStable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantAgentKind.
 const (
 	TenantAgentKindAcp     TenantAgentKind = "acp"
@@ -7245,6 +7362,24 @@ func (e UpdateTargetRequestRole) Valid() bool {
 	}
 }
 
+// Defines values for UpdateTenantAgentRequestChannel.
+const (
+	UpdateTenantAgentRequestChannelBeta   UpdateTenantAgentRequestChannel = "beta"
+	UpdateTenantAgentRequestChannelStable UpdateTenantAgentRequestChannel = "stable"
+)
+
+// Valid indicates whether the value is a known member of the UpdateTenantAgentRequestChannel enum.
+func (e UpdateTenantAgentRequestChannel) Valid() bool {
+	switch e {
+	case UpdateTenantAgentRequestChannelBeta:
+		return true
+	case UpdateTenantAgentRequestChannelStable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UsageReportGroupBy.
 const (
 	UsageReportGroupByCustomImage   UsageReportGroupBy = "custom_image"
@@ -8058,6 +8193,32 @@ type AgentACPSpec struct {
 	Wrapper string `json:"wrapper"`
 }
 
+// AgentArtifact Agent 版本在一个平台上的制品（tar.gz，按 SHA-256 内容寻址存放在对象存储）。
+type AgentArtifact struct {
+	// Error 最近一次拉取失败的原因
+	Error    string                `json:"error"`
+	Platform AgentArtifactPlatform `json:"platform"`
+	ReadyAt  *time.Time            `json:"ready_at,omitempty"`
+
+	// Sha256 整个 tar.gz 的 SHA-256；未就绪时为空
+	Sha256    string              `json:"sha256"`
+	SizeBytes int64               `json:"size_bytes"`
+	Source    AgentArtifactSource `json:"source"`
+
+	// Status pending 等待拉取，fetching 正在拉取，ready 可用，failed 重试 3 次后仍失败（见 error）
+	Status    AgentArtifactStatus `json:"status"`
+	UpdatedAt time.Time           `json:"updated_at"`
+}
+
+// AgentArtifactPlatform defines model for AgentArtifact.Platform.
+type AgentArtifactPlatform string
+
+// AgentArtifactSource defines model for AgentArtifact.Source.
+type AgentArtifactSource string
+
+// AgentArtifactStatus pending 等待拉取，fetching 正在拉取，ready 可用，failed 重试 3 次后仍失败（见 error）
+type AgentArtifactStatus string
+
 // AgentBinaryPackage defines model for AgentBinaryPackage.
 type AgentBinaryPackage struct {
 	// Command 解压后可执行文件的相对路径
@@ -8100,6 +8261,18 @@ type AgentDefinitionKind string
 
 // AgentKind defines model for AgentKind.
 type AgentKind string
+
+// AgentPackageSettings defines model for AgentPackageSettings.
+type AgentPackageSettings struct {
+	// AutoFetchOnPublish 发布版本时，还没有就绪制品的平台自动拉取
+	AutoFetchOnPublish bool `json:"auto_fetch_on_publish"`
+
+	// CliSource Agent CLI 来源：image 使用 Runtime 镜像预装的 CLI（默认）；package 按版本挂载制品，失败时退回镜像 CLI
+	CliSource AgentPackageSettingsCliSource `json:"cli_source"`
+}
+
+// AgentPackageSettingsCliSource Agent CLI 来源：image 使用 Runtime 镜像预装的 CLI（默认）；package 按版本挂载制品，失败时退回镜像 CLI
+type AgentPackageSettingsCliSource string
 
 // AgentPackages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
 // npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
@@ -8170,7 +8343,10 @@ type AgentPluginVersionList struct {
 
 // AgentVersion defines model for AgentVersion.
 type AgentVersion struct {
-	AgentKey      string               `json:"agent_key"`
+	AgentKey string `json:"agent_key"`
+
+	// Artifacts 制品（Agent Package，需求文档 §9.3），每个平台一项；没有拉取或上传过的平台不出现。ACP Agent 使用 `packages`，没有制品。
+	Artifacts     *[]AgentArtifact     `json:"artifacts,omitempty"`
 	BlockedReason string               `json:"blocked_reason"`
 	Channel       *AgentVersionChannel `json:"channel,omitempty"`
 
@@ -9696,6 +9872,18 @@ type ErrorBody struct {
 		RequestId *string                 `json:"request_id,omitempty"`
 	} `json:"error"`
 }
+
+// FetchAgentArtifactsRequest defines model for FetchAgentArtifactsRequest.
+type FetchAgentArtifactsRequest struct {
+	// Force 已就绪或正在拉取的平台也重新拉取
+	Force *bool `json:"force,omitempty"`
+
+	// Platforms 要拉取的平台，省略时为全部平台
+	Platforms *[]FetchAgentArtifactsRequestPlatforms `json:"platforms,omitempty"`
+}
+
+// FetchAgentArtifactsRequestPlatforms defines model for FetchAgentArtifactsRequest.Platforms.
+type FetchAgentArtifactsRequestPlatforms string
 
 // GatewayTicket defines model for GatewayTicket.
 type GatewayTicket struct {
@@ -12985,7 +13173,9 @@ type RotateModelVirtualKeyRequest struct {
 // `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
 // `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。`acp:<key>`：镜像带有该 ACP Agent 的包装脚本与适配器
 // （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
-// code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。
+// code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
+// 包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
+// 挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
 type RuntimeFeature string
 
 // RuntimeRollout defines model for RuntimeRollout.
@@ -14052,15 +14242,19 @@ type TenantStatus string
 
 // TenantAgent 租户对 Agent 的启用与固定版本。内置 Agent 恒为启用、不能固定版本；ACP Agent 默认未启用。
 type TenantAgent struct {
-	AgentKey    string `json:"agent_key"`
-	DisplayName string `json:"display_name"`
+	AgentKey string `json:"agent_key"`
 
-	// EffectiveVersion ACP Agent 实际使用的版本；省略表示当前没有可用版本（没有已发布的 stable 版本，或固定的版本已被拉黑）。内置 Agent 的版本由 Runtime 镜像决定，不返回
+	// Channel 内置 Agent 没有固定版本时跟随的通道（默认 stable；beta 通道没有发布版本时取 stable）。ACP Agent 总是 stable
+	Channel     *TenantAgentChannel `json:"channel,omitempty"`
+	DisplayName string              `json:"display_name"`
+
+	// EffectiveVersion 实际使用的版本；省略表示当前没有可用版本。ACP Agent：没有已发布的 stable 版本，或固定的版本已被拉黑。内置 Agent：只在平台的
+	// Agent CLI 来源为 `package` 时使用（否则使用 Runtime 镜像预装的 CLI）；固定的版本被拉黑时退回通道推荐版本
 	EffectiveVersion *string         `json:"effective_version,omitempty"`
 	Enabled          bool            `json:"enabled"`
 	Kind             TenantAgentKind `json:"kind"`
 
-	// PinnedVersion 固定的版本号；省略表示跟随 stable 通道的最新发布版本
+	// PinnedVersion 固定的版本号；省略表示跟随通道（内置 Agent 为 `channel`，ACP Agent 为 stable）的最新发布版本
 	PinnedVersion *string `json:"pinned_version,omitempty"`
 
 	// ProviderAvailable 租户是否已配置所需类型的模型供应商（内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现
@@ -14070,6 +14264,9 @@ type TenantAgent struct {
 	RequiredProviderType *string    `json:"required_provider_type,omitempty"`
 	UpdatedAt            *time.Time `json:"updated_at,omitempty"`
 }
+
+// TenantAgentChannel 内置 Agent 没有固定版本时跟随的通道（默认 stable；beta 通道没有发布版本时取 stable）。ACP Agent 总是 stable
+type TenantAgentChannel string
 
 // TenantAgentKind defines model for TenantAgent.Kind.
 type TenantAgentKind string
@@ -14759,11 +14956,16 @@ type UpdateTargetRequestRole string
 
 // UpdateTenantAgentRequest 省略的字段不修改。
 type UpdateTenantAgentRequest struct {
-	Enabled *bool `json:"enabled,omitempty"`
+	// Channel 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
+	Channel *UpdateTenantAgentRequestChannel `json:"channel,omitempty"`
+	Enabled *bool                            `json:"enabled,omitempty"`
 
-	// PinnedVersion 固定到已发布的版本；空字符串表示取消固定（跟随 stable 通道）
+	// PinnedVersion 固定到已发布的版本；空字符串表示取消固定（跟随通道）
 	PinnedVersion *string `json:"pinned_version,omitempty"`
 }
+
+// UpdateTenantAgentRequestChannel 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
+type UpdateTenantAgentRequestChannel string
 
 // UpgradeInstanceRequest defines model for UpgradeInstanceRequest.
 type UpgradeInstanceRequest struct {
@@ -15051,6 +15253,12 @@ type CreateAgentVersionParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UploadAgentArtifactParams defines parameters for UploadAgentArtifact.
+type UploadAgentArtifactParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // BlockAgentVersionParams defines parameters for BlockAgentVersion.
 type BlockAgentVersionParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -15059,6 +15267,12 @@ type BlockAgentVersionParams struct {
 
 // DeprecateAgentVersionParams defines parameters for DeprecateAgentVersion.
 type DeprecateAgentVersionParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// FetchAgentArtifactsParams defines parameters for FetchAgentArtifacts.
+type FetchAgentArtifactsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -16616,6 +16830,12 @@ type UpdatePlanParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdateAgentPackageSettingsParams defines parameters for UpdateAgentPackageSettings.
+type UpdateAgentPackageSettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListPlatformAuditLogsParams defines parameters for ListPlatformAuditLogs.
 type ListPlatformAuditLogsParams struct {
 	TenantId *string   `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
@@ -17786,6 +18006,9 @@ type CreateAgentVersionJSONRequestBody = CreateAgentVersionRequest
 // BlockAgentVersionJSONRequestBody defines body for BlockAgentVersion for application/json ContentType.
 type BlockAgentVersionJSONRequestBody = BlockRequest
 
+// FetchAgentArtifactsJSONRequestBody defines body for FetchAgentArtifacts for application/json ContentType.
+type FetchAgentArtifactsJSONRequestBody = FetchAgentArtifactsRequest
+
 // PublishAgentVersionJSONRequestBody defines body for PublishAgentVersion for application/json ContentType.
 type PublishAgentVersionJSONRequestBody = PublishAgentVersionRequest
 
@@ -17980,6 +18203,9 @@ type PublishModelRouteGroupJSONRequestBody = PublishModelRouteGroupRequest
 
 // UpdatePlanJSONRequestBody defines body for UpdatePlan for application/json ContentType.
 type UpdatePlanJSONRequestBody = PlanUpdate
+
+// UpdateAgentPackageSettingsJSONRequestBody defines body for UpdateAgentPackageSettings for application/json ContentType.
+type UpdateAgentPackageSettingsJSONRequestBody = AgentPackageSettings
 
 // CreatePlatformBrandAssetJSONRequestBody defines body for CreatePlatformBrandAsset for application/json ContentType.
 type CreatePlatformBrandAssetJSONRequestBody = BrandAssetUpload
@@ -18439,6 +18665,20 @@ type ClientInterface interface {
 	// Corresponds with POST /agents/{agent}/versions (the `CreateAgentVersion` operationId).
 	CreateAgentVersion(ctx context.Context, agent string, params *CreateAgentVersionParams, body CreateAgentVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// UploadAgentArtifactWithBody 上传制品
+	//
+	// 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+	// （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+	// `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+	// 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+	// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+	// `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+	UploadAgentArtifactWithBody(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// BlockAgentVersionWithBody 拉黑版本
 	//
 	// 超级管理员，必须填写原因；拉黑对所有租户强制生效（需求文档 §9.5）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
@@ -18463,6 +18703,32 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /agents/{agent}/versions/{version}:deprecate (the `DeprecateAgentVersion` operationId).
 	DeprecateAgentVersion(ctx context.Context, agent string, version string, params *DeprecateAgentVersionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FetchAgentArtifactsWithBody 拉取制品
+	//
+	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	FetchAgentArtifactsWithBody(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FetchAgentArtifacts 拉取制品
+	//
+	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	FetchAgentArtifacts(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PublishAgentVersionWithBody 发布到通道
 	//
@@ -20558,8 +20824,8 @@ type ClientInterface interface {
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
 	// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-	// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
-	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+	// 保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
 	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes any type of body and a specified content type.
@@ -20574,8 +20840,8 @@ type ClientInterface interface {
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
 	// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-	// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
-	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+	// 保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
 	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes a body of the `application/json` content type.
@@ -20605,8 +20871,8 @@ type ClientInterface interface {
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATION_IN_PROGRESS`、
-	// `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -20621,8 +20887,8 @@ type ClientInterface interface {
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATION_IN_PROGRESS`、
-	// `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -20968,7 +21234,10 @@ type ClientInterface interface {
 	// 也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
 	// `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
 	// `direct` 要求租户安全策略允许直接注入。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+	// `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+	// 否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+	// `/p/` 在连接前拒绝（403）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -20982,7 +21251,10 @@ type ClientInterface interface {
 	// 也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
 	// `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
 	// `direct` 要求租户安全策略允许直接注入。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+	// `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+	// 否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+	// `/p/` 在连接前拒绝（403）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -21005,7 +21277,7 @@ type ClientInterface interface {
 
 	// UpdateModelProviderWithBody 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -21014,7 +21286,7 @@ type ClientInterface interface {
 
 	// UpdateModelProvider 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -21173,6 +21445,35 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /plans/{plan} (the `UpdatePlan` operationId).
 	UpdatePlan(ctx context.Context, plan string, params *UpdatePlanParams, body UpdatePlanJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetAgentPackageSettings Agent 制品设置
+	//
+	// 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+	// `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+	// 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
+	// `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
+	// 自动拉取。错误码：`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
+	GetAgentPackageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAgentPackageSettingsWithBody 修改 Agent 制品设置
+	//
+	// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+	UpdateAgentPackageSettingsWithBody(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAgentPackageSettings 修改 Agent 制品设置
+	//
+	// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+	UpdateAgentPackageSettings(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlatformAuditLogs 跨租户审计日志
 	//
@@ -22272,7 +22573,7 @@ type ClientInterface interface {
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
 	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -22288,7 +22589,7 @@ type ClientInterface interface {
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
 	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -22311,7 +22612,7 @@ type ClientInterface interface {
 
 	// UpdateTargetWithBody 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -22320,7 +22621,7 @@ type ClientInterface interface {
 
 	// UpdateTarget 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -22357,7 +22658,7 @@ type ClientInterface interface {
 	// 通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
 	// `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
 	// 平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server 指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -22373,7 +22674,7 @@ type ClientInterface interface {
 	// 通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
 	// `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
 	// 平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server 指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -22483,7 +22784,7 @@ type ClientInterface interface {
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -22498,7 +22799,7 @@ type ClientInterface interface {
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -22557,9 +22858,11 @@ type ClientInterface interface {
 
 	// UpdateTenantAgentWithBody 启用 / 停用 ACP Agent 或固定版本
 	//
-	// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
-	// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+	// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
+	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+	// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+	// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
+	// Agent、ACP Agent 选择通道、版本未发布）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -22568,9 +22871,11 @@ type ClientInterface interface {
 
 	// UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本
 	//
-	// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
-	// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+	// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
+	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+	// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+	// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
+	// Agent、ACP Agent 选择通道、版本未发布）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -22947,7 +23252,7 @@ type ClientInterface interface {
 	//
 	// 租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
 	// 组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer 指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -22958,7 +23263,7 @@ type ClientInterface interface {
 	//
 	// 租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
 	// 组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer 指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -23587,6 +23892,30 @@ func (c *Client) CreateAgentVersion(ctx context.Context, agent string, params *C
 	return c.Client.Do(req)
 }
 
+// UploadAgentArtifactWithBody 上传制品
+//
+// 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+// （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+// `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+// 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+// `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+func (c *Client) UploadAgentArtifactWithBody(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUploadAgentArtifactRequestWithBody(c.Server, agent, version, platform, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // BlockAgentVersionWithBody 拉黑版本
 //
 // 超级管理员，必须填写原因；拉黑对所有租户强制生效（需求文档 §9.5）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
@@ -23632,6 +23961,52 @@ func (c *Client) BlockAgentVersion(ctx context.Context, agent string, version st
 // Corresponds with POST /agents/{agent}/versions/{version}:deprecate (the `DeprecateAgentVersion` operationId).
 func (c *Client) DeprecateAgentVersion(ctx context.Context, agent string, version string, params *DeprecateAgentVersionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeprecateAgentVersionRequest(c.Server, agent, version, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FetchAgentArtifactsWithBody 拉取制品
+//
+// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+func (c *Client) FetchAgentArtifactsWithBody(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFetchAgentArtifactsRequestWithBody(c.Server, agent, version, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FetchAgentArtifacts 拉取制品
+//
+// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+func (c *Client) FetchAgentArtifacts(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFetchAgentArtifactsRequest(c.Server, agent, version, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -27688,8 +28063,8 @@ func (c *Client) ListModelGatewayProviders(ctx context.Context, params *ListMode
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
 // `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
-// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+// 保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
 // `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes any type of body and a specified content type.
@@ -27714,8 +28089,8 @@ func (c *Client) CreateModelGatewayProviderWithBody(ctx context.Context, params 
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
 // `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
-// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+// 保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
 // `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes a body of the `application/json` content type.
@@ -27775,8 +28150,8 @@ func (c *Client) GetModelGatewayProvider(ctx context.Context, provider ModelGate
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 // 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATION_IN_PROGRESS`、
-// `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -27801,8 +28176,8 @@ func (c *Client) UpdateModelGatewayProviderWithBody(ctx context.Context, provide
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 // 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATION_IN_PROGRESS`、
-// `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -28468,7 +28843,10 @@ func (c *Client) ListModelProviders(ctx context.Context, params *ListModelProvid
 // 也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
 // `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
 // `direct` 要求租户安全策略允许直接注入。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+// `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+// 否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+// `/p/` 在连接前拒绝（403）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -28492,7 +28870,10 @@ func (c *Client) CreateModelProviderWithBody(ctx context.Context, params *Create
 // 也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
 // `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
 // `direct` 要求租户安全策略允许直接注入。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+// `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+// 否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+// `/p/` 在连接前拒绝（403）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -28545,7 +28926,7 @@ func (c *Client) GetModelProvider(ctx context.Context, provider string, params *
 
 // UpdateModelProviderWithBody 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Takes any type of body and a specified content type.
 //
@@ -28564,7 +28945,7 @@ func (c *Client) UpdateModelProviderWithBody(ctx context.Context, provider strin
 
 // UpdateModelProvider 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -28884,6 +29265,65 @@ func (c *Client) UpdatePlanWithBody(ctx context.Context, plan string, params *Up
 // Corresponds with PATCH /plans/{plan} (the `UpdatePlan` operationId).
 func (c *Client) UpdatePlan(ctx context.Context, plan string, params *UpdatePlanParams, body UpdatePlanJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdatePlanRequest(c.Server, plan, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAgentPackageSettings Agent 制品设置
+//
+// 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+// `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+// 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
+// `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
+// 自动拉取。错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
+func (c *Client) GetAgentPackageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAgentPackageSettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAgentPackageSettingsWithBody 修改 Agent 制品设置
+//
+// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+func (c *Client) UpdateAgentPackageSettingsWithBody(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAgentPackageSettingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAgentPackageSettings 修改 Agent 制品设置
+//
+// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+func (c *Client) UpdateAgentPackageSettings(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAgentPackageSettingsRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -31162,7 +31602,7 @@ func (c *Client) ListTargets(ctx context.Context, params *ListTargetsParams, req
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 // 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
 // `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -31188,7 +31628,7 @@ func (c *Client) CreateTargetWithBody(ctx context.Context, params *CreateTargetP
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 // 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
 // `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -31241,7 +31681,7 @@ func (c *Client) GetTarget(ctx context.Context, target string, params *GetTarget
 
 // UpdateTargetWithBody 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -31260,7 +31700,7 @@ func (c *Client) UpdateTargetWithBody(ctx context.Context, target string, params
 
 // UpdateTarget 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -31327,7 +31767,7 @@ func (c *Client) GetTargetK8sCredential(ctx context.Context, target string, para
 // 通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
 // `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
 // 平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server 指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -31353,7 +31793,7 @@ func (c *Client) SetTargetK8sCredentialWithBody(ctx context.Context, target stri
 // 通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
 // `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
 // 平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server 指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -31593,7 +32033,7 @@ func (c *Client) VerifyTargetSandboxCredential(ctx context.Context, target strin
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -31618,7 +32058,7 @@ func (c *Client) CreateSSHInstallWithBody(ctx context.Context, target string, pa
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -31737,9 +32177,11 @@ func (c *Client) ListTenantAgents(ctx context.Context, params *ListTenantAgentsP
 
 // UpdateTenantAgentWithBody 启用 / 停用 ACP Agent 或固定版本
 //
-// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
-// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
+// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
+// Agent、ACP Agent 选择通道、版本未发布）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -31758,9 +32200,11 @@ func (c *Client) UpdateTenantAgentWithBody(ctx context.Context, agent string, pa
 
 // UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本
 //
-// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
-// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
+// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
+// Agent、ACP Agent 选择通道、版本未发布）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -32527,7 +32971,7 @@ func (c *Client) GetTenantSSO(ctx context.Context, tenant TenantPath, reqEditors
 //
 // 租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
 // 组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer 指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -32548,7 +32992,7 @@ func (c *Client) PutTenantSSOWithBody(ctx context.Context, tenant TenantPath, pa
 //
 // 租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
 // 组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer 指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -33794,6 +34238,71 @@ func NewCreateAgentVersionRequestWithBody(server string, agent string, params *C
 	return req, nil
 }
 
+// NewUploadAgentArtifactRequestWithBody constructs an http.Request for the UploadAgentArtifact method, with any body, and a specified content type
+func NewUploadAgentArtifactRequestWithBody(server string, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "platform", platform, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agents/%s/versions/%s/artifacts/%s", pathParam0, pathParam1, pathParam2)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewBlockAgentVersionRequest calls the generic BlockAgentVersion builder with application/json body
 func NewBlockAgentVersionRequest(server string, agent string, version string, params *BlockAgentVersionParams, body BlockAgentVersionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -33900,6 +34409,75 @@ func NewDeprecateAgentVersionRequest(server string, agent string, version string
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewFetchAgentArtifactsRequest calls the generic FetchAgentArtifacts builder with application/json body
+func NewFetchAgentArtifactsRequest(server string, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewFetchAgentArtifactsRequestWithBody(server, agent, version, params, "application/json", bodyReader)
+}
+
+// NewFetchAgentArtifactsRequestWithBody constructs an http.Request for the FetchAgentArtifacts method, with any body, and a specified content type
+func NewFetchAgentArtifactsRequestWithBody(server string, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agents/%s/versions/%s:fetch", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -45831,6 +46409,88 @@ func NewUpdatePlanRequestWithBody(server string, plan string, params *UpdatePlan
 	return req, nil
 }
 
+// NewGetAgentPackageSettingsRequest constructs an http.Request for the GetAgentPackageSettings method
+func NewGetAgentPackageSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/agent-package-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateAgentPackageSettingsRequest calls the generic UpdateAgentPackageSettings builder with application/json body
+func NewUpdateAgentPackageSettingsRequest(server string, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateAgentPackageSettingsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateAgentPackageSettingsRequestWithBody constructs an http.Request for the UpdateAgentPackageSettings method, with any body, and a specified content type
+func NewUpdateAgentPackageSettingsRequestWithBody(server string, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/agent-package-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListPlatformAuditLogsRequest constructs an http.Request for the ListPlatformAuditLogs method
 func NewListPlatformAuditLogsRequest(server string, params *ListPlatformAuditLogsParams) (*http.Request, error) {
 	var err error
@@ -55263,6 +55923,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /agents/{agent}/versions (the `CreateAgentVersion` operationId).
 	CreateAgentVersionWithResponse(ctx context.Context, agent string, params *CreateAgentVersionParams, body CreateAgentVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentVersionResp, error)
 
+	// UploadAgentArtifactWithBodyWithResponse 上传制品
+	//
+	// 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+	// （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+	// `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+	// 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+	// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+	// `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+	UploadAgentArtifactWithBodyWithResponse(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UploadAgentArtifactResp, error)
+
 	// BlockAgentVersionWithBodyWithResponse 拉黑版本
 	//
 	// 超级管理员，必须填写原因；拉黑对所有租户强制生效（需求文档 §9.5）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
@@ -55289,6 +55963,32 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /agents/{agent}/versions/{version}:deprecate (the `DeprecateAgentVersion` operationId).
 	DeprecateAgentVersionWithResponse(ctx context.Context, agent string, version string, params *DeprecateAgentVersionParams, reqEditors ...RequestEditorFn) (*DeprecateAgentVersionResp, error)
+
+	// FetchAgentArtifactsWithBodyWithResponse 拉取制品
+	//
+	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	FetchAgentArtifactsWithBodyWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error)
+
+	// FetchAgentArtifactsWithResponse 拉取制品
+	//
+	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	FetchAgentArtifactsWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error)
 
 	// PublishAgentVersionWithBodyWithResponse 发布到通道
 	//
@@ -57562,8 +58262,8 @@ type ClientWithResponsesInterface interface {
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
 	// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-	// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
-	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+	// 保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
 	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -57578,8 +58278,8 @@ type ClientWithResponsesInterface interface {
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
 	// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-	// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
-	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+	// 保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
 	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -57613,8 +58313,8 @@ type ClientWithResponsesInterface interface {
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATION_IN_PROGRESS`、
-	// `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -57629,8 +58329,8 @@ type ClientWithResponsesInterface interface {
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATION_IN_PROGRESS`、
-	// `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -58022,7 +58722,10 @@ type ClientWithResponsesInterface interface {
 	// 也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
 	// `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
 	// `direct` 要求租户安全策略允许直接注入。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+	// `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+	// 否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+	// `/p/` 在连接前拒绝（403）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -58036,7 +58739,10 @@ type ClientWithResponsesInterface interface {
 	// 也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
 	// `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
 	// `direct` 要求租户安全策略允许直接注入。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+	// `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+	// 否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+	// `/p/` 在连接前拒绝（403）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -58063,7 +58769,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelProviderWithBodyWithResponse 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -58072,7 +58778,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelProviderWithResponse 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -58247,6 +58953,37 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /plans/{plan} (the `UpdatePlan` operationId).
 	UpdatePlanWithResponse(ctx context.Context, plan string, params *UpdatePlanParams, body UpdatePlanJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdatePlanResp, error)
+
+	// GetAgentPackageSettingsWithResponse Agent 制品设置
+	//
+	// 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+	// `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+	// 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
+	// `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
+	// 自动拉取。错误码：`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
+	GetAgentPackageSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAgentPackageSettingsResp, error)
+
+	// UpdateAgentPackageSettingsWithBodyWithResponse 修改 Agent 制品设置
+	//
+	// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+	UpdateAgentPackageSettingsWithBodyWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error)
+
+	// UpdateAgentPackageSettingsWithResponse 修改 Agent 制品设置
+	//
+	// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+	UpdateAgentPackageSettingsWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error)
 
 	// ListPlatformAuditLogsWithResponse 跨租户审计日志
 	//
@@ -59456,7 +60193,7 @@ type ClientWithResponsesInterface interface {
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
 	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -59472,7 +60209,7 @@ type ClientWithResponsesInterface interface {
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
 	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -59499,7 +60236,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithBodyWithResponse 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -59508,7 +60245,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithResponse 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -59549,7 +60286,7 @@ type ClientWithResponsesInterface interface {
 	// 通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
 	// `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
 	// 平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server 指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -59565,7 +60302,7 @@ type ClientWithResponsesInterface interface {
 	// 通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
 	// `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
 	// 平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server 指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -59695,7 +60432,7 @@ type ClientWithResponsesInterface interface {
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -59710,7 +60447,7 @@ type ClientWithResponsesInterface interface {
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -59775,9 +60512,11 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTenantAgentWithBodyWithResponse 启用 / 停用 ACP Agent 或固定版本
 	//
-	// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
-	// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+	// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
+	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+	// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+	// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
+	// Agent、ACP Agent 选择通道、版本未发布）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -59786,9 +60525,11 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTenantAgentWithResponse 启用 / 停用 ACP Agent 或固定版本
 	//
-	// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
-	// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+	// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
+	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+	// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+	// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
+	// Agent、ACP Agent 选择通道、版本未发布）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -60193,7 +60934,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
 	// 组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer 指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -60204,7 +60945,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
 	// 组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer 指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -61443,6 +62184,96 @@ func (r CreateAgentVersionResp) ContentType() string {
 	return ""
 }
 
+type UploadAgentArtifactResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentArtifact
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON200() *AgentArtifact {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON413() *Error {
+	return r.JSON413
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r UploadAgentArtifactResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UploadAgentArtifactResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UploadAgentArtifactResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UploadAgentArtifactResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type BlockAgentVersionResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -61589,6 +62420,89 @@ func (r DeprecateAgentVersionResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r DeprecateAgentVersionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FetchAgentArtifactsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *AgentVersion
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON202() *AgentVersion {
+	return r.JSON202
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r FetchAgentArtifactsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FetchAgentArtifactsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FetchAgentArtifactsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FetchAgentArtifactsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -74359,6 +75273,130 @@ func (r UpdatePlanResp) ContentType() string {
 	return ""
 }
 
+type GetAgentPackageSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentPackageSettings
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAgentPackageSettingsResp) GetJSON200() *AgentPackageSettings {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetAgentPackageSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetAgentPackageSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAgentPackageSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAgentPackageSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAgentPackageSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAgentPackageSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateAgentPackageSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentPackageSettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateAgentPackageSettingsResp) GetJSON200() *AgentPackageSettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateAgentPackageSettingsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateAgentPackageSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateAgentPackageSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateAgentPackageSettingsResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateAgentPackageSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateAgentPackageSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateAgentPackageSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateAgentPackageSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPlatformAuditLogsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -85049,6 +86087,26 @@ func (c *ClientWithResponses) CreateAgentVersionWithResponse(ctx context.Context
 	return ParseCreateAgentVersionResp(rsp)
 }
 
+// UploadAgentArtifactWithBodyWithResponse 上传制品
+//
+// 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+// （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+// `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+// 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+// `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+func (c *ClientWithResponses) UploadAgentArtifactWithBodyWithResponse(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UploadAgentArtifactResp, error) {
+	rsp, err := c.UploadAgentArtifactWithBody(ctx, agent, version, platform, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUploadAgentArtifactResp(rsp)
+}
+
 // BlockAgentVersionWithBodyWithResponse 拉黑版本
 //
 // 超级管理员，必须填写原因；拉黑对所有租户强制生效（需求文档 §9.5）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
@@ -85092,6 +86150,44 @@ func (c *ClientWithResponses) DeprecateAgentVersionWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseDeprecateAgentVersionResp(rsp)
+}
+
+// FetchAgentArtifactsWithBodyWithResponse 拉取制品
+//
+// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+func (c *ClientWithResponses) FetchAgentArtifactsWithBodyWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error) {
+	rsp, err := c.FetchAgentArtifactsWithBody(ctx, agent, version, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFetchAgentArtifactsResp(rsp)
+}
+
+// FetchAgentArtifactsWithResponse 拉取制品
+//
+// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+func (c *ClientWithResponses) FetchAgentArtifactsWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error) {
+	rsp, err := c.FetchAgentArtifacts(ctx, agent, version, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFetchAgentArtifactsResp(rsp)
 }
 
 // PublishAgentVersionWithBodyWithResponse 发布到通道
@@ -88538,8 +89634,8 @@ func (c *ClientWithResponses) ListModelGatewayProvidersWithResponse(ctx context.
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
 // `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
-// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+// 保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
 // `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -88560,8 +89656,8 @@ func (c *ClientWithResponses) CreateModelGatewayProviderWithBodyWithResponse(ctx
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
 // `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
-// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+// 保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
 // `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -88613,8 +89709,8 @@ func (c *ClientWithResponses) GetModelGatewayProviderWithResponse(ctx context.Co
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 // 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATION_IN_PROGRESS`、
-// `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -88635,8 +89731,8 @@ func (c *ClientWithResponses) UpdateModelGatewayProviderWithBodyWithResponse(ctx
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 // 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATION_IN_PROGRESS`、
-// `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -89220,7 +90316,10 @@ func (c *ClientWithResponses) ListModelProvidersWithResponse(ctx context.Context
 // 也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
 // `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
 // `direct` 要求租户安全策略允许直接注入。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+// `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+// 否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+// `/p/` 在连接前拒绝（403）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -89240,7 +90339,10 @@ func (c *ClientWithResponses) CreateModelProviderWithBodyWithResponse(ctx contex
 // 也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
 // `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
 // `direct` 要求租户安全策略允许直接注入。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+// `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+// 否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+// `/p/` 在连接前拒绝（403）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -89285,7 +90387,7 @@ func (c *ClientWithResponses) GetModelProviderWithResponse(ctx context.Context, 
 
 // UpdateModelProviderWithBodyWithResponse 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -89300,7 +90402,7 @@ func (c *ClientWithResponses) UpdateModelProviderWithBodyWithResponse(ctx contex
 
 // UpdateModelProviderWithResponse 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -89576,6 +90678,55 @@ func (c *ClientWithResponses) UpdatePlanWithResponse(ctx context.Context, plan s
 		return nil, err
 	}
 	return ParseUpdatePlanResp(rsp)
+}
+
+// GetAgentPackageSettingsWithResponse Agent 制品设置
+//
+// 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+// `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+// 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
+// `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
+// 自动拉取。错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
+func (c *ClientWithResponses) GetAgentPackageSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAgentPackageSettingsResp, error) {
+	rsp, err := c.GetAgentPackageSettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAgentPackageSettingsResp(rsp)
+}
+
+// UpdateAgentPackageSettingsWithBodyWithResponse 修改 Agent 制品设置
+//
+// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+func (c *ClientWithResponses) UpdateAgentPackageSettingsWithBodyWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error) {
+	rsp, err := c.UpdateAgentPackageSettingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAgentPackageSettingsResp(rsp)
+}
+
+// UpdateAgentPackageSettingsWithResponse 修改 Agent 制品设置
+//
+// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+func (c *ClientWithResponses) UpdateAgentPackageSettingsWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error) {
+	rsp, err := c.UpdateAgentPackageSettings(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAgentPackageSettingsResp(rsp)
 }
 
 // ListPlatformAuditLogsWithResponse 跨租户审计日志
@@ -91488,7 +92639,7 @@ func (c *ClientWithResponses) ListTargetsWithResponse(ctx context.Context, param
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 // 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
 // `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -91510,7 +92661,7 @@ func (c *ClientWithResponses) CreateTargetWithBodyWithResponse(ctx context.Conte
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 // 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
 // `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -91555,7 +92706,7 @@ func (c *ClientWithResponses) GetTargetWithResponse(ctx context.Context, target 
 
 // UpdateTargetWithBodyWithResponse 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -91570,7 +92721,7 @@ func (c *ClientWithResponses) UpdateTargetWithBodyWithResponse(ctx context.Conte
 
 // UpdateTargetWithResponse 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -91629,7 +92780,7 @@ func (c *ClientWithResponses) GetTargetK8sCredentialWithResponse(ctx context.Con
 // 通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
 // `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
 // 平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server 指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -91651,7 +92802,7 @@ func (c *ClientWithResponses) SetTargetK8sCredentialWithBodyWithResponse(ctx con
 // 通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
 // `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
 // 平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server 指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -91859,7 +93010,7 @@ func (c *ClientWithResponses) VerifyTargetSandboxCredentialWithResponse(ctx cont
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -91880,7 +93031,7 @@ func (c *ClientWithResponses) CreateSSHInstallWithBodyWithResponse(ctx context.C
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -91981,9 +93132,11 @@ func (c *ClientWithResponses) ListTenantAgentsWithResponse(ctx context.Context, 
 
 // UpdateTenantAgentWithBodyWithResponse 启用 / 停用 ACP Agent 或固定版本
 //
-// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
-// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
+// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
+// Agent、ACP Agent 选择通道、版本未发布）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -91998,9 +93151,11 @@ func (c *ClientWithResponses) UpdateTenantAgentWithBodyWithResponse(ctx context.
 
 // UpdateTenantAgentWithResponse 启用 / 停用 ACP Agent 或固定版本
 //
-// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
-// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
+// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
+// Agent、ACP Agent 选择通道、版本未发布）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -92639,7 +93794,7 @@ func (c *ClientWithResponses) GetTenantSSOWithResponse(ctx context.Context, tena
 //
 // 租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
 // 组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer 指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -92656,7 +93811,7 @@ func (c *ClientWithResponses) PutTenantSSOWithBodyWithResponse(ctx context.Conte
 //
 // 租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
 // 组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer 指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -93782,6 +94937,81 @@ func ParseCreateAgentVersionResp(rsp *http.Response) (*CreateAgentVersionResp, e
 	return response, nil
 }
 
+// ParseUploadAgentArtifactResp parses an HTTP response from a UploadAgentArtifactWithResponse call
+func ParseUploadAgentArtifactResp(rsp *http.Response) (*UploadAgentArtifactResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UploadAgentArtifactResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentArtifact
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseBlockAgentVersionResp parses an HTTP response from a BlockAgentVersionWithResponse call
 func ParseBlockAgentVersionResp(rsp *http.Response) (*BlockAgentVersionResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -93898,6 +95128,74 @@ func ParseDeprecateAgentVersionResp(rsp *http.Response) (*DeprecateAgentVersionR
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFetchAgentArtifactsResp parses an HTTP response from a FetchAgentArtifactsWithResponse call
+func ParseFetchAgentArtifactsResp(rsp *http.Response) (*FetchAgentArtifactsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FetchAgentArtifactsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest AgentVersion
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -103945,6 +105243,100 @@ func ParseUpdatePlanResp(rsp *http.Response) (*UpdatePlanResp, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAgentPackageSettingsResp parses an HTTP response from a GetAgentPackageSettingsWithResponse call
+func ParseGetAgentPackageSettingsResp(rsp *http.Response) (*GetAgentPackageSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAgentPackageSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentPackageSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateAgentPackageSettingsResp parses an HTTP response from a UpdateAgentPackageSettingsWithResponse call
+func ParseUpdateAgentPackageSettingsResp(rsp *http.Response) (*UpdateAgentPackageSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateAgentPackageSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentPackageSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest Error

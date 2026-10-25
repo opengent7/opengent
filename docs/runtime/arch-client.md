@@ -1,7 +1,7 @@
 # 成员客户端原理（双模式、OpenGent 线路、登录与更新）
 
 > 状态：有效
-> 最后核对：2026-10-25（t3code#59：描述符 `capabilities.opengent` 的 `modelsManaged` / `modelGatewayStatus`、“模型由组织管理”提示与模型列表热更新）。此前 2026-10-21（M6 A2：Qwen Code 包装脚本；t3code 93fa5b1b0b：R6 排空）
+> 最后核对：2026-10-25（t3code#60：网关专用模式尚无可用模型时，输入框不再显示上游的“启用 Provider”，改为组织模型的提示）。此前同日（t3code#59：描述符 `capabilities.opengent` 的 `modelsManaged` / `modelGatewayStatus`、“模型由组织管理”提示与模型列表热更新）。此前 2026-10-21（M6 A2：Qwen Code 包装脚本；t3code 93fa5b1b0b：R6 排空）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/apps/desktop/src/opengent/、t3code/apps/server/src/opengent/、t3code/packages/opengent-auth/、t3code/packages/opengent-sdk/、server/internal/gateway/
 
 需求来源为 PRD §11；实施计划见 `design/plan-m3-client.md`；Gateway 侧的鉴权见 `arch-gateway-auth.md`。客户端是 T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建的版本；关闭该开关时行为等同上游。OpenGent 代码集中在各包的 `opengent/` 目录，上游文件只有薄接入点。
@@ -37,7 +37,7 @@
 
 ## 实例内的平台模式限制（R4、R6、R7、R8、R11、C7）
 
-Runtime 在平台模式（`T3CODE_OPENGENT_PLATFORM=1`）下通过环境描述符的 `capabilities.opengentPlatform` 告知客户端，并在服务端执行限制，客户端隐藏入口只是体验。描述符另带 `capabilities.opengent`（只在平台模式出现，不含 Key、路由组与后端字段）：`modelsManaged`（模型列表由组织管理）、`modelGatewayStatus`（`ready` 经模型网关、`pending` 网关专用但暂无可用模型、`off` 来自模型供应商，取自 `T3CODE_OPENGENT_MODEL_GATEWAY`）与兼容旧客户端的布尔 `modelGateway`；客户端据此在模型选择器底部显示“模型由组织管理”、在智能体设置中说明模型变更何时生效、`pending` 时在输入框提示暂无可用模型。运行中平台改写的模型列表经设置文件监视推送给已连接的客户端，不需要重连。
+Runtime 在平台模式（`T3CODE_OPENGENT_PLATFORM=1`）下通过环境描述符的 `capabilities.opengentPlatform` 告知客户端，并在服务端执行限制，客户端隐藏入口只是体验。描述符另带 `capabilities.opengent`（只在平台模式出现，不含 Key、路由组与后端字段）：`modelsManaged`（模型列表由组织管理）、`modelGatewayStatus`（`ready` 经模型网关、`pending` 网关专用但暂无可用模型、`off` 来自模型供应商，取自 `T3CODE_OPENGENT_MODEL_GATEWAY`）与兼容旧客户端的布尔 `modelGateway`；客户端据此在模型选择器底部显示“模型由组织管理”、在智能体设置中说明模型变更何时生效、`pending` 时在输入框提示暂无可用模型（实例没有任何可用 Provider 时，输入框的提示按钮与占位文字也改为组织模型的说明，不显示上游的“启用 Provider”）。运行中平台改写的模型列表经设置文件监视推送给已连接的客户端，不需要重连。
 
 | 限制 | 服务端 | 客户端 |
 | --- | --- | --- |

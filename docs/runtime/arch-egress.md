@@ -1,8 +1,8 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-25（出站同步任务不再去重：执行中放入的同步不会被当作重复丢弃，任务跨副本串行执行并合并等待中的任务）。此前 2026-10-24（沙箱出站的管理开关（D-084，确认事项 106、117）：出站策略警告保存在实例的 `egress_warning` 上并在重新下发成功时清除；tunnel 方式目标的“重新下发出站规则”与启动时的自动处理；同日Docker 节点作用域 `opengent.scope`：代理只接入同一作用域的实例网络，策略来源或作用域不同的旧代理重建；同日 M7-4：Vercel 的原生策略——按 SNI 的域名放行与优先的 `subnets.deny`，部署开关 `sandbox.vercel_platform_egress`；tunnel 方式下 Vercel 只按域名放行平台地址；同日 M7-6：沙箱平台原生策略 `egress=platform` 的翻译、下发与失败收紧，Runtime Agent 的 `OPENGENT_EGRESS_MODE`）。此前 2026-10-21（M6 A2：Agent 制品预设 agent_packages）
-> 关联代码：server/internal/lifecycle/queue.go（出站同步任务）、server/internal/service/target_egress_reapply.go、server/internal/provider/sandbox/reapply.go、server/internal/provider/sandbox/vercel/、server/internal/egress/、server/internal/service/egress.go、server/internal/domain/egress.go（预设）、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/internal/app/egress_k8s.go、server/internal/operator/egress.go、server/internal/operator/egressblocks.go、server/internal/provider/k8s/render.go、server/internal/egress/tunnel.go、server/internal/runtimeagent/egress.go、server/internal/tunnel/hub.go（`Egress`）、server/cmd/egress/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/store/migrations/20261024040000_sandbox_egress_mode.sql、server/cmd/runtime-agent/main.go、deploy/docker/Dockerfile（target `egress`）、deploy/helm/opengent-operator/templates/egress.yaml
+> 最后核对：2026-10-25（平台进程自身的出站红线：管理员配置的地址保存时与连接时拒绝云元数据 / 链路本地地址，`egress.GuardTransport`）。此前同日（出站同步任务不再去重：执行中放入的同步不会被当作重复丢弃，任务跨副本串行执行并合并等待中的任务）。此前 2026-10-24（沙箱出站的管理开关（D-084，确认事项 106、117）：出站策略警告保存在实例的 `egress_warning` 上并在重新下发成功时清除；tunnel 方式目标的“重新下发出站规则”与启动时的自动处理；同日Docker 节点作用域 `opengent.scope`：代理只接入同一作用域的实例网络，策略来源或作用域不同的旧代理重建；同日 M7-4：Vercel 的原生策略——按 SNI 的域名放行与优先的 `subnets.deny`，部署开关 `sandbox.vercel_platform_egress`；tunnel 方式下 Vercel 只按域名放行平台地址；同日 M7-6：沙箱平台原生策略 `egress=platform` 的翻译、下发与失败收紧，Runtime Agent 的 `OPENGENT_EGRESS_MODE`）。此前 2026-10-21（M6 A2：Agent 制品预设 agent_packages）
+> 关联代码：server/internal/egress/destination.go（平台进程自身的出站红线）、server/internal/lifecycle/queue.go（出站同步任务）、server/internal/service/target_egress_reapply.go、server/internal/provider/sandbox/reapply.go、server/internal/provider/sandbox/vercel/、server/internal/egress/、server/internal/service/egress.go、server/internal/domain/egress.go（预设）、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/internal/app/egress_k8s.go、server/internal/operator/egress.go、server/internal/operator/egressblocks.go、server/internal/provider/k8s/render.go、server/internal/egress/tunnel.go、server/internal/runtimeagent/egress.go、server/internal/tunnel/hub.go（`Egress`）、server/cmd/egress/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/store/migrations/20261024040000_sandbox_egress_mode.sql、server/cmd/runtime-agent/main.go、deploy/docker/Dockerfile（target `egress`）、deploy/helm/opengent-operator/templates/egress.yaml
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）、D-041 / D-042（路由隔离与故障保护）。
 
@@ -81,6 +81,15 @@
 - 直连 IP（CONNECT）必须有覆盖该地址与端口的 CIDR 允许规则。
 - 覆盖元数据地址的 CIDR 允许规则在加载时被拒绝（整份策略文件不生效，保留上一份）。
 - 伪造 SNI 无效：代理连接的是 SNI / Host 中域名的真实解析结果，而不是实例想去的地址。
+
+## 平台进程自身的出站红线
+
+上面的规则约束实例的出站；控制面与 Gateway 自己按管理员配置的地址发起的连接另有一条绝对红线（AGENTS.md §3.6，`server/internal/egress/destination.go`）：云元数据地址（同上一节的列表）与元数据主机名（含子域）、链路本地（`169.254.0.0/16`、`fe80::/10`）、未指定（`0.0.0.0/8`、`::`）与组播地址在任何配置下都不连接。地址字面量按所有写法判定：IPv4 映射 / 兼容的 IPv6、NAT64（`64:ff9b::/96`）与 6to4 内嵌的 IPv4、inet_aton 接受的十进制整数、八进制、十六进制与省略的段（如 `2852039166`、`0251.0376.0251.0376`、`0xa9fea9fe`、`169.254.43518`）、IPv6 zone、大小写与尾点。回环、RFC 1918 与 CGNAT 不在红线内，按各处原有规则处理（私有化部署的后端通常在内网）。
+
+- 保存时：`egress.ForbiddenHost` / `CheckURL` 拒绝上述字面量与主机名，接口返回 `ADDRESS_NOT_ALLOWED`（`details.field`）：模型供应商 `base_url`；模型网关连接的 `upstream_base_url`、`inference_base_url`、`management_base_url`（另拒绝回环，`INVALID_ARGUMENT`）；沙箱平台 `sandbox.endpoint` 与 E2B `sandbox.sandbox_url`；K8s API 直连的 API Server（含 kubeconfig 中的地址，使用已保存的凭据时同样检查）；SSH 代为安装的主机；租户 OIDC issuer。实例侧访问的地址（自定义扩展市场、远程 MCP、Agent 制品下载地址）用同一判定拒绝，返回各自原有的 `INVALID_ARGUMENT`，实例访问时另受实例出站规则约束。
+- 连接时：`egress.GuardTransport` / `GuardedDialer` 自行解析域名，任一解析结果是红线地址就整体拒绝（不尝试其余地址），然后直接连接已检查的 IP，`Dialer.Control` 在 connect 前再检查一次；每个请求（含跟随的重定向）先检查目标主机，重定向到红线地址同样失败。使用它的出站：Gateway 的凭据代换 `/p/`、供应商连通性测试、模型网关插件（自有内核与外部 connector 的推理与管理请求）；控制面的四个沙箱平台驱动（平台 API、E2B 沙箱地址与 Vercel 镜像同步）、K8s API 直连客户端、SSH 安装与 Agent 制品组装（npm 元数据与 `dist.tarball` 下载）。OIDC 与 Git 拉取本来就只连公网地址（连接时检查，开发模式的 OIDC 允许回环），已覆盖红线。
+- 经 HTTP 代理（`HTTPS_PROXY`）出站时连接的是代理：请求发给代理前仍自行解析并检查目标域名，代理再次解析时的重绑定只能由代理自己的出站规则拦截。
+- 修复前（2026-10-25）已经保存的红线地址不迁移：使用时失败关闭（`/p/` 返回 `403`，供应商测试为 `no_address`，模型网关尝试失败，沙箱驱动、K8s 凭据校验与 SSH 安装报错），租户管理员改地址后恢复。
 
 ## 策略文件
 

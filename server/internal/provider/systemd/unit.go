@@ -44,6 +44,14 @@ type UnitSpec struct {
 	TasksMax     int64
 	StopGraceSec int
 	Identity     Identity
+	// AgentPackages 是只读挂入的 Agent 制品（PRD §9.7）；挂载点已在 rootfs 中创建。
+	AgentPackages []ReadOnlyBind
+}
+
+// ReadOnlyBind 是一个只读绑定挂载（主机路径 → 单元内路径）。
+type ReadOnlyBind struct {
+	Source string
+	Target string
 }
 
 // 单元在 rootfs 中挂载的目标（BindPaths / BindReadOnlyPaths / TemporaryFileSystem）。展平镜像时预先创建：
@@ -76,6 +84,9 @@ func RenderUnit(s UnitSpec) string {
 	w("PrivateDevices", "yes")
 	w("BindPaths", s.Home+":"+unitHome+" "+s.Workspace+":"+unitWorkspace)
 	w("BindReadOnlyPaths", s.Passwd+":/etc/passwd "+s.Group+":/etc/group "+s.Resolv+":/etc/resolv.conf "+s.Hosts+":/etc/hosts")
+	for _, m := range s.AgentPackages {
+		w("BindReadOnlyPaths", m.Source+":"+m.Target)
+	}
 	// 实例的网络命名空间只有回环接口：出站只能经 Node Agent 在其中提供的入口（DNS、80 / 443 与 CONNECT）。
 	w("NetworkNamespacePath", s.NetNS)
 	rt := strconv.Itoa(s.Identity.RuntimeUID)

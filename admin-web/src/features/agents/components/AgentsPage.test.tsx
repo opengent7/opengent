@@ -136,6 +136,32 @@ describe("AgentsPage (tenant)", () => {
     ).toBeVisible();
   });
 
+  it("lets tenant admins pick the channel for builtin agents", async () => {
+    mockApi({});
+    const update = vi.spyOn(api.agents, "updateTenant").mockResolvedValue({
+      agent_key: "claude-code",
+      kind: "builtin",
+      display_name: "Claude Code",
+      enabled: true,
+      provider_available: true,
+      channel: "beta",
+    });
+    const user = userEvent.setup();
+    setup();
+
+    const channel = await screen.findByRole("combobox", { name: i18n.t("agents:tenant.channel") });
+    expect(channel).toHaveTextContent(i18n.t("agents:channels.stable"));
+    expect(screen.getByText(i18n.t("agents:tenant.builtinHint", { version: "—" }))).toBeVisible();
+    await user.click(channel);
+    await user.click(await screen.findByRole("option", { name: i18n.t("agents:channels.beta") }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        path: { agent: "claude-code" },
+        body: { channel: "beta" },
+      }),
+    );
+  });
+
   it("warns when the pinned version was blocked", async () => {
     mockApi({ enabled: true, pinned_version: "0.4.0", effective_version: undefined });
     setup();

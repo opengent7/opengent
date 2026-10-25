@@ -87,6 +87,9 @@ type Spec struct {
 	// RegistryToken 是镜像在平台仓库时控制面签发的短期拉取令牌（单个仓库的 pull，自定义镜像 CI2）；为空时匿名拉取。
 	// 只传给本次 ImagePull，不写日志、不落盘。
 	RegistryToken string
+	// AgentPackages 是只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（Node Agent 已在节点缓存中准备好，
+	// PRD §9.7）。计入规格摘要：版本变化时重建容器。
+	AgentPackages []AgentPackageMount `json:",omitempty"`
 }
 
 // withEgress 让实例的 DNS 指向本租户网络中的出站代理，并告知代理的 CONNECT 端口（供 SSH 等显式代理使用，D-027）。
@@ -164,6 +167,10 @@ type Options struct {
 	// 实例列表与已分配量也只算同一 Scope 的实例。用于同一主机上先后运行的不同部署（例如端到端测试的 Compose 项目）互不
 	// 接管对方遗留的资源。宿主机防火墙的默认拒绝与应急停止仍覆盖全部托管网络（安全兜底不按 Scope 缩小）。
 	Scope string
+	// AgentPackageDir 是 Agent 制品的节点缓存目录（宿主机路径）；AgentPackageVolume 非空时改为从该 Docker 卷按子路径挂载
+	// （Node Agent 运行在容器中、缓存目录是同一个卷的挂载点）。两者都为空时不挂载制品。
+	AgentPackageDir    string
+	AgentPackageVolume string
 }
 
 // EgressOptions 是出站代理的配置。
@@ -357,6 +364,9 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 	labels := p.scoped(map[string]string{
 		LabelManaged: "true", LabelInstance: spec.InstanceID, LabelTenant: spec.TenantID, LabelSpecHash: hash,
 	})
+	if l := agentPackagesLabel(spec); l != "" {
+		labels[LabelAgentPackages] = l
+	}
 	pids := p.opts.PidsLimit
 	restartPolicy := container.RestartPolicy{Name: container.RestartPolicyUnlessStopped}
 	var sysctls map[string]string
@@ -383,10 +393,10 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 			// 实例绑定的密钥（G4，D-032）：只在内存中，归 agent（Runtime 镜像约定的 uid 10001）所有。
 			"/run/opengent/secrets": "rw,nosuid,nodev,noexec,size=4m,uid=10001,gid=10001,mode=0700",
 		},
-		Mounts: append([]mount.Mount{
+		Mounts: append(append([]mount.Mount{
 			{Type: mount.TypeVolume, Source: homeVolume(spec.InstanceID), Target: "/home/agent"},
 			{Type: mount.TypeVolume, Source: workVolume(spec.InstanceID), Target: "/workspace"},
-		}, p.resolvMounts(spec)...),
+		}, p.resolvMounts(spec)...), p.agentPackageMounts(spec)...),
 		Resources: container.Resources{
 			NanoCPUs: spec.CPUMillis * 1_000_000, Memory: spec.MemoryBytes, PidsLimit: &pids,
 		},

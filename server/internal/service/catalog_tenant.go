@@ -22,9 +22,12 @@ import (
 type TenantAgentView struct {
 	Agent   sqlc.AgentDefinition
 	Enabled bool
-	// PinnedVersion 是固定的版本号；空表示跟随 stable 通道。
+	// PinnedVersion 是固定的版本号；空表示跟随通道。
 	PinnedVersion string
-	// EffectiveVersion 是 ACP Agent 实际使用的版本；空表示没有可用版本。内置 Agent 的版本由 Runtime 镜像决定，始终为空。
+	// Channel 是内置 Agent 没有固定版本时跟随的通道（stable / beta）；ACP Agent 总是 stable。
+	Channel string
+	// EffectiveVersion 是实际使用的版本；空表示没有可用版本。内置 Agent 只在平台的 Agent CLI 来源为 package 时使用它
+	// （否则使用 Runtime 镜像预装的 CLI）。
 	EffectiveVersion string
 	// RequiredProviderType 是 ACP Agent 所需的模型供应商类型。
 	RequiredProviderType string
@@ -33,9 +36,11 @@ type TenantAgentView struct {
 }
 
 // TenantAgentUpdate 是租户修改 Agent 设置的参数；nil 表示不修改，PinnedVersion 为空字符串表示取消固定。
+// Channel 只适用于内置 Agent（待确认第 249 项）。
 type TenantAgentUpdate struct {
 	Enabled       *bool
 	PinnedVersion *string
+	Channel       *string
 }
 
 // ListTenantAgents 返回目录中全部 Agent 在当前租户的设置（租户管理员）。
@@ -76,7 +81,7 @@ func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentVie
 	return out, err
 }
 
-// UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本（租户管理员）。变更在实例下次启动时生效。
+// UpdateTenantAgent 启用 / 停用 ACP Agent、固定版本或选择内置 Agent 的通道（租户管理员）。变更在实例下次启动时生效。
 func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in TenantAgentUpdate) (TenantAgentView, error) {
 	var out TenantAgentView
 	err := s.tenantAgents(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
@@ -84,21 +89,36 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 		if err != nil {
 			return err
 		}
-		if err := domain.ValidateTenantAgentChange(a.Kind, ""); err != nil {
-			return invalidArgument("agent", err)
+		channelIn := ""
+		if in.Channel != nil {
+			channelIn = *in.Channel
+		}
+		if err := domain.ValidateTenantAgentUpdate(a.Kind, in.Enabled != nil, "", channelIn); err != nil {
+			field := "agent"
+			if in.Channel != nil {
+				field = "channel"
+			}
+			return invalidArgument(field, err)
 		}
 		cur, err := q.GetTenantAgent(ctx, sqlc.GetTenantAgentParams{TenantID: tenantID, AgentID: a.ID})
 		configured := err == nil
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		enabled, pinned := cur.Enabled, cur.PinnedVersionID
+		enabled, pinned, channel := cur.Enabled, cur.PinnedVersionID, cur.Channel
+		if !configured {
+			channel = "stable"
+		}
 		if in.Enabled != nil {
 			enabled = *in.Enabled
 		}
 		params := map[string]any{"agent": a.Key}
 		if in.Enabled != nil {
 			params["enabled"] = *in.Enabled
+		}
+		if in.Channel != nil {
+			channel = *in.Channel
+			params["channel"] = channel
 		}
 		if in.PinnedVersion != nil {
 			ver := strings.TrimSpace(*in.PinnedVersion)
@@ -112,18 +132,18 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 				if err != nil {
 					return err
 				}
-				if err := domain.ValidateTenantAgentChange(a.Kind, v.Status); err != nil {
+				if err := domain.ValidateTenantAgentUpdate(a.Kind, false, v.Status, ""); err != nil {
 					return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "pinned_version", "status": v.Status})
 				}
 				pinned = text(v.ID)
 			}
 		}
-		if !configured && in.Enabled == nil && in.PinnedVersion == nil {
+		if !configured && in.Enabled == nil && in.PinnedVersion == nil && in.Channel == nil {
 			// 空请求不落记录，保持"没有记录"的默认语义。
 			return s.loadTenantAgent(ctx, q, tenantID, a, &out)
 		}
 		if _, err := q.UpsertTenantAgent(ctx, sqlc.UpsertTenantAgentParams{
-			TenantID: tenantID, AgentID: a.ID, Enabled: enabled, PinnedVersionID: pinned, UpdatedBy: text(userID),
+			TenantID: tenantID, AgentID: a.ID, Enabled: enabled, PinnedVersionID: pinned, UpdatedBy: text(userID), Channel: channel,
 		}); err != nil {
 			return err
 		}
@@ -183,17 +203,7 @@ func agentVersionRefs(versions []sqlc.AgentVersion, agentID string) []domain.Age
 func tenantAgentView(a sqlc.AgentDefinition, row sqlc.TenantAgent, configured bool, versions []domain.AgentVersionRef, providerTypes []string) (TenantAgentView, error) {
 	out := TenantAgentView{
 		Agent: a, Enabled: domain.TenantAgentEnabled(a.Kind, configured, row.Enabled), ProviderAvailable: true, UpdatedAt: row.UpdatedAt,
-	}
-	if a.Kind != domain.AgentKindACP {
-		return out, nil
-	}
-	spec, err := ACPSpecOf(a)
-	if err != nil {
-		return out, err
-	}
-	if spec != nil {
-		out.RequiredProviderType = spec.ModelProviderType
-		out.ProviderAvailable = slices.Contains(providerTypes, spec.ModelProviderType)
+		Channel: "stable",
 	}
 	pinnedID := ""
 	if configured && row.PinnedVersionID.Valid {
@@ -203,6 +213,21 @@ func tenantAgentView(a sqlc.AgentDefinition, row sqlc.TenantAgent, configured bo
 				out.PinnedVersion = v.Version
 			}
 		}
+	}
+	if a.Kind != domain.AgentKindACP {
+		if configured && row.Channel != "" {
+			out.Channel = row.Channel
+		}
+		out.EffectiveVersion = domain.BuiltinAgentVersion(versions, pinnedID, out.Channel).Version
+		return out, nil
+	}
+	spec, err := ACPSpecOf(a)
+	if err != nil {
+		return out, err
+	}
+	if spec != nil {
+		out.RequiredProviderType = spec.ModelProviderType
+		out.ProviderAvailable = slices.Contains(providerTypes, spec.ModelProviderType)
 	}
 	out.EffectiveVersion = domain.EffectiveAgentVersion(versions, pinnedID)
 	return out, nil

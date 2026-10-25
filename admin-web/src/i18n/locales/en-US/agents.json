@@ -36,6 +36,9 @@
       "noProvider": "This tenant has no {provider} model provider, so the agent won't appear in instances even when enabled. Add one under Model providers & secrets first.",
       "noVersion": "No version has been published to the stable channel yet, so the agent won't appear in instances for now.",
       "pinnedBlocked": "The pinned version {version} was blocked by the platform. Pick another version."
-    }
+    },
+    "channel": "Channel",
+    "followChannel": "Follow the channel",
+    "builtinHint": "When the platform's Agent CLI source is \"packages\", instances use {version} (a blocked pinned version falls back to the channel's recommended version); otherwise they use the version preinstalled in the Runtime image."
   }
 }

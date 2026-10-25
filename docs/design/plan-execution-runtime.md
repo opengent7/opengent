@@ -1,7 +1,7 @@
 # OpenGent 实施设计：执行层与 Runtime
 
 > 状态：进行中
-> 最后核对：2026-10-25（基线提交 a9a48d58；按代码核对：第 1、3、4 节已实现，现状见 `docs/runtime/arch-provider.md`、`arch-k8s.md`、`arch-platform.md`；第 5 节已被 M4 的实现取代（D-065，`docs/runtime/ops-ssh-target.md`）；第 6 节的 Agent Package 分发（第 1–3 步）未实现，Agent CLI 仍预装在 Runtime 镜像中）。此前 2026-10-17（基线提交 a606755；第 3 节补充 K1 的渲染实现与加固）
+> 最后核对：2026-10-25（基线提交 a9a48d58；按代码核对：第 1、3、4 节已实现，现状见 `docs/runtime/arch-provider.md`、`arch-k8s.md`、`arch-platform.md`；第 5 节已被 M4 的实现取代（D-065，`docs/runtime/ops-ssh-target.md`）；第 6 节的 Agent Package 分发按 6.1 已实施，平台开关默认仍使用 Runtime 镜像预装的 CLI，真实测试机验收待做）。此前 2026-10-17（基线提交 a606755；第 3 节补充 K1 的渲染实现与加固）
 > 关联代码：server/proto/、server/cmd/、server/internal/tunnel/、server/internal/lifecycle/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
@@ -133,7 +133,7 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 
 ## 6. 实例内安装流程（原 PRD §9.7）
 
-> 2026-10-25：第 1–3 步的 Agent Package 下载与安装未实现，Agent CLI 预装在 Runtime 镜像中，Agent 目录只记录版本（`docs/runtime/arch-platform.md`"当前范围与限制"）；其余步骤已由 og-init 与 Runtime Agent 实现。
+> 2026-10-25：第 1–3 步的 Agent Package 分发已按 6.1 实施（实现方式与下面的初版步骤有差别，见 6.1；平台开关默认 `image`，即沿用 Runtime 镜像预装的 CLI），其余步骤已由 og-init 与 Runtime Agent 实现。
 
 0. `og-init` 以 `agent` 身份创建 `/home/agent/.t3` 等目录（容器无 `CAP_DAC_OVERRIDE`，root 不能代为创建），再以各自用户启动 Runtime Agent。
 1. 实例启动，Runtime Agent 从控制面获取期望的 Agent 列表与版本。
@@ -145,6 +145,20 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 7. 平台模式检查：确认包装脚本拦截订阅登录子命令，清理残留的订阅凭据文件（6.5）。
 8. 启动 T3 Runtime。
 9. 健康检查（环境描述符可访问、Provider 状态正常）通过后，上报 `Running` 与实际版本。
+
+### 6.1 Agent Package 分发（PRD §9.3、§9.7）
+
+> 2026-10-25：已实施（#300 数据模型、拉取与上传；#304 平台开关、版本解析与 Docker 节点缓存；#305 SSH 节点）。现状以 `docs/runtime/arch-platform.md`"Agent 制品"为准，运维见 `ops-deploy-compose.md`、`ops-ssh-target.md`，操作见 `guide-admin-platform.md`"Agent 目录"与 `guide-admin-tenant.md`"Agent 版本"。待确认事项为 `用户待确认下.md` 第 243–252 项。
+
+与上面第 1–3 步的差别：期望的 Agent 与版本由控制面在 Ensure 与配置时解析，节点（不是 Runtime Agent）下载并只读挂载制品，Runtime Agent 只核对清单并通过 `OPENGENT_AGENT_HOME_<KEY>` 告诉包装脚本；不新增 `/etc/profile.d` 的 PATH 设置（og-init 已让 `/opt/opengent/bin` 排在最前）。平台开关"Agent CLI 来源"默认 `image`，即仍使用 Runtime 镜像预装的 CLI。
+
+**未做：**
+
+- 成员为自己的实例选择版本（PRD §9.5"策略允许时"）、租户级开关（第 243、249 项）。
+- K8s 与沙箱目标的制品（PRD §8.3 把 K8s 节点缓存列为 P1；沙箱只能每实例下载，第 247 项）。
+- 自动发现上游新版本（§9.3）、`when-idle` 升级策略、对象存储中旧制品的回收（第 251 项）。
+
+**改默认值之前的真实验收**（测试机，Docker 与 SSH 节点各一次）：登记声明 `agent-packages` 的 Runtime 镜像并设为默认；开关改为 `package`；拉取 Claude Code 与 Codex 的制品；启动、休眠后唤醒、重启实例，确认 `claude --version` / `codex --version` 是制品的版本且 T3 中两个 Provider 可用；租户改通道或固定版本后重启，确认容器 / 单元按新版本挂载；对象存储不可达或制品未拉取时实例照常启动、使用镜像版本并出现 `agent_package_unavailable` 提示；arm64 与 amd64 节点各验证一次。
 
 ## 7. 关键时序（原 PRD 附录 A）
 

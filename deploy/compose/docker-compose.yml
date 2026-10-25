@@ -343,10 +343,14 @@ services:
       # 不接管对方的实例网络与出站代理。默认为空（与未设置之前相同）。
       OPENGENT_NODE_SCOPE: ${OPENGENT_NODE_SCOPE:-}
       OPENGENT_NODE_DEV: ${OPENGENT_NODE_DEV:-0}
+      # Agent 制品的节点缓存（需求文档 §9.7）：Node Agent 写入，实例按子路径只读挂载（Docker 26+），卷名固定以便按名称挂载。
+      OPENGENT_NODE_AGENT_PACKAGE_DIR: /var/lib/opengent-agent-packages
+      OPENGENT_NODE_AGENT_PACKAGE_VOLUME: ${OPENGENT_AGENT_PACKAGE_VOLUME:-opengent-agent-packages}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - node:/var/lib/opengent-node
       - egress:/var/lib/opengent-egress
+      - agent-packages:/var/lib/opengent-agent-packages
     restart: unless-stopped
 
   # 出站代理镜像：只用于构建 opengent/egress:local，由 Node Agent 创建并运行 opengent-egress 容器。
@@ -381,3 +385,6 @@ volumes:
   # 出站策略卷：Node Agent 写入，opengent-egress 容器只读挂载，卷名固定以便 Node Agent 按名称挂载给代理。
   egress:
     name: ${OPENGENT_EGRESS_VOLUME:-opengent-egress}
+  # Agent 制品的节点缓存卷：Node Agent 写入，实例容器按子路径（制品的 SHA-256）只读挂载。
+  agent-packages:
+    name: ${OPENGENT_AGENT_PACKAGE_VOLUME:-opengent-agent-packages}

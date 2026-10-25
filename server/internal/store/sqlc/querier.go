@@ -28,6 +28,8 @@ type Querier interface {
 	// 上游已没有该模型时自动停用目录条目（只处理仍启用的条目）。
 	AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisableModelCatalogEntryParams) (ModelCatalogEntry, error)
 	ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRolloutParams) (RuntimeRollout, error)
+	// 领取一个等待拉取（或租约已过期）的制品，加租约并计数。
+	ClaimAgentArtifact(ctx context.Context, arg ClaimAgentArtifactParams) (AgentArtifact, error)
 	// 派发：排队中的构建进入 preparing 并记录构建机与截止时间；并发派发时后到者得到 no rows。
 	ClaimImageBuild(ctx context.Context, arg ClaimImageBuildParams) (CustomImageBuild, error)
 	// 确定实例沙箱使用的平台入口：已记录时沿用（暂停后恢复、重新拉起同一实例），否则记录给定的入口（目标当前的入口）。
@@ -52,6 +54,8 @@ type Querier interface {
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
 	// 中继证书已签发（在线续期或 opengent-server relay sign）：结束该中继未结束的申请。
 	CloseRelayCertRenewals(ctx context.Context, arg CloseRelayCertRenewalsParams) (int64, error)
+	// 拉取成功：只更新本次领取的记录（租约仍由本任务持有）。
+	CompleteAgentArtifact(ctx context.Context, arg CompleteAgentArtifactParams) (AgentArtifact, error)
 	CompleteHTTPIdempotency(ctx context.Context, arg CompleteHTTPIdempotencyParams) (int64, error)
 	// 只有完成当前受保护来源的恢复后才能解除保护。
 	CompleteInstanceRecovery(ctx context.Context, arg CompleteInstanceRecoveryParams) (int64, error)
@@ -256,6 +260,8 @@ type Querier interface {
 	ExpireApiTokenAt(ctx context.Context, arg ExpireApiTokenAtParams) (int64, error)
 	// 回收（平台作用域）：生效中已到期的改为 expired；等待审批已超时的改为 denied（自动拒绝）。
 	ExpireBreakGlassGrants(ctx context.Context, now pgtype.Timestamptz) ([]BreakGlassGrant, error)
+	// 拉取失败：次数用完时置为 failed，否则回到 pending，lease_until 记为最早的重试时间。
+	FailAgentArtifact(ctx context.Context, arg FailAgentArtifactParams) (AgentArtifact, error)
 	// 未完成的快照标记为失败（已完成或正在删除的不变）。
 	FailSnapshot(ctx context.Context, arg FailSnapshotParams) error
 	// 控制面重启等原因中断、超过时限仍未结束的安装标记为失败（并删除不保留的凭据）。
@@ -284,12 +290,16 @@ type Querier interface {
 	GetActiveRegistryRobot(ctx context.Context, arg GetActiveRegistryRobotParams) (RegistryRobotCredential, error)
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
+	GetAgentArtifactByID(ctx context.Context, id string) (AgentArtifact, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
+	// Agent 制品的平台设置（platform_settings 不启用 RLS，任何作用域都能读取）。
+	GetAgentPackageSettings(ctx context.Context) ([]byte, error)
 	GetAgentPlugin(ctx context.Context, arg GetAgentPluginParams) (AgentPlugin, error)
 	GetAgentPluginForUpdate(ctx context.Context, arg GetAgentPluginForUpdateParams) (AgentPlugin, error)
 	GetAgentPluginPackage(ctx context.Context, arg GetAgentPluginPackageParams) (GetAgentPluginPackageRow, error)
 	GetAgentPluginVersion(ctx context.Context, arg GetAgentPluginVersionParams) (GetAgentPluginVersionRow, error)
 	GetAgentVersion(ctx context.Context, arg GetAgentVersionParams) (AgentVersion, error)
+	GetAgentVersionByID(ctx context.Context, id string) (AgentVersion, error)
 	// 加 FOR UPDATE，使同一令牌的并发刷新串行化。
 	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
 	GetAutoJoinTenantDomain(ctx context.Context, arg GetAutoJoinTenantDomainParams) (TenantDomain, error)
@@ -429,6 +439,8 @@ type Querier interface {
 	GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeRolloutInstanceParams) (RuntimeRolloutInstance, error)
 	GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeRolloutProgressParams) (GetRuntimeRolloutProgressRow, error)
 	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
+	// 实例启动时读取 Runtime 版本（不加锁）。
+	GetRuntimeVersionByID(ctx context.Context, id string) (RuntimeVersion, error)
 	// 连接时判断实例的 Runtime 是否接受连接断言（M5 R9）；不加锁。
 	GetRuntimeVersionFeatures(ctx context.Context, id string) ([]string, error)
 	GetSSHInstall(ctx context.Context, arg GetSSHInstallParams) (TargetSshInstall, error)
@@ -541,6 +553,9 @@ type Querier interface {
 	ListActiveTenantAdmins(ctx context.Context, tenantID string) ([]ListActiveTenantAdminsRow, error)
 	// 租户全体有效成员（不含服务账号），用于全员通知。
 	ListActiveTenantMemberContacts(ctx context.Context, tenantID string) ([]ListActiveTenantMemberContactsRow, error)
+	ListAgentArtifacts(ctx context.Context, agentVersionID string) ([]AgentArtifact, error)
+	// Agent 制品（PRD §9.3，plan-execution-runtime.md 6.1）。平台级资源，没有租户列与 RLS。
+	ListAgentArtifactsByAgent(ctx context.Context, agentID string) ([]AgentArtifact, error)
 	ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, error)
 	ListAgentPluginVersions(ctx context.Context, arg ListAgentPluginVersionsParams) ([]ListAgentPluginVersionsRow, error)
 	ListAgentPlugins(ctx context.Context, tenantID string) ([]AgentPlugin, error)
@@ -743,6 +758,8 @@ type Querier interface {
 	// ---------- 构建流水线（CI3，plan-custom-images.md 第四节） ----------
 	// 平台作用域的派发任务：排队中的构建，按创建顺序（跨租户；每租户并发由调用方按 CountActiveImageBuildsByTenant 限制）。
 	ListQueuedImageBuilds(ctx context.Context, maxRows int32) ([]CustomImageBuild, error)
+	// 版本已就绪的制品（实例启动时解析下发）。
+	ListReadyAgentArtifacts(ctx context.Context, versionIds []string) ([]AgentArtifact, error)
 	// 长期未用回收的候选（平台作用域的系统任务，跨租户）：休眠或停止、未钉住，最近活跃时间（访问或创建中较晚者）早于
 	// cutoff。是否到期、发哪一次提醒由调用方按生效策略判定。
 	ListReclaimCandidates(ctx context.Context, arg ListReclaimCandidatesParams) ([]AgentInstance, error)
@@ -1001,6 +1018,8 @@ type Querier interface {
 	RenameInstance(ctx context.Context, arg RenameInstanceParams) (AgentInstance, error)
 	// 证书续期：只有当前证书可以换新，且实例未处于删除流程。
 	RenewInstanceTunnelCertSerial(ctx context.Context, arg RenewInstanceTunnelCertSerialParams) (int64, error)
+	// 把平台置为等待拉取（force 为 false 时已就绪或正在拉取的平台不变）。
+	RequestAgentArtifactFetch(ctx context.Context, arg RequestAgentArtifactFetchParams) (AgentArtifact, error)
 	// 取消进行中的构建：先记录请求，构建机回报 cancelled 或宽限期过后由清扫任务结束。
 	RequestImageBuildCancel(ctx context.Context, arg RequestImageBuildCancelParams) (CustomImageBuild, error)
 	// 指令没有送达构建机（节点离线）：放回队列，下一次派发重新选择构建机。
@@ -1194,6 +1213,7 @@ type Querier interface {
 	// 调用方持有实例锁；索引与共享 pack 一起转移，包含仍计费的 deleting pack。
 	TransferInstanceSnapshots(ctx context.Context, arg TransferInstanceSnapshotsParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
+	UpdateAgentPackageSettings(ctx context.Context, agentPackages []byte) ([]byte, error)
 	UpdateAgentPlugin(ctx context.Context, arg UpdateAgentPluginParams) (AgentPlugin, error)
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)
 	UpdateCustomImage(ctx context.Context, arg UpdateCustomImageParams) (CustomImage, error)
@@ -1249,6 +1269,7 @@ type Querier interface {
 	UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentParams) (TenantAgent, error)
 	UpsertTenantModelGatewayPlugin(ctx context.Context, arg UpsertTenantModelGatewayPluginParams) (TenantModelGatewayPlugin, error)
 	UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantSSOProviderParams) (TenantSsoProvider, error)
+	UpsertUploadedAgentArtifact(ctx context.Context, arg UpsertUploadedAgentArtifactParams) (AgentArtifact, error)
 	// 同一实例、指标、小时重新汇总时覆盖（汇总可以重复执行）。
 	UpsertUsageRecord(ctx context.Context, arg UpsertUsageRecordParams) error
 	// 某个时间段（一小时）内每个实例的各项用量（平台作用域的系统汇总，跨租户）。运行区间按与时间段的重叠部分计算，

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/opengent7/opengent/server/internal/egress"
 )
 
 // NodeOfflineGrace 是节点断线后保持 Ready 的宽限期（需求文档 §7.5 node_offline_grace，默认 2 分钟）。
@@ -128,6 +130,10 @@ var (
 	ErrInvalidEgressPolicy     = errors.New("egress_policy must be sandbox or cluster; cluster is only for opensandbox")
 	ErrSandboxRegionTooLong    = fmt.Errorf("region must be at most %d characters", MaxSandboxRegionLength)
 	ErrSandboxProcessorTooLong = fmt.Errorf("data_processor must be at most %d characters", MaxSandboxDataProcessorLength)
+	// ErrSandboxEndpointForbidden 与 ErrSandboxURLForbidden 表示地址指向红线目标（云元数据、链路本地等，AGENTS.md §3.6），
+	// 包装 egress.ErrForbiddenDestination。私有与回环地址照常允许（自托管平台）。
+	ErrSandboxEndpointForbidden = fmt.Errorf("endpoint must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
+	ErrSandboxURLForbidden      = fmt.Errorf("sandbox_url must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
 )
 
 // 沙箱目标标注字段的上限（与 openapi SandboxTargetInput 一致；按字符计）。
@@ -231,6 +237,12 @@ func (t SandboxTarget) Validate() error {
 		if t.Driver != SandboxDriverE2B || err != nil || (su.Scheme != "http" && su.Scheme != "https") || su.Host == "" || su.User != nil || len(t.SandboxURL) > 500 {
 			return ErrInvalidSandboxURL
 		}
+		if egress.CheckURL(su) != nil {
+			return ErrSandboxURLForbidden
+		}
+	}
+	if egress.CheckURL(u) != nil {
+		return ErrSandboxEndpointForbidden
 	}
 	// E2B Embed 只提供 HTTP：平台 API Key 与 envd 令牌只允许经内网明文传输（与 K8s 直连禁止跳过 TLS 一致）。
 	if t.Driver == SandboxDriverE2B && (!secureOrPrivate(t.Endpoint) || !secureOrPrivate(t.SandboxURL)) {

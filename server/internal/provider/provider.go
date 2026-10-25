@@ -67,6 +67,29 @@ type EnsureRequest struct {
 	// Egress 是沙箱平台的原生出站策略（M7-6，egress=platform）：非 nil 时驱动在创建时就带上它、恢复后先下发再启动 og-init；
 	// nil 时按 tunnel 方式只放行平台地址。只有实现 sandbox.EgressApplier 的驱动使用。
 	Egress *NativeEgress
+	// AgentPackages 是要只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（PRD §9.7，plan-execution-runtime.md
+	// 6.1）。只有支持制品的目标（Docker 与 SSH 节点）会收到；节点下载失败或超时时跳过，实例使用镜像中的 CLI。
+	AgentPackages []AgentPackage
+}
+
+// AgentPackage 是一个要挂载的 Agent 制品：各平台的文件由节点按自己的架构选择。
+type AgentPackage struct {
+	Agent   string
+	Version string
+	Files   []AgentPackageFile
+}
+
+// AgentPackageFile 是制品在一个平台上的文件。URL 是控制面签发的短时效预签名 GET 地址（相当于凭据，不能写日志）。
+type AgentPackageFile struct {
+	Platform string
+	SHA256   string
+	Size     int64
+	URL      string
+}
+
+// String 不输出预签名地址。
+func (f AgentPackageFile) String() string {
+	return f.Platform + ":" + f.SHA256
 }
 
 // RegistryAuth 是拉取平台仓库中镜像的凭据（plan-custom-images 5.2）。Docker / SSH 节点每次拉取使用 Token（单个仓库、

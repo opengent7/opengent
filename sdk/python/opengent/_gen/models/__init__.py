@@ -5,10 +5,16 @@ from .accept_invitation_response import AcceptInvitationResponse
 from .add_project_member_request import AddProjectMemberRequest
 from .add_project_member_request_role import AddProjectMemberRequestRole
 from .agent_acp_spec import AgentACPSpec
+from .agent_artifact import AgentArtifact
+from .agent_artifact_platform import AgentArtifactPlatform
+from .agent_artifact_source import AgentArtifactSource
+from .agent_artifact_status import AgentArtifactStatus
 from .agent_binary_package import AgentBinaryPackage
 from .agent_definition import AgentDefinition
 from .agent_definition_kind import AgentDefinitionKind
 from .agent_kind import AgentKind
+from .agent_package_settings import AgentPackageSettings
+from .agent_package_settings_cli_source import AgentPackageSettingsCliSource
 from .agent_packages import AgentPackages
 from .agent_packages_binary import AgentPackagesBinary
 from .agent_plugin import AgentPlugin
@@ -226,6 +232,10 @@ from .error_body_error_details import ErrorBodyErrorDetails
 from .error_code import ErrorCode
 from .export_llm_usage_report_group_by import ExportLlmUsageReportGroupBy
 from .export_usage_report_group_by import ExportUsageReportGroupBy
+from .fetch_agent_artifacts_request import FetchAgentArtifactsRequest
+from .fetch_agent_artifacts_request_platforms_item import (
+    FetchAgentArtifactsRequestPlatformsItem,
+)
 from .gateway_ticket import GatewayTicket
 from .get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
 from .get_custom_image_build_scan_severity import GetCustomImageBuildScanSeverity
@@ -807,6 +817,7 @@ from .target_type import TargetType
 from .target_visibility import TargetVisibility
 from .tenant import Tenant
 from .tenant_agent import TenantAgent
+from .tenant_agent_channel import TenantAgentChannel
 from .tenant_agent_kind import TenantAgentKind
 from .tenant_default_locale import TenantDefaultLocale
 from .tenant_domain import TenantDomain
@@ -942,6 +953,7 @@ from .update_target_request_labels import UpdateTargetRequestLabels
 from .update_target_request_min_sandbox_level import UpdateTargetRequestMinSandboxLevel
 from .update_target_request_role import UpdateTargetRequestRole
 from .update_tenant_agent_request import UpdateTenantAgentRequest
+from .update_tenant_agent_request_channel import UpdateTenantAgentRequestChannel
 from .update_tenant_domain_body import UpdateTenantDomainBody
 from .upgrade_instance_request import UpgradeInstanceRequest
 from .upgrade_instance_response import UpgradeInstanceResponse
@@ -965,12 +977,18 @@ __all__ = (
     "AddProjectMemberRequest",
     "AddProjectMemberRequestRole",
     "AgentACPSpec",
+    "AgentArtifact",
+    "AgentArtifactPlatform",
+    "AgentArtifactSource",
+    "AgentArtifactStatus",
     "AgentBinaryPackage",
     "AgentDefinition",
     "AgentDefinitionKind",
     "AgentKind",
     "AgentPackages",
     "AgentPackagesBinary",
+    "AgentPackageSettings",
+    "AgentPackageSettingsCliSource",
     "AgentPlugin",
     "AgentPluginAgent",
     "AgentPluginList",
@@ -1154,6 +1172,8 @@ __all__ = (
     "ErrorCode",
     "ExportLlmUsageReportGroupBy",
     "ExportUsageReportGroupBy",
+    "FetchAgentArtifactsRequest",
+    "FetchAgentArtifactsRequestPlatformsItem",
     "GatewayTicket",
     "GetCustomImageBuildScanLayer",
     "GetCustomImageBuildScanSeverity",
@@ -1657,6 +1677,7 @@ __all__ = (
     "TargetVisibility",
     "Tenant",
     "TenantAgent",
+    "TenantAgentChannel",
     "TenantAgentKind",
     "TenantDefaultLocale",
     "TenantDomain",
@@ -1742,6 +1763,7 @@ __all__ = (
     "UpdateTargetRequestMinSandboxLevel",
     "UpdateTargetRequestRole",
     "UpdateTenantAgentRequest",
+    "UpdateTenantAgentRequestChannel",
     "UpdateTenantDomainBody",
     "UpgradeInstanceRequest",
     "UpgradeInstanceResponse",

@@ -29,12 +29,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/version"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 
+	"github.com/opengent7/opengent/server/internal/agentartifact"
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/auth/idp"
 	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	apphttp "github.com/opengent7/opengent/server/internal/http"
 	"github.com/opengent7/opengent/server/internal/http/handler"
@@ -338,6 +340,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	var (
 		snapshotObjects service.SnapshotObjects
 		snapshotStorage *service.SnapshotStorage
+		// artifactObjects 存放 Agent 制品（PRD §9.3）；未配置对象存储时为 nil，拉取与上传返回 UNAVAILABLE。
+		artifactObjects service.ArtifactObjects
 	)
 	if o := cfg.ObjectStore; o.Enabled() {
 		objects, err := objectstore.New(objectstore.Config{
@@ -348,6 +352,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			return nil, fmt.Errorf("object storage: %w", err)
 		}
 		snapshotObjects = objects
+		artifactObjects = objects
 		if box.Configured() {
 			snapshotStorage = service.NewSnapshotStorage(objects, box)
 		} else {
@@ -380,6 +385,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	mcpEndpoints := service.NewMCPEndpointService(db, assertions, rec)
 	// 经审核的 ACP Agent（M6 A2，D-074）：租户启用且 Runtime 声明 acp:<key> 时随配置下发，实例内安装固定的制品。
 	acpAgents := service.NewACPDelivery(db, cfg.Agents.NPMRegistry, logger.With("component", "acp-agents"))
+	// Agent 制品（PRD §9.7，plan-execution-runtime.md 6.1）：生命周期组装后设置（需要目标类型缓存）；为 nil 时不下发。
+	var agentPackages *service.AgentPackageDelivery
 	// 实例启动时下发的配置：模型供应商与绑定的密钥，加上启用的 ACP Agent（A2）、Skill、MCP 与插件（S2），以及受信签发方。
 	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		cfg, err := providers.InstanceConfig(ctx, inst, opts)
@@ -404,6 +411,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		cfg.ACPAgents, err = acpAgents.InstanceAgentsForConfig(ctx, inst, cfg)
 		if err != nil {
 			return cfg, err
+		}
+		if agentPackages != nil {
+			cfg.AgentPackages, cfg.AgentPackageSkips = agentPackages.ConfigPackages(ctx, inst)
 		}
 		cfg.Capabilities, err = caps.InstancePayload(ctx, inst)
 		return cfg, err
@@ -479,17 +489,20 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			allow = append(allow, a)
 		}
 	}
-	osb := &opensandbox.Driver{Allow: allow}
+	// 平台 API 与 E2B 沙箱地址由租户管理员配置：连接时拒绝云元数据、链路本地等红线地址（含 DNS 重绑定与重定向，AGENTS.md §3.6）；
+	// 私有与回环地址照常允许（自托管平台）。
+	sandboxHTTP := &http.Client{Transport: egress.GuardTransport(nil, nil)}
+	osb := &opensandbox.Driver{Allow: allow, HTTP: sandboxHTTP}
 	// E2B 协议（M2 U7，E2B Embed 上通过一致性测试）：模板构建状态记录到目标上。
 	// SessionCap：E2B 云（hosting=saas）目标的连续运行上限（默认 24 小时 = Pro，0 表示不限），上限前由控制器计划内重启
 	// （M7-5）。自托管目标默认不限，目标的 session_cap 选项覆盖两者（用户待确认第 136 项）。
-	e2bd := &e2b.Driver{Allow: allow, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress, SessionCap: cfg.Sandbox.E2BSessionCap}
+	e2bd := &e2b.Driver{Allow: allow, HTTP: sandboxHTTP, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress, SessionCap: cfg.Sandbox.E2BSessionCap}
 	// Daytona Cloud（M7-3）：snapshot 准备状态记录到目标上；只允许 SaaS，套餐开放 SaaS 沙箱后才能接入。真实账号上的一致性
 	// 测试待运行（plan-m7-sandbox-drivers.md "M7-3 实施记录"）。
-	dtn := &daytona.Driver{Allow: allow, Templates: targets}
+	dtn := &daytona.Driver{Allow: allow, HTTP: sandboxHTTP, Templates: targets}
 	// Vercel Sandbox（M7-4）：Runtime 镜像用目标的 Token 同步到租户的 VCR，同步状态记录到目标上；只允许 SaaS。平台地址只按
 	// 域名（SNI）放行，SNI 为 tunnel.server_name。真实账号上的一致性测试待运行（plan-m7-sandbox-drivers.md "M7-4 实施记录"）。
-	vcl := &vercel.Driver{Allow: allow, ServerName: install.ServerName, Templates: targets, PlatformEgress: cfg.Sandbox.VercelPlatformEgress}
+	vcl := &vercel.Driver{Allow: allow, HTTP: sandboxHTTP, ServerName: install.ServerName, Templates: targets, PlatformEgress: cfg.Sandbox.VercelPlatformEgress}
 	lc.Sandboxes.Drivers[domain.SandboxDriverOpenSandbox] = osb
 	lc.Sandboxes.Drivers[domain.SandboxDriverE2B] = e2bd
 	lc.Sandboxes.Drivers[domain.SandboxDriverDaytona] = dtn
@@ -533,6 +546,24 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetRuntimeRolloutSweeper(runtimeRollouts)
 	// Runtime 版本发布后为自动重建的自定义镜像排队构建（CI5；构建服务关闭时什么也不做）。
 	catalog := service.NewCatalogService(db, rec, clk)
+	// 平台开关为 package 时按版本挂载制品（Docker 与 SSH 节点；K8s 与沙箱目标使用镜像中的 CLI）。
+	agentPackages = service.NewAgentPackageDelivery(db, artifactObjects, func(ctx context.Context, inst sqlc.AgentInstance) string {
+		if !inst.TargetID.Valid {
+			return ""
+		}
+		return lc.TargetTypes.typeOf(ctx, inst.TenantID, inst.TargetID.String)
+	}, logger.With("component", "agent-packages"))
+	lc.Controller.SetAgentPackageSource(agentPackages.EnsurePackages)
+	if artifactObjects != nil {
+		// Agent 制品（PRD §9.3，plan-execution-runtime.md 6.1）：控制面进程内从 npm 源组装，River 周期任务兜底。
+		catalog.SetArtifactStorage(artifactObjects, lc.Queue.EnqueueAgentArtifactSweepNow)
+		lc.Controller.SetAgentArtifactSweeper(service.NewAgentArtifactFetcher(db, rec, clk, artifactObjects,
+			&agentartifact.NPMBuilder{
+				Registry: acpAgents.Registry(),
+				// 制品下载地址来自 npm 元数据（dist.tarball）：连接时拒绝云元数据、链路本地等红线地址（AGENTS.md §3.6）。
+				HTTP: &http.Client{Transport: egress.GuardTransport(&http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second}, nil)},
+			}, logger.With("component", "agent-artifacts")))
+	}
 	catalog.SetRuntimePublishedHook(func(ctx context.Context, rv sqlc.RuntimeVersion) {
 		n, err := runtimeRollouts.QueueRuntimeRebuilds(context.WithoutCancel(ctx), rv)
 		if err != nil {

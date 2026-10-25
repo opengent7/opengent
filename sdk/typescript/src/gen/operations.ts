@@ -49,6 +49,11 @@ export const operations = {
       path: "/agents/{agent}/versions/{version}:deprecate",
       operationId: "deprecateAgentVersion",
     },
+    fetchArtifacts: {
+      method: "post",
+      path: "/agents/{agent}/versions/{version}:fetch",
+      operationId: "fetchAgentArtifacts",
+    },
     get: { method: "get", path: "/agents/{agent}", operationId: "getAgent" },
     list: { method: "get", path: "/agents", operationId: "listAgents" },
     listTenant: { method: "get", path: "/tenant-agents", operationId: "listTenantAgents" },
@@ -67,6 +72,11 @@ export const operations = {
       method: "patch",
       path: "/tenant-agents/{agent}",
       operationId: "updateTenantAgent",
+    },
+    uploadArtifact: {
+      method: "put",
+      path: "/agents/{agent}/versions/{version}/artifacts/{platform}",
+      operationId: "uploadAgentArtifact",
     },
     verifyVersion: {
       method: "post",
@@ -875,6 +885,11 @@ export const operations = {
       path: "/tenants/{tenant}:enter-view",
       operationId: "enterTenantView",
     },
+    getAgentPackageSettings: {
+      method: "get",
+      path: "/platform/agent-package-settings",
+      operationId: "getAgentPackageSettings",
+    },
     getImageBuildSettings: {
       method: "get",
       path: "/platform/image-build-settings",
@@ -936,6 +951,11 @@ export const operations = {
       method: "post",
       path: "/signup-requests/{signup_request}:reject",
       operationId: "rejectSignupRequest",
+    },
+    updateAgentPackageSettings: {
+      method: "put",
+      path: "/platform/agent-package-settings",
+      operationId: "updateAgentPackageSettings",
     },
     updateImageBuildSettings: {
       method: "put",

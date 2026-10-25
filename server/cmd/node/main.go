@@ -79,6 +79,8 @@ func main() {
 		buildkit := fs.String("buildkit-image", cfg.BuildKitImage, "build machines: rootless BuildKit image for custom image builds (default: the pinned release)")
 		trivy := fs.String("trivy-image", cfg.TrivyImage, "build machines: Trivy image for custom image vulnerability scans (default: the pinned release)")
 		scope := fs.String("scope", cfg.Scope, "docker mode: label (opengent.scope) on this node's instances, networks and egress proxy, so deployments that share the host don't take over each other's resources")
+		pkgDir := fs.String("agent-package-dir", cfg.AgentPackageDir, "docker mode: node cache for agent packages (default: <state-dir>/agent-packages)")
+		pkgVolume := fs.String("agent-package-volume", cfg.AgentPackageVolume, "docker mode: Docker volume mounted at --agent-package-dir (when the node agent runs in a container); instances mount packages from it by subpath")
 		insecure := fs.String("insecure-registries", cfg.InsecureRegistries, "ssh mode: comma-separated registries pulled over plain HTTP (loopback and private addresses always are)")
 		_ = fs.Parse(os.Args[2:])
 		opts := app.NodeOptions{
@@ -86,7 +88,8 @@ func main() {
 			HostFirewall: *hostFirewall,
 			Development:  cfg.Development,
 			Mode:         *mode, DataDir: *dataDir, BuildKitImage: *buildkit, TrivyImage: *trivy,
-			Scope: *scope,
+			Scope:           *scope,
+			AgentPackageDir: *pkgDir, AgentPackageVolume: *pkgVolume,
 		}
 		for _, r := range strings.Split(*insecure, ",") {
 			if r = strings.TrimSpace(r); r != "" {

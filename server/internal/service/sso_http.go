@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -21,6 +22,10 @@ func validateOIDCURL(raw string, development bool) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.User != nil {
 		return domain.ErrInvalidIssuer
+	}
+	// 红线：保存时即拒绝云元数据、链路本地等地址字面量与元数据主机名（连接时另有只连公网地址的检查）。
+	if err := egress.CheckURL(u); err != nil {
+		return fmt.Errorf("issuer must not point to a cloud metadata or link-local address: %w", err)
 	}
 	if u.Scheme != "https" && !development {
 		return domain.ErrInvalidIssuer

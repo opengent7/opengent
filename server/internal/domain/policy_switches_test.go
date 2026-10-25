@@ -74,6 +74,7 @@ func TestRuntimeSwitchesValidate(t *testing.T) {
 	for _, u := range []string{
 		"", "http://vsx.example.com", "https://user:pw@vsx.example.com", "https://vsx.example.com/?a=1", "https://vsx.example.com/#x",
 		"https://localhost/x", "https://127.0.0.1", "https://169.254.169.254/latest", "https://[::1]/", "https://0.0.0.0",
+		"https://metadata.google.internal/x", "https://2852039166/", "https://[::ffff:169.254.169.254]/",
 		"ftp://vsx.example.com", "https://", "https://vsx.example.com/{publisher}", "javascript:alert(1)",
 	} {
 		err := RuntimeSwitches{IDEExtensionMarketplace: IDEMarketplaceCustom, IDEExtensionGalleryURL: u}.Validate()

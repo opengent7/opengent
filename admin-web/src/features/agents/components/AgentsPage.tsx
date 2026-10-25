@@ -184,21 +184,33 @@ function AgentCard({
                 })}
           </CardDescription>
         </div>
-        {acp ? (
-          settingPending ? (
-            <Skeleton className="h-8 w-64" />
-          ) : setting ? (
+        {settingPending ? (
+          <Skeleton className="h-8 w-64" />
+        ) : setting ? (
+          acp ? (
             <TenantAgentControls
               tenant={tenant}
               agent={agent}
               setting={setting}
               versions={versions}
             />
-          ) : null
+          ) : (
+            <BuiltinAgentControls
+              tenant={tenant}
+              agent={agent}
+              setting={setting}
+              versions={versions}
+            />
+          )
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {acp && setting ? <TenantAgentHintAlert setting={setting} /> : null}
+        {!acp && setting ? (
+          <p className="text-xs text-muted-foreground">
+            {t("tenant.builtinHint", { version: setting.effective_version ?? "—" })}
+          </p>
+        ) : null}
         <DataTable
           columns={columns}
           data={versions}
@@ -251,6 +263,54 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
         />
         <FieldLabel htmlFor={id}>{t("tenant.enabled")}</FieldLabel>
       </Field>
+    </div>
+  );
+}
+
+/**
+ * 内置 Agent 的通道与固定版本（需求文档 §9.5"租户默认"，待确认第 249 项）：只在平台的 Agent CLI 来源为"制品"时影响实例，
+ * 否则实例使用 Runtime 镜像预装的版本。
+ */
+function BuiltinAgentControls({ tenant, agent, setting, versions }: TenantAgentControlsProps) {
+  const { t } = useTranslation("agents");
+  const update = useApiMutation({
+    mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
+      api.agents.updateTenant({ path: { agent: agent.key }, body }),
+    invalidate: [tenantAgentKeys.all(tenant)],
+    success: t("tenant.saved"),
+  });
+  const channel = setting.channel ?? "stable";
+  const options = [
+    { value: FOLLOW_STABLE, label: t("tenant.followChannel") },
+    ...pinnableVersions(versions).map((v) => ({
+      value: v.version,
+      label: v.channel ? `${v.version} (${t(`channels.${v.channel}`)})` : v.version,
+    })),
+  ];
+  if (setting.pinned_version && !options.some((o) => o.value === setting.pinned_version)) {
+    options.push({ value: setting.pinned_version, label: setting.pinned_version });
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <OptionSelect
+        label={t("tenant.channel")}
+        className="w-36"
+        value={channel}
+        options={[
+          { value: "stable", label: t("channels.stable") },
+          { value: "beta", label: t("channels.beta") },
+        ]}
+        disabled={update.isPending}
+        onChange={(v) => update.mutate({ channel: v === "beta" ? "beta" : "stable" })}
+      />
+      <OptionSelect
+        label={t("tenant.version")}
+        className="w-48"
+        value={setting.pinned_version ?? FOLLOW_STABLE}
+        options={options}
+        disabled={update.isPending}
+        onChange={(v) => update.mutate({ pinned_version: v === FOLLOW_STABLE ? "" : v })}
+      />
     </div>
   );
 }

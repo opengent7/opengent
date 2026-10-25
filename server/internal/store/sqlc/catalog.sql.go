@@ -225,7 +225,7 @@ func (q *Queries) GetRuntimeVersionFeatures(ctx context.Context, id string) ([]s
 }
 
 const getTenantAgent = `-- name: GetTenantAgent :one
-SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at FROM tenant_agents WHERE tenant_id = $1 AND agent_id = $2 FOR UPDATE
+SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at, channel FROM tenant_agents WHERE tenant_id = $1 AND agent_id = $2 FOR UPDATE
 `
 
 type GetTenantAgentParams struct {
@@ -244,6 +244,7 @@ func (q *Queries) GetTenantAgent(ctx context.Context, arg GetTenantAgentParams) 
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Channel,
 	)
 	return i, err
 }
@@ -400,7 +401,7 @@ func (q *Queries) ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, er
 }
 
 const listTenantAgents = `-- name: ListTenantAgents :many
-SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at FROM tenant_agents WHERE tenant_id = $1 ORDER BY agent_id
+SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at, channel FROM tenant_agents WHERE tenant_id = $1 ORDER BY agent_id
 `
 
 // 租户对 Agent 的启用与固定版本（M6 A1）；没有记录的 Agent 按种类取默认值。
@@ -421,6 +422,7 @@ func (q *Queries) ListTenantAgents(ctx context.Context, tenantID string) ([]Tena
 			&i.UpdatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Channel,
 		); err != nil {
 			return nil, err
 		}
@@ -593,12 +595,12 @@ func (q *Queries) UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRunt
 }
 
 const upsertTenantAgent = `-- name: UpsertTenantAgent :one
-INSERT INTO tenant_agents (tenant_id, agent_id, enabled, pinned_version_id, updated_by)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO tenant_agents (tenant_id, agent_id, enabled, pinned_version_id, updated_by, channel)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (tenant_id, agent_id) DO UPDATE
-SET enabled = EXCLUDED.enabled, pinned_version_id = EXCLUDED.pinned_version_id,
+SET enabled = EXCLUDED.enabled, pinned_version_id = EXCLUDED.pinned_version_id, channel = EXCLUDED.channel,
     updated_by = EXCLUDED.updated_by, updated_at = now()
-RETURNING tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at
+RETURNING tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at, channel
 `
 
 type UpsertTenantAgentParams struct {
@@ -607,6 +609,7 @@ type UpsertTenantAgentParams struct {
 	Enabled         bool
 	PinnedVersionID pgtype.Text
 	UpdatedBy       pgtype.Text
+	Channel         string
 }
 
 func (q *Queries) UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentParams) (TenantAgent, error) {
@@ -616,6 +619,7 @@ func (q *Queries) UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentPa
 		arg.Enabled,
 		arg.PinnedVersionID,
 		arg.UpdatedBy,
+		arg.Channel,
 	)
 	var i TenantAgent
 	err := row.Scan(
@@ -626,6 +630,7 @@ func (q *Queries) UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentPa
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Channel,
 	)
 	return i, err
 }

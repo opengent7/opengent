@@ -1792,6 +1792,64 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/agents/{agent}/versions/{version}:fetch": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Agent 的 key（如 claude-code）或 ID */
+        agent: string;
+        version: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 拉取制品
+     * @description 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+     *     平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+     *     不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+     *     其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+     *     `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+     */
+    post: operations["fetchAgentArtifacts"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/agents/{agent}/versions/{version}/artifacts/{platform}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Agent 的 key（如 cursor）或 ID */
+        agent: string;
+        version: string;
+        platform: "linux-x64" | "linux-arm64";
+      };
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * 上传制品
+     * @description 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+     *     （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+     *     `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+     *     设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+     *     `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+     *     `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+     */
+    put: operations["uploadAgentArtifact"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/tenant-agents": {
     parameters: {
       query?: never;
@@ -1837,9 +1895,11 @@ export interface paths {
     head?: never;
     /**
      * 启用 / 停用 ACP Agent 或固定版本
-     * @description 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
-     *     已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
-     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+     * @description 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
+     *     平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+     *     ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+     *     变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
+     *     Agent、ACP Agent 选择通道、版本未发布）。
      */
     patch: operations["updateTenantAgent"];
     trace?: never;
@@ -2390,7 +2450,7 @@ export interface paths {
      * 保存租户 OIDC 配置
      * @description 租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
      *     组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer 指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
      */
     put: operations["putTenantSSO"];
     post?: never;
@@ -2543,7 +2603,7 @@ export interface paths {
      *     `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
      *     超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
      *     `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
      */
     post: operations["createTarget"];
     delete?: never;
@@ -2580,7 +2640,7 @@ export interface paths {
     head?: never;
     /**
      * 修改机器
-     * @description 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+     * @description 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
      */
     patch: operations["updateTarget"];
     trace?: never;
@@ -2640,7 +2700,7 @@ export interface paths {
      *     通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
      *     `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
      *     平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server 指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
      */
     put: operations["setTargetK8sCredential"];
     post?: never;
@@ -2894,7 +2954,7 @@ export interface paths {
      *     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
      *     `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
      *     必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
      */
     post: operations["createSSHInstall"];
     delete?: never;
@@ -3997,7 +4057,10 @@ export interface paths {
      *     也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
      *     `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
      *     `direct` 要求租户安全策略允许直接注入。
-     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+     *     `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+     *     否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+     *     `/p/` 在连接前拒绝（403）。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
      */
     post: operations["createModelProvider"];
     delete?: never;
@@ -4034,7 +4097,7 @@ export interface paths {
     head?: never;
     /**
      * 修改模型供应商
-     * @description 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+     * @description 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。
      */
     patch: operations["updateModelProvider"];
     trace?: never;
@@ -4095,8 +4158,8 @@ export interface paths {
      *     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
      *     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
      *     `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-     *     保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
-     *     `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+     *     保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+     *     `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
      *     `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
      */
     post: operations["createModelGatewayProvider"];
@@ -4141,8 +4204,8 @@ export interface paths {
      *     被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
      *     指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
      *     `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-     *     （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`OPERATION_IN_PROGRESS`、
-     *     `MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
+     *     （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+     *     `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
      */
     patch: operations["updateModelGatewayProvider"];
     trace?: never;
@@ -6361,6 +6424,34 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/agent-package-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Agent 制品设置
+     * @description 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+     *     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+     *     实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
+     *     `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
+     *     自动拉取。错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getAgentPackageSettings"];
+    /**
+     * 修改 Agent 制品设置
+     * @description 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    put: operations["updateAgentPackageSettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/platform/image-build-settings": {
     parameters: {
       query?: never;
@@ -7510,7 +7601,8 @@ export interface components {
       | "BUILD_SERVICE_UNAVAILABLE"
       | "IMAGE_NOT_READY"
       | "IMAGE_SCAN_BLOCKED"
-      | "IMAGE_APPROVAL_REQUIRED";
+      | "IMAGE_APPROVAL_REQUIRED"
+      | "ADDRESS_NOT_ALLOWED";
     ErrorBody: {
       error: {
         /** @example QUOTA_EXCEEDED */
@@ -8574,9 +8666,17 @@ export interface components {
       kind: "builtin" | "acp";
       display_name: string;
       enabled: boolean;
-      /** @description 固定的版本号；省略表示跟随 stable 通道的最新发布版本 */
+      /** @description 固定的版本号；省略表示跟随通道（内置 Agent 为 `channel`，ACP Agent 为 stable）的最新发布版本 */
       pinned_version?: string;
-      /** @description ACP Agent 实际使用的版本；省略表示当前没有可用版本（没有已发布的 stable 版本，或固定的版本已被拉黑）。内置 Agent 的版本由 Runtime 镜像决定，不返回 */
+      /**
+       * @description 内置 Agent 没有固定版本时跟随的通道（默认 stable；beta 通道没有发布版本时取 stable）。ACP Agent 总是 stable
+       * @enum {string}
+       */
+      channel?: "stable" | "beta";
+      /**
+       * @description 实际使用的版本；省略表示当前没有可用版本。ACP Agent：没有已发布的 stable 版本，或固定的版本已被拉黑。内置 Agent：只在平台的
+       *     Agent CLI 来源为 `package` 时使用（否则使用 Runtime 镜像预装的 CLI）；固定的版本被拉黑时退回通道推荐版本
+       */
       effective_version?: string;
       /** @description ACP Agent 所需的模型供应商类型 */
       required_provider_type?: string;
@@ -8588,8 +8688,13 @@ export interface components {
     /** @description 省略的字段不修改。 */
     UpdateTenantAgentRequest: {
       enabled?: boolean;
-      /** @description 固定到已发布的版本；空字符串表示取消固定（跟随 stable 通道） */
+      /** @description 固定到已发布的版本；空字符串表示取消固定（跟随通道） */
       pinned_version?: string;
+      /**
+       * @description 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
+       * @enum {string}
+       */
+      channel?: "stable" | "beta";
     };
     AgentVersion: {
       id: string;
@@ -8607,6 +8712,45 @@ export interface components {
       blocked_reason: string;
       /** Format: date-time */
       created_at: string;
+      /** @description 制品（Agent Package，需求文档 §9.3），每个平台一项；没有拉取或上传过的平台不出现。ACP Agent 使用 `packages`，没有制品。 */
+      artifacts?: components["schemas"]["AgentArtifact"][];
+    };
+    /** @description Agent 版本在一个平台上的制品（tar.gz，按 SHA-256 内容寻址存放在对象存储）。 */
+    AgentArtifact: {
+      /** @enum {string} */
+      platform: "linux-x64" | "linux-arm64";
+      /**
+       * @description pending 等待拉取，fetching 正在拉取，ready 可用，failed 重试 3 次后仍失败（见 error）
+       * @enum {string}
+       */
+      status: "pending" | "fetching" | "ready" | "failed";
+      /** @enum {string} */
+      source: "fetch" | "upload";
+      /** @description 整个 tar.gz 的 SHA-256；未就绪时为空 */
+      sha256: string;
+      /** Format: int64 */
+      size_bytes: number;
+      /** @description 最近一次拉取失败的原因 */
+      error: string;
+      /** Format: date-time */
+      ready_at?: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    AgentPackageSettings: {
+      /**
+       * @description Agent CLI 来源：image 使用 Runtime 镜像预装的 CLI（默认）；package 按版本挂载制品，失败时退回镜像 CLI
+       * @enum {string}
+       */
+      cli_source: "image" | "package";
+      /** @description 发布版本时，还没有就绪制品的平台自动拉取 */
+      auto_fetch_on_publish: boolean;
+    };
+    FetchAgentArtifactsRequest: {
+      /** @description 要拉取的平台，省略时为全部平台 */
+      platforms?: ("linux-x64" | "linux-arm64")[];
+      /** @description 已就绪或正在拉取的平台也重新拉取 */
+      force?: boolean;
     };
     CreateAgentVersionRequest: {
       version: string;
@@ -8770,10 +8914,17 @@ export interface components {
      *     `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
      *     `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。`acp:<key>`：镜像带有该 ACP Agent 的包装脚本与适配器
      *     （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
-     *     code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。
+     *     code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
+     *     包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
+     *     挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
      * @enum {string}
      */
-    RuntimeFeature: "trusted_issuer" | "mcp_assertion" | "acp:qwen-code" | "ide:code-server";
+    RuntimeFeature:
+      | "trusted_issuer"
+      | "mcp_assertion"
+      | "acp:qwen-code"
+      | "ide:code-server"
+      | "agent-packages";
     Notification: {
       id: string;
       /** @description 通知类型，例如 member.joined */
@@ -16927,6 +17078,124 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  fetchAgentArtifacts: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description Agent 的 key（如 claude-code）或 ID */
+        agent: string;
+        version: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "platforms": [
+         *         "linux-x64"
+         *       ],
+         *       "force": false
+         *     }
+         */
+        "application/json": components["schemas"]["FetchAgentArtifactsRequest"];
+      };
+    };
+    responses: {
+      /** @description 已接受拉取，返回版本与制品状态 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "agv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "agent_key": "claude-code",
+           *       "version": "2.1.300",
+           *       "status": "verified",
+           *       "compatible_runtime": "",
+           *       "blocked_reason": "",
+           *       "created_at": "2026-10-11T08:00:00Z",
+           *       "artifacts": [
+           *         {
+           *           "platform": "linux-x64",
+           *           "status": "pending",
+           *           "source": "fetch",
+           *           "sha256": "",
+           *           "size_bytes": 0,
+           *           "error": "",
+           *           "updated_at": "2026-10-25T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["AgentVersion"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  uploadAgentArtifact: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description Agent 的 key（如 cursor）或 ID */
+        agent: string;
+        version: string;
+        platform: "linux-x64" | "linux-arm64";
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/gzip": string;
+      };
+    };
+    responses: {
+      /** @description 已保存的制品 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "platform": "linux-x64",
+           *       "status": "ready",
+           *       "source": "upload",
+           *       "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+           *       "size_bytes": 52428800,
+           *       "error": "",
+           *       "ready_at": "2026-10-25T08:00:00Z",
+           *       "updated_at": "2026-10-25T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["AgentArtifact"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      413: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   listTenantAgents: {
@@ -27630,6 +27899,77 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["SystemSettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  getAgentPackageSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Agent 制品设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "cli_source": "image",
+           *       "auto_fetch_on_publish": false
+           *     }
+           */
+          "application/json": components["schemas"]["AgentPackageSettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateAgentPackageSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "cli_source": "package",
+         *       "auto_fetch_on_publish": true
+         *     }
+         */
+        "application/json": components["schemas"]["AgentPackageSettings"];
+      };
+    };
+    responses: {
+      /** @description 修改后的设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "cli_source": "package",
+           *       "auto_fetch_on_publish": true
+           *     }
+           */
+          "application/json": components["schemas"]["AgentPackageSettings"];
         };
       };
       400: components["responses"]["Error"];

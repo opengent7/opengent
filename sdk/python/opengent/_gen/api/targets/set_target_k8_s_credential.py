@@ -129,8 +129,8 @@ def sync_detailed(
     通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
     `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
     平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s
-    目标）、`UNAVAILABLE`（未配置主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server
+    指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -179,8 +179,8 @@ def sync(
     通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
     `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
     平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s
-    目标）、`UNAVAILABLE`（未配置主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server
+    指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -224,8 +224,8 @@ async def asyncio_detailed(
     通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
     `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
     平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s
-    目标）、`UNAVAILABLE`（未配置主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server
+    指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -274,8 +274,8 @@ async def asyncio(
     通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
     `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
     平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s
-    目标）、`UNAVAILABLE`（未配置主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（API Server
+    指向云元数据或链路本地地址）、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.

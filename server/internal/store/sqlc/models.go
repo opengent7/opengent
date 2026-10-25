@@ -59,6 +59,24 @@ func (ns NullRiverJobState) Value() (driver.Value, error) {
 	return string(ns.RiverJobState), nil
 }
 
+type AgentArtifact struct {
+	ID             string
+	AgentVersionID string
+	Platform       string
+	Status         string
+	Source         string
+	Sha256         string
+	SizeBytes      int64
+	Entry          string
+	Error          string
+	Attempts       int32
+	LeaseUntil     pgtype.Timestamptz
+	RequestedBy    pgtype.Text
+	ReadyAt        pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type AgentDefinition struct {
 	ID               string
 	Key              string
@@ -1128,6 +1146,7 @@ type PlatformSetting struct {
 	SandboxDrivers      []byte
 	SandboxInstance     []byte
 	ModelGateway        []byte
+	AgentPackages       []byte
 }
 
 type Project struct {
@@ -1593,6 +1612,7 @@ type TenantAgent struct {
 	UpdatedBy       pgtype.Text
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	Channel         string
 }
 
 type TenantDomain struct {

@@ -94,12 +94,17 @@ func (a *API) ListTenantAgents(ctx context.Context, _ gen.ListTenantAgentsReques
 	return resp, nil
 }
 
-// UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本。
+// UpdateTenantAgent 启用 / 停用 ACP Agent、固定版本或选择内置 Agent 的通道。
 func (a *API) UpdateTenantAgent(ctx context.Context, req gen.UpdateTenantAgentRequestObject) (gen.UpdateTenantAgentResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	v, err := a.Catalog.UpdateTenantAgent(ctx, req.Agent, service.TenantAgentUpdate{Enabled: req.Body.Enabled, PinnedVersion: req.Body.PinnedVersion})
+	in := service.TenantAgentUpdate{Enabled: req.Body.Enabled, PinnedVersion: req.Body.PinnedVersion}
+	if req.Body.Channel != nil {
+		ch := string(*req.Body.Channel)
+		in.Channel = &ch
+	}
+	v, err := a.Catalog.UpdateTenantAgent(ctx, req.Agent, in)
 	if err != nil {
 		return nil, err
 	}
@@ -269,12 +274,44 @@ func agentDTO(a sqlc.AgentDefinition) gen.AgentDefinition {
 }
 
 func tenantAgentDTO(v service.TenantAgentView) gen.TenantAgent {
-	return gen.TenantAgent{
+	out := gen.TenantAgent{
 		AgentKey: v.Agent.Key, Kind: gen.TenantAgentKind(v.Agent.Kind), DisplayName: v.Agent.DisplayName, Enabled: v.Enabled,
 		PinnedVersion: optionalString(v.PinnedVersion), EffectiveVersion: optionalString(v.EffectiveVersion),
 		RequiredProviderType: optionalString(v.RequiredProviderType), ProviderAvailable: v.ProviderAvailable,
 		UpdatedAt: timePtr(v.UpdatedAt),
 	}
+	if v.Channel != "" {
+		ch := gen.TenantAgentChannel(v.Channel)
+		out.Channel = &ch
+	}
+	return out
+}
+
+// GetAgentPackageSettings 返回 Agent 制品的平台设置（需求文档 §9.7）。
+func (a *API) GetAgentPackageSettings(ctx context.Context, _ gen.GetAgentPackageSettingsRequestObject) (gen.GetAgentPackageSettingsResponseObject, error) {
+	s, err := a.Catalog.GetAgentPackageSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetAgentPackageSettings200JSONResponse(agentPackageSettingsDTO(s)), nil
+}
+
+// UpdateAgentPackageSettings 修改 Agent 制品的平台设置。
+func (a *API) UpdateAgentPackageSettings(ctx context.Context, req gen.UpdateAgentPackageSettingsRequestObject) (gen.UpdateAgentPackageSettingsResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	s, err := a.Catalog.UpdateAgentPackageSettings(ctx, domain.AgentPackageSettings{
+		CLISource: string(req.Body.CliSource), AutoFetchOnPublish: req.Body.AutoFetchOnPublish,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateAgentPackageSettings200JSONResponse(agentPackageSettingsDTO(s)), nil
+}
+
+func agentPackageSettingsDTO(s domain.AgentPackageSettings) gen.AgentPackageSettings {
+	return gen.AgentPackageSettings{CliSource: gen.AgentPackageSettingsCliSource(s.CLISource), AutoFetchOnPublish: s.AutoFetchOnPublish}
 }
 
 func optionalString(s string) *string {
@@ -330,7 +367,61 @@ func agentVersionDTO(v service.AgentVersionView) (gen.AgentVersion, error) {
 	if v.ReleasedAt.Valid {
 		out.ReleasedAt = &v.ReleasedAt.Time
 	}
+	if len(v.Artifacts) > 0 {
+		items := make([]gen.AgentArtifact, 0, len(v.Artifacts))
+		for _, it := range v.Artifacts {
+			items = append(items, agentArtifactDTO(it))
+		}
+		out.Artifacts = &items
+	}
 	return out, nil
+}
+
+func agentArtifactDTO(a sqlc.AgentArtifact) gen.AgentArtifact {
+	out := gen.AgentArtifact{
+		Platform: gen.AgentArtifactPlatform(a.Platform), Status: gen.AgentArtifactStatus(a.Status), Source: gen.AgentArtifactSource(a.Source),
+		Sha256: a.Sha256, SizeBytes: a.SizeBytes, Error: a.Error, UpdatedAt: a.UpdatedAt.Time.UTC(),
+	}
+	if a.ReadyAt.Valid {
+		t := a.ReadyAt.Time.UTC()
+		out.ReadyAt = &t
+	}
+	return out
+}
+
+// FetchAgentArtifacts 拉取制品（需求文档 §9.3）。
+func (a *API) FetchAgentArtifacts(ctx context.Context, req gen.FetchAgentArtifactsRequestObject) (gen.FetchAgentArtifactsResponseObject, error) {
+	var platforms []string
+	force := false
+	if req.Body != nil {
+		if req.Body.Platforms != nil {
+			for _, p := range *req.Body.Platforms {
+				platforms = append(platforms, string(p))
+			}
+		}
+		force = deref(req.Body.Force)
+	}
+	v, err := a.Catalog.FetchAgentArtifacts(ctx, req.Agent, req.Version, platforms, force)
+	if err != nil {
+		return nil, err
+	}
+	dto, err := agentVersionDTO(*v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.FetchAgentArtifacts202JSONResponse(dto), nil
+}
+
+// UploadAgentArtifact 上传制品（需求文档 §9.3"内网环境支持手动上传"）。
+func (a *API) UploadAgentArtifact(ctx context.Context, req gen.UploadAgentArtifactRequestObject) (gen.UploadAgentArtifactResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	art, err := a.Catalog.UploadAgentArtifact(ctx, req.Agent, req.Version, req.Platform, req.Body)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UploadAgentArtifact200JSONResponse(agentArtifactDTO(*art)), nil
 }
 
 func runtimeDTO(r service.RuntimeVersionView) (gen.RuntimeVersion, error) {

@@ -67,27 +67,6 @@ func TestNormalizeAgentPackagesTrims(t *testing.T) {
 	}
 }
 
-func TestValidateTenantAgentChange(t *testing.T) {
-	cases := []struct {
-		kind, pinned string
-		want         error
-	}{
-		{AgentKindBuiltin, "", ErrTenantAgentBuiltin},
-		{AgentKindBuiltin, AgentVersionPublished, ErrTenantAgentBuiltin},
-		{AgentKindACP, "", nil},
-		{AgentKindACP, AgentVersionPublished, nil},
-		{AgentKindACP, AgentVersionDiscovered, ErrPinnedVersionNotPublished},
-		{AgentKindACP, AgentVersionVerified, ErrPinnedVersionNotPublished},
-		{AgentKindACP, AgentVersionDeprecated, ErrPinnedVersionNotPublished},
-		{AgentKindACP, AgentVersionBlocked, ErrPinnedVersionNotPublished},
-	}
-	for _, tc := range cases {
-		if err := ValidateTenantAgentChange(tc.kind, tc.pinned); !errors.Is(err, tc.want) {
-			t.Errorf("%s/%q: got %v, want %v", tc.kind, tc.pinned, err, tc.want)
-		}
-	}
-}
-
 func TestEffectiveAgentVersion(t *testing.T) {
 	// 按创建时间倒序。
 	vs := []AgentVersionRef{

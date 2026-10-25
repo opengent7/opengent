@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -60,7 +61,7 @@ func TestDeletePreservesResourcesWhenStopFails(t *testing.T) {
 					t.Fatalf("resource removed after failed stop: %s: %v", path, err)
 				}
 			}
-			if after, ok := p.lookup(spec.InstanceID); !ok || after != before {
+			if after, ok := p.lookup(spec.InstanceID); !ok || !reflect.DeepEqual(after, before) {
 				t.Fatal("instance allocation changed after failed stop")
 			}
 			if !ns.created[nsName(spec.InstanceID)] || !egress.started[spec.InstanceID].IsValid() || !host.active[UnitName(spec.InstanceID)] {

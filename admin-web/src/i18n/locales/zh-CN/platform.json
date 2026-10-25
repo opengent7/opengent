@@ -143,6 +143,32 @@
         "sha256": "sha256 必须是 64 位小写十六进制",
         "command": "命令路径必须是压缩包内的相对路径"
       }
+    },
+    "artifacts": {
+      "title": "制品",
+      "none": "未拉取",
+      "fetch": "拉取制品",
+      "refetch": "重新拉取全部制品",
+      "upload": "上传制品…",
+      "fetched": "已开始拉取 {version} 的制品",
+      "uploaded": "已上传 {version} 的 {platform} 制品",
+      "statuses": {
+        "pending": "等待拉取",
+        "fetching": "拉取中",
+        "ready": "可用",
+        "failed": "失败"
+      },
+      "sources": {
+        "fetch": "拉取",
+        "upload": "上传"
+      },
+      "uploadTitle": "上传 {name} {version} 的制品",
+      "uploadDescription": "用于离线环境或没有 npm 来源的 Agent（例如 Cursor）。已有的同平台制品会被替换。",
+      "platform": "平台",
+      "chooseFile": "选择制品文件",
+      "fileHelp": "tar.gz，不超过 1 GiB。根目录需要 opengent-package.json 清单（Agent、版本与平台与此处一致）和可执行的入口文件。",
+      "tooBig": "制品不能超过 1 GiB",
+      "uploadAction": "上传"
     }
   },
   "runtimes": {
@@ -200,6 +226,10 @@
         "ide_code_server": {
           "label": "code-server（浏览器 IDE）",
           "help": "镜像包含固定版本的 code-server，实例所有者可以经端口预览在浏览器中打开 IDE（需要平台配置预览域名）。"
+        },
+        "agent_packages": {
+          "label": "Agent 制品",
+          "help": "镜像中 Claude Code 与 Codex 的包装脚本支持按版本挂载的制品；平台的 Agent CLI 来源为“制品”时生效。"
         }
       }
     },
@@ -514,5 +544,20 @@
     "verifiedHelp": "已在真实平台上通过一致性测试。",
     "unverifiedHelp": "只在替身上验证过，真实平台的一致性测试待运行（见运维文档）。可以先关闭，验证通过后再提供。",
     "effect": "只影响之后新接入的目标。"
+  },
+  "agentPackages": {
+    "title": "Agent CLI 来源",
+    "description": "内置 Agent（Claude Code、Codex）在实例中使用哪里的命令行。变更在实例下次启动、唤醒或重启时生效。",
+    "cliSource": "来源",
+    "sources": {
+      "image": "Runtime 镜像（预装）",
+      "package": "制品（按版本挂载）"
+    },
+    "sourceHelp": {
+      "image": "使用 Runtime 镜像中预装的版本，Agent 目录只记录版本（默认）。",
+      "package": "按租户的固定版本或通道挂载已拉取的制品（Docker 与 SSH 机器上，且 Runtime 版本声明了 agent-packages；Kubernetes 与沙箱平台上总是使用镜像中的版本）。没有可用制品、版本不兼容或下载失败时，使用镜像中的版本并提示成员，不影响启动。"
+    },
+    "autoFetch": "发布版本时自动拉取制品",
+    "autoFetchHelp": "发布到通道时，还没有就绪制品的平台自动开始拉取。"
   }
 }

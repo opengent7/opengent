@@ -199,6 +199,29 @@ func (q *Queue) EnqueueImageBuildSweepNow(ctx context.Context) error {
 	return nil
 }
 
+// AgentArtifactSweepInterval 是 Agent 制品拉取的兜底检查间隔（PRD §9.3）；"拉取制品"后另有立即执行的任务。
+const AgentArtifactSweepInterval = time.Minute
+
+// AgentArtifactSweepArgs 依次拉取等待中的 Agent 制品（未注入拉取器时什么也不做）。
+type AgentArtifactSweepArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (AgentArtifactSweepArgs) Kind() string { return "agent_artifact_sweep" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试、不重叠（运行中的任务会继续领取新的等待项）。
+func (AgentArtifactSweepArgs) InsertOpts() river.InsertOpts { return ImageGCArgs{}.InsertOpts() }
+
+// EnqueueAgentArtifactSweepNow 立即放入一次制品拉取（已有等待或运行中的任务时去重）。
+func (q *Queue) EnqueueAgentArtifactSweepNow(ctx context.Context) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.Insert(ctx, AgentArtifactSweepArgs{}, nil); err != nil {
+		return fmt.Errorf("enqueue agent artifact sweep: %w", err)
+	}
+	return nil
+}
+
 // CapabilitySyncInterval 是短暂故障耗尽重试后的全量对账间隔。
 const CapabilitySyncInterval = 15 * time.Minute
 
@@ -394,6 +417,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &imageGCWorker{c: c})
 	river.AddWorker(ws, &imageBuildSweepWorker{c: c})
 	river.AddWorker(ws, &sandboxSessionWorker{c: c})
+	river.AddWorker(ws, &agentArtifactSweepWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -455,6 +479,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(SandboxSessionInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return SandboxSessionSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(AgentArtifactSweepInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return AgentArtifactSweepArgs{}, nil },
 			nil,
 		)}
 	}
@@ -632,6 +660,23 @@ func (w *imageGCWorker) Work(ctx context.Context, _ *river.Job[ImageGCArgs]) err
 
 // Timeout 覆盖一批（最多 100 个构建，每个删除 manifest 最多 30 秒）。
 func (w *imageGCWorker) Timeout(*river.Job[ImageGCArgs]) time.Duration { return 30 * time.Minute }
+
+type agentArtifactSweepWorker struct {
+	river.WorkerDefaults[AgentArtifactSweepArgs]
+	c *Controller
+}
+
+func (w *agentArtifactSweepWorker) Work(ctx context.Context, _ *river.Job[AgentArtifactSweepArgs]) error {
+	if w.c.agentArtifacts == nil {
+		return nil
+	}
+	return w.c.agentArtifacts.SweepAgentArtifacts(ctx)
+}
+
+// Timeout 覆盖一轮拉取（单个制品 25 分钟，一轮最多 50 分钟）。
+func (w *agentArtifactSweepWorker) Timeout(*river.Job[AgentArtifactSweepArgs]) time.Duration {
+	return time.Hour
+}
 
 type imageBuildSweepWorker struct {
 	river.WorkerDefaults[ImageBuildSweepArgs]

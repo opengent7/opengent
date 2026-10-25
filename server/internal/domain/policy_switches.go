@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/opengent7/opengent/server/internal/egress"
 )
 
 // 实例与 Runtime 的可选行为（产品负责人 2026-10-24：已确认的默认做法在有合理替代时改为管理员开关，默认值保持原行为；
@@ -147,7 +149,8 @@ func (r RuntimeSwitches) Validate() error {
 }
 
 // NormalizeGalleryURL 校验自定义扩展市场的根地址并去掉末尾的斜杠：https、有主机名，不带用户信息、查询参数与片段，
-// 主机不是回环、链路本地或未指定地址（云元数据地址在链路本地范围内）。扩展下载仍按实例的出站规则访问。
+// 主机不是回环地址，也不是红线地址（egress.ForbiddenHost：云元数据地址与主机名、链路本地、未指定与组播）。扩展下载仍按实例的出站
+// 规则访问。
 func NormalizeGalleryURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > MaxGalleryURLLength || strings.ContainsAny(raw, " \t\r\n\\{}") {
@@ -162,8 +165,7 @@ func NormalizeGalleryURL(raw string) (string, error) {
 	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return "", ErrInvalidGalleryURL
 	}
-	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() ||
-		ip.IsLinkLocalMulticast() || ip.IsMulticast()) {
+	if ip := net.ParseIP(host); (ip != nil && ip.IsLoopback()) || egress.ForbiddenHost(host) {
 		return "", ErrInvalidGalleryURL
 	}
 	return strings.TrimRight(u.String(), "/"), nil

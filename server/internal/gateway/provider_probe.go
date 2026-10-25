@@ -6,12 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/egress"
 )
 
 // ModelProviderTestPath 是控制面测试模型供应商（`POST /model-providers/{id}:test`，需求文档 §10.2.9"状态（连通性测试）"）时调用的
@@ -26,21 +25,6 @@ var ErrModelProviderNotFound = errors.New("model provider not found")
 // ErrModelProviderNotFound。返回的 Upstream 只有 BaseURL、Bearer 与 Key 有意义；providerType 为 domain.ModelProvider*。
 type ModelProviderProbeResolver interface {
 	ModelProviderProbe(ctx context.Context, tenantID, providerID string) (up Upstream, providerType string, err error)
-}
-
-// providerProbeAddressAllowed 拒绝链路本地（含云元数据 169.254.169.254）、未指定、组播地址与元数据主机名（AGENTS.md §3.6）。
-// 回环与私有地址与代换路径 `/p/` 一样允许（私有化部署的内网供应商）。
-func providerProbeAddressAllowed(u *url.URL) bool {
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if host == "" || host == "metadata" || host == "metadata.google.internal" {
-		return false
-	}
-	if ip := net.ParseIP(host); ip != nil &&
-		(ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() ||
-			ip.Equal(net.ParseIP("fd00:ec2::254"))) {
-		return false
-	}
-	return true
 }
 
 // serveModelProviderTest 处理 ModelProviderTestPath：只接受控制面证书与 POST，请求体为租户与供应商 ID；供应商不存在时为
@@ -93,7 +77,9 @@ func (p *CredentialProxy) probeModelProvider(ctx context.Context, up Upstream, p
 		end := p.now()
 		return ConnectionTestResult{OK: class == "", ErrorClass: class, LatencyMS: max(end.Sub(start).Milliseconds(), 0), CheckedAt: end.UTC()}
 	}
-	if up.BaseURL == nil || !providerProbeAddressAllowed(up.BaseURL) {
+	// 红线地址（云元数据、链路本地等，egress.CheckURL）不测试；回环与私有地址与代换路径 `/p/` 一样允许（私有化部署的内网
+	// 供应商）。域名解析到红线地址由 Transport 在连接时拒绝。
+	if up.BaseURL == nil || egress.CheckURL(up.BaseURL) != nil {
 		return done(domain.GatewayTestNoAddress)
 	}
 	if up.Key == "" {

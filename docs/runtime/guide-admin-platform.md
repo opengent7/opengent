@@ -1,8 +1,8 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-10-25（Runtime 版本列表的"兼容 Agent 范围"列；同日模型网关插件的“允许专属管理”开关）。此前 2026-10-24（系统设置中的"模型网关"与模型网关插件的"租户默认"、摘要不一致提示（D-084）；同日系统设置中的“沙箱实例”：强制重启的通知范围与提前提醒、启动时重新下发出站规则（D-084，确认事项 106、137）；同日系统设置的“沙箱平台驱动”：选择提供给租户的沙箱驱动；同日自定义镜像构建设置中的管理开关；同日系统设置中的"密钥环境变量"；同日系统设置的“公网中继”：平台入口选择权限与中继证书续期批准；套餐的“允许公网中继”）。此前 2026-10-21（M6 R：平台资源池页面；M6 A1 / A2：ACP Agent 目录、版本制品与 Runtime 能力）
-> 关联代码：admin-web/src/features/platform/、server/internal/service/relay_policy.go、admin-web/src/features/agents/、server/internal/service/catalog.go、admin-web/src/routes/_app/platform/、server/internal/service/runtime_verification.go、server/internal/oginit/selfcheck.go
+> 最后核对：2026-10-25（Agent 目录的"拉取制品"、上传制品与"Agent CLI 来源"；同日 Runtime 版本列表的"兼容 Agent 范围"列；同日模型网关插件的“允许专属管理”开关）。此前 2026-10-24（系统设置中的"模型网关"与模型网关插件的"租户默认"、摘要不一致提示（D-084）；同日系统设置中的“沙箱实例”：强制重启的通知范围与提前提醒、启动时重新下发出站规则（D-084，确认事项 106、137）；同日系统设置的“沙箱平台驱动”：选择提供给租户的沙箱驱动；同日自定义镜像构建设置中的管理开关；同日系统设置中的"密钥环境变量"；同日系统设置的“公网中继”：平台入口选择权限与中继证书续期批准；套餐的“允许公网中继”）。此前 2026-10-21（M6 R：平台资源池页面；M6 A1 / A2：ACP Agent 目录、版本制品与 Runtime 能力）
+> 关联代码：admin-web/src/features/platform/、server/internal/service/relay_policy.go、admin-web/src/features/agents/、server/internal/service/catalog.go、server/internal/service/agent_artifact.go、server/internal/agentartifact/、admin-web/src/routes/_app/platform/、server/internal/service/runtime_verification.go、server/internal/oginit/selfcheck.go
 
 平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。部署与首次登录见 `ops-deploy-compose.md`；租户内的日常管理见 `guide-admin-tenant.md`。
 
@@ -48,7 +48,15 @@
   - Gemini CLI 需要 `gemini` 模型供应商类型（M6 A4），在此之前租户启用后也不会出现在实例中；建议验收通过前不发布它的版本。
   - 实例内的安装与下发在 M6 A2 实施，本期只登记目录、版本与租户设置。
 - 版本流程：**添加版本**（待验证）→ **标记为已验证** → **发布到稳定 / Beta 渠道**；不再推荐时**弃用**；有安全问题时**拉黑**并填写原因（原因对租户管理员可见）。
-- M1b 中 Agent CLI 仍预装在 Runtime 镜像中，Agent 目录只记录版本；按版本分发 Agent Package 在 M2。
+- **制品（Agent Package，PRD §9.3）：** 内置 Agent 的版本行有"制品"列，按平台（`linux-x64`、`linux-arm64`）显示状态（等待拉取、拉取中、可用、失败）、大小与 SHA-256 前缀，失败时显示原因。
+  - **拉取制品**（行菜单）：平台在控制面进程内从 npm 源（部署配置 `OPENGENT_AGENTS__NPM_REGISTRY`，与 ACP 制品相同）下载主包和匹配平台的依赖，逐个校验 `dist.integrity`，不执行安装脚本，打包为 tar.gz 后按 SHA-256 存入对象存储。拉取在后台进行，页面每 5 秒刷新；失败自动重试，3 次后显示"失败"，可再次拉取。**重新拉取全部制品**会覆盖已就绪的平台。只支持 npm 来源的 Agent（Claude Code、Codex、OpenCode）。
+  - **上传制品…**：用于离线环境或没有 npm 来源的 Agent（例如 Cursor）。上传一个 tar.gz（不超过 1 GiB），根目录需要 `opengent-package.json` 清单（`format` 为 1，`agent`、`version`、`platform` 与所选版本和平台一致，`entry` 是入口命令的相对路径）和可执行的入口文件；不能包含绝对路径、`..`、越出目录的链接、硬链接或设备文件。同平台已有的制品会被替换。
+  - 拉黑的版本不能拉取或上传；没有配置对象存储时两项操作都返回"服务不可用"。拉取、上传与后台任务的结果都写审计（`fetchAgentArtifacts`、`uploadAgentArtifact`、`agentArtifactReady` / `agentArtifactFailed`）。
+- **Agent CLI 来源**（Agent 目录页顶部的卡片，待确认第 243、252 项）：
+  - **Runtime 镜像（预装）**（默认）：实例使用 Runtime 镜像中预装的 Claude Code、Codex，Agent 目录只记录版本。
+  - **制品（按版本挂载）**：实例启动、唤醒、重启时，按租户为每个内置 Agent 选的固定版本或通道（"Agent 版本"页）挂载已就绪的制品。只在 Docker 与 SSH 机器上，并且实例的 Runtime 版本要声明能力"Agent 制品"（`agent-packages`，镜像带有新的包装脚本）。没有发布版本、版本与 Runtime 不兼容（版本的"兼容 Runtime"与 Runtime 的"兼容 Agent 范围"）、制品未拉取、节点下载失败或 3 分钟内没下载完时，该 Agent 使用镜像中的版本，成员的实例事件中出现提示，不影响启动。Kubernetes 与沙箱平台上的实例总是使用镜像中的版本。
+  - **发布版本时自动拉取制品**（默认关）：发布到通道时，还没有就绪制品的平台自动开始拉取。
+  - 修改写审计（`updateAgentPackageSettings`），在实例下次启动、唤醒或重启时生效。真实测试机验收通过前建议保持默认。
 
 ## 租户删除与恢复（M5 T1）
 

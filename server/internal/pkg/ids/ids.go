@@ -112,6 +112,8 @@ const (
 	RegistryRobotCredential Kind = "rrc"
 	// RelayCertRenewal 是公网中继证书的续期申请（D-080；确认事项 49 的人工确认模式）。平台级，不属于任何租户。
 	RelayCertRenewal Kind = "rcr"
+	// AgentArtifact 是 Agent 版本在某个平台上的制品（PRD §9.3，plan-execution-runtime.md 6.1）。平台级，不属于任何租户。
+	AgentArtifact Kind = "aga"
 )
 
 // PoolTenant 是平台资源池的保留系统租户（M6 R）：资源池机器记在它名下，它不能有成员与项目。
@@ -127,7 +129,7 @@ var prefixes = map[Kind]bool{
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
 	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
 	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, ModelContinuation: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
-	RelayCertRenewal: true,
+	RelayCertRenewal: true, AgentArtifact: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

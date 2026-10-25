@@ -21,6 +21,7 @@ from ..models.agent_version_status import AgentVersionStatus
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.agent_artifact import AgentArtifact
   from ..models.agent_packages import AgentPackages
 
 
@@ -47,6 +48,8 @@ class AgentVersion:
                 binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
             channel (Union[Unset, AgentVersionChannel]):
             released_at (Union[Unset, datetime.datetime]):
+            artifacts (Union[Unset, list['AgentArtifact']]): 制品（Agent Package，需求文档 §9.3），每个平台一项；没有拉取或上传过的平台不出现。ACP Agent 使用
+                `packages`，没有制品。
      """
 
     id: str
@@ -59,6 +62,7 @@ class AgentVersion:
     packages: Union[Unset, 'AgentPackages'] = UNSET
     channel: Union[Unset, AgentVersionChannel] = UNSET
     released_at: Union[Unset, datetime.datetime] = UNSET
+    artifacts: Union[Unset, list['AgentArtifact']] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -66,6 +70,7 @@ class AgentVersion:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.agent_artifact import AgentArtifact
         from ..models.agent_packages import AgentPackages
         id = self.id
 
@@ -94,6 +99,15 @@ class AgentVersion:
         if not isinstance(self.released_at, Unset):
             released_at = self.released_at.isoformat()
 
+        artifacts: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.artifacts, Unset):
+            artifacts = []
+            for artifacts_item_data in self.artifacts:
+                artifacts_item = artifacts_item_data.to_dict()
+                artifacts.append(artifacts_item)
+
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -112,6 +126,8 @@ class AgentVersion:
             field_dict["channel"] = channel
         if released_at is not UNSET:
             field_dict["released_at"] = released_at
+        if artifacts is not UNSET:
+            field_dict["artifacts"] = artifacts
 
         return field_dict
 
@@ -119,6 +135,7 @@ class AgentVersion:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.agent_artifact import AgentArtifact
         from ..models.agent_packages import AgentPackages
         d = dict(src_dict)
         id = d.pop("id")
@@ -171,6 +188,16 @@ class AgentVersion:
 
 
 
+        artifacts = []
+        _artifacts = d.pop("artifacts", UNSET)
+        for artifacts_item_data in (_artifacts or []):
+            artifacts_item = AgentArtifact.from_dict(artifacts_item_data)
+
+
+
+            artifacts.append(artifacts_item)
+
+
         agent_version = cls(
             id=id,
             agent_key=agent_key,
@@ -182,6 +209,7 @@ class AgentVersion:
             packages=packages,
             channel=channel,
             released_at=released_at,
+            artifacts=artifacts,
         )
 
 
