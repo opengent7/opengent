@@ -398,6 +398,11 @@ export const operations = {
     },
     delete: { method: "delete", path: "/instances/{instance}", operationId: "deleteInstance" },
     get: { method: "get", path: "/instances/{instance}", operationId: "getInstance" },
+    getAgentVersions: {
+      method: "get",
+      path: "/instances/{instance}/agent-versions",
+      operationId: "getInstanceAgentVersions",
+    },
     getLogs: { method: "get", path: "/instances/{instance}/logs", operationId: "getInstanceLogs" },
     getOperation: { method: "get", path: "/operations/{operation}", operationId: "getOperation" },
     hibernate: {

@@ -38,6 +38,8 @@ type InstanceService interface {
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error)
 	// SetAgentVersions 设置成员为实例选择的 Agent 版本（第 249 项）。
 	SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (sqlc.AgentInstance, error)
+	// AgentVersionChoice 返回实例可选的 Agent 版本（第 249、321 项）。
+	AgentVersionChoice(ctx context.Context, instanceID string) (service.AgentVersionChoice, error)
 	Rename(ctx context.Context, instanceID, name string) (sqlc.AgentInstance, error)
 }
 
@@ -440,6 +442,39 @@ func (a *API) SetInstanceAgentVersions(ctx context.Context, req gen.SetInstanceA
 		return nil, err
 	}
 	return gen.SetInstanceAgentVersions200JSONResponse(instanceDTO(inst)), nil
+}
+
+// GetInstanceAgentVersions 返回实例可选的 Agent 版本（成员选择版本的界面数据，第 249、321 项）。
+func (a *API) GetInstanceAgentVersions(ctx context.Context, req gen.GetInstanceAgentVersionsRequestObject) (gen.GetInstanceAgentVersionsResponseObject, error) {
+	c, err := a.Instances.AgentVersionChoice(ctx, req.Instance)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.InstanceAgentVersionChoice{
+		MemberVersionChoice: c.MemberVersionChoice, Applies: c.NotApplied == "", RuntimeVersion: c.RuntimeVersion,
+		Agents: []gen.InstanceAgentVersionOptions{},
+	}
+	if c.NotApplied != "" {
+		r := gen.InstanceAgentVersionChoiceNotAppliedReason(c.NotApplied)
+		out.NotAppliedReason = &r
+	}
+	for _, ag := range c.Agents {
+		o := gen.InstanceAgentVersionOptions{
+			AgentKey: ag.Key, DisplayName: ag.DisplayName, SelectedVersion: ag.Selected, DefaultVersion: ag.Default,
+			Versions: make([]gen.InstanceAgentVersionOption, 0, len(ag.Versions)),
+		}
+		for _, v := range ag.Versions {
+			ch := v.Channel
+			if ch == "" {
+				ch = "stable"
+			}
+			o.Versions = append(o.Versions, gen.InstanceAgentVersionOption{
+				Version: v.Version, Channel: gen.InstanceAgentVersionOptionChannel(ch), Ready: v.Ready, ReleasedAt: timePtr(v.ReleasedAt),
+			})
+		}
+		out.Agents = append(out.Agents, o)
+	}
+	return gen.GetInstanceAgentVersions200JSONResponse(out), nil
 }
 
 func agentVersionsIn(v *gen.InstanceAgentVersions) map[string]string {

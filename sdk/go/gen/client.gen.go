@@ -1977,6 +1977,45 @@ func (e InstanceState) Valid() bool {
 	}
 }
 
+// Defines values for InstanceAgentVersionChoiceNotAppliedReason.
+const (
+	CliSourceImage     InstanceAgentVersionChoiceNotAppliedReason = "cli_source_image"
+	RuntimeUnsupported InstanceAgentVersionChoiceNotAppliedReason = "runtime_unsupported"
+	TargetUnsupported  InstanceAgentVersionChoiceNotAppliedReason = "target_unsupported"
+)
+
+// Valid indicates whether the value is a known member of the InstanceAgentVersionChoiceNotAppliedReason enum.
+func (e InstanceAgentVersionChoiceNotAppliedReason) Valid() bool {
+	switch e {
+	case CliSourceImage:
+		return true
+	case RuntimeUnsupported:
+		return true
+	case TargetUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstanceAgentVersionOptionChannel.
+const (
+	InstanceAgentVersionOptionChannelBeta   InstanceAgentVersionOptionChannel = "beta"
+	InstanceAgentVersionOptionChannelStable InstanceAgentVersionOptionChannel = "stable"
+)
+
+// Valid indicates whether the value is a known member of the InstanceAgentVersionOptionChannel enum.
+func (e InstanceAgentVersionOptionChannel) Valid() bool {
+	switch e {
+	case InstanceAgentVersionOptionChannelBeta:
+		return true
+	case InstanceAgentVersionOptionChannelStable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceCapabilitySource.
 const (
 	InstanceCapabilitySourceProject InstanceCapabilitySource = "project"
@@ -10497,6 +10536,56 @@ type InstanceDesiredState string
 // InstanceState 实例状态（需求文档 §5.2），小写下划线形式
 type InstanceState string
 
+// InstanceAgentVersionChoice 实例可选的 Agent 版本（第 249、321 项，`getInstanceAgentVersions`）。
+type InstanceAgentVersionChoice struct {
+	Agents []InstanceAgentVersionOptions `json:"agents"`
+
+	// Applies 选择是否对这个实例起作用（实际的 Agent CLI 来源为 `package`、Runtime 声明了 agent-packages、机器是 Docker 或 SSH）
+	Applies bool `json:"applies"`
+
+	// MemberVersionChoice 租户是否允许成员为自己的实例选择版本（租户的 Agent 制品策略 `member_version_choice`）
+	MemberVersionChoice bool `json:"member_version_choice"`
+
+	// NotAppliedReason `applies` 为 false 的原因：`cli_source_image` 实例使用镜像中的 CLI（Agent CLI 来源为 `image` 或部署没有配置对象存储），
+	// `runtime_unsupported` 实例的 Runtime 版本不支持制品，`target_unsupported` 机器不能挂载制品（K8s、沙箱平台）。
+	// `applies` 为 true 时省略
+	NotAppliedReason *InstanceAgentVersionChoiceNotAppliedReason `json:"not_applied_reason,omitempty"`
+
+	// RuntimeVersion 判断兼容性所用的 Runtime 版本（实例下次启动使用的版本）；读取不到时为空
+	RuntimeVersion string `json:"runtime_version"`
+}
+
+// InstanceAgentVersionChoiceNotAppliedReason `applies` 为 false 的原因：`cli_source_image` 实例使用镜像中的 CLI（Agent CLI 来源为 `image` 或部署没有配置对象存储），
+// `runtime_unsupported` 实例的 Runtime 版本不支持制品，`target_unsupported` 机器不能挂载制品（K8s、沙箱平台）。
+// `applies` 为 true 时省略
+type InstanceAgentVersionChoiceNotAppliedReason string
+
+// InstanceAgentVersionOption defines model for InstanceAgentVersionOption.
+type InstanceAgentVersionOption struct {
+	Channel InstanceAgentVersionOptionChannel `json:"channel"`
+
+	// Ready 是否已有就绪的制品；没有时实例启动会使用镜像中的 CLI 并发出实例警告 `agent_package_unavailable`
+	Ready      bool       `json:"ready"`
+	ReleasedAt *time.Time `json:"released_at,omitempty"`
+	Version    string     `json:"version"`
+}
+
+// InstanceAgentVersionOptionChannel defines model for InstanceAgentVersionOption.Channel.
+type InstanceAgentVersionOptionChannel string
+
+// InstanceAgentVersionOptions defines model for InstanceAgentVersionOptions.
+type InstanceAgentVersionOptions struct {
+	AgentKey string `json:"agent_key"`
+
+	// DefaultVersion 不选择时使用的版本（租户的固定版本或通道推荐版本，按租户的不兼容回退设置）；没有可用的发布版本时为空
+	DefaultVersion string `json:"default_version"`
+	DisplayName    string `json:"display_name"`
+
+	// SelectedVersion 成员当前的选择（`agent_versions`）；没有选择时为空。可能已不在 `versions` 中（之后被弃用、拉黑或不再兼容）
+	SelectedVersion string                       `json:"selected_version"`
+	Versions        []InstanceAgentVersionOption `json:"versions"`
+}
+
 // InstanceAgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
 type InstanceAgentVersions map[string]string
 
@@ -16649,6 +16738,12 @@ type UpdateInstanceParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetInstanceAgentVersionsParams defines parameters for GetInstanceAgentVersions.
+type GetInstanceAgentVersionsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // SetInstanceAgentVersionsParams defines parameters for SetInstanceAgentVersions.
 type SetInstanceAgentVersionsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -20682,6 +20777,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /instances/{instance} (the `UpdateInstance` operationId).
 	UpdateInstance(ctx context.Context, instance InstancePath, params *UpdateInstanceParams, body UpdateInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetInstanceAgentVersions 实例可选的 Agent 版本
+	//
+	// 成员选择版本（需求文档 §9.5"成员选择"，待确认第 249、321 项）的界面数据：租户是否允许成员选择（`member_version_choice`），
+	// 选择对这个实例是否起作用（`applies`；Agent CLI 来源不是 `package`、Runtime 不支持制品或机器不是 Docker / SSH 时不起作用，
+	// 原因见 `not_applied_reason`），以及每个可以改用制品的内置 Agent（`claude-code`、`codex`）的当前选择、不选择时使用的版本
+	// （租户的固定版本或通道）与可选版本：已发布（`published`）并与实例下次启动使用的 Runtime 版本（有待生效的 Runtime 版本时取它）
+	// 兼容的版本，按创建时间倒序，`ready` 表示已有就绪的制品。租户没有打开 `member_version_choice` 时 `agents` 为空。
+	// 所有者、所在项目的项目管理员与租户管理员可以读取，其他人 `NOT_FOUND`。错误码：`NOT_FOUND`。
+	//
+	// Corresponds with GET /instances/{instance}/agent-versions (the `GetInstanceAgentVersions` operationId).
+	GetInstanceAgentVersions(ctx context.Context, instance InstancePath, params *GetInstanceAgentVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetInstanceAgentVersionsWithBody 为实例选择 Agent 版本
 	//
@@ -27223,6 +27330,28 @@ func (c *Client) UpdateInstanceWithBody(ctx context.Context, instance InstancePa
 // Corresponds with PATCH /instances/{instance} (the `UpdateInstance` operationId).
 func (c *Client) UpdateInstance(ctx context.Context, instance InstancePath, params *UpdateInstanceParams, body UpdateInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateInstanceRequest(c.Server, instance, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetInstanceAgentVersions 实例可选的 Agent 版本
+//
+// 成员选择版本（需求文档 §9.5"成员选择"，待确认第 249、321 项）的界面数据：租户是否允许成员选择（`member_version_choice`），
+// 选择对这个实例是否起作用（`applies`；Agent CLI 来源不是 `package`、Runtime 不支持制品或机器不是 Docker / SSH 时不起作用，
+// 原因见 `not_applied_reason`），以及每个可以改用制品的内置 Agent（`claude-code`、`codex`）的当前选择、不选择时使用的版本
+// （租户的固定版本或通道）与可选版本：已发布（`published`）并与实例下次启动使用的 Runtime 版本（有待生效的 Runtime 版本时取它）
+// 兼容的版本，按创建时间倒序，`ready` 表示已有就绪的制品。租户没有打开 `member_version_choice` 时 `agents` 为空。
+// 所有者、所在项目的项目管理员与租户管理员可以读取，其他人 `NOT_FOUND`。错误码：`NOT_FOUND`。
+//
+// Corresponds with GET /instances/{instance}/agent-versions (the `GetInstanceAgentVersions` operationId).
+func (c *Client) GetInstanceAgentVersions(ctx context.Context, instance InstancePath, params *GetInstanceAgentVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetInstanceAgentVersionsRequest(c.Server, instance, params)
 	if err != nil {
 		return nil, err
 	}
@@ -40642,6 +40771,53 @@ func NewUpdateInstanceRequestWithBody(server string, instance InstancePath, para
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetInstanceAgentVersionsRequest constructs an http.Request for the GetInstanceAgentVersions method
+func NewGetInstanceAgentVersionsRequest(server string, instance InstancePath, params *GetInstanceAgentVersionsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s/agent-versions", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
 
 	}
 
@@ -59169,6 +59345,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /instances/{instance} (the `UpdateInstance` operationId).
 	UpdateInstanceWithResponse(ctx context.Context, instance InstancePath, params *UpdateInstanceParams, body UpdateInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateInstanceResp, error)
 
+	// GetInstanceAgentVersionsWithResponse 实例可选的 Agent 版本
+	//
+	// 成员选择版本（需求文档 §9.5"成员选择"，待确认第 249、321 项）的界面数据：租户是否允许成员选择（`member_version_choice`），
+	// 选择对这个实例是否起作用（`applies`；Agent CLI 来源不是 `package`、Runtime 不支持制品或机器不是 Docker / SSH 时不起作用，
+	// 原因见 `not_applied_reason`），以及每个可以改用制品的内置 Agent（`claude-code`、`codex`）的当前选择、不选择时使用的版本
+	// （租户的固定版本或通道）与可选版本：已发布（`published`）并与实例下次启动使用的 Runtime 版本（有待生效的 Runtime 版本时取它）
+	// 兼容的版本，按创建时间倒序，`ready` 表示已有就绪的制品。租户没有打开 `member_version_choice` 时 `agents` 为空。
+	// 所有者、所在项目的项目管理员与租户管理员可以读取，其他人 `NOT_FOUND`。错误码：`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /instances/{instance}/agent-versions (the `GetInstanceAgentVersions` operationId).
+	GetInstanceAgentVersionsWithResponse(ctx context.Context, instance InstancePath, params *GetInstanceAgentVersionsParams, reqEditors ...RequestEditorFn) (*GetInstanceAgentVersionsResp, error)
+
 	// SetInstanceAgentVersionsWithBodyWithResponse 为实例选择 Agent 版本
 	//
 	// 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
@@ -69592,6 +69782,61 @@ func (r UpdateInstanceResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateInstanceResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetInstanceAgentVersionsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InstanceAgentVersionChoice
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetInstanceAgentVersionsResp) GetJSON200() *InstanceAgentVersionChoice {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetInstanceAgentVersionsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetInstanceAgentVersionsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetInstanceAgentVersionsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetInstanceAgentVersionsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetInstanceAgentVersionsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetInstanceAgentVersionsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -90848,6 +91093,26 @@ func (c *ClientWithResponses) UpdateInstanceWithResponse(ctx context.Context, in
 	return ParseUpdateInstanceResp(rsp)
 }
 
+// GetInstanceAgentVersionsWithResponse 实例可选的 Agent 版本
+//
+// 成员选择版本（需求文档 §9.5"成员选择"，待确认第 249、321 项）的界面数据：租户是否允许成员选择（`member_version_choice`），
+// 选择对这个实例是否起作用（`applies`；Agent CLI 来源不是 `package`、Runtime 不支持制品或机器不是 Docker / SSH 时不起作用，
+// 原因见 `not_applied_reason`），以及每个可以改用制品的内置 Agent（`claude-code`、`codex`）的当前选择、不选择时使用的版本
+// （租户的固定版本或通道）与可选版本：已发布（`published`）并与实例下次启动使用的 Runtime 版本（有待生效的 Runtime 版本时取它）
+// 兼容的版本，按创建时间倒序，`ready` 表示已有就绪的制品。租户没有打开 `member_version_choice` 时 `agents` 为空。
+// 所有者、所在项目的项目管理员与租户管理员可以读取，其他人 `NOT_FOUND`。错误码：`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /instances/{instance}/agent-versions (the `GetInstanceAgentVersions` operationId).
+func (c *ClientWithResponses) GetInstanceAgentVersionsWithResponse(ctx context.Context, instance InstancePath, params *GetInstanceAgentVersionsParams, reqEditors ...RequestEditorFn) (*GetInstanceAgentVersionsResp, error) {
+	rsp, err := c.GetInstanceAgentVersions(ctx, instance, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetInstanceAgentVersionsResp(rsp)
+}
+
 // SetInstanceAgentVersionsWithBodyWithResponse 为实例选择 Agent 版本
 //
 // 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
@@ -102203,6 +102468,46 @@ func ParseUpdateInstanceResp(rsp *http.Response) (*UpdateInstanceResp, error) {
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetInstanceAgentVersionsResp parses an HTTP response from a GetInstanceAgentVersionsWithResponse call
+func ParseGetInstanceAgentVersionsResp(rsp *http.Response) (*GetInstanceAgentVersionsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetInstanceAgentVersionsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InstanceAgentVersionChoice
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

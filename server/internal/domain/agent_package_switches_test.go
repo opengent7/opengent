@@ -175,3 +175,51 @@ func TestCheckArtifactVerified(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberVersionNotApplied(t *testing.T) {
+	pkgs := []string{RuntimeFeatureTrustedIssuer, RuntimeFeatureAgentPackages}
+	for _, tc := range []struct {
+		name     string
+		source   string
+		objects  bool
+		features []string
+		target   string
+		want     string
+	}{
+		{"applies on docker", AgentCLISourcePackage, true, pkgs, "docker", ""},
+		{"applies on ssh", AgentCLISourcePackage, true, pkgs, "ssh", ""},
+		{"image source", AgentCLISourceImage, true, pkgs, "docker", MemberVersionNotAppliedImage},
+		{"no object storage", AgentCLISourcePackage, false, pkgs, "docker", MemberVersionNotAppliedImage},
+		{"runtime without agent-packages", AgentCLISourcePackage, true, []string{RuntimeFeatureTrustedIssuer}, "docker", MemberVersionNotAppliedRuntime},
+		{"kubernetes", AgentCLISourcePackage, true, pkgs, "kubernetes", MemberVersionNotAppliedTarget},
+		{"sandbox", AgentCLISourcePackage, true, pkgs, "sandbox", MemberVersionNotAppliedTarget},
+		{"not placed", AgentCLISourcePackage, true, pkgs, "", MemberVersionNotAppliedTarget},
+		{"image wins over target", AgentCLISourceImage, true, nil, "kubernetes", MemberVersionNotAppliedImage},
+	} {
+		if got := MemberVersionNotApplied(tc.source, tc.objects, tc.features, tc.target); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestMemberAgentVersionOptions(t *testing.T) {
+	versions := []AgentVersionRef{
+		{ID: "a", Version: "2.1.300", Status: AgentVersionPublished, Channel: "beta"},
+		{ID: "b", Version: "2.1.290", Status: AgentVersionDeprecated, Channel: "stable"},
+		{ID: "c", Version: "2.1.288", Status: AgentVersionPublished, Channel: "stable"},
+		{ID: "d", Version: "2.1.287", Status: AgentVersionBlocked, Channel: "stable"},
+		{ID: "e", Version: "2.1.286", Status: AgentVersionPublished, Channel: "stable"},
+		{ID: "f", Version: "2.1.285", Status: AgentVersionVerified, Channel: "stable"},
+	}
+	got := MemberAgentVersionOptions(versions, func(v AgentVersionRef) bool { return v.ID != "c" })
+	ids := ""
+	for _, v := range got {
+		ids += v.ID
+	}
+	if ids != "ae" {
+		t.Fatalf("options: got %q, want published and compatible in order (ae)", ids)
+	}
+	if got := MemberAgentVersionOptions(nil, func(AgentVersionRef) bool { return true }); got == nil || len(got) != 0 {
+		t.Fatalf("empty: %#v", got)
+	}
+}

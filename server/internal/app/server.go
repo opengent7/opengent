@@ -561,6 +561,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 		return lc.TargetTypes.typeOf(ctx, inst.TenantID, inst.TargetID.String)
 	}, logger.With("component", "agent-packages"))
+	instances.SetAgentPackageDelivery(agentPackages)
 	// 制品下载地址的有效期（第 263 项，0 沿用 objectstore.presign_ttl）。
 	agentPackages.SetPresignTTL(cfg.Agents.ArtifactPresignTTL)
 	lc.Controller.SetAgentPackageSource(agentPackages.EnsurePackages)

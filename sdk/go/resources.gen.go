@@ -1363,6 +1363,18 @@ func (r *InstancesResource) Get(ctx context.Context, instance gen.InstancePath, 
 	return resp.JSON200, nil
 }
 
+// GetAgentVersions 调用 getInstanceAgentVersions（GET /instances/{instance}/agent-versions）。
+func (r *InstancesResource) GetAgentVersions(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceAgentVersionChoice, error) {
+	resp, err := r.c.raw.GetInstanceAgentVersionsWithResponse(ctx, instance, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetLogs 调用 getInstanceLogs（GET /instances/{instance}/logs）。
 func (r *InstancesResource) GetLogs(ctx context.Context, instance gen.InstancePath, params *gen.GetInstanceLogsParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceLogs, error) {
 	resp, err := r.c.raw.GetInstanceLogsWithResponse(ctx, instance, params, reqEditors...)
@@ -4634,6 +4646,7 @@ var operationTable = map[string]struct {
 	"getHealth":                                {"GET", "/healthz", false},
 	"getImageBuildSettings":                    {"GET", "/platform/image-build-settings", false},
 	"getInstance":                              {"GET", "/instances/{instance}", false},
+	"getInstanceAgentVersions":                 {"GET", "/instances/{instance}/agent-versions", false},
 	"getInstanceLogSettings":                   {"GET", "/platform/instance-log-settings", false},
 	"getInstanceLogs":                          {"GET", "/instances/{instance}/logs", false},
 	"getInstanceSnapshot":                      {"GET", "/instances/{instance}/snapshots/{snapshot}", false},

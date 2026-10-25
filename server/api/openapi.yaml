@@ -7570,6 +7570,54 @@ paths:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
       - $ref: "#/components/parameters/InstancePath"
+    get:
+      operationId: getInstanceAgentVersions
+      tags: [instances]
+      summary: 实例可选的 Agent 版本
+      description: |
+        成员选择版本（需求文档 §9.5"成员选择"，待确认第 249、321 项）的界面数据：租户是否允许成员选择（`member_version_choice`），
+        选择对这个实例是否起作用（`applies`；Agent CLI 来源不是 `package`、Runtime 不支持制品或机器不是 Docker / SSH 时不起作用，
+        原因见 `not_applied_reason`），以及每个可以改用制品的内置 Agent（`claude-code`、`codex`）的当前选择、不选择时使用的版本
+        （租户的固定版本或通道）与可选版本：已发布（`published`）并与实例下次启动使用的 Runtime 版本（有待生效的 Runtime 版本时取它）
+        兼容的版本，按创建时间倒序，`ready` 表示已有就绪的制品。租户没有打开 `member_version_choice` 时 `agents` 为空。
+        所有者、所在项目的项目管理员与租户管理员可以读取，其他人 `NOT_FOUND`。错误码：`NOT_FOUND`。
+      responses:
+        "200":
+          description: 实例可选的 Agent 版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceAgentVersionChoice"
+              example:
+                member_version_choice: true
+                applies: true
+                runtime_version: rt-1.4.0
+                agents:
+                  - agent_key: claude-code
+                    display_name: Claude Code
+                    selected_version: 2.1.300
+                    default_version: 2.1.286
+                    versions:
+                      - version: 2.1.300
+                        channel: beta
+                        released_at: "2026-10-20T08:00:00Z"
+                        ready: true
+                      - version: 2.1.286
+                        channel: stable
+                        released_at: "2026-10-11T08:00:00Z"
+                        ready: true
+                  - agent_key: codex
+                    display_name: Codex
+                    selected_version: ""
+                    default_version: 0.130.0
+                    versions:
+                      - version: 0.130.0
+                        channel: stable
+                        ready: false
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
     put:
       operationId: setInstanceAgentVersions
       tags: [instances]
@@ -18342,6 +18390,69 @@ components:
       properties:
         agent_versions:
           $ref: "#/components/schemas/InstanceAgentVersions"
+
+    InstanceAgentVersionChoice:
+      type: object
+      description: 实例可选的 Agent 版本（第 249、321 项，`getInstanceAgentVersions`）。
+      required: [member_version_choice, applies, runtime_version, agents]
+      properties:
+        member_version_choice:
+          type: boolean
+          description: 租户是否允许成员为自己的实例选择版本（租户的 Agent 制品策略 `member_version_choice`）
+        applies:
+          type: boolean
+          description: 选择是否对这个实例起作用（实际的 Agent CLI 来源为 `package`、Runtime 声明了 agent-packages、机器是 Docker 或 SSH）
+        not_applied_reason:
+          type: string
+          enum: [cli_source_image, runtime_unsupported, target_unsupported]
+          description: |
+            `applies` 为 false 的原因：`cli_source_image` 实例使用镜像中的 CLI（Agent CLI 来源为 `image` 或部署没有配置对象存储），
+            `runtime_unsupported` 实例的 Runtime 版本不支持制品，`target_unsupported` 机器不能挂载制品（K8s、沙箱平台）。
+            `applies` 为 true 时省略
+        runtime_version:
+          type: string
+          description: 判断兼容性所用的 Runtime 版本（实例下次启动使用的版本）；读取不到时为空
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/InstanceAgentVersionOptions"
+
+    InstanceAgentVersionOptions:
+      type: object
+      required: [agent_key, display_name, selected_version, default_version, versions]
+      properties:
+        agent_key:
+          type: string
+          example: claude-code
+        display_name:
+          type: string
+          example: Claude Code
+        selected_version:
+          type: string
+          description: 成员当前的选择（`agent_versions`）；没有选择时为空。可能已不在 `versions` 中（之后被弃用、拉黑或不再兼容）
+        default_version:
+          type: string
+          description: 不选择时使用的版本（租户的固定版本或通道推荐版本，按租户的不兼容回退设置）；没有可用的发布版本时为空
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/InstanceAgentVersionOption"
+
+    InstanceAgentVersionOption:
+      type: object
+      required: [version, channel, ready]
+      properties:
+        version:
+          type: string
+        channel:
+          type: string
+          enum: [stable, beta]
+        released_at:
+          type: string
+          format: date-time
+        ready:
+          type: boolean
+          description: 是否已有就绪的制品；没有时实例启动会使用镜像中的 CLI 并发出实例警告 `agent_package_unavailable`
 
     InstanceAgentVersions:
       type: object
