@@ -41,12 +41,13 @@ func (r ManagedRef) backend() modelgateway.BackendTokenRef {
 }
 
 // holds reports whether the ref is the backend object cur: the same key digest, or (a ref recorded before its key
-// was known, e.g. a New API token whose reveal failed) the same backend object ID.
+// was known, e.g. a New API token whose reveal failed) the same backend object ID and name — the name too, since an
+// ID alone may be another backend's object after the connection was pointed elsewhere.
 func (r ManagedRef) holds(cur modelgateway.BackendTokenRef) bool {
 	switch {
 	case cur.KeyHash != "" && r.KeyHash == cur.KeyHash:
 		return true
-	case r.KeyHash == "" && cur.ExternalID != "" && r.ExternalID == cur.ExternalID:
+	case r.KeyHash == "" && cur.ExternalID != "" && r.ExternalID == cur.ExternalID && r.Name == cur.Name:
 		return true
 	}
 	return false

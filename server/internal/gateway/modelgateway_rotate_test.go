@@ -346,3 +346,28 @@ func (r resolverByProvider) ModelManagementCredential(ctx context.Context, tenan
 	}
 	return m.ModelManagementCredential(ctx, tenantID, providerID)
 }
+
+// TestManagedRefHolds 覆盖托管对象与后端当前 Key 的对应：Key 摘要相同；登记时还没有摘要的按后端 ID 且名称相同（只有 ID 相同可能是
+// 连接改指向的另一个后端上的对象）。
+func TestManagedRefHolds(t *testing.T) {
+	cur := modelgateway.BackendTokenRef{ExternalID: "7", KeyHash: "h1", Name: "opengent-mgw_x-2"}
+	for _, tc := range []struct {
+		name string
+		ref  ManagedRef
+		want bool
+	}{
+		{"same digest", ManagedRef{KeyHash: "h1"}, true},
+		{"other digest, same ID", ManagedRef{KeyHash: "h2", ExternalID: "7", Name: "opengent-mgw_x-2"}, false},
+		{"no digest, same ID and name", ManagedRef{ExternalID: "7", Name: "opengent-mgw_x-2"}, true},
+		{"no digest, same ID, other name", ManagedRef{ExternalID: "7", Name: "opengent-mgw_x-1"}, false},
+		{"no digest, other ID", ManagedRef{ExternalID: "8", Name: "opengent-mgw_x-2"}, false},
+		{"nothing recorded", ManagedRef{}, false},
+	} {
+		if got := tc.ref.holds(cur); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+	if (ManagedRef{}).holds(modelgateway.BackendTokenRef{}) {
+		t.Error("empty current key")
+	}
+}
