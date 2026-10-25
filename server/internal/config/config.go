@@ -65,6 +65,14 @@ type Server struct {
 	Registry Registry `koanf:"registry"`
 	// Sandbox 是沙箱平台驱动的部署开关（M7）。
 	Sandbox Sandbox `koanf:"sandbox"`
+	// ModelProviders 是模型供应商的部署配置（第 233 项）。
+	ModelProviders ModelProviders `koanf:"model_providers"`
+}
+
+// ModelProviders 是模型供应商的部署配置。AutoTestInterval（OPENGENT_MODEL_PROVIDERS__AUTO_TEST_INTERVAL，默认 6h，最短 1h）是
+// 开启了"记住测试结果并定期自动测试"的租户自动测试每个供应商的间隔。
+type ModelProviders struct {
+	AutoTestInterval time.Duration `koanf:"auto_test_interval"`
 }
 
 // Sandbox 是沙箱平台驱动的部署开关。E2BPlatformEgress（OPENGENT_SANDBOX__E2B_PLATFORM_EGRESS，默认关闭）让 e2b 驱动开放
@@ -505,6 +513,7 @@ var serverDefaults = map[string]any{
 	"registry.robot_rotate_before":           "720h",
 	"model_gateway.attempt_unknown_after":    "1h",
 	"model_gateway.model_sync_interval":      "6h",
+	"model_providers.auto_test_interval":     "6h",
 	"model_gateway.public_url":               "",
 	"model_gateway.plugin_digest_mismatch":   PluginDigestMismatchFail,
 	"signup.rate_limit":                      10,
@@ -989,6 +998,9 @@ func (c *Server) Validate() error {
 	}
 	if c.ModelGateway.ModelSyncInterval < time.Hour {
 		errs = append(errs, errors.New("model_gateway.model_sync_interval must be at least 1h"))
+	}
+	if c.ModelProviders.AutoTestInterval < time.Hour {
+		errs = append(errs, errors.New("model_providers.auto_test_interval must be at least 1h"))
 	}
 	if !validPluginDigestMismatch(c.ModelGateway.PluginDigestMismatch) {
 		errs = append(errs, errors.New("model_gateway.plugin_digest_mismatch must be fail or disable_plugin"))

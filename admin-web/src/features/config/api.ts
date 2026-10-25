@@ -11,6 +11,8 @@ export const configKeys = {
     [...configKeys.lifecycle(tenant), "effective", scope] as const,
   quotas: (tenant: string) => [...tenantKeys.all(tenant), "quotas"] as const,
   providers: (tenant: string) => [...tenantKeys.all(tenant), "model-providers"] as const,
+  providerSettings: (tenant: string) =>
+    [...tenantKeys.all(tenant), "model-provider-settings"] as const,
   secrets: (tenant: string) => [...tenantKeys.all(tenant), "secrets"] as const,
   egress: (tenant: string) => [...tenantKeys.all(tenant), "egress"] as const,
 };
@@ -58,6 +60,13 @@ export const providersQuery = (tenant: string) =>
   queryOptions({
     queryKey: configKeys.providers(tenant),
     queryFn: () => api.modelProviders.list({}),
+  });
+
+/** 模型供应商设置：是否记住测试结果并定期自动测试（第 233 项）。 */
+export const providerSettingsQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: configKeys.providerSettings(tenant),
+    queryFn: () => api.modelProviders.getSettings({}),
   });
 
 export const secretsQuery = (

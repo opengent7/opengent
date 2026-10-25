@@ -295,6 +295,7 @@ from .instance_ide import InstanceIde
 from .instance_image_warning import InstanceImageWarning
 from .instance_image_warning_code import InstanceImageWarningCode
 from .instance_list import InstanceList
+from .instance_log_settings import InstanceLogSettings
 from .instance_logs import InstanceLogs
 from .instance_operation import InstanceOperation
 from .instance_rebuild_warning import InstanceRebuildWarning
@@ -592,7 +593,10 @@ from .model_price import ModelPrice
 from .model_price_currency import ModelPriceCurrency
 from .model_provider import ModelProvider
 from .model_provider_credential_mode import ModelProviderCredentialMode
+from .model_provider_last_test import ModelProviderLastTest
 from .model_provider_list import ModelProviderList
+from .model_provider_settings import ModelProviderSettings
+from .model_provider_settings_update import ModelProviderSettingsUpdate
 from .model_provider_type import ModelProviderType
 from .model_route_group import ModelRouteGroup
 from .model_route_group_list import ModelRouteGroupList
@@ -1244,6 +1248,7 @@ __all__ = (
     "InstanceImageWarningCode",
     "InstanceList",
     "InstanceLogs",
+    "InstanceLogSettings",
     "InstanceOperation",
     "InstanceRebuildWarning",
     "InstanceRebuildWarningCode",
@@ -1478,7 +1483,10 @@ __all__ = (
     "ModelPriceCurrency",
     "ModelProvider",
     "ModelProviderCredentialMode",
+    "ModelProviderLastTest",
     "ModelProviderList",
+    "ModelProviderSettings",
+    "ModelProviderSettingsUpdate",
     "ModelProviderType",
     "ModelRouteGroup",
     "ModelRouteGroupList",

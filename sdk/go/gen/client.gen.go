@@ -10424,12 +10424,22 @@ type InstanceList struct {
 	NextPageToken *string    `json:"next_page_token,omitempty"`
 }
 
+// InstanceLogSettings defines model for InstanceLogSettings.
+type InstanceLogSettings struct {
+	// RedactSecrets 返回实例日志前替换格式已知的 Key 与令牌（第 228 项），默认 false：日志按 R12 原样返回（Runtime 本身不写会话内容与密钥）。
+	// 开启后是尽力而为的额外一层，只能挡住格式已知的密钥。
+	RedactSecrets bool `json:"redact_secrets"`
+}
+
 // InstanceLogs defines model for InstanceLogs.
 type InstanceLogs struct {
 	CollectedAt time.Time `json:"collected_at"`
 
 	// Lines 系统日志行（旧的在前；通常是 JSON 结构化日志，超长的行被截断）
 	Lines []string `json:"lines"`
+
+	// Redactions 平台设置 `redact_secrets` 开启时替换掉的 Key / 令牌个数；未开启时省略
+	Redactions *int `json:"redactions,omitempty"`
 
 	// Truncated 更早的行没有返回（超出 `tail`、实例内缓冲已丢弃或超出大小上限）
 	Truncated bool `json:"truncated"`
@@ -12409,8 +12419,11 @@ type ModelProvider struct {
 	// 真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
 	CredentialMode ModelProviderCredentialMode `json:"credential_mode"`
 	Id             string                      `json:"id"`
-	Models         []ProviderModel             `json:"models"`
-	Name           string                      `json:"name"`
+
+	// LastTest 最近一次连通性测试的结果（第 233 项）：只在模型供应商设置 `auto_test` 开启且测试过时返回。不含上游正文、地址与 Key。
+	LastTest *ModelProviderLastTest `json:"last_test,omitempty"`
+	Models   []ProviderModel        `json:"models"`
+	Name     string                 `json:"name"`
 
 	// SecretId 引用的租户级 `api_key` 密钥
 	SecretId  string            `json:"secret_id"`
@@ -12425,9 +12438,35 @@ type ModelProviderCredentialMode string
 // ModelProviderType defines model for ModelProvider.Type.
 type ModelProviderType string
 
+// ModelProviderLastTest 最近一次连通性测试的结果（第 233 项）：只在模型供应商设置 `auto_test` 开启且测试过时返回。不含上游正文、地址与 Key。
+type ModelProviderLastTest struct {
+	// Automatic 由定期自动测试得到（否则为管理员手动测试）
+	Automatic bool      `json:"automatic"`
+	CheckedAt time.Time `json:"checked_at"`
+
+	// ErrorClass 失败分类，与 `testModelProvider` 相同；成功时省略
+	ErrorClass *string `json:"error_class,omitempty"`
+	LatencyMs  int64   `json:"latency_ms"`
+	Ok         bool    `json:"ok"`
+}
+
 // ModelProviderList defines model for ModelProviderList.
 type ModelProviderList struct {
 	Items []ModelProvider `json:"items"`
+}
+
+// ModelProviderSettings defines model for ModelProviderSettings.
+type ModelProviderSettings struct {
+	// AutoTest 记住最近一次测试结果并定期自动测试（默认 false）
+	AutoTest bool `json:"auto_test"`
+
+	// AutoTestIntervalMinutes 自动测试的间隔（部署配置 `model_providers.auto_test_interval`，默认 360 分钟）
+	AutoTestIntervalMinutes int `json:"auto_test_interval_minutes"`
+}
+
+// ModelProviderSettingsUpdate defines model for ModelProviderSettingsUpdate.
+type ModelProviderSettingsUpdate struct {
+	AutoTest bool `json:"auto_test"`
 }
 
 // ModelRouteGroup defines model for ModelRouteGroup.
@@ -14745,6 +14784,11 @@ type TenantSecurityPolicy struct {
 	// 名字判断。省略时保持当前值；下一个请求即生效。
 	ContinuationModelMismatch *TenantSecurityPolicyContinuationModelMismatch `json:"continuation_model_mismatch,omitempty"`
 
+	// HideTenantEgressRules 对不能管理租户级出站规则的调用者隐藏租户级规则（第 197 项），默认 false：成员删除租户级规则时返回 `PERMISSION_DENIED`，
+	// 按项目列出规则时包含租户级规则。开启后这些调用者（项目管理员、成员）删除租户级规则一律得到 `NOT_FOUND`（与规则不存在
+	// 相同），`listEgressRules?project_id=` 只返回该项目自己的规则；租户管理员不受影响。规则本身照常生效。省略时保持当前值。
+	HideTenantEgressRules *bool `json:"hide_tenant_egress_rules,omitempty"`
+
 	// IdeExtensionGalleryUrl `ide_extension_marketplace=custom` 时必填：Open VSX 兼容市场的根地址（如 `https://open-vsx.example.com`），必须为
 	// `https`，不能带用户信息、查询参数或片段；平台据此拼出 `/vscode/gallery`、`/vscode/item` 与 `/vscode/unpkg/…`。
 	// 省略时保持当前值；传空字符串清除。
@@ -14815,6 +14859,12 @@ type TenantSecurityPolicy struct {
 	// 不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。
 	// 节点型目标（Docker / K8s / SSH）不受影响（启动时就换镜像）。省略时保持当前值。
 	SandboxUpgradeApply *TenantSecurityPolicySandboxUpgradeApply `json:"sandbox_upgrade_apply,omitempty"`
+
+	// TargetsRequireProjectMembership 只对至少属于一个项目的成员显示机器与节点（第 198 项），默认 false：可见范围为"全租户"的机器对租户内所有成员可见，
+	// 包括还没加入任何项目的成员。开启后不属于任何项目的成员 `listTargets` 返回空列表，`getTarget` 与 `listTargetNodes`
+	// 返回 `NOT_FOUND`；租户管理员与项目成员不受影响（项目成员看到的范围仍按"全租户可见 + 指定给所属项目"计算）。
+	// 省略时保持当前值。
+	TargetsRequireProjectMembership *bool `json:"targets_require_project_membership,omitempty"`
 }
 
 // TenantSecurityPolicyBreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
@@ -16991,6 +17041,21 @@ type RevokeModelVirtualKeyParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetModelProviderSettingsParams defines parameters for GetModelProviderSettings.
+type GetModelProviderSettingsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateModelProviderSettingsParams defines parameters for UpdateModelProviderSettings.
+type UpdateModelProviderSettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelProvidersParams defines parameters for ListModelProviders.
 type ListModelProvidersParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -17182,6 +17247,12 @@ type ListPlatformImageBuildsParams struct {
 
 // ListPlatformImageBuildsParamsStatus defines parameters for ListPlatformImageBuilds.
 type ListPlatformImageBuildsParamsStatus string
+
+// UpdateInstanceLogSettingsParams defines parameters for UpdateInstanceLogSettings.
+type UpdateInstanceLogSettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
 
 // UpdateModelGatewaySettingsParams defines parameters for UpdateModelGatewaySettings.
 type UpdateModelGatewaySettingsParams struct {
@@ -18477,6 +18548,9 @@ type CreateModelCatalogEntryJSONRequestBody = CreateModelCatalogEntryRequest
 // UpdateModelCatalogEntryJSONRequestBody defines body for UpdateModelCatalogEntry for application/json ContentType.
 type UpdateModelCatalogEntryJSONRequestBody = UpdateModelCatalogEntryRequest
 
+// UpdateModelProviderSettingsJSONRequestBody defines body for UpdateModelProviderSettings for application/json ContentType.
+type UpdateModelProviderSettingsJSONRequestBody = ModelProviderSettingsUpdate
+
 // CreateModelProviderJSONRequestBody defines body for CreateModelProvider for application/json ContentType.
 type CreateModelProviderJSONRequestBody = CreateModelProviderRequest
 
@@ -18503,6 +18577,9 @@ type CreatePlatformBrandAssetJSONRequestBody = BrandAssetUpload
 
 // UpdateImageBuildSettingsJSONRequestBody defines body for UpdateImageBuildSettings for application/json ContentType.
 type UpdateImageBuildSettingsJSONRequestBody = ImageBuildSettings
+
+// UpdateInstanceLogSettingsJSONRequestBody defines body for UpdateInstanceLogSettings for application/json ContentType.
+type UpdateInstanceLogSettingsJSONRequestBody = InstanceLogSettings
 
 // UpdateModelGatewaySettingsJSONRequestBody defines body for UpdateModelGatewaySettings for application/json ContentType.
 type UpdateModelGatewaySettingsJSONRequestBody = ModelGatewaySettingsUpdate
@@ -19852,7 +19929,8 @@ type ClientInterface interface {
 	// ListEgressRules 出站规则
 	//
 	// 不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
-	// 项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	// 项目成员可以查看）。租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理租户级规则的调用者按项目列出时只得到该项目
+	// 自己的规则（第 197 项）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 	//
 	// Corresponds with GET /egress-rules (the `ListEgressRules` operationId).
 	ListEgressRules(ctx context.Context, params *ListEgressRulesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -19887,7 +19965,8 @@ type ClientInterface interface {
 
 	// DeleteEgressRule 删除出站规则
 	//
-	// 权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	// 权限同新增（项目管理员可以删除本项目的规则）。租户级规则对不能管理它的调用者返回 `PERMISSION_DENIED`；租户安全策略
+	// `hide_tenant_egress_rules` 开启时改为 `NOT_FOUND`，与规则不存在相同（第 197 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 	//
 	// Corresponds with DELETE /egress-rules/{rule} (the `DeleteEgressRule` operationId).
 	DeleteEgressRule(ctx context.Context, rule string, params *DeleteEgressRuleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -20164,7 +20243,10 @@ type ClientInterface interface {
 	// 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
 	// `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
 	// （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-	// 对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+	// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+	// 返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
+	// `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
+	// 读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
 	// 错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
 	// `INSTANCE_UNAVAILABLE`。
 	//
@@ -21522,6 +21604,38 @@ type ClientInterface interface {
 	// Corresponds with POST /model-gateway/virtual-keys/{key}:revoke (the `RevokeModelVirtualKey` operationId).
 	RevokeModelVirtualKey(ctx context.Context, key ModelVirtualKeyPath, params *RevokeModelVirtualKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetModelProviderSettings 模型供应商设置
+	//
+	// 租户管理员（第 233 项）：是否记住最近一次连通性测试的结果并定期自动测试。默认关闭：`testModelProvider` 的结果只在响应中返回，
+	// 不保存，列表里没有状态。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Corresponds with GET /model-provider-settings (the `GetModelProviderSettings` operationId).
+	GetModelProviderSettings(ctx context.Context, params *GetModelProviderSettingsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelProviderSettingsWithBody 修改模型供应商设置
+	//
+	// 租户管理员，写审计 `updateModelProviderSettings`。开启 `auto_test` 后：手动测试的结果（是否成功、失败分类、耗时与时间，不含上游
+	// 正文、地址与 Key）保存在供应商上，列表与详情返回 `last_test`；控制面按部署配置 `model_providers.auto_test_interval`（默认 6 小时，
+	// 响应的 `auto_test_interval_minutes`）经 Gateway 自动测试每个供应商并更新结果（自动测试不写审计，只写日志）。修改供应商时清除
+	// 它的结果；关闭开关时清除本租户全部结果并停止自动测试。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /model-provider-settings (the `UpdateModelProviderSettings` operationId).
+	UpdateModelProviderSettingsWithBody(ctx context.Context, params *UpdateModelProviderSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelProviderSettings 修改模型供应商设置
+	//
+	// 租户管理员，写审计 `updateModelProviderSettings`。开启 `auto_test` 后：手动测试的结果（是否成功、失败分类、耗时与时间，不含上游
+	// 正文、地址与 Key）保存在供应商上，列表与详情返回 `last_test`；控制面按部署配置 `model_providers.auto_test_interval`（默认 6 小时，
+	// 响应的 `auto_test_interval_minutes`）经 Gateway 自动测试每个供应商并更新结果（自动测试不写审计，只写日志）。修改供应商时清除
+	// 它的结果；关闭开关时清除本租户全部结果并停止自动测试。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /model-provider-settings (the `UpdateModelProviderSettings` operationId).
+	UpdateModelProviderSettings(ctx context.Context, params *UpdateModelProviderSettingsParams, body UpdateModelProviderSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListModelProviders 模型供应商列表
 	//
 	// 租户管理员。API Key 只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。.
@@ -21602,7 +21716,8 @@ type ClientInterface interface {
 	// （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
 	// 不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
 	// `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
-	// 测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 测试。写审计 `testModelProvider`。`updateModelProviderSettings` 的 `auto_test` 开启时同时把结果保存为供应商的 `last_test`。
+	// 部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
 	//
 	// Corresponds with POST /model-providers/{provider}:test (the `TestModelProvider` operationId).
@@ -21853,6 +21968,34 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
 	ListPlatformImageBuilds(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetInstanceLogSettings 实例日志设置
+	//
+	// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认关闭，与开关出现之前的行为相同。
+	// 错误码：`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /platform/instance-log-settings (the `GetInstanceLogSettings` operationId).
+	GetInstanceLogSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateInstanceLogSettingsWithBody 修改实例日志设置
+	//
+	// 超级管理员，整体替换（写审计 `updateInstanceLogSettings`）。下一次读取实例日志即生效，对全部租户生效。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /platform/instance-log-settings (the `UpdateInstanceLogSettings` operationId).
+	UpdateInstanceLogSettingsWithBody(ctx context.Context, params *UpdateInstanceLogSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateInstanceLogSettings 修改实例日志设置
+	//
+	// 超级管理员，整体替换（写审计 `updateInstanceLogSettings`）。下一次读取实例日志即生效，对全部租户生效。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /platform/instance-log-settings (the `UpdateInstanceLogSettings` operationId).
+	UpdateInstanceLogSettings(ctx context.Context, params *UpdateInstanceLogSettingsParams, body UpdateInstanceLogSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetModelGatewaySettings 模型网关的平台设置
 	//
@@ -22869,7 +23012,8 @@ type ClientInterface interface {
 	// ListTargets 机器列表
 	//
 	// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
-	// 指定 `project_id` 时只返回该项目可用的机器。错误码：`NOT_FOUND`（项目）。
+	// 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
+	// 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 	//
 	// Corresponds with GET /targets (the `ListTargets` operationId).
 	ListTargets(ctx context.Context, params *ListTargetsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -22915,7 +23059,8 @@ type ClientInterface interface {
 
 	// GetTarget 机器详情
 	//
-	// 看不到的机器返回 404。错误码：`NOT_FOUND`。.
+	// 看不到的机器返回 404（租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的成员看不到任何机器）。
+	// 错误码：`NOT_FOUND`。
 	//
 	// Corresponds with GET /targets/{target} (the `GetTarget` operationId).
 	GetTarget(ctx context.Context, target string, params *GetTargetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -23008,7 +23153,8 @@ type ClientInterface interface {
 
 	// ListTargetNodes 节点列表
 	//
-	// 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。错误码：`NOT_FOUND`。.
+	// 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。可见范围与 `getTarget` 相同。
+	// 错误码：`NOT_FOUND`。
 	//
 	// Corresponds with GET /targets/{target}/nodes (the `ListTargetNodes` operationId).
 	ListTargetNodes(ctx context.Context, target string, params *ListTargetNodesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -25988,7 +26134,8 @@ func (c *Client) RejectEgressRuleRequest(ctx context.Context, egressRequest stri
 // ListEgressRules 出站规则
 //
 // 不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
-// 项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+// 项目成员可以查看）。租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理租户级规则的调用者按项目列出时只得到该项目
+// 自己的规则（第 197 项）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 //
 // Corresponds with GET /egress-rules (the `ListEgressRules` operationId).
 func (c *Client) ListEgressRules(ctx context.Context, params *ListEgressRulesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -26053,7 +26200,8 @@ func (c *Client) CreateEgressRule(ctx context.Context, params *CreateEgressRuleP
 
 // DeleteEgressRule 删除出站规则
 //
-// 权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+// 权限同新增（项目管理员可以删除本项目的规则）。租户级规则对不能管理它的调用者返回 `PERMISSION_DENIED`；租户安全策略
+// `hide_tenant_egress_rules` 开启时改为 `NOT_FOUND`，与规则不存在相同（第 197 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 //
 // Corresponds with DELETE /egress-rules/{rule} (the `DeleteEgressRule` operationId).
 func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *DeleteEgressRuleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -26560,7 +26708,10 @@ func (c *Client) CreateGatewayTicket(ctx context.Context, instance InstancePath,
 // 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
 // `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
 // （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-// 对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+// 返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
+// `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
+// 读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
 // 错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
 // `INSTANCE_UNAVAILABLE`。
 //
@@ -29140,6 +29291,68 @@ func (c *Client) RevokeModelVirtualKey(ctx context.Context, key ModelVirtualKeyP
 	return c.Client.Do(req)
 }
 
+// GetModelProviderSettings 模型供应商设置
+//
+// 租户管理员（第 233 项）：是否记住最近一次连通性测试的结果并定期自动测试。默认关闭：`testModelProvider` 的结果只在响应中返回，
+// 不保存，列表里没有状态。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Corresponds with GET /model-provider-settings (the `GetModelProviderSettings` operationId).
+func (c *Client) GetModelProviderSettings(ctx context.Context, params *GetModelProviderSettingsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelProviderSettingsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelProviderSettingsWithBody 修改模型供应商设置
+//
+// 租户管理员，写审计 `updateModelProviderSettings`。开启 `auto_test` 后：手动测试的结果（是否成功、失败分类、耗时与时间，不含上游
+// 正文、地址与 Key）保存在供应商上，列表与详情返回 `last_test`；控制面按部署配置 `model_providers.auto_test_interval`（默认 6 小时，
+// 响应的 `auto_test_interval_minutes`）经 Gateway 自动测试每个供应商并更新结果（自动测试不写审计，只写日志）。修改供应商时清除
+// 它的结果；关闭开关时清除本租户全部结果并停止自动测试。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /model-provider-settings (the `UpdateModelProviderSettings` operationId).
+func (c *Client) UpdateModelProviderSettingsWithBody(ctx context.Context, params *UpdateModelProviderSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelProviderSettingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelProviderSettings 修改模型供应商设置
+//
+// 租户管理员，写审计 `updateModelProviderSettings`。开启 `auto_test` 后：手动测试的结果（是否成功、失败分类、耗时与时间，不含上游
+// 正文、地址与 Key）保存在供应商上，列表与详情返回 `last_test`；控制面按部署配置 `model_providers.auto_test_interval`（默认 6 小时，
+// 响应的 `auto_test_interval_minutes`）经 Gateway 自动测试每个供应商并更新结果（自动测试不写审计，只写日志）。修改供应商时清除
+// 它的结果；关闭开关时清除本租户全部结果并停止自动测试。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /model-provider-settings (the `UpdateModelProviderSettings` operationId).
+func (c *Client) UpdateModelProviderSettings(ctx context.Context, params *UpdateModelProviderSettingsParams, body UpdateModelProviderSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelProviderSettingsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListModelProviders 模型供应商列表
 //
 // 租户管理员。API Key 只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。.
@@ -29290,7 +29503,8 @@ func (c *Client) UpdateModelProvider(ctx context.Context, provider string, param
 // （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
 // 不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
 // `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
-// 测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 测试。写审计 `testModelProvider`。`updateModelProviderSettings` 的 `auto_test` 开启时同时把结果保存为供应商的 `last_test`。
+// 部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
 //
 // Corresponds with POST /model-providers/{provider}:test (the `TestModelProvider` operationId).
@@ -29792,6 +30006,64 @@ func (c *Client) UpdateImageBuildSettings(ctx context.Context, params *UpdateIma
 // Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
 func (c *Client) ListPlatformImageBuilds(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListPlatformImageBuildsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetInstanceLogSettings 实例日志设置
+//
+// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认关闭，与开关出现之前的行为相同。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/instance-log-settings (the `GetInstanceLogSettings` operationId).
+func (c *Client) GetInstanceLogSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetInstanceLogSettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateInstanceLogSettingsWithBody 修改实例日志设置
+//
+// 超级管理员，整体替换（写审计 `updateInstanceLogSettings`）。下一次读取实例日志即生效，对全部租户生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /platform/instance-log-settings (the `UpdateInstanceLogSettings` operationId).
+func (c *Client) UpdateInstanceLogSettingsWithBody(ctx context.Context, params *UpdateInstanceLogSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateInstanceLogSettingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateInstanceLogSettings 修改实例日志设置
+//
+// 超级管理员，整体替换（写审计 `updateInstanceLogSettings`）。下一次读取实例日志即生效，对全部租户生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /platform/instance-log-settings (the `UpdateInstanceLogSettings` operationId).
+func (c *Client) UpdateInstanceLogSettings(ctx context.Context, params *UpdateInstanceLogSettingsParams, body UpdateInstanceLogSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateInstanceLogSettingsRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -31907,7 +32179,8 @@ func (c *Client) CreateSkillVersion(ctx context.Context, skill string, params *C
 // ListTargets 机器列表
 //
 // 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
-// 指定 `project_id` 时只返回该项目可用的机器。错误码：`NOT_FOUND`（项目）。
+// 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
+// 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 //
 // Corresponds with GET /targets (the `ListTargets` operationId).
 func (c *Client) ListTargets(ctx context.Context, params *ListTargetsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -31993,7 +32266,8 @@ func (c *Client) DeleteTarget(ctx context.Context, target string, params *Delete
 
 // GetTarget 机器详情
 //
-// 看不到的机器返回 404。错误码：`NOT_FOUND`。.
+// 看不到的机器返回 404（租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的成员看不到任何机器）。
+// 错误码：`NOT_FOUND`。
 //
 // Corresponds with GET /targets/{target} (the `GetTarget` operationId).
 func (c *Client) GetTarget(ctx context.Context, target string, params *GetTargetParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -32176,7 +32450,8 @@ func (c *Client) GetTargetK8sRbac(ctx context.Context, target string, params *Ge
 
 // ListTargetNodes 节点列表
 //
-// 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。错误码：`NOT_FOUND`。.
+// 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。可见范围与 `getTarget` 相同。
+// 错误码：`NOT_FOUND`。
 //
 // Corresponds with GET /targets/{target}/nodes (the `ListTargetNodes` operationId).
 func (c *Client) ListTargetNodes(ctx context.Context, target string, params *ListTargetNodesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -45761,6 +46036,110 @@ func NewRevokeModelVirtualKeyRequest(server string, key ModelVirtualKeyPath, par
 	return req, nil
 }
 
+// NewGetModelProviderSettingsRequest constructs an http.Request for the GetModelProviderSettings method
+func NewGetModelProviderSettingsRequest(server string, params *GetModelProviderSettingsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-provider-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateModelProviderSettingsRequest calls the generic UpdateModelProviderSettings builder with application/json body
+func NewUpdateModelProviderSettingsRequest(server string, params *UpdateModelProviderSettingsParams, body UpdateModelProviderSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateModelProviderSettingsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateModelProviderSettingsRequestWithBody constructs an http.Request for the UpdateModelProviderSettings method, with any body, and a specified content type
+func NewUpdateModelProviderSettingsRequestWithBody(server string, params *UpdateModelProviderSettingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-provider-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelProvidersRequest constructs an http.Request for the ListModelProviders method
 func NewListModelProvidersRequest(server string, params *ListModelProvidersParams) (*http.Request, error) {
 	var err error
@@ -47243,6 +47622,88 @@ func NewListPlatformImageBuildsRequest(server string, params *ListPlatformImageB
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetInstanceLogSettingsRequest constructs an http.Request for the GetInstanceLogSettings method
+func NewGetInstanceLogSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/instance-log-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateInstanceLogSettingsRequest calls the generic UpdateInstanceLogSettings builder with application/json body
+func NewUpdateInstanceLogSettingsRequest(server string, params *UpdateInstanceLogSettingsParams, body UpdateInstanceLogSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateInstanceLogSettingsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateInstanceLogSettingsRequestWithBody constructs an http.Request for the UpdateInstanceLogSettings method, with any body, and a specified content type
+func NewUpdateInstanceLogSettingsRequestWithBody(server string, params *UpdateInstanceLogSettingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/instance-log-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -57243,7 +57704,8 @@ type ClientWithResponsesInterface interface {
 	// ListEgressRulesWithResponse 出站规则
 	//
 	// 不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
-	// 项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	// 项目成员可以查看）。租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理租户级规则的调用者按项目列出时只得到该项目
+	// 自己的规则（第 197 项）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -57280,7 +57742,8 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteEgressRuleWithResponse 删除出站规则
 	//
-	// 权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	// 权限同新增（项目管理员可以删除本项目的规则）。租户级规则对不能管理它的调用者返回 `PERMISSION_DENIED`；租户安全策略
+	// `hide_tenant_egress_rules` 开启时改为 `NOT_FOUND`，与规则不存在相同（第 197 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -57579,7 +58042,10 @@ type ClientWithResponsesInterface interface {
 	// 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
 	// `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
 	// （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-	// 对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+	// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+	// 返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
+	// `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
+	// 读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
 	// 错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
 	// `INSTANCE_UNAVAILABLE`。
 	//
@@ -59073,6 +59539,40 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /model-gateway/virtual-keys/{key}:revoke (the `RevokeModelVirtualKey` operationId).
 	RevokeModelVirtualKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *RevokeModelVirtualKeyParams, reqEditors ...RequestEditorFn) (*RevokeModelVirtualKeyResp, error)
 
+	// GetModelProviderSettingsWithResponse 模型供应商设置
+	//
+	// 租户管理员（第 233 项）：是否记住最近一次连通性测试的结果并定期自动测试。默认关闭：`testModelProvider` 的结果只在响应中返回，
+	// 不保存，列表里没有状态。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-provider-settings (the `GetModelProviderSettings` operationId).
+	GetModelProviderSettingsWithResponse(ctx context.Context, params *GetModelProviderSettingsParams, reqEditors ...RequestEditorFn) (*GetModelProviderSettingsResp, error)
+
+	// UpdateModelProviderSettingsWithBodyWithResponse 修改模型供应商设置
+	//
+	// 租户管理员，写审计 `updateModelProviderSettings`。开启 `auto_test` 后：手动测试的结果（是否成功、失败分类、耗时与时间，不含上游
+	// 正文、地址与 Key）保存在供应商上，列表与详情返回 `last_test`；控制面按部署配置 `model_providers.auto_test_interval`（默认 6 小时，
+	// 响应的 `auto_test_interval_minutes`）经 Gateway 自动测试每个供应商并更新结果（自动测试不写审计，只写日志）。修改供应商时清除
+	// 它的结果；关闭开关时清除本租户全部结果并停止自动测试。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /model-provider-settings (the `UpdateModelProviderSettings` operationId).
+	UpdateModelProviderSettingsWithBodyWithResponse(ctx context.Context, params *UpdateModelProviderSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelProviderSettingsResp, error)
+
+	// UpdateModelProviderSettingsWithResponse 修改模型供应商设置
+	//
+	// 租户管理员，写审计 `updateModelProviderSettings`。开启 `auto_test` 后：手动测试的结果（是否成功、失败分类、耗时与时间，不含上游
+	// 正文、地址与 Key）保存在供应商上，列表与详情返回 `last_test`；控制面按部署配置 `model_providers.auto_test_interval`（默认 6 小时，
+	// 响应的 `auto_test_interval_minutes`）经 Gateway 自动测试每个供应商并更新结果（自动测试不写审计，只写日志）。修改供应商时清除
+	// 它的结果；关闭开关时清除本租户全部结果并停止自动测试。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /model-provider-settings (the `UpdateModelProviderSettings` operationId).
+	UpdateModelProviderSettingsWithResponse(ctx context.Context, params *UpdateModelProviderSettingsParams, body UpdateModelProviderSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelProviderSettingsResp, error)
+
 	// ListModelProvidersWithResponse 模型供应商列表
 	//
 	// 租户管理员。API Key 只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。.
@@ -59159,7 +59659,8 @@ type ClientWithResponsesInterface interface {
 	// （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
 	// 不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
 	// `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
-	// 测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 测试。写审计 `testModelProvider`。`updateModelProviderSettings` 的 `auto_test` 开启时同时把结果保存为供应商的 `last_test`。
+	// 部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -59434,6 +59935,36 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
 	ListPlatformImageBuildsWithResponse(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*ListPlatformImageBuildsResp, error)
+
+	// GetInstanceLogSettingsWithResponse 实例日志设置
+	//
+	// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认关闭，与开关出现之前的行为相同。
+	// 错误码：`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/instance-log-settings (the `GetInstanceLogSettings` operationId).
+	GetInstanceLogSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetInstanceLogSettingsResp, error)
+
+	// UpdateInstanceLogSettingsWithBodyWithResponse 修改实例日志设置
+	//
+	// 超级管理员，整体替换（写审计 `updateInstanceLogSettings`）。下一次读取实例日志即生效，对全部租户生效。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/instance-log-settings (the `UpdateInstanceLogSettings` operationId).
+	UpdateInstanceLogSettingsWithBodyWithResponse(ctx context.Context, params *UpdateInstanceLogSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateInstanceLogSettingsResp, error)
+
+	// UpdateInstanceLogSettingsWithResponse 修改实例日志设置
+	//
+	// 超级管理员，整体替换（写审计 `updateInstanceLogSettings`）。下一次读取实例日志即生效，对全部租户生效。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/instance-log-settings (the `UpdateInstanceLogSettings` operationId).
+	UpdateInstanceLogSettingsWithResponse(ctx context.Context, params *UpdateInstanceLogSettingsParams, body UpdateInstanceLogSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateInstanceLogSettingsResp, error)
 
 	// GetModelGatewaySettingsWithResponse 模型网关的平台设置
 	//
@@ -60552,7 +61083,8 @@ type ClientWithResponsesInterface interface {
 	// ListTargetsWithResponse 机器列表
 	//
 	// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
-	// 指定 `project_id` 时只返回该项目可用的机器。错误码：`NOT_FOUND`（项目）。
+	// 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
+	// 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -60602,7 +61134,8 @@ type ClientWithResponsesInterface interface {
 
 	// GetTargetWithResponse 机器详情
 	//
-	// 看不到的机器返回 404。错误码：`NOT_FOUND`。.
+	// 看不到的机器返回 404（租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的成员看不到任何机器）。
+	// 错误码：`NOT_FOUND`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -60705,7 +61238,8 @@ type ClientWithResponsesInterface interface {
 
 	// ListTargetNodesWithResponse 节点列表
 	//
-	// 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。错误码：`NOT_FOUND`。.
+	// 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。可见范围与 `getTarget` 相同。
+	// 错误码：`NOT_FOUND`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -74499,6 +75033,137 @@ func (r RevokeModelVirtualKeyResp) ContentType() string {
 	return ""
 }
 
+type GetModelProviderSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelProviderSettings
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelProviderSettingsResp) GetJSON200() *ModelProviderSettings {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelProviderSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelProviderSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelProviderSettingsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelProviderSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelProviderSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelProviderSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelProviderSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateModelProviderSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelProviderSettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateModelProviderSettingsResp) GetJSON200() *ModelProviderSettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateModelProviderSettingsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateModelProviderSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateModelProviderSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateModelProviderSettingsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateModelProviderSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateModelProviderSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateModelProviderSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateModelProviderSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListModelProvidersResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -76097,6 +76762,123 @@ func (r ListPlatformImageBuildsResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListPlatformImageBuildsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetInstanceLogSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InstanceLogSettings
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetInstanceLogSettingsResp) GetJSON200() *InstanceLogSettings {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetInstanceLogSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetInstanceLogSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetInstanceLogSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetInstanceLogSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetInstanceLogSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetInstanceLogSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateInstanceLogSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InstanceLogSettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateInstanceLogSettingsResp) GetJSON200() *InstanceLogSettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateInstanceLogSettingsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateInstanceLogSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateInstanceLogSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateInstanceLogSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateInstanceLogSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateInstanceLogSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateInstanceLogSettingsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -87974,7 +88756,8 @@ func (c *ClientWithResponses) RejectEgressRuleRequestWithResponse(ctx context.Co
 // ListEgressRulesWithResponse 出站规则
 //
 // 不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
-// 项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+// 项目成员可以查看）。租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理租户级规则的调用者按项目列出时只得到该项目
+// 自己的规则（第 197 项）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -88029,7 +88812,8 @@ func (c *ClientWithResponses) CreateEgressRuleWithResponse(ctx context.Context, 
 
 // DeleteEgressRuleWithResponse 删除出站规则
 //
-// 权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+// 权限同新增（项目管理员可以删除本项目的规则）。租户级规则对不能管理它的调用者返回 `PERMISSION_DENIED`；租户安全策略
+// `hide_tenant_egress_rules` 开启时改为 `NOT_FOUND`，与规则不存在相同（第 197 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -88466,7 +89250,10 @@ func (c *ClientWithResponses) CreateGatewayTicketWithResponse(ctx context.Contex
 // 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
 // `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
 // （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-// 对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+// 返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
+// `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
+// 读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
 // 错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
 // `INSTANCE_UNAVAILABLE`。
 //
@@ -90694,6 +91481,58 @@ func (c *ClientWithResponses) RevokeModelVirtualKeyWithResponse(ctx context.Cont
 	return ParseRevokeModelVirtualKeyResp(rsp)
 }
 
+// GetModelProviderSettingsWithResponse 模型供应商设置
+//
+// 租户管理员（第 233 项）：是否记住最近一次连通性测试的结果并定期自动测试。默认关闭：`testModelProvider` 的结果只在响应中返回，
+// 不保存，列表里没有状态。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-provider-settings (the `GetModelProviderSettings` operationId).
+func (c *ClientWithResponses) GetModelProviderSettingsWithResponse(ctx context.Context, params *GetModelProviderSettingsParams, reqEditors ...RequestEditorFn) (*GetModelProviderSettingsResp, error) {
+	rsp, err := c.GetModelProviderSettings(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelProviderSettingsResp(rsp)
+}
+
+// UpdateModelProviderSettingsWithBodyWithResponse 修改模型供应商设置
+//
+// 租户管理员，写审计 `updateModelProviderSettings`。开启 `auto_test` 后：手动测试的结果（是否成功、失败分类、耗时与时间，不含上游
+// 正文、地址与 Key）保存在供应商上，列表与详情返回 `last_test`；控制面按部署配置 `model_providers.auto_test_interval`（默认 6 小时，
+// 响应的 `auto_test_interval_minutes`）经 Gateway 自动测试每个供应商并更新结果（自动测试不写审计，只写日志）。修改供应商时清除
+// 它的结果；关闭开关时清除本租户全部结果并停止自动测试。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /model-provider-settings (the `UpdateModelProviderSettings` operationId).
+func (c *ClientWithResponses) UpdateModelProviderSettingsWithBodyWithResponse(ctx context.Context, params *UpdateModelProviderSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelProviderSettingsResp, error) {
+	rsp, err := c.UpdateModelProviderSettingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelProviderSettingsResp(rsp)
+}
+
+// UpdateModelProviderSettingsWithResponse 修改模型供应商设置
+//
+// 租户管理员，写审计 `updateModelProviderSettings`。开启 `auto_test` 后：手动测试的结果（是否成功、失败分类、耗时与时间，不含上游
+// 正文、地址与 Key）保存在供应商上，列表与详情返回 `last_test`；控制面按部署配置 `model_providers.auto_test_interval`（默认 6 小时，
+// 响应的 `auto_test_interval_minutes`）经 Gateway 自动测试每个供应商并更新结果（自动测试不写审计，只写日志）。修改供应商时清除
+// 它的结果；关闭开关时清除本租户全部结果并停止自动测试。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /model-provider-settings (the `UpdateModelProviderSettings` operationId).
+func (c *ClientWithResponses) UpdateModelProviderSettingsWithResponse(ctx context.Context, params *UpdateModelProviderSettingsParams, body UpdateModelProviderSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelProviderSettingsResp, error) {
+	rsp, err := c.UpdateModelProviderSettings(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelProviderSettingsResp(rsp)
+}
+
 // ListModelProvidersWithResponse 模型供应商列表
 //
 // 租户管理员。API Key 只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。.
@@ -90822,7 +91661,8 @@ func (c *ClientWithResponses) UpdateModelProviderWithResponse(ctx context.Contex
 // （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
 // 不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
 // `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
-// 测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 测试。写审计 `testModelProvider`。`updateModelProviderSettings` 的 `auto_test` 开启时同时把结果保存为供应商的 `last_test`。
+// 部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -91252,6 +92092,54 @@ func (c *ClientWithResponses) ListPlatformImageBuildsWithResponse(ctx context.Co
 		return nil, err
 	}
 	return ParseListPlatformImageBuildsResp(rsp)
+}
+
+// GetInstanceLogSettingsWithResponse 实例日志设置
+//
+// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认关闭，与开关出现之前的行为相同。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/instance-log-settings (the `GetInstanceLogSettings` operationId).
+func (c *ClientWithResponses) GetInstanceLogSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetInstanceLogSettingsResp, error) {
+	rsp, err := c.GetInstanceLogSettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetInstanceLogSettingsResp(rsp)
+}
+
+// UpdateInstanceLogSettingsWithBodyWithResponse 修改实例日志设置
+//
+// 超级管理员，整体替换（写审计 `updateInstanceLogSettings`）。下一次读取实例日志即生效，对全部租户生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/instance-log-settings (the `UpdateInstanceLogSettings` operationId).
+func (c *ClientWithResponses) UpdateInstanceLogSettingsWithBodyWithResponse(ctx context.Context, params *UpdateInstanceLogSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateInstanceLogSettingsResp, error) {
+	rsp, err := c.UpdateInstanceLogSettingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateInstanceLogSettingsResp(rsp)
+}
+
+// UpdateInstanceLogSettingsWithResponse 修改实例日志设置
+//
+// 超级管理员，整体替换（写审计 `updateInstanceLogSettings`）。下一次读取实例日志即生效，对全部租户生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/instance-log-settings (the `UpdateInstanceLogSettings` operationId).
+func (c *ClientWithResponses) UpdateInstanceLogSettingsWithResponse(ctx context.Context, params *UpdateInstanceLogSettingsParams, body UpdateInstanceLogSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateInstanceLogSettingsResp, error) {
+	rsp, err := c.UpdateInstanceLogSettings(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateInstanceLogSettingsResp(rsp)
 }
 
 // GetModelGatewaySettingsWithResponse 模型网关的平台设置
@@ -93025,7 +93913,8 @@ func (c *ClientWithResponses) CreateSkillVersionWithResponse(ctx context.Context
 // ListTargetsWithResponse 机器列表
 //
 // 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
-// 指定 `project_id` 时只返回该项目可用的机器。错误码：`NOT_FOUND`（项目）。
+// 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
+// 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -93099,7 +93988,8 @@ func (c *ClientWithResponses) DeleteTargetWithResponse(ctx context.Context, targ
 
 // GetTargetWithResponse 机器详情
 //
-// 看不到的机器返回 404。错误码：`NOT_FOUND`。.
+// 看不到的机器返回 404（租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的成员看不到任何机器）。
+// 错误码：`NOT_FOUND`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -93256,7 +94146,8 @@ func (c *ClientWithResponses) GetTargetK8sRbacWithResponse(ctx context.Context, 
 
 // ListTargetNodesWithResponse 节点列表
 //
-// 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。错误码：`NOT_FOUND`。.
+// 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。可见范围与 `getTarget` 相同。
+// 错误码：`NOT_FOUND`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -104766,6 +105657,107 @@ func ParseRevokeModelVirtualKeyResp(rsp *http.Response) (*RevokeModelVirtualKeyR
 	return response, nil
 }
 
+// ParseGetModelProviderSettingsResp parses an HTTP response from a GetModelProviderSettingsWithResponse call
+func ParseGetModelProviderSettingsResp(rsp *http.Response) (*GetModelProviderSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelProviderSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelProviderSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateModelProviderSettingsResp parses an HTTP response from a UpdateModelProviderSettingsWithResponse call
+func ParseUpdateModelProviderSettingsResp(rsp *http.Response) (*UpdateModelProviderSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateModelProviderSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelProviderSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListModelProvidersResp parses an HTTP response from a ListModelProvidersWithResponse call
 func ParseListModelProvidersResp(rsp *http.Response) (*ListModelProvidersResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -105983,6 +106975,93 @@ func ParseListPlatformImageBuildsResp(rsp *http.Response) (*ListPlatformImageBui
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest PlatformImageBuildList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetInstanceLogSettingsResp parses an HTTP response from a GetInstanceLogSettingsWithResponse call
+func ParseGetInstanceLogSettingsResp(rsp *http.Response) (*GetInstanceLogSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetInstanceLogSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InstanceLogSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateInstanceLogSettingsResp parses an HTTP response from a UpdateInstanceLogSettingsWithResponse call
+func ParseUpdateInstanceLogSettingsResp(rsp *http.Response) (*UpdateInstanceLogSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateInstanceLogSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InstanceLogSettings
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

@@ -108,7 +108,8 @@ def sync_detailed(
     （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
     不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
     `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
-    测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+    测试。写审计 `testModelProvider`。`updateModelProviderSettings` 的 `auto_test` 开启时同时把结果保存为供应商的 `last_test`。
+    部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
 
     Args:
@@ -153,7 +154,8 @@ def sync(
     （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
     不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
     `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
-    测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+    测试。写审计 `testModelProvider`。`updateModelProviderSettings` 的 `auto_test` 开启时同时把结果保存为供应商的 `last_test`。
+    部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
 
     Args:
@@ -193,7 +195,8 @@ async def asyncio_detailed(
     （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
     不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
     `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
-    测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+    测试。写审计 `testModelProvider`。`updateModelProviderSettings` 的 `auto_test` 开启时同时把结果保存为供应商的 `last_test`。
+    部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
 
     Args:
@@ -238,7 +241,8 @@ async def asyncio(
     （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
     不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
     `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
-    测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+    测试。写审计 `testModelProvider`。`updateModelProviderSettings` 的 `auto_test` 开启时同时把结果保存为供应商的 `last_test`。
+    部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
 
     Args:

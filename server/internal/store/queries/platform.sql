@@ -67,3 +67,7 @@ WHERE u.kind = 'human'
        OR (u.created_at, u.id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
 ORDER BY u.created_at, u.id
 LIMIT sqlc.arg('page_limit');
+
+-- name: SetInstanceLogSettings :one
+-- 实例日志返回前是否替换格式已知的 Key 与令牌（第 228 项），整体替换，由 domain.InstanceLogSettings 校验。
+UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING *;

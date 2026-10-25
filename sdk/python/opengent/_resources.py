@@ -111,6 +111,7 @@ from ._gen.models.instance_class_list import InstanceClassList
 from ._gen.models.instance_event_list import InstanceEventList
 from ._gen.models.instance_ide import InstanceIde
 from ._gen.models.instance_list import InstanceList
+from ._gen.models.instance_log_settings import InstanceLogSettings
 from ._gen.models.instance_logs import InstanceLogs
 from ._gen.models.instance_operation import InstanceOperation
 from ._gen.models.instance_secret_binding_list import InstanceSecretBindingList
@@ -195,6 +196,8 @@ from ._gen.models.model_gateway_tenant_plugin_list import ModelGatewayTenantPlug
 from ._gen.models.model_gateway_upstream_model_list import ModelGatewayUpstreamModelList
 from ._gen.models.model_provider import ModelProvider
 from ._gen.models.model_provider_list import ModelProviderList
+from ._gen.models.model_provider_settings import ModelProviderSettings
+from ._gen.models.model_provider_settings_update import ModelProviderSettingsUpdate
 from ._gen.models.model_route_group import ModelRouteGroup
 from ._gen.models.model_route_group_list import ModelRouteGroupList
 from ._gen.models.model_route_revision import ModelRouteRevision
@@ -1103,6 +1106,10 @@ from ._gen.api.model_providers.get_model_provider import (
     sync_detailed as _get_model_provider_sync,
     asyncio_detailed as _get_model_provider_async,
 )
+from ._gen.api.model_providers.get_model_provider_settings import (
+    sync_detailed as _get_model_provider_settings_sync,
+    asyncio_detailed as _get_model_provider_settings_async,
+)
 from ._gen.api.model_providers.list_model_providers import (
     sync_detailed as _list_model_providers_sync,
     asyncio_detailed as _list_model_providers_async,
@@ -1114,6 +1121,10 @@ from ._gen.api.model_providers.test_model_provider import (
 from ._gen.api.model_providers.update_model_provider import (
     sync_detailed as _update_model_provider_sync,
     asyncio_detailed as _update_model_provider_async,
+)
+from ._gen.api.model_providers.update_model_provider_settings import (
+    sync_detailed as _update_model_provider_settings_sync,
+    asyncio_detailed as _update_model_provider_settings_async,
 )
 from ._gen.api.model_route_groups.create_model_route_group import (
     sync_detailed as _create_model_route_group_sync,
@@ -1196,6 +1207,10 @@ from ._gen.api.platform.get_image_build_settings import (
     sync_detailed as _get_image_build_settings_sync,
     asyncio_detailed as _get_image_build_settings_async,
 )
+from ._gen.api.platform.get_instance_log_settings import (
+    sync_detailed as _get_instance_log_settings_sync,
+    asyncio_detailed as _get_instance_log_settings_async,
+)
 from ._gen.api.platform.get_model_gateway_settings import (
     sync_detailed as _get_model_gateway_settings_sync,
     asyncio_detailed as _get_model_gateway_settings_async,
@@ -1255,6 +1270,10 @@ from ._gen.api.platform.update_agent_package_settings import (
 from ._gen.api.platform.update_image_build_settings import (
     sync_detailed as _update_image_build_settings_sync,
     asyncio_detailed as _update_image_build_settings_async,
+)
+from ._gen.api.platform.update_instance_log_settings import (
+    sync_detailed as _update_instance_log_settings_sync,
+    asyncio_detailed as _update_instance_log_settings_async,
 )
 from ._gen.api.platform.update_model_gateway_settings import (
     sync_detailed as _update_model_gateway_settings_sync,
@@ -3941,6 +3960,10 @@ class ModelProvidersResource:
         """getModelProvider（GET /model-providers/{provider}）。"""
         return _ok(_get_model_provider_sync(provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
+    def get_settings(self) -> ModelProviderSettings:
+        """getModelProviderSettings（GET /model-provider-settings）。"""
+        return _ok(_get_model_provider_settings_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
     def list(self) -> ModelProviderList:
         """listModelProviders（GET /model-providers）。"""
         return _ok(_list_model_providers_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
@@ -3963,6 +3986,19 @@ class ModelProvidersResource:
         return _ok(
             _update_model_provider_sync(
                 provider,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_settings(
+        self, *, body: ModelProviderSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelProviderSettings:
+        """updateModelProviderSettings（PUT /model-provider-settings）。"""
+        return _ok(
+            _update_model_provider_settings_sync(
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
@@ -4182,6 +4218,10 @@ class PlatformResource:
         """getImageBuildSettings（GET /platform/image-build-settings）。"""
         return _ok(_get_image_build_settings_sync(client=self._c._raw))  # type: ignore[return-value]
 
+    def get_instance_log_settings(self) -> InstanceLogSettings:
+        """getInstanceLogSettings（GET /platform/instance-log-settings）。"""
+        return _ok(_get_instance_log_settings_sync(client=self._c._raw))  # type: ignore[return-value]
+
     def get_model_gateway_settings(self) -> ModelGatewaySettings:
         """getModelGatewaySettings（GET /platform/model-gateway-settings）。"""
         return _ok(_get_model_gateway_settings_sync(client=self._c._raw))  # type: ignore[return-value]
@@ -4299,6 +4339,12 @@ class PlatformResource:
     ) -> ImageBuildSettings:
         """updateImageBuildSettings（PUT /platform/image-build-settings）。"""
         return _ok(_update_image_build_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def update_instance_log_settings(
+        self, *, body: InstanceLogSettings, idempotency_key: Union[Unset, str] = UNSET
+    ) -> InstanceLogSettings:
+        """updateInstanceLogSettings（PUT /platform/instance-log-settings）。"""
+        return _ok(_update_instance_log_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def update_model_gateway_settings(
         self, *, body: ModelGatewaySettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
@@ -7638,6 +7684,12 @@ class AsyncModelProvidersResource:
             await _get_model_provider_async(provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
         )  # type: ignore[return-value]
 
+    async def get_settings(self) -> ModelProviderSettings:
+        """getModelProviderSettings（GET /model-provider-settings）。"""
+        return _ok(
+            await _get_model_provider_settings_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
     async def list(self) -> ModelProviderList:
         """listModelProviders（GET /model-providers）。"""
         return _ok(await _list_model_providers_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
@@ -7662,6 +7714,19 @@ class AsyncModelProvidersResource:
         return _ok(
             await _update_model_provider_async(
                 provider,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update_settings(
+        self, *, body: ModelProviderSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelProviderSettings:
+        """updateModelProviderSettings（PUT /model-provider-settings）。"""
+        return _ok(
+            await _update_model_provider_settings_async(
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
@@ -7895,6 +7960,10 @@ class AsyncPlatformResource:
         """getImageBuildSettings（GET /platform/image-build-settings）。"""
         return _ok(await _get_image_build_settings_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def get_instance_log_settings(self) -> InstanceLogSettings:
+        """getInstanceLogSettings（GET /platform/instance-log-settings）。"""
+        return _ok(await _get_instance_log_settings_async(client=self._c._raw))  # type: ignore[return-value]
+
     async def get_model_gateway_settings(self) -> ModelGatewaySettings:
         """getModelGatewaySettings（GET /platform/model-gateway-settings）。"""
         return _ok(await _get_model_gateway_settings_async(client=self._c._raw))  # type: ignore[return-value]
@@ -8023,6 +8092,14 @@ class AsyncPlatformResource:
         """updateImageBuildSettings（PUT /platform/image-build-settings）。"""
         return _ok(
             await _update_image_build_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
+    async def update_instance_log_settings(
+        self, *, body: InstanceLogSettings, idempotency_key: Union[Unset, str] = UNSET
+    ) -> InstanceLogSettings:
+        """updateInstanceLogSettings（PUT /platform/instance-log-settings）。"""
+        return _ok(
+            await _update_instance_log_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
     async def update_model_gateway_settings(
@@ -9254,6 +9331,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
     "openInstancePreview": ("POST", "/instances/{instance}/previews"),
     "getOperation": ("GET", "/operations/{operation}"),
+    "getModelProviderSettings": ("GET", "/model-provider-settings"),
+    "updateModelProviderSettings": ("PUT", "/model-provider-settings"),
     "listModelProviders": ("GET", "/model-providers"),
     "createModelProvider": ("POST", "/model-providers"),
     "getModelProvider": ("GET", "/model-providers/{provider}"),
@@ -9371,6 +9450,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listPlatformUsers": ("GET", "/platform/users"),
     "getSecretEnvSettings": ("GET", "/platform/secret-env-settings"),
     "updateSecretEnvSettings": ("PUT", "/platform/secret-env-settings"),
+    "getInstanceLogSettings": ("GET", "/platform/instance-log-settings"),
+    "updateInstanceLogSettings": ("PUT", "/platform/instance-log-settings"),
     "getSandboxInstanceSettings": ("GET", "/platform/sandbox-instance-settings"),
     "updateSandboxInstanceSettings": ("PATCH", "/platform/sandbox-instance-settings"),
     "createPlatformBrandAsset": ("POST", "/platform/brand-assets"),

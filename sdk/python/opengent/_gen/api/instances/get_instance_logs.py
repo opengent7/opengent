@@ -118,7 +118,10 @@ def sync_detailed(
     2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
     `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
     （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-    对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+    对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+    返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
+    `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
+    读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
     错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
     `INSTANCE_UNAVAILABLE`。
 
@@ -165,7 +168,10 @@ def sync(
     2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
     `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
     （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-    对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+    对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+    返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
+    `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
+    读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
     错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
     `INSTANCE_UNAVAILABLE`。
 
@@ -207,7 +213,10 @@ async def asyncio_detailed(
     2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
     `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
     （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-    对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+    对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+    返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
+    `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
+    读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
     错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
     `INSTANCE_UNAVAILABLE`。
 
@@ -254,7 +263,10 @@ async def asyncio(
     2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
     `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
     （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-    对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+    对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+    返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
+    `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
+    读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
     错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
     `INSTANCE_UNAVAILABLE`。
 

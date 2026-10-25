@@ -147,6 +147,23 @@ func (UsageRollupArgs) InsertOpts() river.InsertOpts {
 // （按上次尝试时间判断到期，重启不会提前或漏掉同步）。
 const ModelSyncSweepInterval = 10 * time.Minute
 
+// ModelProviderTestSweepInterval 是检查到期的模型供应商自动测试的间隔；每个供应商的测试间隔由配置
+// model_providers.auto_test_interval 决定（第 233 项）。
+const ModelProviderTestSweepInterval = 10 * time.Minute
+
+// ModelProviderTestSweepArgs 是模型供应商定期自动测试的周期任务（第 233 项，由 River 的选主节点放入）。
+type ModelProviderTestSweepArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (ModelProviderTestSweepArgs) Kind() string { return "model_provider_test_sweep" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试，下一个周期会再次检查。
+func (ModelProviderTestSweepArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
 // ModelSyncSweepArgs 是模型目录定期同步的周期任务（M6 L，由 River 的选主节点放入）。
 type ModelSyncSweepArgs struct{}
 
@@ -413,6 +430,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &usageRollupWorker{c: c})
 	river.AddWorker(ws, &capabilitySyncWorker{c: c})
 	river.AddWorker(ws, &modelSyncSweepWorker{c: c})
+	river.AddWorker(ws, &modelProviderTestSweepWorker{c: c})
 	river.AddWorker(ws, &modelGatewayOperationWorker{c: c})
 	river.AddWorker(ws, &imageGCWorker{c: c})
 	river.AddWorker(ws, &imageBuildSweepWorker{c: c})
@@ -467,6 +485,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(ModelSyncSweepInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return ModelSyncSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(ModelProviderTestSweepInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return ModelProviderTestSweepArgs{}, nil },
 			nil,
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(ImageGCInterval),
@@ -627,6 +649,23 @@ func (w *modelGatewayOperationWorker) Work(ctx context.Context, job *river.Job[M
 // Timeout 比 Gateway 上一次轮换的上限（2 分钟）多留出调用与记录的时间。
 func (w *modelGatewayOperationWorker) Timeout(*river.Job[ModelGatewayOperationArgs]) time.Duration {
 	return 4 * time.Minute
+}
+
+type modelProviderTestSweepWorker struct {
+	river.WorkerDefaults[ModelProviderTestSweepArgs]
+	c *Controller
+}
+
+func (w *modelProviderTestSweepWorker) Work(ctx context.Context, _ *river.Job[ModelProviderTestSweepArgs]) error {
+	if w.c.providerTests == nil {
+		return nil
+	}
+	return w.c.providerTests.SweepModelProviderTests(ctx, timeNow())
+}
+
+// Timeout 覆盖一批供应商的测试（每次至多 10 秒）。
+func (w *modelProviderTestSweepWorker) Timeout(*river.Job[ModelProviderTestSweepArgs]) time.Duration {
+	return 15 * time.Minute
 }
 
 type modelSyncSweepWorker struct {

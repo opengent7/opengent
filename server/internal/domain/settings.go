@@ -121,6 +121,8 @@ type SecurityPolicy struct {
 	RuntimeSwitches
 	// SandboxSwitches 是沙箱实例的可选行为（D-084，第 145 项），见 sandbox_switches.go。
 	SandboxSwitches
+	// VisibilitySwitches 是出站规则与机器的可见范围（第 197、198 项），见 visibility_switches.go。
+	VisibilitySwitches
 }
 
 // InstanceModelSource 是实例启动配置的模型来源（M6 L）。
@@ -216,7 +218,7 @@ func (p SecurityPolicy) Validate() error {
 
 // JSON 返回存储用的 JSON。
 func (p SecurityPolicy) JSON() []byte {
-	raw, _ := json.Marshal(p) // 只含基本类型字段（RuntimeSwitches、SandboxSwitches、ModelKeySwitches、ModelContinuationSwitches、ModelRestartSwitches 的字段内嵌展开），不会失败
+	raw, _ := json.Marshal(p) // 只含基本类型字段（各开关结构体的字段内嵌展开），不会失败
 	return raw
 }
 

@@ -97,7 +97,8 @@ def sync_detailed(
 ) -> Response[Union[Any, ErrorBody]]:
     """ 删除出站规则
 
-     权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     权限同新增（项目管理员可以删除本项目的规则）。租户级规则对不能管理它的调用者返回 `PERMISSION_DENIED`；租户安全策略
+    `hide_tenant_egress_rules` 开启时改为 `NOT_FOUND`，与规则不存在相同（第 197 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         rule (str):
@@ -136,7 +137,8 @@ def sync(
 ) -> Optional[Union[Any, ErrorBody]]:
     """ 删除出站规则
 
-     权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     权限同新增（项目管理员可以删除本项目的规则）。租户级规则对不能管理它的调用者返回 `PERMISSION_DENIED`；租户安全策略
+    `hide_tenant_egress_rules` 开启时改为 `NOT_FOUND`，与规则不存在相同（第 197 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         rule (str):
@@ -170,7 +172,8 @@ async def asyncio_detailed(
 ) -> Response[Union[Any, ErrorBody]]:
     """ 删除出站规则
 
-     权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     权限同新增（项目管理员可以删除本项目的规则）。租户级规则对不能管理它的调用者返回 `PERMISSION_DENIED`；租户安全策略
+    `hide_tenant_egress_rules` 开启时改为 `NOT_FOUND`，与规则不存在相同（第 197 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         rule (str):
@@ -209,7 +212,8 @@ async def asyncio(
 ) -> Optional[Union[Any, ErrorBody]]:
     """ 删除出站规则
 
-     权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     权限同新增（项目管理员可以删除本项目的规则）。租户级规则对不能管理它的调用者返回 `PERMISSION_DENIED`；租户安全策略
+    `hide_tenant_egress_rules` 开启时改为 `NOT_FOUND`，与规则不存在相同（第 197 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         rule (str):

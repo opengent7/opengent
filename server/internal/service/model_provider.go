@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -33,6 +35,9 @@ type ModelProviderService struct {
 	gatewayEnabled bool
 	// tester 经 Gateway 测试供应商的连通性（`:test`）；为 nil 时 UNAVAILABLE。
 	tester ModelProviderTester
+	// testInterval 是开启 model_provider_auto_test 的租户自动测试的间隔（第 233 项），见 model_provider_tests.go。
+	testInterval time.Duration
+	logger       *slog.Logger
 }
 
 // ModelProviderTester 经 Gateway 测试模型供应商（*gateway.ConnectionTestClient 满足）：控制面没有到供应商的出站路径，也不持有
@@ -49,7 +54,7 @@ func (s *ModelProviderService) WithTester(t ModelProviderTester) *ModelProviderS
 
 // Test 测试供应商的连通性（租户管理员，`:test`，需求文档 §10.2.9）：确认供应商属于当前租户（否则 404）后经 Gateway 以真实 Key
 // 请求一次模型列表；测试失败（凭据被拒、不可达等）不是错误，结果在 ConnectionTestResult 中。写审计 testModelProvider（参数只有
-// 结果分类与耗时）。没有配置 Gateway 或 Gateway 不可达时返回 UNAVAILABLE。
+// 结果分类与耗时）。租户开启 model_provider_auto_test 时同时保存结果（第 233 项）。没有配置 Gateway 或 Gateway 不可达时返回 UNAVAILABLE。
 func (s *ModelProviderService) Test(ctx context.Context, id string) (gateway.ConnectionTestResult, error) {
 	var out gateway.ConnectionTestResult
 	var tenantID string
@@ -78,7 +83,10 @@ func (s *ModelProviderService) Test(ctx context.Context, id string) (gateway.Con
 	if out.ErrorClass != "" {
 		params["error_class"] = out.ErrorClass
 	}
-	if err := s.manage(ctx, func(q *sqlc.Queries, _, _ string) error {
+	if err := s.manage(ctx, func(q *sqlc.Queries, tid, _ string) error {
+		if err := recordTest(ctx, q, tid, id, out, false); err != nil {
+			return err
+		}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "testModelProvider", ResourceType: "model_provider", ResourceID: id, Params: params})
 	}); err != nil {
 		return gateway.ConnectionTestResult{}, err

@@ -633,3 +633,20 @@ func (q *Queries) UpdateProjectStatus(ctx context.Context, arg UpdateProjectStat
 	)
 	return i, err
 }
+
+const userInAnyProject = `-- name: UserInAnyProject :one
+SELECT EXISTS (SELECT 1 FROM project_members WHERE tenant_id = $1 AND user_id = $2)::boolean
+`
+
+type UserInAnyProjectParams struct {
+	TenantID string
+	UserID   string
+}
+
+// 调用者是否至少属于本租户的一个项目（租户安全策略 targets_require_project_membership，第 198 项）。
+func (q *Queries) UserInAnyProject(ctx context.Context, arg UserInAnyProjectParams) (bool, error) {
+	row := q.db.QueryRow(ctx, userInAnyProject, arg.TenantID, arg.UserID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}

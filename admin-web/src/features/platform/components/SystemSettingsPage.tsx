@@ -34,6 +34,7 @@ import { TIME_ZONES } from "~/lib/timezones";
 import { RuntimeVerificationSettingsCard } from "~/features/platform/components/RuntimeVerificationSettingsCard";
 import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
 import { SecretEnvSettingsCard } from "~/features/platform/components/SecretEnvSettingsCard";
+import { InstanceLogSettingsCard } from "~/features/platform/components/InstanceLogSettingsCard";
 import { SandboxDriverSettingsCard } from "~/features/platform/components/SandboxDriverSettingsCard";
 import { SandboxInstanceSettingsCard } from "~/features/platform/components/SandboxInstanceSettingsCard";
 import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
@@ -68,6 +69,7 @@ export function SystemSettingsPage() {
           <RelaySettingsSection />
           <SandboxDriverSettingsCard />
           <SecretEnvSettingsCard />
+          <InstanceLogSettingsCard />
           <SandboxInstanceSettingsCard />
           <ModelGatewaySettingsCard />
           <DesktopReleasesSection />

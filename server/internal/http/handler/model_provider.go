@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
@@ -17,6 +18,48 @@ type ModelProviderService interface {
 	Update(ctx context.Context, id string, in service.ModelProviderInput) (*service.ModelProvider, error)
 	Delete(ctx context.Context, id string) error
 	Test(ctx context.Context, id string) (gateway.ConnectionTestResult, error)
+	GetSettings(ctx context.Context) (service.ModelProviderSettings, error)
+	UpdateSettings(ctx context.Context, autoTest bool) (service.ModelProviderSettings, error)
+}
+
+// GetModelProviderSettings 返回模型供应商设置（第 233 项）。
+func (a *API) GetModelProviderSettings(ctx context.Context, _ gen.GetModelProviderSettingsRequestObject) (gen.GetModelProviderSettingsResponseObject, error) {
+	s, err := a.ModelProviders.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelProviderSettings200JSONResponse(modelProviderSettingsDTO(s)), nil
+}
+
+// UpdateModelProviderSettings 修改模型供应商设置。
+func (a *API) UpdateModelProviderSettings(ctx context.Context, req gen.UpdateModelProviderSettingsRequestObject) (gen.UpdateModelProviderSettingsResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	s, err := a.ModelProviders.UpdateSettings(ctx, req.Body.AutoTest)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateModelProviderSettings200JSONResponse(modelProviderSettingsDTO(s)), nil
+}
+
+func modelProviderSettingsDTO(s service.ModelProviderSettings) gen.ModelProviderSettings {
+	return gen.ModelProviderSettings{AutoTest: s.AutoTest, AutoTestIntervalMinutes: int(s.AutoTestInterval / time.Minute)}
+}
+
+// modelProviderLastTestDTO 返回保存的最近一次测试结果（第 233 项）；没有保存时为 nil。
+func modelProviderLastTestDTO(p *service.ModelProvider) *gen.ModelProviderLastTest {
+	if !p.LastTestedAt.Valid {
+		return nil
+	}
+	out := &gen.ModelProviderLastTest{
+		Ok: p.LastTestOk.Bool, LatencyMs: p.LastTestLatencyMs, CheckedAt: p.LastTestedAt.Time.UTC(), Automatic: p.LastTestAutomatic,
+	}
+	if !out.Ok && p.LastTestErrorClass != "" {
+		class := p.LastTestErrorClass
+		out.ErrorClass = &class
+	}
+	return out
 }
 
 // TestModelProvider 经 Gateway 测试供应商连通性，只返回结果分类与耗时。
@@ -116,7 +159,7 @@ func modelProviderDTO(p *service.ModelProvider) gen.ModelProvider {
 	return gen.ModelProvider{
 		Id: p.ID, Type: gen.ModelProviderType(p.Type), Name: p.Name, BaseUrl: p.BaseUrl, Models: models,
 		SecretId: p.SecretID.String, ApiKeyLast4: p.KeyLast4, AllowedProjectIds: nonNil(p.AllowedProjectIds),
-		CredentialMode: gen.ModelProviderCredentialMode(p.CredentialMode),
-		CreatedAt:      p.CreatedAt.Time.UTC(), UpdatedAt: p.UpdatedAt.Time.UTC(),
+		CredentialMode: gen.ModelProviderCredentialMode(p.CredentialMode), LastTest: modelProviderLastTestDTO(p),
+		CreatedAt: p.CreatedAt.Time.UTC(), UpdatedAt: p.UpdatedAt.Time.UTC(),
 	}
 }

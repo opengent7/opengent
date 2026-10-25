@@ -87,3 +87,7 @@ WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 AND NOT starts_with(us
 
 -- name: RemoveProjectMember :execrows
 DELETE FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 AND NOT starts_with(user_id, 'sa_');
+
+-- name: UserInAnyProject :one
+-- 调用者是否至少属于本租户的一个项目（租户安全策略 targets_require_project_membership，第 198 项）。
+SELECT EXISTS (SELECT 1 FROM project_members WHERE tenant_id = $1 AND user_id = $2)::boolean;

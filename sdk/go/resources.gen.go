@@ -2551,6 +2551,18 @@ func (r *ModelProvidersResource) Get(ctx context.Context, provider string, reqEd
 	return resp.JSON200, nil
 }
 
+// GetSettings 调用 getModelProviderSettings（GET /model-provider-settings）。
+func (r *ModelProvidersResource) GetSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelProviderSettings, error) {
+	resp, err := r.c.raw.GetModelProviderSettingsWithResponse(ctx, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // List 调用 listModelProviders（GET /model-providers）。
 func (r *ModelProvidersResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelProviderList, error) {
 	resp, err := r.c.raw.ListModelProvidersWithResponse(ctx, nil, reqEditors...)
@@ -2578,6 +2590,18 @@ func (r *ModelProvidersResource) Test(ctx context.Context, provider string, reqE
 // Update 调用 updateModelProvider（PATCH /model-providers/{provider}）。
 func (r *ModelProvidersResource) Update(ctx context.Context, provider string, body gen.UpdateModelProviderJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelProvider, error) {
 	resp, err := r.c.raw.UpdateModelProviderWithResponse(ctx, provider, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateSettings 调用 updateModelProviderSettings（PUT /model-provider-settings）。
+func (r *ModelProvidersResource) UpdateSettings(ctx context.Context, body gen.UpdateModelProviderSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelProviderSettings, error) {
+	resp, err := r.c.raw.UpdateModelProviderSettingsWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -2847,6 +2871,18 @@ func (r *PlatformResource) GetImageBuildSettings(ctx context.Context, reqEditors
 	return resp.JSON200, nil
 }
 
+// GetInstanceLogSettings 调用 getInstanceLogSettings（GET /platform/instance-log-settings）。
+func (r *PlatformResource) GetInstanceLogSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.InstanceLogSettings, error) {
+	resp, err := r.c.raw.GetInstanceLogSettingsWithResponse(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetModelGatewaySettings 调用 getModelGatewaySettings（GET /platform/model-gateway-settings）。
 func (r *PlatformResource) GetModelGatewaySettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewaySettings, error) {
 	resp, err := r.c.raw.GetModelGatewaySettingsWithResponse(ctx, reqEditors...)
@@ -3021,6 +3057,18 @@ func (r *PlatformResource) UpdateAgentPackageSettings(ctx context.Context, body 
 // UpdateImageBuildSettings 调用 updateImageBuildSettings（PUT /platform/image-build-settings）。
 func (r *PlatformResource) UpdateImageBuildSettings(ctx context.Context, body gen.UpdateImageBuildSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ImageBuildSettings, error) {
 	resp, err := r.c.raw.UpdateImageBuildSettingsWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateInstanceLogSettings 调用 updateInstanceLogSettings（PUT /platform/instance-log-settings）。
+func (r *PlatformResource) UpdateInstanceLogSettings(ctx context.Context, body gen.UpdateInstanceLogSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceLogSettings, error) {
+	resp, err := r.c.raw.UpdateInstanceLogSettingsWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4526,6 +4574,7 @@ var operationTable = map[string]struct {
 	"getHealth":                                {"GET", "/healthz", false},
 	"getImageBuildSettings":                    {"GET", "/platform/image-build-settings", false},
 	"getInstance":                              {"GET", "/instances/{instance}", false},
+	"getInstanceLogSettings":                   {"GET", "/platform/instance-log-settings", false},
 	"getInstanceLogs":                          {"GET", "/instances/{instance}/logs", false},
 	"getInstanceSnapshot":                      {"GET", "/instances/{instance}/snapshots/{snapshot}", false},
 	"getLifecyclePolicy":                       {"GET", "/lifecycle-policies/{level}/{scope_id}", false},
@@ -4549,6 +4598,7 @@ var operationTable = map[string]struct {
 	"getModelGatewayProviderReconciliation":    {"GET", "/model-gateway/providers/{provider}/reconciliation", false},
 	"getModelGatewaySettings":                  {"GET", "/platform/model-gateway-settings", false},
 	"getModelProvider":                         {"GET", "/model-providers/{provider}", false},
+	"getModelProviderSettings":                 {"GET", "/model-provider-settings", false},
 	"getModelRouteGroup":                       {"GET", "/model-route-groups/{route_group}", false},
 	"getModelRouteGroupRevision":               {"GET", "/model-route-groups/{route_group}/revisions/{revision}", false},
 	"getMyLlmUsage":                            {"GET", "/me/llm-usage", false},
@@ -4736,6 +4786,7 @@ var operationTable = map[string]struct {
 	"updateImageBuildSettings":                 {"PUT", "/platform/image-build-settings", true},
 	"updateInstance":                           {"PATCH", "/instances/{instance}", true},
 	"updateInstanceClass":                      {"PUT", "/instance-classes/{class}", true},
+	"updateInstanceLogSettings":                {"PUT", "/platform/instance-log-settings", true},
 	"updateMcpServer":                          {"PATCH", "/mcp-servers/{mcp_server}", true},
 	"updateMe":                                 {"PATCH", "/me", true},
 	"updateModelCatalogEntry":                  {"PATCH", "/model-gateway/providers/{provider}/models/{model}", true},
@@ -4743,6 +4794,7 @@ var operationTable = map[string]struct {
 	"updateModelGatewayProvider":               {"PATCH", "/model-gateway/providers/{provider}", true},
 	"updateModelGatewaySettings":               {"PATCH", "/platform/model-gateway-settings", true},
 	"updateModelProvider":                      {"PATCH", "/model-providers/{provider}", true},
+	"updateModelProviderSettings":              {"PUT", "/model-provider-settings", true},
 	"updateModelRouteGroup":                    {"PATCH", "/model-route-groups/{route_group}", true},
 	"updatePlan":                               {"PATCH", "/plans/{plan}", true},
 	"updateProject":                            {"PATCH", "/projects/{project}", true},

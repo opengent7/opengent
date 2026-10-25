@@ -52,6 +52,11 @@ import {
   modelKeySwitchesFrom,
   ModelKeySwitchesFields,
 } from "~/features/settings/components/ModelKeySwitchesFields";
+import {
+  visibilitySwitchesDirty,
+  visibilitySwitchesFrom,
+  VisibilitySwitchesFields,
+} from "~/features/settings/components/VisibilitySwitchesFields";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -86,9 +91,11 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
   const [keySwitches, setKeySwitches] = useState(modelKeySwitchesFrom(tenant.security_policy));
+  const [visibility, setVisibility] = useState(visibilitySwitchesFrom(tenant.security_policy));
   const [error, setError] = useState<unknown>(null);
   const dirty =
     modelKeySwitchesDirty(keySwitches, tenant.security_policy) ||
+    visibilitySwitchesDirty(visibility, tenant.security_policy) ||
     p.min_sandbox_level !== tenant.security_policy.min_sandbox_level ||
     p.allow_member_capabilities !== tenant.security_policy.allow_member_capabilities ||
     p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true) ||
@@ -113,6 +120,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
           ...p,
           model_virtual_key_max_ttl_days: Number(maxTTL),
           ...modelKeySwitchesBody(keySwitches),
+          ...visibility,
         },
       }),
     invalidate: [tenantKeys.detail(tenant.slug)],
@@ -284,6 +292,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
             value={p.sandbox_upgrade_apply}
             onChange={(next) => setP({ ...p, sandbox_upgrade_apply: next })}
           />
+          <VisibilitySwitchesFields value={visibility} onChange={setVisibility} />
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end pt-4">

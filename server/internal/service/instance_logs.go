@@ -33,12 +33,14 @@ type InstanceLogs struct {
 	Lines       []string
 	Truncated   bool
 	CollectedAt time.Time
+	// Redactions 是替换掉的 Key / 令牌个数；平台设置 redact_secrets 关闭时为 nil（第 228 项）。
+	Redactions *int
 }
 
 // Logs 返回运行中实例的 Runtime 系统日志（需求文档 §10.2.3）：只有项目管理员与租户管理员（Admin Web 的实例详情），
 // 所有者 PERMISSION_DENIED，看不到实例的调用者 NOT_FOUND。日志是实例内 og-init、Runtime Agent 与 T3 写到标准输出的
 // 系统日志（R12，不含会话内容），平台只转发、不保存；读取写审计 getInstanceLogs（参数只有行数）。
-// requested 为 nil 时读取 DefaultInstanceLogTail 行。
+// requested 为 nil 时读取 DefaultInstanceLogTail 行。平台设置 redact_secrets 开启时返回前替换格式已知的 Key 与令牌（第 228 项）。
 func (s *InstanceService) Logs(ctx context.Context, instanceID string, requested *int) (*InstanceLogs, error) {
 	tail := DefaultInstanceLogTail
 	if requested != nil {
@@ -52,8 +54,14 @@ func (s *InstanceService) Logs(ctx context.Context, instanceID string, requested
 		return nil, err
 	}
 	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
-	var inst sqlc.AgentInstance
+	var (
+		inst     sqlc.AgentInstance
+		settings domain.InstanceLogSettings
+	)
 	err = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		if settings, err = instanceLogSettings(ctx, q); err != nil {
+			return err
+		}
 		inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("instance")
@@ -93,10 +101,20 @@ func (s *InstanceService) Logs(ctx context.Context, instanceID string, requested
 	if out.Lines == nil {
 		out.Lines = []string{}
 	}
+	params := map[string]any{"tail": tail, "lines": len(out.Lines)}
+	if settings.RedactSecrets {
+		total := 0
+		for i, line := range out.Lines {
+			var n int
+			out.Lines[i], n = domain.RedactSecrets(line)
+			total += n
+		}
+		out.Redactions = &total
+		params["redactions"] = total
+	}
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "getInstanceLogs", ResourceType: "instance", ResourceID: inst.ID,
-			Params: map[string]any{"tail": tail, "lines": len(out.Lines)},
+			Action: "getInstanceLogs", ResourceType: "instance", ResourceID: inst.ID, Params: params,
 		})
 	}); err != nil {
 		return nil, fmt.Errorf("read logs of %s: %w", instanceID, err)

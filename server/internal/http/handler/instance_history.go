@@ -67,5 +67,7 @@ func (a *API) GetInstanceLogs(ctx context.Context, req gen.GetInstanceLogsReques
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetInstanceLogs200JSONResponse{Lines: out.Lines, Truncated: out.Truncated, CollectedAt: out.CollectedAt}, nil
+	return gen.GetInstanceLogs200JSONResponse{
+		Lines: out.Lines, Truncated: out.Truncated, CollectedAt: out.CollectedAt, Redactions: out.Redactions,
+	}, nil
 }

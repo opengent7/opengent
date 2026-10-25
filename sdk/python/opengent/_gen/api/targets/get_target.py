@@ -89,7 +89,8 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, Target]]:
     """ 机器详情
 
-     看不到的机器返回 404。错误码：`NOT_FOUND`。
+     看不到的机器返回 404（租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的成员看不到任何机器）。
+    错误码：`NOT_FOUND`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -125,7 +126,8 @@ def sync(
 ) -> Optional[Union[ErrorBody, Target]]:
     """ 机器详情
 
-     看不到的机器返回 404。错误码：`NOT_FOUND`。
+     看不到的机器返回 404（租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的成员看不到任何机器）。
+    错误码：`NOT_FOUND`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -156,7 +158,8 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, Target]]:
     """ 机器详情
 
-     看不到的机器返回 404。错误码：`NOT_FOUND`。
+     看不到的机器返回 404（租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的成员看不到任何机器）。
+    错误码：`NOT_FOUND`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -192,7 +195,8 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, Target]]:
     """ 机器详情
 
-     看不到的机器返回 404。错误码：`NOT_FOUND`。
+     看不到的机器返回 404（租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的成员看不到任何机器）。
+    错误码：`NOT_FOUND`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.

@@ -128,6 +128,15 @@ class TenantSecurityPolicy:
                 `restartInstanceForModelChange`），在周期对账（15 分钟）或下一次模型变更时检查。后两种取值下协议被移除时，运行中实例的模型列表
                 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。模型供应商模式不受影响。省略时保持当前值；
                 修改后由能力同步任务对运行中的实例重新判断。
+            hide_tenant_egress_rules (Union[Unset, bool]): 对不能管理租户级出站规则的调用者隐藏租户级规则（第 197 项），默认 false：成员删除租户级规则时返回
+                `PERMISSION_DENIED`，
+                按项目列出规则时包含租户级规则。开启后这些调用者（项目管理员、成员）删除租户级规则一律得到 `NOT_FOUND`（与规则不存在
+                相同），`listEgressRules?project_id=` 只返回该项目自己的规则；租户管理员不受影响。规则本身照常生效。省略时保持当前值。
+            targets_require_project_membership (Union[Unset, bool]): 只对至少属于一个项目的成员显示机器与节点（第 198 项），默认
+                false：可见范围为"全租户"的机器对租户内所有成员可见，
+                包括还没加入任何项目的成员。开启后不属于任何项目的成员 `listTargets` 返回空列表，`getTarget` 与 `listTargetNodes`
+                返回 `NOT_FOUND`；租户管理员与项目成员不受影响（项目成员看到的范围仍按"全租户可见 + 指定给所属项目"计算）。
+                省略时保持当前值。
      """
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
@@ -149,6 +158,8 @@ class TenantSecurityPolicy:
     model_virtual_key_project_admins_loosen: Union[Unset, bool] = UNSET
     continuation_model_mismatch: Union[Unset, TenantSecurityPolicyContinuationModelMismatch] = UNSET
     model_gateway_restart_changes: Union[Unset, TenantSecurityPolicyModelGatewayRestartChanges] = UNSET
+    hide_tenant_egress_rules: Union[Unset, bool] = UNSET
+    targets_require_project_membership: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -221,6 +232,10 @@ class TenantSecurityPolicy:
             model_gateway_restart_changes = self.model_gateway_restart_changes.value
 
 
+        hide_tenant_egress_rules = self.hide_tenant_egress_rules
+
+        targets_require_project_membership = self.targets_require_project_membership
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -262,6 +277,10 @@ class TenantSecurityPolicy:
             field_dict["continuation_model_mismatch"] = continuation_model_mismatch
         if model_gateway_restart_changes is not UNSET:
             field_dict["model_gateway_restart_changes"] = model_gateway_restart_changes
+        if hide_tenant_egress_rules is not UNSET:
+            field_dict["hide_tenant_egress_rules"] = hide_tenant_egress_rules
+        if targets_require_project_membership is not UNSET:
+            field_dict["targets_require_project_membership"] = targets_require_project_membership
 
         return field_dict
 
@@ -383,6 +402,10 @@ class TenantSecurityPolicy:
 
 
 
+        hide_tenant_egress_rules = d.pop("hide_tenant_egress_rules", UNSET)
+
+        targets_require_project_membership = d.pop("targets_require_project_membership", UNSET)
+
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
@@ -403,6 +426,8 @@ class TenantSecurityPolicy:
             model_virtual_key_project_admins_loosen=model_virtual_key_project_admins_loosen,
             continuation_model_mismatch=continuation_model_mismatch,
             model_gateway_restart_changes=model_gateway_restart_changes,
+            hide_tenant_egress_rules=hide_tenant_egress_rules,
+            targets_require_project_membership=targets_require_project_membership,
         )
 
 

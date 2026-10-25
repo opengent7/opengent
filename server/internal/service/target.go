@@ -181,6 +181,10 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 			pool, err = q.ListGrantedPoolTargets(ctx, sc.TenantID)
 			targets = append(targets, pool...)
 		default:
+			var hidden bool
+			if hidden, err = targetsHiddenFrom(ctx, q, sc.TenantID, p.UserID); err != nil || hidden {
+				return err
+			}
 			targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
 				TenantID: sc.TenantID, UserID: text(p.UserID),
 			})
@@ -202,6 +206,17 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 		return nil, fmt.Errorf("list targets in %s: %w", sc.TenantID, err)
 	}
 	return out, nil
+}
+
+// targetsHiddenFrom 判定租户安全策略 targets_require_project_membership 开启时（第 198 项）userID 是否不属于任何项目，
+// 这时机器与节点对他不可见（列表为空、详情 NOT_FOUND）。只用于不能查看全部机器的调用者。
+func targetsHiddenFrom(ctx context.Context, q *sqlc.Queries, tenantID, userID string) (bool, error) {
+	pol, err := loadSecurityPolicy(ctx, q, tenantID)
+	if err != nil || !pol.TargetsRequireProjectMembership {
+		return false, err
+	}
+	member, err := q.UserInAnyProject(ctx, sqlc.UserInAnyProjectParams{TenantID: tenantID, UserID: userID})
+	return !member, err
 }
 
 // projectVisible 校验调用者能看到项目，否则返回 NOT_FOUND。
@@ -246,9 +261,12 @@ func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, 
 			}
 		} else {
 			var targets []sqlc.ExecutionTarget
-			targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-				TenantID: sc.TenantID, TargetID: text(targetID), UserID: text(p.UserID),
-			})
+			var hidden bool
+			if hidden, err = targetsHiddenFrom(ctx, q, sc.TenantID, p.UserID); err == nil && !hidden {
+				targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+					TenantID: sc.TenantID, TargetID: text(targetID), UserID: text(p.UserID),
+				})
+			}
 			if err == nil && len(targets) == 0 {
 				err = pgx.ErrNoRows
 			} else if err == nil {
