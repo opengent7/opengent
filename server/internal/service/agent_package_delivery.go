@@ -14,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/objectstore"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
@@ -107,8 +108,9 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 			byID[v.ID] = v
 		}
 		type pick struct {
-			agent sqlc.AgentDefinition
-			ref   domain.AgentVersionRef
+			agent  sqlc.AgentDefinition
+			ref    domain.AgentVersionRef
+			pinned bool
 		}
 		var picks []pick
 		var ids []string
@@ -127,7 +129,7 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 				}
 			}
 			ref := domain.BuiltinAgentVersion(agentVersionRefs(versions, a.ID), pinned, channel)
-			picks = append(picks, pick{agent: a, ref: ref})
+			picks = append(picks, pick{agent: a, ref: ref, pinned: pinned != ""})
 			if ref.ID != "" {
 				ids = append(ids, ref.ID)
 			}
@@ -152,6 +154,11 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 				AgentConstraint: constraints[p.agent.Key], ReadyPlatforms: platforms,
 			})
 			if !ok {
+				if !domain.AgentPackageSkipWarns(reason, p.pinned) {
+					// 没有发布版本：静默使用镜像 CLI（第 271 项），只记调试日志。
+					d.logger.DebugContext(ctx, "no published agent version; using the CLI in the image", "instance_id", inst.ID, "agent", p.agent.Key)
+					continue
+				}
 				skips = append(skips, runtimeagent.AgentPackageSkip{Key: p.agent.Key, Version: p.ref.Version, Reason: reason})
 				continue
 			}
@@ -210,26 +217,44 @@ func (d *AgentPackageDelivery) ConfigPackages(ctx context.Context, inst sqlc.Age
 
 // ---------- 平台设置 ----------
 
+// AgentPackageSettingsView 是平台设置与它是否实际生效（待确认第 276 项：开关为 package 而部署没有对象存储时不起作用）。
+type AgentPackageSettingsView struct {
+	domain.AgentPackageSettings
+	Effective bool
+	// IneffectiveReason 是不生效的原因（domain.AgentPackagesIneffective*），生效时为空。
+	IneffectiveReason string
+}
+
+func (s *CatalogService) settingsView(in domain.AgentPackageSettings) AgentPackageSettingsView {
+	ok, reason := in.Effective(s.artifactObjects != nil)
+	return AgentPackageSettingsView{AgentPackageSettings: in, Effective: ok, IneffectiveReason: reason}
+}
+
 // GetAgentPackageSettings 返回 Agent 制品的平台设置（超级管理员）。
-func (s *CatalogService) GetAgentPackageSettings(ctx context.Context) (domain.AgentPackageSettings, error) {
+func (s *CatalogService) GetAgentPackageSettings(ctx context.Context) (AgentPackageSettingsView, error) {
 	if err := requireCatalogAdmin(ctx); err != nil {
-		return domain.AgentPackageSettings{}, err
+		return AgentPackageSettingsView{}, err
 	}
 	raw, err := s.store.Queries().GetAgentPackageSettings(ctx)
 	if err != nil {
-		return domain.AgentPackageSettings{}, fmt.Errorf("get agent package settings: %w", err)
+		return AgentPackageSettingsView{}, fmt.Errorf("get agent package settings: %w", err)
 	}
-	return domain.ParseAgentPackageSettings(raw)
+	settings, err := domain.ParseAgentPackageSettings(raw)
+	if err != nil {
+		return AgentPackageSettingsView{}, err
+	}
+	return s.settingsView(settings), nil
 }
 
 // UpdateAgentPackageSettings 修改 Agent 制品的平台设置（超级管理员，整体替换，写审计）。变更在实例下次启动、唤醒或重启时生效。
-func (s *CatalogService) UpdateAgentPackageSettings(ctx context.Context, in domain.AgentPackageSettings) (domain.AgentPackageSettings, error) {
+// 部署没有配置对象存储时不能改为 package（OBJECT_STORAGE_NOT_CONFIGURED，第 276 项）。
+func (s *CatalogService) UpdateAgentPackageSettings(ctx context.Context, in domain.AgentPackageSettings) (AgentPackageSettingsView, error) {
 	if err := in.Validate(); err != nil {
-		return in, invalidArgument("cli_source", err)
+		return AgentPackageSettingsView{}, invalidArgument("cli_source", err)
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
-		return in, err
+		return AgentPackageSettingsView{}, err
 	}
 	var out domain.AgentPackageSettings
 	err = s.manage(ctx, func(q *sqlc.Queries) error {
@@ -240,6 +265,10 @@ func (s *CatalogService) UpdateAgentPackageSettings(ctx context.Context, in doma
 		prev, err := domain.ParseAgentPackageSettings(prevRaw)
 		if err != nil {
 			return err
+		}
+		if err := in.CheckChange(prev, s.artifactObjects != nil); err != nil {
+			return errs.Wrap(errs.CodeObjectStorageNotConfigured, "object storage is not configured; agent packages need it", err).
+				WithDetails(map[string]any{"field": "cli_source"})
 		}
 		saved, err := q.UpdateAgentPackageSettings(ctx, raw)
 		if err != nil {
@@ -256,7 +285,10 @@ func (s *CatalogService) UpdateAgentPackageSettings(ctx context.Context, in doma
 			},
 		})
 	})
-	return out, err
+	if err != nil {
+		return AgentPackageSettingsView{}, err
+	}
+	return s.settingsView(out), nil
 }
 
 // autoFetchOnPublish 在发布版本的事务中按平台开关请求拉取还没有就绪制品的平台（待确认第 252 项）。返回是否请求了拉取。

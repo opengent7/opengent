@@ -168,14 +168,16 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 | 创建 / 休眠后唤醒 / 重启 | 通过：只读挂载 `/opt/opengent/agents/{agent}/{version}`，T3 进程环境带 `OPENGENT_AGENT_HOME_*`，`--version` 为制品版本（入口解析到制品目录），T3 的 Provider 状态为 ready 且版本相同；写入挂载目录被拒（只读） | 通过：单元带 `BindReadOnlyPaths=`，其余同左 |
 | 订阅登录拦截 | `claude login` / `auth login` / `setup-token`、`codex login` 均被包装脚本拒绝 | `claude login`、`codex login` 被拒绝 |
 | 改通道 / 固定版本 | 运行中不变，重启后改为 2.1.310 / 0.163.0（含 Codex 降级） | 同左 |
-| 制品未拉取 | 照常启动，镜像 CLI，`reason=not_fetched` | — |
+| 制品未拉取 | 照常启动，镜像 CLI，`reason=not_fetched`；没有发布版本的 Agent 每次启动也提示 `no_version`（第 271 项），之后改为静默使用镜像 CLI（只在租户固定了版本时提示） | — |
 | 对象存储停止（连接被拒） | 照常启动，镜像 CLI，`reason=not_installed`；恢复后下次启动改用制品 | 同左 |
-| 对象存储丢包（连接超时） | 启动多等约 2 分钟（TCP 连接超时，早于 3 分钟上限）后用镜像 CLI 与警告；下次启动正常（第 272 项） | 未测 |
+| 对象存储丢包（连接超时） | 启动多等约 2 分钟（TCP 连接超时，早于 3 分钟上限）后用镜像 CLI 与警告；下次启动正常（第 272 项）。之后节点下载加了连接（含 TLS）10 秒、响应头 30 秒的上限（可配置），丢包时约 10 秒后回退 | 未测（同一份代码） |
 | 真实模型回合（凭据代换 `/p/`） | 成员 Web 中两个 Agent 各一回合，T3 拉起的进程是制品中的 CLI；另以 T3 的进程环境直接运行 `claude -p` / `codex exec`；账本有对应记录 | 同左 |
 | 节点缓存 7 天回收 | 没有时钟钩子，把缓存目录与 `.used` 的时间改到 8 天前：下一次每小时回收删除未被引用的制品，保留被已停止容器引用的 | 同左（按实例记录的摘要保留） |
+| IDE（code-server）终端 | 默认 `proxy_only` 的终端里 `claude --version` 是镜像版本，与 T3 不同（第 275 项）；之后 code-server 也带上 `OPENGENT_AGENT_HOME_*`，与 T3 一致 | 同左 |
+| 没有对象存储时改为 `package` | 可以保存但不起作用、不提示（第 276 项）；之后保存时拒绝（`OBJECT_STORAGE_NOT_CONFIGURED`），已改的设置响应 `effective=false`，Admin Web 提示 | — |
 | arm64 | 制品级：在 arm64 Linux（Apple 芯片上的 OrbStack）解压 Codex 0.164.0 与 Claude Code 2.1.308 的 linux-arm64 制品，清单正确，`opengent-entry --version` 正常；没有 arm64 节点的整套验收（第 273 项） | — |
 
-结论：amd64 的 Docker 与 SSH 节点满足改默认值的条件；代码默认值暂不改，建议见第 270 项。
+结论：amd64 的 Docker 与 SSH 节点满足改默认值的条件；代码默认值暂不改，建议见第 270 项。第 271、272、275、276 项已按默认做法实施（2026-10-25）。
 
 ## 7. 关键时序（原 PRD 附录 A）
 

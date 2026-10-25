@@ -170,6 +170,8 @@ other = "该放行规则超出租户白名单，需要提交申请由租户管�
 other = "实例唤醒失败"
 [error.ADDRESS_NOT_ALLOWED]
 other = "该地址指向云元数据或链路本地地址，平台在任何情况下都不允许访问，请改用其他地址"
+[error.OBJECT_STORAGE_NOT_CONFIGURED]
+other = "部署没有配置对象存储，不能把 Agent CLI 来源改为制品；请先配置对象存储"
 [error.IMAGE_SPEC_INVALID]
 other = "自定义镜像规范没有通过校验"
 [error.MODEL_GATEWAY_PLUGIN_DISABLED]

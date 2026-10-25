@@ -27,7 +27,11 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
-	cfg := config.LoadNodeEnv(version.Image("egress"))
+	cfg, err := config.LoadNodeEnv(version.Image("egress"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	logger := logx.New(os.Stdout, "json", cfg.LogLevel)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -81,6 +85,8 @@ func main() {
 		scope := fs.String("scope", cfg.Scope, "docker mode: label (opengent.scope) on this node's instances, networks and egress proxy, so deployments that share the host don't take over each other's resources")
 		pkgDir := fs.String("agent-package-dir", cfg.AgentPackageDir, "docker mode: node cache for agent packages (default: <state-dir>/agent-packages)")
 		pkgVolume := fs.String("agent-package-volume", cfg.AgentPackageVolume, "docker mode: Docker volume mounted at --agent-package-dir (when the node agent runs in a container); instances mount packages from it by subpath")
+		pkgConnect := fs.Duration("agent-package-connect-timeout", cfg.AgentPackageConnectTimeout, "limit for connecting (TCP and TLS) to object storage when downloading agent packages")
+		pkgHeader := fs.Duration("agent-package-header-timeout", cfg.AgentPackageHeaderTimeout, "limit for waiting for response headers when downloading agent packages (the download itself is bounded by the 3-minute start wait)")
 		insecure := fs.String("insecure-registries", cfg.InsecureRegistries, "ssh mode: comma-separated registries pulled over plain HTTP (loopback and private addresses always are)")
 		_ = fs.Parse(os.Args[2:])
 		opts := app.NodeOptions{
@@ -90,6 +96,7 @@ func main() {
 			Mode:         *mode, DataDir: *dataDir, BuildKitImage: *buildkit, TrivyImage: *trivy,
 			Scope:           *scope,
 			AgentPackageDir: *pkgDir, AgentPackageVolume: *pkgVolume,
+			AgentPackageConnectTimeout: *pkgConnect, AgentPackageHeaderTimeout: *pkgHeader,
 		}
 		for _, r := range strings.Split(*insecure, ",") {
 			if r = strings.TrimSpace(r); r != "" {

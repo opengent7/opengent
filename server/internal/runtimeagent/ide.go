@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -52,7 +53,7 @@ func (o IDEOptions) initOptions() (oginit.IDEOptions, error) {
 }
 
 // startIDE 经 og-init 以 agent 身份启动 code-server（只对平台组件开放）。T3 还没有配置时返回 409：代理设置来自启动配置。
-// 默认只带代理变量（与安装 ACP Agent 时相同），code-server 的终端与扩展下载经实例的出站规则访问外部；请求体的
+// 默认只带代理变量（与安装 ACP Agent 时相同）与 Agent 制品目录，code-server 的终端与扩展下载经实例的出站规则访问外部；请求体的
 // terminal_env=inherit_t3 时带上 T3 进程的全部环境（平台下发的模型配置与绑定的 env 密钥），扩展市场按 extension_marketplace。
 func (a *Agent) startIDE(w http.ResponseWriter, r *http.Request) {
 	var opts IDEOptions
@@ -75,6 +76,12 @@ func (a *Agent) startIDE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	env := a.acpInstallEnv(runEnv)
+	// Agent 制品目录不是密钥，只带代理变量时也传入：终端里的 claude / codex 与 T3 使用同一个版本（待确认第 275 项）。
+	for k, v := range runEnv {
+		if strings.HasPrefix(k, oginit.AgentHomeEnvPrefix) {
+			env[k] = v
+		}
+	}
 	if initOpts.InheritEnv {
 		env = maps.Clone(runEnv) // 已含代理设置（putConfig 中的 agentProxyEnv）
 	}

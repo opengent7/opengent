@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-25（`ADDRESS_NOT_ALLOWED`：管理员配置的出站地址指向云元数据 / 链路本地地址）。此前同日（外部连接不提供有状态 continuation：经外部连接的回复不登记绑定（`CONTINUATION_EXPIRED`），此前登记的外部绑定 `CONTINUATION_UNSUPPORTED`）。此前同日（模型网关有状态 continuation：`CONTINUATION_EXPIRED`、`CONTINUATION_REVOKED`、`CONTINUATION_UNSUPPORTED`，只出现在 `/m/responses/` 的协议错误中）。此前 2026-10-24（模型网关开关：模型 API Key 的 `PERMISSION_DENIED` 原因 `personal_token` / `project_admins_only` / `tenant_admin_required`，插件 `digest_mismatch` 时为 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`；同日自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
+> 最后核对：2026-10-25（`OBJECT_STORAGE_NOT_CONFIGURED`：没有对象存储时不能把 Agent CLI 来源改为制品，确认事项 276）。此前同日（`ADDRESS_NOT_ALLOWED`：管理员配置的出站地址指向云元数据 / 链路本地地址）。此前同日（外部连接不提供有状态 continuation：经外部连接的回复不登记绑定（`CONTINUATION_EXPIRED`），此前登记的外部绑定 `CONTINUATION_UNSUPPORTED`）。此前同日（模型网关有状态 continuation：`CONTINUATION_EXPIRED`、`CONTINUATION_REVOKED`、`CONTINUATION_UNSUPPORTED`，只出现在 `/m/responses/` 的协议错误中）。此前 2026-10-24（模型网关开关：模型 API Key 的 `PERMISSION_DENIED` 原因 `personal_token` / `project_admins_only` / `tenant_admin_required`，插件 `digest_mismatch` 时为 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`；同日自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -61,6 +61,7 @@
 | `IMAGE_SCAN_BLOCKED` | 409 | 发布修订时，最近一次构建被漏洞扫描策略阻断（可由租户管理员豁免，或重新扫描） | `revision`、`build_id` |
 | `IMAGE_APPROVAL_REQUIRED` | 409 | 项目自用镜像的修订还没有被租户管理员批准，不能发布；租户镜像策略关闭"审批前可构建"时也不能构建或重新扫描 | `revision`、`approval_status`、`reason`（`build_before_approval_disabled`） |
 | `ADDRESS_NOT_ALLOWED` | 400 | 管理员配置的出站地址指向任何规则都不能放行的目标（AGENTS.md §3.6）：云元数据地址与主机名（`169.254.169.254`、`metadata.google.internal`、`fd00:ec2::254`、阿里云 `100.100.100.200` 等）、链路本地、未指定或组播地址，含十进制 / 八进制 / 十六进制等数字写法与 IPv4 映射的 IPv6。适用于模型供应商 `base_url`、模型网关连接地址、沙箱平台地址、K8s API Server、SSH 安装主机与 OIDC issuer；回环与内网地址按各接口原有规则处理 | `field` |
+| `OBJECT_STORAGE_NOT_CONFIGURED` | 409 | 操作需要对象存储而部署没有配置：把平台的"Agent CLI 来源"从 `image` 改为 `package`（确认事项 276；配置好对象存储后重试） | `field`（`cli_source`） |
 
 ## 实例操作失败原因
 

@@ -10,7 +10,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 )
 
-// POST /v1/ide（M6 C17）：只对平台组件开放；T3 配置之前 409；之后经 og-init 启动 code-server，只传代理变量。
+// POST /v1/ide（M6 C17）：只对平台组件开放；T3 配置之前 409；之后经 og-init 启动 code-server，只传代理变量与 Agent 制品
+// 目录（第 275 项）。
 func TestStartIDE(t *testing.T) {
 	h := start(t)
 	pc, nc := h.platformCert(t), h.nodeCert(t)
@@ -23,7 +24,11 @@ func TestStartIDE(t *testing.T) {
 	if code := do(t, platform, http.MethodPost, base+"/v1/ide", nil); code != http.StatusConflict {
 		t.Fatalf("start ide before config: %d", code)
 	}
-	body, _ := json.Marshal(ConfigRequest{Env: map[string]string{"OPENAI_API_KEY": "sk-test", "HTTPS_PROXY": "http://egress:3128"}})
+	// Agent 制品目录在真实流程中由 checkAgentPackages 加入 T3 的环境；这里直接放进配置的环境。
+	const agentHome = "/opt/opengent/agents/claude-code/2.1.308"
+	body, _ := json.Marshal(ConfigRequest{Env: map[string]string{
+		"OPENAI_API_KEY": "sk-test", "HTTPS_PROXY": "http://egress:3128", "OPENGENT_AGENT_HOME_CLAUDE_CODE": agentHome,
+	}})
 	if code := do(t, platform, http.MethodPut, base+"/v1/config", body); code != http.StatusNoContent {
 		t.Fatalf("put config: %d", code)
 	}
@@ -43,7 +48,7 @@ func TestStartIDE(t *testing.T) {
 	last := h.init.reqs[len(h.init.reqs)-1]
 	h.init.mu.Unlock()
 	if last.Op != oginit.OpStartIDE || last.Env["HTTPS_PROXY"] != "http://egress:3128" || last.Env["OPENAI_API_KEY"] != "" ||
-		last.IDE == nil || *last.IDE != (oginit.IDEOptions{}) {
+		last.Env["OPENGENT_AGENT_HOME_CLAUDE_CODE"] != agentHome || last.IDE == nil || *last.IDE != (oginit.IDEOptions{}) {
 		t.Fatalf("start_ide request: %+v", last)
 	}
 

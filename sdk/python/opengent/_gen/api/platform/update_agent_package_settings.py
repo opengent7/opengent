@@ -101,7 +101,10 @@ def sync_detailed(
 ) -> Response[Union[AgentPackageSettings, ErrorBody]]:
     """ 修改 Agent 制品设置
 
-     超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+    （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
+    `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -137,7 +140,10 @@ def sync(
 ) -> Optional[Union[AgentPackageSettings, ErrorBody]]:
     """ 修改 Agent 制品设置
 
-     超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+    （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
+    `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -168,7 +174,10 @@ async def asyncio_detailed(
 ) -> Response[Union[AgentPackageSettings, ErrorBody]]:
     """ 修改 Agent 制品设置
 
-     超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+    （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
+    `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -204,7 +213,10 @@ async def asyncio(
 ) -> Optional[Union[AgentPackageSettings, ErrorBody]]:
     """ 修改 Agent 制品设置
 
-     超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+    （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
+    `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.

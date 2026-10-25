@@ -147,3 +147,54 @@ func TestAgentPackageTargetsAndEnv(t *testing.T) {
 		t.Fatalf("env name: %s", got)
 	}
 }
+
+func TestAgentPackageSkipWarns(t *testing.T) {
+	cases := []struct {
+		reason string
+		pinned bool
+		want   bool
+	}{
+		{AgentPackageNoVersion, false, false},
+		{AgentPackageNoVersion, true, true},
+		{AgentPackageIncompatible, false, true},
+		{AgentPackageNotFetched, false, true},
+		{AgentPackageNotInstalled, false, true},
+		{AgentPackageNotFetched, true, true},
+	}
+	for _, c := range cases {
+		if got := AgentPackageSkipWarns(c.reason, c.pinned); got != c.want {
+			t.Errorf("AgentPackageSkipWarns(%s, %v) = %v, want %v", c.reason, c.pinned, got, c.want)
+		}
+	}
+}
+
+func TestAgentPackageSettingsObjectStorage(t *testing.T) {
+	img := AgentPackageSettings{CLISource: AgentCLISourceImage}
+	pkg := AgentPackageSettings{CLISource: AgentCLISourcePackage}
+	cases := []struct {
+		name      string
+		next      AgentPackageSettings
+		prev      AgentPackageSettings
+		storage   bool
+		wantErr   bool
+		effective bool
+		reason    string
+	}{
+		{"image without storage", img, img, false, false, true, ""},
+		{"switch to package without storage", pkg, img, false, true, false, AgentPackagesIneffectiveNoObjectStorage},
+		{"switch to package with storage", pkg, img, true, false, true, ""},
+		{"keep package after storage removed", pkg, pkg, false, false, false, AgentPackagesIneffectiveNoObjectStorage},
+		{"back to image without storage", img, pkg, false, false, true, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.next.CheckChange(c.prev, c.storage)
+			if (err != nil) != c.wantErr || (err != nil && !errors.Is(err, ErrAgentPackagesNeedObjectStorage)) {
+				t.Fatalf("CheckChange: %v", err)
+			}
+			if ok, reason := c.next.Effective(c.storage); ok != c.effective || reason != c.reason {
+				t.Fatalf("Effective = %v %q", ok, reason)
+			}
+		})
+	}
+}

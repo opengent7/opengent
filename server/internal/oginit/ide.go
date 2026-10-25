@@ -31,6 +31,8 @@ const (
 	IDEIdleTimeout = 30 * time.Minute
 	// IDEDataDir 是 code-server 的用户数据、扩展与配置目录（相对家目录，在持久卷上）。
 	IDEDataDir = ".opengent/code-server"
+	// AgentHomeEnvPrefix 是 Agent 制品目录变量（OPENGENT_AGENT_HOME_<KEY>，包装脚本据此执行制品中的 CLI）的前缀。
+	AgentHomeEnvPrefix = "OPENGENT_AGENT_HOME_"
 	// ideStartTimeout 是等待 code-server 在端口上接受连接的时间。
 	ideStartTimeout = 30 * time.Second
 	// ideIdleCheckInterval 是检查连接的间隔。
@@ -179,16 +181,17 @@ func (c *CodeServer) ready(ctx context.Context) bool {
 // Spec 返回以 agent 身份运行 code-server 的进程规格：工作目录与打开的文件夹是工作区，用户数据与扩展在家目录的持久卷上，
 // 关闭遥测、更新检查与内置的端口代理（实例内端口统一经平台的端口预览访问）。
 //
-// 默认只带代理变量；opts.InheritEnv 时带上 env 的全部变量（按名字排序，T3CODE_ 开头的 T3 自身设置除外）。扩展市场的设置最后
+// 默认只带代理变量与 Agent 制品目录（AgentHomeEnvPrefix，不是密钥；终端里的 claude / codex 与 T3 使用同一个版本，待确认
+// 第 275 项）；opts.InheritEnv 时带上 env 的全部变量（按名字排序，T3CODE_ 开头的 T3 自身设置除外）。扩展市场的设置最后
 // 追加，继承的同名变量不能覆盖它（exec 取同名变量的最后一个）。
 func (c *CodeServer) Spec(env map[string]string, opts IDEOptions) ProcSpec {
 	data := path.Join(c.Agent.Home, IDEDataDir)
 	e := append(c.Agent.baseEnv(), "SHELL=/bin/bash")
-	if opts.InheritEnv {
-		for _, k := range slices.Sorted(maps.Keys(env)) {
-			if !strings.HasPrefix(k, "T3CODE_") && !deniedEnv[k] {
-				e = append(e, k+"="+env[k])
-			}
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		switch {
+		case deniedEnv[k]:
+		case opts.InheritEnv && !strings.HasPrefix(k, "T3CODE_"), !opts.InheritEnv && strings.HasPrefix(k, AgentHomeEnvPrefix):
+			e = append(e, k+"="+env[k])
 		}
 	}
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
@@ -225,10 +228,17 @@ func (c *CodeServer) Start(ctx context.Context, env map[string]string, opts IDEO
 	}
 	now := c.Clock.Now()
 	spec := c.Spec(env, opts)
-	// 设置变化时重启；继承 T3 环境时环境变化（例如重新绑定密钥后实例重启）也重启。只带代理变量时与之前一样不比较环境。
+	// 设置变化时重启；继承 T3 环境时环境变化（例如重新绑定密钥后实例重启）也重启。只带代理变量时不比较代理变量（与之前
+	// 一样），但比较 Agent 制品目录：版本变化后终端与 T3 使用同一个 CLI。
 	key := fmt.Sprintf("%+v", opts)
 	if opts.InheritEnv {
 		key += "\x01" + strings.Join(spec.Env, "\x00")
+	} else {
+		for _, kv := range spec.Env {
+			if strings.HasPrefix(kv, AgentHomeEnvPrefix) {
+				key += "\x01" + kv
+			}
+		}
 	}
 	if c.active {
 		running, _ := c.Proc.State()

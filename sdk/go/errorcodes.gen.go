@@ -45,4 +45,5 @@ const (
 	CodeImageScanBlocked                  = "IMAGE_SCAN_BLOCKED"
 	CodeImageApprovalRequired             = "IMAGE_APPROVAL_REQUIRED"
 	CodeAddressNotAllowed                 = "ADDRESS_NOT_ALLOWED"
+	CodeObjectStorageNotConfigured        = "OBJECT_STORAGE_NOT_CONFIGURED"
 )

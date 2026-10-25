@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -33,9 +34,15 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/platform/agent-package-settings", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	r := c.do(http.MethodGet, "/platform/agent-package-settings", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
-	if r.str("cli_source") != "image" || r.body["auto_fetch_on_publish"] != false {
+	if r.str("cli_source") != "image" || r.body["auto_fetch_on_publish"] != false || r.body["effective"] != true {
 		t.Fatalf("default settings: %v", r.body)
 	}
+	// 第 276 项：部署没有对象存储时不能改为 package（409 OBJECT_STORAGE_NOT_CONFIGURED），image 照常可以保存。
+	bare := newClient(t, nil)
+	expect(t, bare.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{"cli_source": "package", "auto_fetch_on_publish": false}, bearer(w.super)),
+		http.StatusConflict, "OBJECT_STORAGE_NOT_CONFIGURED")
+	expect(t, bare.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{"cli_source": "image", "auto_fetch_on_publish": false}, bearer(w.super)),
+		http.StatusOK, "")
 	put := func(body map[string]any) response {
 		return c.do(http.MethodPut, "/platform/agent-package-settings", body, bearer(w.super))
 	}
@@ -45,8 +52,19 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 		http.StatusForbidden, "PERMISSION_DENIED")
 	r = put(map[string]any{"cli_source": "package", "auto_fetch_on_publish": true})
 	expect(t, r, http.StatusOK, "")
-	if r.str("cli_source") != "package" || r.body["auto_fetch_on_publish"] != true {
+	if r.str("cli_source") != "package" || r.body["auto_fetch_on_publish"] != true || r.body["effective"] != true || r.body["ineffective_reason"] != nil {
 		t.Fatalf("updated settings: %v", r.body)
+	}
+	// 对象存储之后去掉了：设置仍是 package，但响应标明不生效；仍可保存其他设置。
+	r = bare.do(http.MethodGet, "/platform/agent-package-settings", nil, bearer(w.super))
+	expect(t, r, http.StatusOK, "")
+	if r.str("cli_source") != "package" || r.body["effective"] != false || r.str("ineffective_reason") != "object_storage_not_configured" {
+		t.Fatalf("settings without object storage: %v", r.body)
+	}
+	r = bare.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{"cli_source": "package", "auto_fetch_on_publish": true}, bearer(w.super))
+	expect(t, r, http.StatusOK, "")
+	if r.body["effective"] != false {
+		t.Fatalf("resave without object storage: %v", r.body)
 	}
 	if n := auditCount(t, "updateAgentPackageSettings", "agent_packages", "success"); n < 1 {
 		t.Fatalf("settings audits: %d", n)
@@ -145,10 +163,68 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	if want, skips := d.ConfigPackages(ctx, sqlc.AgentInstance{ID: inst.ID, TenantID: w.tenantA, RuntimeVersionID: plain.str("id")}); len(want)+len(skips) != 0 {
 		t.Fatalf("runtime without the feature: %v %v", want, skips)
 	}
+
+	// 第 271 项：Agent 没有任何发布版本、租户也没有固定版本时静默使用镜像 CLI（没有 skip，因而没有实例警告）；
+	// 有发布版本却不能用（这里 Codex 不兼容）时照常提示。
+	codexSkip := func() string {
+		_, skips := d.ConfigPackages(ctx, inst)
+		for _, s := range skips {
+			if s.Key == "codex" {
+				return s.Reason
+			}
+		}
+		return ""
+	}
+	if r := codexSkip(); r != domain.AgentPackageIncompatible {
+		t.Fatalf("codex skip before hiding its versions: %q", r)
+	}
+	restore := hidePublishedAgentVersions(t, "codex")
+	if r := codexSkip(); r != "" {
+		t.Fatalf("no published codex version should be silent: %q", r)
+	}
+	restore()
+
 	expect(t, put(map[string]any{"cli_source": "image", "auto_fetch_on_publish": false}), http.StatusOK, "")
 	if want, skips := d.ConfigPackages(ctx, inst); len(want)+len(skips) != 0 {
 		t.Fatalf("image mode: %v %v", want, skips)
 	}
+}
+
+// hidePublishedAgentVersions 把一个 Agent 的全部发布版本临时改为已弃用（通道不再推荐它们），返回的函数（也在测试结束时）
+// 恢复。版本目录是全平台共用的，测试之间串行运行。
+func hidePublishedAgentVersions(t *testing.T, agentKey string) func() {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	rows, err := conn.Query(ctx, `UPDATE agent_versions SET status = 'deprecated'
+		WHERE status = 'published' AND agent_id = (SELECT id FROM agent_definitions WHERE key = $1) RETURNING id`, agentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	restore := func() {
+		once.Do(func() {
+			conn, err := pgx.Connect(ctx, dbURL)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = conn.Close(ctx) }()
+			if _, err := conn.Exec(ctx, `UPDATE agent_versions SET status = 'published' WHERE id = ANY($1)`, hidden); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	t.Cleanup(restore)
+	return restore
 }
 
 // TestAgentPackagesInstanceFlow 走完整的启动链路：Ensure 带上制品与预签名地址，配置带上期望的制品，没有改用制品的 Agent
