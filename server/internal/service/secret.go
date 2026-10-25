@@ -23,7 +23,7 @@ import (
 )
 
 // SecretService 管理三作用域密钥与实例绑定（需求文档 §6.5；M1b G4，D-032）。值信封加密，只写不读：
-// 接口只返回元数据与末 4 位；明文只在下发实例配置时解密（InstanceSecrets），并写审计。
+// 接口只返回元数据与末 4 位；明文只在下发实例配置时解密（instanceSecrets），并写审计。
 type SecretService struct {
 	store Store
 	audit *audit.Recorder

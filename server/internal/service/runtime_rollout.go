@@ -79,7 +79,7 @@ func (s *RuntimeRolloutService) Create(ctx context.Context, in CreateRuntimeRoll
 		switch in.Strategy {
 		case "on_next_start", "when_idle", "scheduled", "canary":
 		default:
-			return invalidArgument("strategy", fmt.Errorf("unknown rollout strategy"))
+			return invalidArgument("strategy", errors.New("unknown rollout strategy"))
 		}
 		canaryPercent, threshold := 100, 20
 		if in.CanaryPercent != nil {
@@ -89,7 +89,7 @@ func (s *RuntimeRolloutService) Create(ctx context.Context, in CreateRuntimeRoll
 			threshold = *in.FailureThresholdPercent
 		}
 		if canaryPercent < 1 || canaryPercent > 100 || threshold < 1 || threshold > 100 {
-			return invalidArgument("percent", fmt.Errorf("percentages must be between 1 and 100"))
+			return invalidArgument("percent", errors.New("percentages must be between 1 and 100"))
 		}
 		if in.Strategy != "canary" {
 			canaryPercent = 100
@@ -103,7 +103,7 @@ func (s *RuntimeRolloutService) Create(ctx context.Context, in CreateRuntimeRoll
 			return err
 		}
 		if rv.Status != domain.RuntimePublished {
-			return invalidArgument("runtime_version_id", fmt.Errorf("runtime version must be published"))
+			return invalidArgument("runtime_version_id", errors.New("runtime version must be published"))
 		}
 		r, err := q.CreateRuntimeRollout(ctx, sqlc.CreateRuntimeRolloutParams{
 			ID: ids.New(ids.RuntimeRollout), RuntimeVersionID: rv.ID, Strategy: in.Strategy,
@@ -215,7 +215,7 @@ func (s *RuntimeRolloutService) Change(ctx context.Context, id, action string, p
 				return invalid()
 			}
 			if percent <= int(r.CanaryPercent) || percent > 100 {
-				return invalidArgument("canary_percent", fmt.Errorf("percentage must increase and be at most 100"))
+				return invalidArgument("canary_percent", errors.New("percentage must increase and be at most 100"))
 			}
 			r.CanaryPercent = int32(percent) //nolint:gosec // validated 1..100
 		default:
@@ -362,11 +362,12 @@ func (s *RuntimeRolloutService) refresh(ctx context.Context, id string, now time
 			return err
 		}
 		action := ""
-		if target.Status == domain.RuntimeBlocked {
+		switch {
+		case target.Status == domain.RuntimeBlocked:
 			r.Status, r.PauseReason, action = "paused", "target_runtime_blocked", "autoPauseRuntimeRollout"
-		} else if r.Strategy == "canary" && domain.RuntimeRolloutAutoPause(v.Progress.Applied, v.Progress.Failed, r.FailureThresholdPercent) {
+		case r.Strategy == "canary" && domain.RuntimeRolloutAutoPause(v.Progress.Applied, v.Progress.Failed, r.FailureThresholdPercent):
 			r.Status, r.PauseReason, action = "paused", "failure_threshold_exceeded", "autoPauseRuntimeRollout"
-		} else if (r.Strategy != "canary" || r.CanaryPercent == 100) && v.RemainingEligible == 0 && v.Progress.Pending == 0 && v.Progress.Upgrading == 0 {
+		case (r.Strategy != "canary" || r.CanaryPercent == 100) && v.RemainingEligible == 0 && v.Progress.Pending == 0 && v.Progress.Upgrading == 0:
 			r.Status, action = "completed", "completeRuntimeRollout"
 		}
 		if action == "" {

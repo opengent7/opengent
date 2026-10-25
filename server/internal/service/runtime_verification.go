@@ -72,6 +72,7 @@ func validateVerificationSettings(ctx context.Context, q *sqlc.Queries, v Verifi
 
 // RuntimeSelfChecker invokes checks through the lifecycle controller.
 type RuntimeSelfChecker interface {
+	// SelfCheck returns the instance checks used to decide whether its runtime can be released.
 	SelfCheck(context.Context, sqlc.AgentInstance) ([]runtimeagent.Check, error)
 }
 
@@ -215,7 +216,7 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 		}
 		var report RuntimeVerificationReport
 		if err := json.Unmarshal(v.Report, &report); err != nil {
-			return err
+			return fmt.Errorf("decode runtime verification %s report: %w", v.ID, err)
 		}
 		if v.Status == "pending" {
 			if report.Settings == nil {

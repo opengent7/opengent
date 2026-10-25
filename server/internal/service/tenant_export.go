@@ -128,7 +128,7 @@ func (s *TenantExportService) Export(ctx context.Context, in TenantExportInput, 
 		return nil, fmt.Errorf("export tenant %s: %w", sc.TenantID, err)
 	}
 	if err := zw.Close(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("close tenant %s export archive: %w", sc.TenantID, err)
 	}
 	return m, nil
 }

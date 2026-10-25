@@ -37,11 +37,16 @@ const (
 
 // 申请的状态。
 const (
-	SignupPendingEmail    = "pending_email"
+	// SignupPendingEmail 表示申请仍需通过邮件验证邮箱所有权。
+	SignupPendingEmail = "pending_email"
+	// SignupPendingApproval 表示邮箱已验证，等待超级管理员审批。
 	SignupPendingApproval = "pending_approval"
-	SignupApproved        = "approved"
-	SignupRejected        = "rejected"
-	SignupExpired         = "expired"
+	// SignupApproved 表示申请已获批准并完成租户创建。
+	SignupApproved = "approved"
+	// SignupRejected 表示超级管理员已拒绝申请。
+	SignupRejected = "rejected"
+	// SignupExpired 表示申请的邮箱验证期限已过。
+	SignupExpired = "expired"
 )
 
 // SignupLimiter 按键限流（*ratelimit.Memory 满足）。

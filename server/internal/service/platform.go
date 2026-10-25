@@ -71,11 +71,11 @@ func (s *PlatformService) platform(ctx context.Context, a authz.PlatformAction, 
 func (s *PlatformService) settingsView(row sqlc.PlatformSetting) (*SystemSettings, error) {
 	b, err := domain.ParseBranding(row.Branding)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse platform branding: %w", err)
 	}
 	v, err := parseVerificationSettings(row.Verification)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse platform verification settings: %w", err)
 	}
 	return &SystemSettings{
 		Verification: v,

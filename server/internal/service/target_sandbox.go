@@ -77,6 +77,7 @@ type SandboxDriverView struct {
 // unregisteredDriver 代替未注册驱动计算能力（例如驱动被下线后的旧目标）：只有沙箱家族的默认能力。
 type unregisteredDriver struct{ sandbox.Driver }
 
+// Capabilities 不声明驱动特有能力，由调用方补齐沙箱家族的默认能力。
 func (unregisteredDriver) Capabilities() provider.Capabilities { return provider.Capabilities{} }
 
 // sandboxDriverFor 返回目标驱动在 sandbox 包中的形态，用于计算能力与上限。
@@ -93,14 +94,17 @@ func (s *TargetService) sandboxDriverFor(driver string) sandbox.Driver {
 // capsOnly 让只实现 SandboxDriver 的驱动（测试替身）参与能力计算；资源上限按 sandbox.Limits 判断。
 type capsOnly struct{ SandboxDriver }
 
+// Ensure 拒绝实例操作，因为此包装仅供目标能力计算使用。
 func (c capsOnly) Ensure(context.Context, sandbox.Target, provider.EnsureRequest) error {
 	return errors.ErrUnsupported
 }
 
+// Stop 拒绝实例操作，因为此包装仅供目标能力计算使用。
 func (c capsOnly) Stop(context.Context, sandbox.Target, provider.StopRequest) error {
 	return errors.ErrUnsupported
 }
 
+// Delete 拒绝实例操作，因为此包装仅供目标能力计算使用。
 func (c capsOnly) Delete(context.Context, sandbox.Target, provider.DeleteRequest) error {
 	return errors.ErrUnsupported
 }

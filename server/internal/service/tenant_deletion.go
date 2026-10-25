@@ -42,7 +42,7 @@ type TenantDeletionService struct {
 	logger    *slog.Logger
 }
 
-// NewTenantDeletionService 创建 TenantDeletionService。objects 为 nil 时没有对象存储需要清理；grace 为 0 时取默认值。
+// NewTenantDeletionService 创建 TenantDeletionService。objects 为 nil 时没有对象存储需要清理；grace 非正时取默认值。
 func NewTenantDeletionService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue, instances *InstanceService,
 	snapshots *SnapshotService, objects SnapshotObjects, n *notify.Notifier, grace time.Duration, logger *slog.Logger,
 ) *TenantDeletionService {

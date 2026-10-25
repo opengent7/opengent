@@ -56,7 +56,7 @@ func (s *ReclaimService) SweepReclaim(ctx context.Context, now time.Time) error 
 	if err := s.expireArchives(ctx, now); err != nil {
 		s.logger.WarnContext(ctx, "expire archived instances", "error", err)
 	}
-	// 提醒在到期前 reclaim_notice_days 天发出，可能早于 reclaim_after 的下限：预筛只排除最近一天内活跃过的实例
+	// 提醒在到期前 reclaim_notice_days 天发出，可能早于 reclaim_after 的下限：预筛只排除最近一小时内活跃过的实例
 	// （提醒天数不会超过回收天数），其余由策略判定。
 	arg := sqlc.ListReclaimCandidatesParams{Cutoff: ts(now.Add(-minReclaimRecent)), MaxRows: reclaimBatch}
 	for {
@@ -102,7 +102,8 @@ func reclaimNotice(inst sqlc.AgentInstance) domain.ReclaimNotice {
 	}
 }
 
-// ReclaimAt 返回按生效策略预计的回收时间（实例不在休眠或停止、或被钉住时返回 nil）。提醒晚发时实际回收会相应推迟。
+// ReclaimAt 返回按生效策略计算的基础回收时间（实例不在休眠或停止、或被钉住时返回 nil）。
+// 此值不包含提醒宽限期；实际回收由 PlanReclaim 判定，提醒晚发时可能晚于此时间。
 func ReclaimAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
 	if inst.Pinned || (inst.State != string(domain.StateHibernated) && inst.State != string(domain.StateStopped)) {
 		return nil
