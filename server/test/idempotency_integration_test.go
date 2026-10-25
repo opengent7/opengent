@@ -5,6 +5,10 @@ package test
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"sync"
@@ -13,6 +17,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/config"
+	apphttp "github.com/opengent7/opengent/server/internal/http"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -67,10 +72,29 @@ func TestHTTPIdempotency(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ciphertext []byte
+	var fingerprint string
 	if err := tx.QueryRowContext(ctx, `
-		SELECT response_ciphertext FROM http_idempotency_records
-		WHERE tenant_id = $1 AND idempotency_key = $2 AND status = 'completed'`, w.tenantA, key).Scan(&ciphertext); err != nil {
+		SELECT response_ciphertext, request_fingerprint FROM http_idempotency_records
+		WHERE tenant_id = $1 AND idempotency_key = $2 AND status = 'completed'`, w.tenantA, key).Scan(&ciphertext, &fingerprint); err != nil {
 		t.Fatal(err)
+	}
+	// 请求指纹是以主密钥派生密钥为键的 HMAC，不是请求的明文 SHA-256（请求体可能含凭据，读库者不能离线穷举）。
+	rawBody, _ := json.Marshal(body)
+	canonical := append([]byte("POST\n/api/v1/projects\n\n"), rawBody...)
+	plain := sha256.Sum256(canonical)
+	if fingerprint == hex.EncodeToString(plain[:]) {
+		t.Fatal("request fingerprint is an unkeyed SHA-256 of the request")
+	}
+	masterKey, _ := secret.ParseMasterKey(testMasterKey)
+	box, _ := secret.New(masterKey)
+	fpKey, err := box.DeriveKey(apphttp.IdempotencyFingerprintLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := hmac.New(sha256.New, fpKey)
+	_, _ = mac.Write(canonical)
+	if want := hex.EncodeToString(mac.Sum(nil)); fingerprint != want {
+		t.Fatalf("request fingerprint = %s, want HMAC %s", fingerprint, want)
 	}
 	if bytes.Contains(ciphertext, []byte(slug)) || bytes.Contains(ciphertext, []byte("Encrypted idempotent project")) {
 		t.Fatal("cached response contains plaintext response data")

@@ -8,7 +8,9 @@ package secret
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -31,6 +33,8 @@ var ErrDecrypt = errors.New("cannot decrypt secret")
 // Box 加解密密钥。零值（未配置主密钥）的所有操作返回 ErrNotConfigured。
 type Box struct {
 	kek cipher.AEAD
+	// master 只用于 DeriveKey 派生独立用途的子密钥，不直接参与加密。
+	master []byte
 }
 
 // New 用 32 字节主密钥创建 Box；masterKey 为 nil 时返回未配置的 Box。
@@ -45,7 +49,20 @@ func New(masterKey []byte) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Box{kek: aead}, nil
+	return &Box{kek: aead, master: append([]byte(nil), masterKey...)}, nil
+}
+
+// DeriveKey 以 HKDF-SHA256 从主密钥派生 32 字节的子密钥，label 区分用途（如 "idempotency-fingerprint/v1"）。
+// 子密钥用于 HMAC 等与信封加密无关的场合：不同 label 的子密钥彼此独立，泄露其一不暴露主密钥。
+// 轮换主密钥会改变所有子密钥。
+func (b *Box) DeriveKey(label string) ([]byte, error) {
+	if b.kek == nil {
+		return nil, ErrNotConfigured
+	}
+	if label == "" {
+		return nil, errors.New("derive key: label is required")
+	}
+	return hkdf.Key(sha256.New, b.master, nil, "opengent-secret-derive/"+label, keySize)
 }
 
 // ParseMasterKey 解码标准 Base64 编码的主密钥；空字符串返回 nil。

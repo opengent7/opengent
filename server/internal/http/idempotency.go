@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -25,6 +26,9 @@ import (
 const idempotencyHeader = "Idempotency-Key"
 
 const idempotencyCompletionTimeout = 5 * time.Second
+
+// IdempotencyFingerprintLabel 是请求指纹 HMAC 密钥从主密钥派生时的用途标签（secret.Box.DeriveKey）。
+const IdempotencyFingerprintLabel = "idempotency-fingerprint/v1"
 
 var errIdempotentReplayedFailure = errors.New("replayed cached failure response")
 
@@ -60,7 +64,8 @@ var credentialResponseOperations = map[string]bool{
 	"RotateMyModelKey":          true, // returns the rotated virtual key only once
 }
 
-func idempotencyWrites(store IdempotencyStore, logger *slog.Logger, ops map[string]operation,
+// idempotencyWrites 的 fingerprintKey 是请求指纹的 HMAC 密钥；为空时带 Idempotency-Key 的写请求返回 UNAVAILABLE。
+func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *slog.Logger, ops map[string]operation,
 	writeError func(*gin.Context, *slog.Logger, *errs.Error),
 ) gin.HandlerFunc {
 	byRoute := map[string]struct {
@@ -87,7 +92,7 @@ func idempotencyWrites(store IdempotencyStore, logger *slog.Logger, ops map[stri
 			return
 		}
 		id, ok := auth.FromContext(c.Request.Context())
-		if !ok || store == nil {
+		if !ok || store == nil || len(fingerprintKey) == 0 {
 			writeError(c, logger, errs.New(errs.CodeUnavailable, "idempotency is unavailable"))
 			c.Abort()
 			return
@@ -108,7 +113,7 @@ func idempotencyWrites(store IdempotencyStore, logger *slog.Logger, ops map[stri
 			return
 		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
-		fingerprint := requestFingerprint(c.Request, body)
+		fingerprint := requestFingerprint(fingerprintKey, c.Request, body)
 		cached, err := store.Reserve(c.Request.Context(), tenantID, id.UserID, key, fingerprint)
 		if err != nil {
 			writeError(c, logger, errs.From(err))
@@ -162,8 +167,10 @@ func idempotencyWrites(store IdempotencyStore, logger *slog.Logger, ops map[stri
 	}
 }
 
-func requestFingerprint(r *http.Request, body []byte) string {
-	h := sha256.New()
+// requestFingerprint 是请求的 HMAC-SHA256 指纹（以主密钥派生的密钥为键）。请求体可能含 SSH 密码、API Key 等凭据，
+// 指纹在数据库中保存 24 小时；用不带密钥的 SHA-256 时，能读库的人可以离线穷举弱口令，HMAC 让指纹在没有主密钥时无法验证猜测。
+func requestFingerprint(key []byte, r *http.Request, body []byte) string {
+	h := hmac.New(sha256.New, key)
 	_, _ = io.WriteString(h, r.Method+"\n"+r.URL.EscapedPath()+"\n"+r.URL.RawQuery+"\n")
 	_, _ = h.Write(body)
 	return fmt.Sprintf("%x", h.Sum(nil))

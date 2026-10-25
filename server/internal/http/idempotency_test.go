@@ -1,8 +1,12 @@
 package http
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,7 +23,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
+var testFingerprintKey = []byte("0123456789abcdef0123456789abcdef")
+
 type fakeIdempotencyStore struct {
+	fingerprint string
 	cached      *service.CachedHTTPResponse
 	reserveErr  error
 	completeErr error
@@ -29,8 +36,9 @@ type fakeIdempotencyStore struct {
 	reserves    int
 }
 
-func (f *fakeIdempotencyStore) Reserve(context.Context, string, string, string, string) (*service.CachedHTTPResponse, error) {
+func (f *fakeIdempotencyStore) Reserve(_ context.Context, _, _, _, fingerprint string) (*service.CachedHTTPResponse, error) {
 	f.reserves++
+	f.fingerprint = fingerprint
 	return f.cached, f.reserveErr
 }
 
@@ -43,6 +51,64 @@ func (f *fakeIdempotencyStore) Complete(ctx context.Context, _, _, _, _ string, 
 func (f *fakeIdempotencyStore) RecordReplay(context.Context, string, string, audit.Entry) error {
 	f.replays++
 	return nil
+}
+
+func TestRequestFingerprintIsKeyedHMAC(t *testing.T) {
+	req := func(path, body string) (*http.Request, []byte) {
+		return httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)), []byte(body)
+	}
+	r, body := req("/api/v1/targets?x=1", `{"ssh_password":"hunter2"}`)
+	got := requestFingerprint(testFingerprintKey, r, body)
+
+	plain := sha256.New()
+	_, _ = io.WriteString(plain, "POST\n/api/v1/targets\nx=1\n")
+	_, _ = plain.Write(body)
+	if got == fmt.Sprintf("%x", plain.Sum(nil)) {
+		t.Fatal("fingerprint must not be the unkeyed SHA-256 of the request")
+	}
+	mac := hmac.New(sha256.New, testFingerprintKey)
+	_, _ = io.WriteString(mac, "POST\n/api/v1/targets\nx=1\n")
+	_, _ = mac.Write(body)
+	if want := fmt.Sprintf("%x", mac.Sum(nil)); got != want {
+		t.Fatalf("fingerprint = %s, want HMAC-SHA256 %s", got, want)
+	}
+	if again := requestFingerprint(testFingerprintKey, r, body); again != got {
+		t.Fatalf("fingerprint is not stable: %s != %s", again, got)
+	}
+	otherKey := bytes.Repeat([]byte{0x42}, 32)
+	if other := requestFingerprint(otherKey, r, body); other == got {
+		t.Fatal("different keys must yield different fingerprints")
+	}
+	for _, tc := range []struct{ path, body string }{
+		{"/api/v1/targets?x=1", `{"ssh_password":"hunter3"}`},
+		{"/api/v1/targets?x=2", `{"ssh_password":"hunter2"}`},
+		{"/api/v1/projects?x=1", `{"ssh_password":"hunter2"}`},
+	} {
+		r2, b2 := req(tc.path, tc.body)
+		if requestFingerprint(testFingerprintKey, r2, b2) == got {
+			t.Fatalf("%s %s: different requests must yield different fingerprints", tc.path, tc.body)
+		}
+	}
+}
+
+func TestIdempotencyPassesKeyedFingerprintToStore(t *testing.T) {
+	store := &fakeIdempotencyStore{}
+	rec := serveIdempotentWrite(t, store)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("response = %d %q", rec.Code, rec.Body.String())
+	}
+	r := httptest.NewRequest(http.MethodPost, "/widgets", nil)
+	if want := requestFingerprint(testFingerprintKey, r, []byte(`{"name":"one"}`)); store.fingerprint != want {
+		t.Fatalf("stored fingerprint = %q, want %q", store.fingerprint, want)
+	}
+}
+
+func TestIdempotencyWithoutFingerprintKeyIsUnavailable(t *testing.T) {
+	store := &fakeIdempotencyStore{}
+	rec := serveIdempotentOperationKey(context.Background(), t, store, "CreateWidget", nil)
+	if rec.Code != http.StatusServiceUnavailable || store.reserves != 0 {
+		t.Fatalf("response = %d %q, reserves=%d", rec.Code, rec.Body.String(), store.reserves)
+	}
 }
 
 func TestIdempotencyBuffersSuccessUntilCompletion(t *testing.T) {
@@ -138,6 +204,16 @@ func serveIdempotentOperationContext(
 	store IdempotencyStore,
 	operationName string,
 ) *httptest.ResponseRecorder {
+	return serveIdempotentOperationKey(requestContext, t, store, operationName, testFingerprintKey)
+}
+
+func serveIdempotentOperationKey(
+	requestContext context.Context,
+	t *testing.T,
+	store IdempotencyStore,
+	operationName string,
+	fingerprintKey []byte,
+) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
@@ -154,7 +230,7 @@ func serveIdempotentOperationContext(
 	ops := map[string]operation{operationName: {
 		id: "createWidget", route: http.MethodPost + " /widgets", write: true, resourceType: "widget",
 	}}
-	engine.Use(idempotencyWrites(store, logger, ops, writeError))
+	engine.Use(idempotencyWrites(store, fingerprintKey, logger, ops, writeError))
 	engine.POST("/widgets", func(c *gin.Context) {
 		c.Header("Location", "/created")
 		c.Data(http.StatusCreated, "application/json", []byte(`{"result":"created"}`))

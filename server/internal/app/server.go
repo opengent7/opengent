@@ -306,7 +306,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, err
 	}
-	if !box.Configured() {
+	var idempotencyFingerprintKey []byte
+	if box.Configured() {
+		if idempotencyFingerprintKey, err = box.DeriveKey(apphttp.IdempotencyFingerprintLabel); err != nil {
+			return nil, fmt.Errorf("derive idempotency fingerprint key: %w", err)
+		}
+	} else {
 		logger.WarnContext(ctx, "secrets.master_key is not set; storing secrets (e.g. tenant SSO client secrets) is disabled")
 	}
 	ca, err := loadCA(cfg, logger)
@@ -572,10 +577,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
 		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec), Translator: tr,
-		Idempotency:           service.NewHTTPIdempotencyService(db, box, clk, rec),
-		TrustedProxies:        cfg.HTTP.TrustedProxies,
-		MaxBodyBytes:          cfg.HTTP.MaxBodyBytes,
-		ServiceAccountLimiter: ratelimit.NewMemory(cfg.Auth.ServiceAccountRateLimit, time.Minute, clk),
+		Idempotency:               service.NewHTTPIdempotencyService(db, box, clk, rec),
+		IdempotencyFingerprintKey: idempotencyFingerprintKey,
+		TrustedProxies:            cfg.HTTP.TrustedProxies,
+		MaxBodyBytes:              cfg.HTTP.MaxBodyBytes,
+		ServiceAccountLimiter:     ratelimit.NewMemory(cfg.Auth.ServiceAccountRateLimit, time.Minute, clk),
 	})
 	if err != nil {
 		return nil, err

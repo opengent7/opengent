@@ -42,6 +42,9 @@ type Options struct {
 	Audit FailureRecorder
 	// Idempotency 为认证写请求持久化 Idempotency-Key 与加密响应。
 	Idempotency IdempotencyStore
+	// IdempotencyFingerprintKey 是 Idempotency-Key 请求指纹的 HMAC 密钥（由主密钥以 IdempotencyFingerprintLabel 派生）；
+	// 为空时带 Idempotency-Key 的通用写请求返回 UNAVAILABLE。
+	IdempotencyFingerprintKey []byte
 	// Translator 按 Accept-Language 本地化错误 message；为 nil 时使用内置文案。
 	Translator *i18n.Translator
 	// TrustedProxies 是可信反向代理的 IP 或 CIDR，只有来自它们的 X-Forwarded-For 才被采信；为空表示不信任任何代理。
@@ -119,7 +122,7 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 			clearResponseHeaders(c.Writer.Header())
 			writeError(c, logger, errs.From(err))
 		}
-	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, logger, ops, writeError))
+	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, opts.IdempotencyFingerprintKey, logger, ops, writeError))
 	strict := gen.NewStrictHandlerWithOptions(api, nil, gen.StrictGinServerOptions{
 		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
 			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {

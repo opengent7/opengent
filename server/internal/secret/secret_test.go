@@ -74,6 +74,30 @@ func TestNotConfigured(t *testing.T) {
 	}
 }
 
+func TestDeriveKey(t *testing.T) {
+	b := newBox(t)
+	k1, err := b.DeriveKey("idempotency-fingerprint/v1")
+	if err != nil || len(k1) != 32 {
+		t.Fatalf("derive: len=%d err=%v", len(k1), err)
+	}
+	if again, _ := b.DeriveKey("idempotency-fingerprint/v1"); !bytes.Equal(again, k1) {
+		t.Fatal("derivation must be deterministic")
+	}
+	if other, _ := b.DeriveKey("idempotency-fingerprint/v2"); bytes.Equal(other, k1) {
+		t.Fatal("different labels must yield different keys")
+	}
+	if other, _ := newBox(t).DeriveKey("idempotency-fingerprint/v1"); bytes.Equal(other, k1) {
+		t.Fatal("different master keys must yield different keys")
+	}
+	if _, err := b.DeriveKey(""); err == nil {
+		t.Fatal("empty label must be rejected")
+	}
+	unconfigured, _ := New(nil)
+	if _, err := unconfigured.DeriveKey("x"); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("unconfigured derive: %v", err)
+	}
+}
+
 func TestLast4(t *testing.T) {
 	tests := []struct {
 		name string
