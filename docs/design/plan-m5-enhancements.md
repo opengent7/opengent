@@ -1,7 +1,7 @@
 # M5 执行计划：P1 增强功能
 
 > 状态：进行中
-> 最后核对：2026-10-20（M5 UI2：Admin Web 注册、审批、套餐切换与 Runtime 验证 UI）
+> 最后核对：2026-10-25（进度表补 PR：G 的真实主机验收 #155、T1 的租户管理员撤销删除 #208；C-i18n 的待决定项按产品负责人 2026-10-20 的决定改为待办）。此前 2026-10-20（M5 UI2：Admin Web 注册、审批、套餐切换与 Runtime 验证 UI）
 > 关联代码：server/、admin-web/、sdk/、t3code/
 
 本文把需求文档（`prd-opengent.md`）§17.1 中的 M5 阶段拆成可执行的任务。M5 的完成标准是"按功能逐项验收"；前置阶段为 M0–M3。M3 只剩桌面端正式签名（D1 / D2），需要产品负责人提供证书，不阻塞服务端与 Admin Web 的功能，因此并行推进（记录在 `用户待确认下.md`）。需求与验收口径以 PRD 为准，工程约定以 `AGENTS.md` 为准。
@@ -14,7 +14,7 @@
 | T5 | 已完成 | #143 | 飞书 / 钉钉 / 企业微信登录：租户 SSO 增加 `protocol`，`internal/auth/idp` 实现三家 OAuth（飞书 PKCE），沿用首次绑定邮箱验证与域名自动加入；默认角色必填；可配置开放平台地址（Lark 国际版 / 私有部署）；Admin Web 单点登录表单支持切换。真实应用验收需要测试应用 |
 | T4 | 已完成 | #142 | 自助注册（配置 `signup.mode`：disabled / open / approval；邮箱验证、IP 限流、已注册邮箱不泄露、超级管理员审批与通知）与自助套餐（`plans.self_service` + 租户管理员 `:change-plan`）；Admin Web 见 UI2 |
 | V3 | 已完成 | 见提交 | 平台验证项目配置、候选 Runtime 临时实例自检与报告、清理重试、默认版本及发布计划门禁；force + reason 审计；缩减版门禁 B，不包含完整 T3 RPC 回合；OpenSandbox 清理受 D-068 限制，需人工清理确认时保留资源与配额 |
-| C-i18n | 已完成 | #150 | 客户端多语言 P0（`plan-t3code-i18n.md` I18N-0–6、8）：t3code#35；子模块更新到 b9dde93f9 并发布制品，真实 Runtime 上成员 Web 与 M5 检查重跑通过。T3 原有界面全量翻译与移动端待你决定 |
+| C-i18n | 已完成 | #150 | 客户端多语言 P0（`plan-t3code-i18n.md` I18N-0–6、8）：t3code#35；子模块更新到 b9dde93f9 并发布制品，真实 Runtime 上成员 Web 与 M5 检查重跑通过。T3 原有界面全量翻译与移动端：产品负责人 2026-10-20 决定暂保持现状、保留为待办（见 `plan-m6-p2.md` 第九节） |
 | B4 | 已完成 | #149 | 真实 Runtime 验收（OrbStack Kubernetes，Runtime 声明 trusted_issuer）：成员 Web 11 项通过；`ogctl e2e-m1a m5` 检查成员凭据兑换与单次有效、受控访问只读、吊销后 Gateway 拒绝且 T3 会话按标签失效；t3code 子模块更新到 f28383925（#32 受控访问入口、#33 受信签发方、#34 SDK 同步），制品已发布 |
 | R9 | 已完成 | #147 | 受信签发方：控制面签发连接断言（HKDF 派生的 Ed25519 密钥），Runtime 版本声明 `features: [trusted_issuer]` 时随启动配置下发公钥，`:connect` / 受控访问不再经 og-init；t3code 侧 opengent7/t3code#33。真实 Runtime 验收见 B4 |
 | UI | 已完成 | #144 | Admin Web：实例 Runtime 升级、发布计划、租户维护窗口、ZIP 导出、删除与恢复、邮箱域名验证及强制 SSO 登录提示 |
@@ -25,9 +25,9 @@
 | D1 | 已完成 | #139 | 离线包构建脚本与安装脚本（Compose 单机 / 推送到内网仓库） |
 | D2 | 已完成 | #156 | 无外网验收（办公室测试机，nftables 断开外网与代理）：verify / compose 安装、登记 Runtime、离线接入本机 Docker 节点、创建实例并在真实 T3 上通过 M5 检查；修复离线包在 macOS 上打包时带扩展属性的问题，补充构建机注意事项 |
 | T2 | 已完成 | #138 | 租户数据导出 ZIP（成员、项目、实例元数据、审计日志 + 清单），审计；Admin Web 入口随租户设置一起做 |
-| T1 | 已完成 | #137 | 租户删除宽限期与清除；2026-10-22 决定并实现宽限期内租户管理员可通过 `:restore` 撤销删除；顺带修复 V1 后 controller_reliability_test 的列数 |
+| T1 | 已完成 | #137、#208 | 租户删除宽限期与清除；2026-10-22 决定并实现宽限期内租户管理员可通过 `:restore` 撤销删除；顺带修复 V1 后 controller_reliability_test 的列数 |
 | V1 | 已完成 | #136 | 实例 `:upgrade`：运行中重启生效，休眠 / 停止下次启动生效（`pending_runtime_version_id`）；操作类型复用 restart |
-| G | 已完成 | #135 | 允许 Docker 规格使用 gvisor（Kata 仍只在 K8s），Admin Web 提示节点需装 runsc。真实主机验收（2026-10-20，办公室测试机：Docker CE 29.7.2 + gVisor release-20261012）：e2e 平台以 Docker 机器接入、规格设为 gvisor，实例以 `runsc` 运行，`ogctl e2e-m1a m5` 在 gVisor 中的真实 T3 上通过（成员凭据兑换、受控访问只读、按标签吊销）。e2e 准备阶段修复了 Docker 目标不应用 `E2E_SANDBOX_LEVEL` 的问题 |
+| G | 已完成 | #135、#155（真实主机验收） | 允许 Docker 规格使用 gvisor（Kata 仍只在 K8s），Admin Web 提示节点需装 runsc。真实主机验收（2026-10-20，办公室测试机：Docker CE 29.7.2 + gVisor release-20261012）：e2e 平台以 Docker 机器接入、规格设为 gvisor，实例以 `runsc` 运行，`ogctl e2e-m1a m5` 在 gVisor 中的真实 T3 上通过（成员凭据兑换、受控访问只读、按标签吊销）。e2e 准备阶段修复了 Docker 目标不应用 `E2E_SANDBOX_LEVEL` 的问题 |
 | P3 | 已完成 | #132 | 服务端 `GET /usage/report`（按项目 / 成员 / 实例 / 机器 / 规格，时区与项目管理员范围）与 CSV 导出；Admin Web 用量页面（由 Codex 实现、我审核） |
 | P1 | 已完成 | #129 | 定时快照：策略字段、周期任务、保留份数回收；运行中实例空闲 30 分钟才快照，无访问不重复 |
 | B1 | 已完成 | #128 | 受控访问控制面：授权、审批、吊销、到期回收、审批方式与全员通知、Gateway 放行；B2 的 og-init / Runtime Agent 只读配对与按标签吊销一并完成（真实 Runtime 验证随 B4） |
