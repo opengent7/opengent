@@ -143,6 +143,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ $mg.enabled | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER
   value: {{ $mg.attemptUnknownAfter | toString | quote }}
+- name: OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL
+  value: {{ $mg.backendCostSyncInterval | default "0s" | toString | quote }}
 {{- $mismatch := $mg.pluginDigestMismatch | default "fail" }}
 {{- if not (has $mismatch (list "fail" "disable_plugin")) }}
 {{- fail "modelGateway.pluginDigestMismatch must be fail or disable_plugin" }}

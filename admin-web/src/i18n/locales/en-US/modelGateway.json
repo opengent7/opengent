@@ -898,5 +898,17 @@
     "deleteOriginalKey": "Delete the original inference key after the first rotation",
     "deleteOriginalKeyOn": "On by default: once the new key is in use, the first rotation deletes the inference key the admin originally entered.",
     "deleteOriginalKeyOff": "Off: the first rotation keeps the original inference key, which stays usable on the backend (delete it yourself if needed). Later rotations delete only keys OpenGent created."
+  },
+  "backendCostSync": {
+    "title": "Sync backend actual costs",
+    "description": "Records the backend's per-request actual costs against the matching requests by backend request ID (a separate cost type that only tenant admins see under Model usage → Backend actual costs), where the matching request's catalog estimate is shown as reversed. The ledger and the numbers members see do not change and nothing is written to the backend; the backend is only read when you click.",
+    "off": "Turn on \"Record backend actual costs\" in Tenant settings → Security policy to sync.",
+    "unavailable": "This connection cannot reconcile (New API needs a single-user credential or a dedicated backend, Sub2API a dedicated backend), so backend costs cannot be synced.",
+    "from": "From (UTC)",
+    "to": "To (UTC)",
+    "sync": "Sync backend costs",
+    "invalidRange": "Choose a range of at most {days} days within the last {retention} days (UTC).",
+    "result": "Recorded {recorded} backend costs (unit: {unit}); {unmatched} backend records had no matching request; {records} read in total.",
+    "truncated": "The backend had more records than the read limit; only the most recent were synced."
   }
 }

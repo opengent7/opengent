@@ -436,6 +436,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &imageBuildSweepWorker{c: c})
 	river.AddWorker(ws, &sandboxSessionWorker{c: c})
 	river.AddWorker(ws, &agentArtifactSweepWorker{c: c})
+	river.AddWorker(ws, &backendCostSweepWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -505,6 +506,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(AgentArtifactSweepInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return AgentArtifactSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(BackendCostSweepInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return BackendCostSweepArgs{}, nil },
 			nil,
 		)}
 	}

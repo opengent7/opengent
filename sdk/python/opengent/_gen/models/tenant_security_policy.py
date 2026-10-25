@@ -120,6 +120,13 @@ class TenantSecurityPolicy:
                 `INVALID_ARGUMENT`，不调用上游；`ignore` 忽略请求中的模型名，照常按绑定的连接、账户与发布版本继续（上游模型取绑定成员的
                 后端模型，账本的请求模型仍是请求中的名字）。绑定的归属、哈希、有效期与撤销校验不受影响；虚拟 Key 的模型名限制仍按请求中的
                 名字判断。省略时保持当前值；下一个请求即生效。
+            record_backend_cost (Union[Unset, bool]): 记录外部后端上报的实际费用（第 202 项，默认
+                false：后端费用只在外部连接的“额度与用量”“对账”页实时显示，不入账）。开启后租户管理员
+                可以对具备 `usage.reconcile` 能力的 New API / Sub2API 外部连接执行 `syncModelGatewayProviderBackendCosts`（部署配置
+                `model_gateway.backend_cost_sync_interval` 大于 0 时另有周期同步），按后端请求 ID（`backend_trace_id`）把后端的逐条费用写成单独的费用
+                口径（`cost_source = backend`：原始单位与币种，Sub2API 的 `actual_cost` 与标准费用、New API 的额度点数），对应尝试的目录估算在报表中
+                标为已冲销（不删除）。只对租户管理员可见（`listLlmUsageBackendCosts`），不分摊到成员，不改变成员与项目管理员看到的用量与费用；只在原始
+                记录的 30 天保留期内。关闭后不再同步，已记录的条目保留到 30 天后清理。省略时保持当前值。
             model_gateway_restart_changes (Union[Unset, TenantSecurityPolicyModelGatewayRestartChanges]):
                 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
                 Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
@@ -157,6 +164,7 @@ class TenantSecurityPolicy:
     model_virtual_key_member_limit: Union[Unset, int] = UNSET
     model_virtual_key_project_admins_loosen: Union[Unset, bool] = UNSET
     continuation_model_mismatch: Union[Unset, TenantSecurityPolicyContinuationModelMismatch] = UNSET
+    record_backend_cost: Union[Unset, bool] = UNSET
     model_gateway_restart_changes: Union[Unset, TenantSecurityPolicyModelGatewayRestartChanges] = UNSET
     hide_tenant_egress_rules: Union[Unset, bool] = UNSET
     targets_require_project_membership: Union[Unset, bool] = UNSET
@@ -227,6 +235,8 @@ class TenantSecurityPolicy:
             continuation_model_mismatch = self.continuation_model_mismatch.value
 
 
+        record_backend_cost = self.record_backend_cost
+
         model_gateway_restart_changes: Union[Unset, str] = UNSET
         if not isinstance(self.model_gateway_restart_changes, Unset):
             model_gateway_restart_changes = self.model_gateway_restart_changes.value
@@ -275,6 +285,8 @@ class TenantSecurityPolicy:
             field_dict["model_virtual_key_project_admins_loosen"] = model_virtual_key_project_admins_loosen
         if continuation_model_mismatch is not UNSET:
             field_dict["continuation_model_mismatch"] = continuation_model_mismatch
+        if record_backend_cost is not UNSET:
+            field_dict["record_backend_cost"] = record_backend_cost
         if model_gateway_restart_changes is not UNSET:
             field_dict["model_gateway_restart_changes"] = model_gateway_restart_changes
         if hide_tenant_egress_rules is not UNSET:
@@ -392,6 +404,8 @@ class TenantSecurityPolicy:
 
 
 
+        record_backend_cost = d.pop("record_backend_cost", UNSET)
+
         _model_gateway_restart_changes = d.pop("model_gateway_restart_changes", UNSET)
         model_gateway_restart_changes: Union[Unset, TenantSecurityPolicyModelGatewayRestartChanges]
         if isinstance(_model_gateway_restart_changes,  Unset):
@@ -425,6 +439,7 @@ class TenantSecurityPolicy:
             model_virtual_key_member_limit=model_virtual_key_member_limit,
             model_virtual_key_project_admins_loosen=model_virtual_key_project_admins_loosen,
             continuation_model_mismatch=continuation_model_mismatch,
+            record_backend_cost=record_backend_cost,
             model_gateway_restart_changes=model_gateway_restart_changes,
             hide_tenant_egress_rules=hide_tenant_egress_rules,
             targets_require_project_membership=targets_require_project_membership,

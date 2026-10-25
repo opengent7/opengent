@@ -72,6 +72,7 @@ const LEVELS = ["standard", "gvisor", "kata"] as const;
  */
 export function SecurityCard({ tenant }: SecurityCardProps) {
   const { t } = useTranslation(["settings", "common"]);
+  const { t: tSwitch } = useTranslation("gatewaySwitches");
   const [p, setP] = useState<Policy>({
     ...tenant.security_policy,
     allow_direct_model_keys: tenant.security_policy.allow_direct_model_keys ?? true,
@@ -87,6 +88,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
       tenant.security_policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT,
     model_gateway_restart_changes:
       tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT,
+    record_backend_cost: tenant.security_policy.record_backend_cost ?? false,
   });
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
@@ -110,7 +112,8 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     p.continuation_model_mismatch !==
       (tenant.security_policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT) ||
     p.model_gateway_restart_changes !==
-      (tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT);
+      (tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT) ||
+    p.record_backend_cost !== (tenant.security_policy.record_backend_cost ?? false);
   const switchesValid = galleryURLValid(p);
   const save = useApiMutation({
     mutationFn: () =>
@@ -287,6 +290,17 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
             value={p.model_gateway_restart_changes}
             onChange={(next) => setP({ ...p, model_gateway_restart_changes: next })}
           />
+          <Field orientation="horizontal">
+            <Switch
+              id="record-backend-cost"
+              checked={p.record_backend_cost ?? false}
+              onCheckedChange={(c) => setP({ ...p, record_backend_cost: c })}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="record-backend-cost">{tSwitch("backendCost.label")}</FieldLabel>
+              <FieldDescription>{tSwitch("backendCost.help")}</FieldDescription>
+            </FieldContent>
+          </Field>
           <RuntimeSwitchesFields value={p} onChange={(next) => setP({ ...p, ...next })} />
           <SandboxUpgradeApplyField
             value={p.sandbox_upgrade_apply}

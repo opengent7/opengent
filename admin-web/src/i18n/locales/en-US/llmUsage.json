@@ -54,7 +54,8 @@
   "views": {
     "label": "Model usage view",
     "report": "Summary",
-    "requests": "Request log"
+    "requests": "Request log",
+    "backend_costs": "Backend actual costs"
   },
   "requests": {
     "description": "One row per request, newest first, shown in the report time zone; raw request records are kept for 30 days. Metadata only — no prompts, replies, or keys; the app is inferred from the client protocol. Speed = output tokens ÷ time after the first byte.",
@@ -119,6 +120,32 @@
     "empty": {
       "title": "No requests yet",
       "description": "No requests match the current filters; raw request records are kept for 30 days."
+    }
+  },
+  "backendCosts": {
+    "description": "Actual costs reported by external backends and synced ({from} to {to}, UTC; kept for 30 days). Only tenant admins can see them and they are never split across members; the catalog estimate of each matching request is shown as reversed here, while the ledger and other reports keep the estimate.",
+    "off": "\"Record backend actual costs\" is off in Tenant settings → Security policy, so no new backend costs are synced.",
+    "totals": "Totals by connection",
+    "totalsDescription": "Each unit is totalled separately (quota points and dollars are never added). \"Reversed estimate\" is these requests' original catalog estimate.",
+    "emptyTotals": "No backend costs were recorded in this period.",
+    "empty": "No backend costs",
+    "emptyDescription": "Sync backend costs from an external connection's Reconciliation tab to list the matching requests here.",
+    "reversed": "Reversed",
+    "quotaPoints": "{amount} pts",
+    "units": {
+      "usd": "US dollars",
+      "quota_points": "Quota points"
+    },
+    "columns": {
+      "time": "Started (UTC)",
+      "provider": "Connection",
+      "backendRequest": "Backend request / OpenGent request",
+      "unit": "Unit",
+      "records": "Records",
+      "actual": "Actual charge",
+      "standard": "Standard cost",
+      "actualUSD": "Actual charge (USD)",
+      "estimate": "Reversed estimate"
     }
   }
 }

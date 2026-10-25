@@ -41,7 +41,9 @@ type ModelGatewayService struct {
 	notifier     *notify.Notifier
 	clock        clock.Clock
 	syncInterval time.Duration
-	logger       *slog.Logger
+	// backendCostInterval 是后端费用周期同步的间隔（第 202 项，部署配置 model_gateway.backend_cost_sync_interval；0 表示不做周期同步）。
+	backendCostInterval time.Duration
+	logger              *slog.Logger
 	// failedPlugins 是本进程摘要校验失败而停用的插件（D-084 第 92 项）：不能新建 / 修改它们的连接。
 	failedPlugins []string
 	// instanceSync 把模型变更推送到运行中的实例（SetInstanceSyncer）。

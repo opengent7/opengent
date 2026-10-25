@@ -500,6 +500,11 @@ export const operations = {
     getMy: { method: "get", path: "/me/llm-usage", operationId: "getMyLlmUsage" },
     getOverview: { method: "get", path: "/usage/llm", operationId: "getLlmUsageOverview" },
     getReport: { method: "get", path: "/usage/llm/report", operationId: "getLlmUsageReport" },
+    listBackendCosts: {
+      method: "get",
+      path: "/usage/llm/backend-costs",
+      operationId: "listLlmUsageBackendCosts",
+    },
     listMyRequests: {
       method: "get",
       path: "/me/llm-usage/requests",
@@ -718,6 +723,11 @@ export const operations = {
       method: "post",
       path: "/model-gateway/providers/{provider}:rotate-inference-key",
       operationId: "rotateModelGatewayProviderInferenceKey",
+    },
+    syncProviderBackendCosts: {
+      method: "post",
+      path: "/model-gateway/providers/{provider}:sync-backend-costs",
+      operationId: "syncModelGatewayProviderBackendCosts",
     },
     syncProviderModels: {
       method: "post",

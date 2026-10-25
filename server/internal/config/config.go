@@ -186,6 +186,9 @@ type ServerModelGateway struct {
 	AttemptUnknownAfter time.Duration `koanf:"attempt_unknown_after"`
 	// ModelSyncInterval 是开启了定期同步的连接读取上游模型列表的间隔，默认 6 小时，最短 1 小时。
 	ModelSyncInterval time.Duration `koanf:"model_sync_interval"`
+	// BackendCostSyncInterval 是外部后端实际费用的周期同步间隔（第 202 项）：默认 0 不做周期同步（产品决定 166：不轮询），只有租户
+	// 管理员手动同步；大于 0 时（1–24 小时）对租户安全策略开启了 record_backend_cost 的租户的外部连接按此间隔同步昨天与今天。
+	BackendCostSyncInterval time.Duration `koanf:"backend_cost_sync_interval"`
 	// PublicURL 是 Gateway 上实例外调用方的推理入口（虚拟 Key，P1；与 Gateway 读取同一个变量
 	// OPENGENT_MODEL_GATEWAY__PUBLIC_URL）。控制面只用它返回各协议的 Base URL；为空时不能签发虚拟 Key。
 	PublicURL string `koanf:"public_url"`
@@ -1001,6 +1004,9 @@ func (c *Server) Validate() error {
 	}
 	if c.ModelProviders.AutoTestInterval < time.Hour {
 		errs = append(errs, errors.New("model_providers.auto_test_interval must be at least 1h"))
+	}
+	if i := c.ModelGateway.BackendCostSyncInterval; i != 0 && (i < time.Hour || i > 24*time.Hour) {
+		errs = append(errs, errors.New("model_gateway.backend_cost_sync_interval must be 0 (off) or between 1h and 24h"))
 	}
 	if !validPluginDigestMismatch(c.ModelGateway.PluginDigestMismatch) {
 		errs = append(errs, errors.New("model_gateway.plugin_digest_mismatch must be fail or disable_plugin"))

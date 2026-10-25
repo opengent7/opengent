@@ -4488,6 +4488,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/providers/{provider}:sync-backend-costs": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 同步外部后端上报的实际费用
+     * @description 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+     *     与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+     *     UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+     *     开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+     *     （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+     *     `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+     *     同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+     *     数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+     *     结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+     */
+    post: operations["syncModelGatewayProviderBackendCosts"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}/external-pricing": {
     parameters: {
       query?: never;
@@ -6134,6 +6168,30 @@ export interface paths {
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
      */
     get: operations["exportLlmUsageReport"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/usage/llm/backend-costs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 外部后端上报的实际费用
+     * @description 只有租户管理员（以及租户视图中的超级管理员）：项目管理员、审计员与成员 `PERMISSION_DENIED`（第 202 项）。列出 `syncModelGatewayProviderBackendCosts`
+     *     记录的后端费用（`cost_source = backend`），按尝试开始时间倒序游标分页；`totals` 按连接与原始单位合计（不同单位不相加）。每行带对应尝试的目录估算
+     *     （`reversed_estimate_usd`，`estimate_reversed: true`）：在这份报表中它被后端费用替代，账本中的估算不删除。只有请求 / 尝试 ID、后端请求 ID、
+     *     连接与金额，没有成员、项目、实例与正文，也不分摊到成员。日期为 UTC（含两端），默认最近 7 天、最长 30 天、最早为今天之前 29 天（原始记录
+     *     保留 30 天）。租户安全策略 `record_backend_cost` 关闭时仍可读取已记录的条目。错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`。
+     */
+    get: operations["listLlmUsageBackendCosts"];
     put?: never;
     post?: never;
     delete?: never;
@@ -8237,6 +8295,15 @@ export interface components {
        * @enum {string}
        */
       continuation_model_mismatch?: "reject" | "ignore";
+      /**
+       * @description 记录外部后端上报的实际费用（第 202 项，默认 false：后端费用只在外部连接的“额度与用量”“对账”页实时显示，不入账）。开启后租户管理员
+       *     可以对具备 `usage.reconcile` 能力的 New API / Sub2API 外部连接执行 `syncModelGatewayProviderBackendCosts`（部署配置
+       *     `model_gateway.backend_cost_sync_interval` 大于 0 时另有周期同步），按后端请求 ID（`backend_trace_id`）把后端的逐条费用写成单独的费用
+       *     口径（`cost_source = backend`：原始单位与币种，Sub2API 的 `actual_cost` 与标准费用、New API 的额度点数），对应尝试的目录估算在报表中
+       *     标为已冲销（不删除）。只对租户管理员可见（`listLlmUsageBackendCosts`），不分摊到成员，不改变成员与项目管理员看到的用量与费用；只在原始
+       *     记录的 30 天保留期内。关闭后不再同步，已记录的条目保留到 30 天后清理。省略时保持当前值。
+       */
+      record_backend_cost?: boolean;
       /**
        * @description 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
        *     Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
@@ -11692,6 +11759,107 @@ export interface components {
       /** Format: date */
       to: string;
       report?: components["schemas"]["ModelGatewayReconciliationReport"];
+    };
+    SyncBackendCostsRequest: {
+      /**
+       * Format: date
+       * @description 起始日期（UTC，含），默认与结束日期相同；不能早于今天之前 29 天
+       */
+      from?: string;
+      /**
+       * Format: date
+       * @description 结束日期（UTC，含），默认今天；范围最多 7 天
+       */
+      to?: string;
+    };
+    ModelGatewayBackendCostSync: {
+      ok: boolean;
+      error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
+      /** Format: date-time */
+      checked_at: string;
+      /** Format: date */
+      from: string;
+      /** Format: date */
+      to: string;
+      /**
+       * @description 后端金额的单位（读取成功时）
+       * @enum {string}
+       */
+      unit?: "quota_points" | "usd";
+      /** @description 读到的后端记录数（范围内，按后端请求 ID 去重） */
+      backend_records: number;
+      /** @description 对上本租户这个连接的尝试并写入（或更新）的后端费用数 */
+      recorded: number;
+      /** @description 没有对上尝试的后端记录数（不记录） */
+      unmatched: number;
+      /** @description 后端记录多于读取上限（1000 条），只同步了最近的部分 */
+      backend_truncated: boolean;
+    };
+    LlmBackendCostList: {
+      /** Format: date */
+      from: string;
+      /** Format: date */
+      to: string;
+      /** @description 按连接与原始单位的合计（筛选范围全量） */
+      totals: components["schemas"]["LlmBackendCostTotal"][];
+      items: components["schemas"]["LlmBackendCost"][];
+      next_page_token?: string;
+    };
+    LlmBackendCostTotal: {
+      provider_id: string;
+      /** @description 连接名称；连接已删除时为 ID */
+      provider_name: string;
+      /** @enum {string} */
+      unit: "quota_points" | "usd";
+      /** Format: int64 */
+      record_count: number;
+      /** @description 实际扣除合计（原始单位，十进制字符串） */
+      actual_cost?: string;
+      /** @description 标准费用合计（美元，只有 Sub2API） */
+      standard_cost?: string;
+      /** @description 换算为美元的实际扣除合计（只含能换算的记录） */
+      actual_usd?: string;
+      /** @description 这些尝试被冲销的目录估算合计（美元；没有估算的尝试不计） */
+      reversed_estimate_usd?: string;
+    };
+    LlmBackendCost: {
+      provider_id: string;
+      provider_name: string;
+      /** @description OpenGent 的请求 ID */
+      request_id: string;
+      /** @description OpenGent 的尝试 ID（`lat_`） */
+      attempt_id: string;
+      /** @description 后端报告的请求 ID（`backend_trace_id`） */
+      backend_request_id: string;
+      /**
+       * Format: date-time
+       * @description 尝试开始时间
+       */
+      started_at: string;
+      /**
+       * @description 后端金额的原始单位
+       * @enum {string}
+       */
+      unit: "quota_points" | "usd";
+      /** @description 原始单位是美元时为 `USD`；额度点数时省略 */
+      currency?: string;
+      /** @description 后端的实际扣除（Sub2API `actual_cost`、New API 额度点数），原始单位 */
+      actual_cost?: string;
+      /** @description 后端的标准费用（Sub2API `total_cost`，美元） */
+      standard_cost?: string;
+      /** @description 换算为美元的实际扣除（Sub2API 即 `actual_cost`；New API 按同步时的 QuotaPerUnit 换算，不能换算时省略） */
+      actual_usd?: string;
+      /** @description New API 换算所用的 QuotaPerUnit（没有换算时省略） */
+      quota_per_unit?: string;
+      /** @description 该尝试有目录估算，在这份报表中被后端费用替代（账本中的估算不删除） */
+      estimate_reversed: boolean;
+      /** @description 被冲销的目录估算（美元）；尝试没有估算时省略 */
+      reversed_estimate_usd?: string;
+      /**
+       * Format: date-time
+       * @description 最近一次同步时间
+       */
+      synced_at: string;
     };
     ModelGatewayReconciliationReport: components["schemas"]["ModelGatewayBackendReport"] & {
       /**
@@ -22835,6 +23003,63 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  syncModelGatewayProviderBackendCosts: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "from": "2026-10-24",
+         *       "to": "2026-10-25"
+         *     }
+         */
+        "application/json": components["schemas"]["SyncBackendCostsRequest"];
+      };
+    };
+    responses: {
+      /** @description 同步结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "checked_at": "2026-10-25T08:00:00Z",
+           *       "from": "2026-10-24",
+           *       "to": "2026-10-25",
+           *       "unit": "usd",
+           *       "backend_records": 12,
+           *       "recorded": 10,
+           *       "unmatched": 2,
+           *       "backend_truncated": false
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayBackendCostSync"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
   getModelGatewayProviderExternalPricing: {
     parameters: {
       query?: never;
@@ -27381,6 +27606,79 @@ export interface operations {
            *     prj_01JABCDEF,web,80,2,0,0,78,150000,30000,600000,8000,1980.0,0.93,2
            */
           "text/csv": string;
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listLlmUsageBackendCosts: {
+    parameters: {
+      query?: {
+        /** @description 起始日期（UTC，含），默认结束日期之前 6 天 */
+        from?: string;
+        /** @description 结束日期（UTC，含），默认今天 */
+        to?: string;
+        /** @description 只看这个外部连接 */
+        provider_id?: string;
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 后端费用 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "from": "2026-10-19",
+           *       "to": "2026-10-25",
+           *       "totals": [
+           *         {
+           *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "provider_name": "sub2api",
+           *           "unit": "usd",
+           *           "record_count": 2,
+           *           "actual_cost": "0.031",
+           *           "standard_cost": "0.026",
+           *           "actual_usd": "0.031",
+           *           "reversed_estimate_usd": "0.0276"
+           *         }
+           *       ],
+           *       "items": [
+           *         {
+           *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "provider_name": "sub2api",
+           *           "request_id": "mrq_01JBCDEFGHJKMNPQRSTVWXYZ01",
+           *           "attempt_id": "lat_01JBCDEFGHJKMNPQRSTVWXYZ01",
+           *           "backend_request_id": "9f1c2d3e-0000-4000-8000-000000000003",
+           *           "started_at": "2026-10-25T07:30:00Z",
+           *           "unit": "usd",
+           *           "currency": "USD",
+           *           "actual_cost": "0.0155",
+           *           "standard_cost": "0.013",
+           *           "actual_usd": "0.0155",
+           *           "estimate_reversed": true,
+           *           "reversed_estimate_usd": "0.0138",
+           *           "synced_at": "2026-10-25T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["LlmBackendCostList"];
         };
       };
       400: components["responses"]["Error"];

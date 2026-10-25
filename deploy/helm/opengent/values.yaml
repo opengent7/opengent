@@ -130,6 +130,9 @@ modelGateway:
   enabled: false
   # 控制面把超过该时长仍未结束的模型网关尝试标为 unknown（Go duration，最短 5 分钟）。
   attemptUnknownAfter: 1h
+  # 外部后端实际费用的周期同步间隔（第 202 项，Go duration）：0s（默认）不做周期同步，租户管理员手动同步；1h–24h 时对租户安全策略开启了
+  # record_backend_cost 的租户的 New API / Sub2API 外部连接按此间隔同步昨天与今天。只被控制面使用。
+  backendCostSyncInterval: 0s
   # 单个请求体（解压后）的上限，字节，默认 128 MiB。
   maxRequestBytes: 134217728
   # 读取请求体的空闲时限（Go duration）。

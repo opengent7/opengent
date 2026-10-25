@@ -29,6 +29,7 @@ import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatew
 import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
+import { BackendCostSyncCard } from "~/features/model-gateway/components/BackendCostSyncCard";
 import { ReconciliationCard } from "~/features/model-gateway/components/ReconciliationCard";
 import { SINGLE_ACCOUNT_PLUGINS } from "~/features/model-gateway/components/SingleUpstreamAccountField";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -135,8 +136,9 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
           </TabsContent>
         ) : null}
         {external ? (
-          <TabsContent value="reconciliation" className="pt-4">
+          <TabsContent value="reconciliation" className="flex flex-col gap-4 pt-4">
             <ReconciliationCard tenant={tenant} provider={p} />
+            <BackendCostSyncCard tenant={tenant} provider={p} />
           </TabsContent>
         ) : null}
       </Tabs>

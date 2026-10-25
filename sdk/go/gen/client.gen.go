@@ -2349,6 +2349,42 @@ func (e LifecyclePolicyLevel) Valid() bool {
 	}
 }
 
+// Defines values for LlmBackendCostUnit.
+const (
+	LlmBackendCostUnitQuotaPoints LlmBackendCostUnit = "quota_points"
+	LlmBackendCostUnitUsd         LlmBackendCostUnit = "usd"
+)
+
+// Valid indicates whether the value is a known member of the LlmBackendCostUnit enum.
+func (e LlmBackendCostUnit) Valid() bool {
+	switch e {
+	case LlmBackendCostUnitQuotaPoints:
+		return true
+	case LlmBackendCostUnitUsd:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LlmBackendCostTotalUnit.
+const (
+	LlmBackendCostTotalUnitQuotaPoints LlmBackendCostTotalUnit = "quota_points"
+	LlmBackendCostTotalUnitUsd         LlmBackendCostTotalUnit = "usd"
+)
+
+// Valid indicates whether the value is a known member of the LlmBackendCostTotalUnit enum.
+func (e LlmBackendCostTotalUnit) Valid() bool {
+	switch e {
+	case LlmBackendCostTotalUnitQuotaPoints:
+		return true
+	case LlmBackendCostTotalUnitUsd:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LlmCostTotalCurrency.
 const (
 	LlmCostTotalCurrencyUSD LlmCostTotalCurrency = "USD"
@@ -2862,6 +2898,24 @@ func (e ModelGatewayBackendCostCostBasis) Valid() bool {
 	case ModelGatewayBackendCostCostBasisActual:
 		return true
 	case ModelGatewayBackendCostCostBasisStandard:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendCostSyncUnit.
+const (
+	ModelGatewayBackendCostSyncUnitQuotaPoints ModelGatewayBackendCostSyncUnit = "quota_points"
+	ModelGatewayBackendCostSyncUnitUsd         ModelGatewayBackendCostSyncUnit = "usd"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendCostSyncUnit enum.
+func (e ModelGatewayBackendCostSyncUnit) Valid() bool {
+	switch e {
+	case ModelGatewayBackendCostSyncUnitQuotaPoints:
+		return true
+	case ModelGatewayBackendCostSyncUnitUsd:
 		return true
 	default:
 		return false
@@ -10749,6 +10803,88 @@ type LifecycleValues struct {
 	SnapshotRetain             int64   `json:"snapshot_retain"`
 }
 
+// LlmBackendCost defines model for LlmBackendCost.
+type LlmBackendCost struct {
+	// ActualCost 后端的实际扣除（Sub2API `actual_cost`、New API 额度点数），原始单位
+	ActualCost *string `json:"actual_cost,omitempty"`
+
+	// ActualUsd 换算为美元的实际扣除（Sub2API 即 `actual_cost`；New API 按同步时的 QuotaPerUnit 换算，不能换算时省略）
+	ActualUsd *string `json:"actual_usd,omitempty"`
+
+	// AttemptId OpenGent 的尝试 ID（`lat_`）
+	AttemptId string `json:"attempt_id"`
+
+	// BackendRequestId 后端报告的请求 ID（`backend_trace_id`）
+	BackendRequestId string `json:"backend_request_id"`
+
+	// Currency 原始单位是美元时为 `USD`；额度点数时省略
+	Currency *string `json:"currency,omitempty"`
+
+	// EstimateReversed 该尝试有目录估算，在这份报表中被后端费用替代（账本中的估算不删除）
+	EstimateReversed bool   `json:"estimate_reversed"`
+	ProviderId       string `json:"provider_id"`
+	ProviderName     string `json:"provider_name"`
+
+	// QuotaPerUnit New API 换算所用的 QuotaPerUnit（没有换算时省略）
+	QuotaPerUnit *string `json:"quota_per_unit,omitempty"`
+
+	// RequestId OpenGent 的请求 ID
+	RequestId string `json:"request_id"`
+
+	// ReversedEstimateUsd 被冲销的目录估算（美元）；尝试没有估算时省略
+	ReversedEstimateUsd *string `json:"reversed_estimate_usd,omitempty"`
+
+	// StandardCost 后端的标准费用（Sub2API `total_cost`，美元）
+	StandardCost *string `json:"standard_cost,omitempty"`
+
+	// StartedAt 尝试开始时间
+	StartedAt time.Time `json:"started_at"`
+
+	// SyncedAt 最近一次同步时间
+	SyncedAt time.Time `json:"synced_at"`
+
+	// Unit 后端金额的原始单位
+	Unit LlmBackendCostUnit `json:"unit"`
+}
+
+// LlmBackendCostUnit 后端金额的原始单位
+type LlmBackendCostUnit string
+
+// LlmBackendCostList defines model for LlmBackendCostList.
+type LlmBackendCostList struct {
+	From          openapi_types.Date `json:"from"`
+	Items         []LlmBackendCost   `json:"items"`
+	NextPageToken *string            `json:"next_page_token,omitempty"`
+	To            openapi_types.Date `json:"to"`
+
+	// Totals 按连接与原始单位的合计（筛选范围全量）
+	Totals []LlmBackendCostTotal `json:"totals"`
+}
+
+// LlmBackendCostTotal defines model for LlmBackendCostTotal.
+type LlmBackendCostTotal struct {
+	// ActualCost 实际扣除合计（原始单位，十进制字符串）
+	ActualCost *string `json:"actual_cost,omitempty"`
+
+	// ActualUsd 换算为美元的实际扣除合计（只含能换算的记录）
+	ActualUsd  *string `json:"actual_usd,omitempty"`
+	ProviderId string  `json:"provider_id"`
+
+	// ProviderName 连接名称；连接已删除时为 ID
+	ProviderName string `json:"provider_name"`
+	RecordCount  int64  `json:"record_count"`
+
+	// ReversedEstimateUsd 这些尝试被冲销的目录估算合计（美元；没有估算的尝试不计）
+	ReversedEstimateUsd *string `json:"reversed_estimate_usd,omitempty"`
+
+	// StandardCost 标准费用合计（美元，只有 Sub2API）
+	StandardCost *string                 `json:"standard_cost,omitempty"`
+	Unit         LlmBackendCostTotalUnit `json:"unit"`
+}
+
+// LlmBackendCostTotalUnit defines model for LlmBackendCostTotal.Unit.
+type LlmBackendCostTotalUnit string
+
 // LlmCostTotal defines model for LlmCostTotal.
 type LlmCostTotal struct {
 	// Amount 估算金额（十进制字符串，最多 12 位小数）
@@ -11258,6 +11394,36 @@ type ModelGatewayBackendCost struct {
 
 // ModelGatewayBackendCostCostBasis 费用口径：`standard` 标准费用、`actual` 倍率后实际扣除（Sub2API），不混加
 type ModelGatewayBackendCostCostBasis string
+
+// ModelGatewayBackendCostSync defines model for ModelGatewayBackendCostSync.
+type ModelGatewayBackendCostSync struct {
+	// BackendRecords 读到的后端记录数（范围内，按后端请求 ID 去重）
+	BackendRecords int `json:"backend_records"`
+
+	// BackendTruncated 后端记录多于读取上限（1000 条），只同步了最近的部分
+	BackendTruncated bool      `json:"backend_truncated"`
+	CheckedAt        time.Time `json:"checked_at"`
+
+	// ErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
+	From       openapi_types.Date                `json:"from"`
+	Ok         bool                              `json:"ok"`
+
+	// Recorded 对上本租户这个连接的尝试并写入（或更新）的后端费用数
+	Recorded int                `json:"recorded"`
+	To       openapi_types.Date `json:"to"`
+
+	// Unit 后端金额的单位（读取成功时）
+	Unit *ModelGatewayBackendCostSyncUnit `json:"unit,omitempty"`
+
+	// Unmatched 没有对上尝试的后端记录数（不记录）
+	Unmatched int `json:"unmatched"`
+}
+
+// ModelGatewayBackendCostSyncUnit 后端金额的单位（读取成功时）
+type ModelGatewayBackendCostSyncUnit string
 
 // ModelGatewayBackendPricing defines model for ModelGatewayBackendPricing.
 type ModelGatewayBackendPricing struct {
@@ -14396,6 +14562,15 @@ type SnapshotList struct {
 	NextPageToken *string    `json:"next_page_token,omitempty"`
 }
 
+// SyncBackendCostsRequest defines model for SyncBackendCostsRequest.
+type SyncBackendCostsRequest struct {
+	// From 起始日期（UTC，含），默认与结束日期相同；不能早于今天之前 29 天
+	From *openapi_types.Date `json:"from,omitempty"`
+
+	// To 结束日期（UTC，含），默认今天；范围最多 7 天
+	To *openapi_types.Date `json:"to,omitempty"`
+}
+
 // SystemSettings defines model for SystemSettings.
 type SystemSettings struct {
 	Branding        Branding                    `json:"branding"`
@@ -14850,6 +15025,14 @@ type TenantSecurityPolicy struct {
 	// 附将要使用的 `snapshot_id`），成员需再次发起 `:rebuild` 并带 `confirm_snapshot_fallback=true` 才从历史快照恢复。
 	// 省略时保持当前值；在之后发起的重建中生效。
 	RebuildSnapshotFallback *TenantSecurityPolicyRebuildSnapshotFallback `json:"rebuild_snapshot_fallback,omitempty"`
+
+	// RecordBackendCost 记录外部后端上报的实际费用（第 202 项，默认 false：后端费用只在外部连接的“额度与用量”“对账”页实时显示，不入账）。开启后租户管理员
+	// 可以对具备 `usage.reconcile` 能力的 New API / Sub2API 外部连接执行 `syncModelGatewayProviderBackendCosts`（部署配置
+	// `model_gateway.backend_cost_sync_interval` 大于 0 时另有周期同步），按后端请求 ID（`backend_trace_id`）把后端的逐条费用写成单独的费用
+	// 口径（`cost_source = backend`：原始单位与币种，Sub2API 的 `actual_cost` 与标准费用、New API 的额度点数），对应尝试的目录估算在报表中
+	// 标为已冲销（不删除）。只对租户管理员可见（`listLlmUsageBackendCosts`），不分摊到成员，不改变成员与项目管理员看到的用量与费用；只在原始
+	// 记录的 30 天保留期内。关闭后不再同步，已记录的条目保留到 30 天后清理。省略时保持当前值。
+	RecordBackendCost *bool `json:"record_backend_cost,omitempty"`
 
 	// SandboxUpgradeApply 沙箱平台目标上 `:upgrade` 的生效方式（D-084，确认事项 145）。沙箱只在创建时确定镜像，之后的启动只恢复它：
 	// `on_rebuild`（默认）时换的 Runtime 版本或自定义镜像记在实例上，沙箱继续运行原镜像，直到 `:rebuild`；实例响应的
@@ -17001,6 +17184,15 @@ type RotateModelGatewayProviderInferenceKeyParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// SyncModelGatewayProviderBackendCostsParams defines parameters for SyncModelGatewayProviderBackendCosts.
+type SyncModelGatewayProviderBackendCostsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // SyncModelGatewayProviderModelsParams defines parameters for SyncModelGatewayProviderModels.
 type SyncModelGatewayProviderModelsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -18222,6 +18414,25 @@ type GetLlmUsageOverviewParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListLlmUsageBackendCostsParams defines parameters for ListLlmUsageBackendCosts.
+type ListLlmUsageBackendCostsParams struct {
+	// From 起始日期（UTC，含），默认结束日期之前 6 天
+	From *openapi_types.Date `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（UTC，含），默认今天
+	To *openapi_types.Date `form:"to,omitempty" json:"to,omitempty"`
+
+	// ProviderId 只看这个外部连接
+	ProviderId *string   `form:"provider_id,omitempty" json:"provider_id,omitempty"`
+	PageSize   *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetLlmUsageReportParams defines parameters for GetLlmUsageReport.
 type GetLlmUsageReportParams struct {
 	GroupBy GetLlmUsageReportParamsGroupBy `form:"group_by" json:"group_by"`
@@ -18547,6 +18758,9 @@ type CreateModelCatalogEntryJSONRequestBody = CreateModelCatalogEntryRequest
 
 // UpdateModelCatalogEntryJSONRequestBody defines body for UpdateModelCatalogEntry for application/json ContentType.
 type UpdateModelCatalogEntryJSONRequestBody = UpdateModelCatalogEntryRequest
+
+// SyncModelGatewayProviderBackendCostsJSONRequestBody defines body for SyncModelGatewayProviderBackendCosts for application/json ContentType.
+type SyncModelGatewayProviderBackendCostsJSONRequestBody = SyncBackendCostsRequest
 
 // UpdateModelProviderSettingsJSONRequestBody defines body for UpdateModelProviderSettings for application/json ContentType.
 type UpdateModelProviderSettingsJSONRequestBody = ModelProviderSettingsUpdate
@@ -21561,6 +21775,40 @@ type ClientInterface interface {
 	// Corresponds with POST /model-gateway/providers/{provider}:rotate-inference-key (the `RotateModelGatewayProviderInferenceKey` operationId).
 	RotateModelGatewayProviderInferenceKey(ctx context.Context, provider ModelGatewayProviderPath, params *RotateModelGatewayProviderInferenceKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SyncModelGatewayProviderBackendCostsWithBody 同步外部后端上报的实际费用
+	//
+	// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+	// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+	// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+	// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+	// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+	// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+	// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+	// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+	// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+	SyncModelGatewayProviderBackendCostsWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SyncModelGatewayProviderBackendCosts 同步外部后端上报的实际费用
+	//
+	// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+	// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+	// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+	// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+	// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+	// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+	// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+	// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+	// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+	SyncModelGatewayProviderBackendCosts(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, body SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// SyncModelGatewayProviderModels 立即同步连接的上游模型列表
 	//
 	// 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
@@ -23855,6 +24103,17 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
 	GetLlmUsageOverview(ctx context.Context, params *GetLlmUsageOverviewParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListLlmUsageBackendCosts 外部后端上报的实际费用
+	//
+	// 只有租户管理员（以及租户视图中的超级管理员）：项目管理员、审计员与成员 `PERMISSION_DENIED`（第 202 项）。列出 `syncModelGatewayProviderBackendCosts`
+	// 记录的后端费用（`cost_source = backend`），按尝试开始时间倒序游标分页；`totals` 按连接与原始单位合计（不同单位不相加）。每行带对应尝试的目录估算
+	// （`reversed_estimate_usd`，`estimate_reversed: true`）：在这份报表中它被后端费用替代，账本中的估算不删除。只有请求 / 尝试 ID、后端请求 ID、
+	// 连接与金额，没有成员、项目、实例与正文，也不分摊到成员。日期为 UTC（含两端），默认最近 7 天、最长 30 天、最早为今天之前 29 天（原始记录
+	// 保留 30 天）。租户安全策略 `record_backend_cost` 关闭时仍可读取已记录的条目。错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /usage/llm/backend-costs (the `ListLlmUsageBackendCosts` operationId).
+	ListLlmUsageBackendCosts(ctx context.Context, params *ListLlmUsageBackendCostsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetLlmUsageReport LLM 用量报表
 	//
@@ -29208,6 +29467,60 @@ func (c *Client) RotateModelGatewayProviderInferenceKey(ctx context.Context, pro
 	return c.Client.Do(req)
 }
 
+// SyncModelGatewayProviderBackendCostsWithBody 同步外部后端上报的实际费用
+//
+// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+func (c *Client) SyncModelGatewayProviderBackendCostsWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSyncModelGatewayProviderBackendCostsRequestWithBody(c.Server, provider, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SyncModelGatewayProviderBackendCosts 同步外部后端上报的实际费用
+//
+// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+func (c *Client) SyncModelGatewayProviderBackendCosts(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, body SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSyncModelGatewayProviderBackendCostsRequest(c.Server, provider, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // SyncModelGatewayProviderModels 立即同步连接的上游模型列表
 //
 // 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
@@ -33863,6 +34176,27 @@ func (c *Client) GetDailyUsage(ctx context.Context, params *GetDailyUsageParams,
 // Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
 func (c *Client) GetLlmUsageOverview(ctx context.Context, params *GetLlmUsageOverviewParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetLlmUsageOverviewRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListLlmUsageBackendCosts 外部后端上报的实际费用
+//
+// 只有租户管理员（以及租户视图中的超级管理员）：项目管理员、审计员与成员 `PERMISSION_DENIED`（第 202 项）。列出 `syncModelGatewayProviderBackendCosts`
+// 记录的后端费用（`cost_source = backend`），按尝试开始时间倒序游标分页；`totals` 按连接与原始单位合计（不同单位不相加）。每行带对应尝试的目录估算
+// （`reversed_estimate_usd`，`estimate_reversed: true`）：在这份报表中它被后端费用替代，账本中的估算不删除。只有请求 / 尝试 ID、后端请求 ID、
+// 连接与金额，没有成员、项目、实例与正文，也不分摊到成员。日期为 UTC（含两端），默认最近 7 天、最长 30 天、最早为今天之前 29 天（原始记录
+// 保留 30 天）。租户安全策略 `record_backend_cost` 关闭时仍可读取已记录的条目。错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`。
+//
+// Corresponds with GET /usage/llm/backend-costs (the `ListLlmUsageBackendCosts` operationId).
+func (c *Client) ListLlmUsageBackendCosts(ctx context.Context, params *ListLlmUsageBackendCostsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListLlmUsageBackendCostsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -45759,6 +46093,77 @@ func NewRotateModelGatewayProviderInferenceKeyRequest(server string, provider Mo
 	return req, nil
 }
 
+// NewSyncModelGatewayProviderBackendCostsRequest calls the generic SyncModelGatewayProviderBackendCosts builder with application/json body
+func NewSyncModelGatewayProviderBackendCostsRequest(server string, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, body SyncModelGatewayProviderBackendCostsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSyncModelGatewayProviderBackendCostsRequestWithBody(server, provider, params, "application/json", bodyReader)
+}
+
+// NewSyncModelGatewayProviderBackendCostsRequestWithBody constructs an http.Request for the SyncModelGatewayProviderBackendCosts method, with any body, and a specified content type
+func NewSyncModelGatewayProviderBackendCostsRequestWithBody(server string, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s:sync-backend-costs", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewSyncModelGatewayProviderModelsRequest constructs an http.Request for the SyncModelGatewayProviderModels method
 func NewSyncModelGatewayProviderModelsRequest(server string, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderModelsParams) (*http.Request, error) {
 	var err error
@@ -55806,6 +56211,121 @@ func NewGetLlmUsageOverviewRequest(server string, params *GetLlmUsageOverviewPar
 	return req, nil
 }
 
+// NewListLlmUsageBackendCostsRequest constructs an http.Request for the ListLlmUsageBackendCosts method
+func NewListLlmUsageBackendCostsRequest(server string, params *ListLlmUsageBackendCostsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/usage/llm/backend-costs")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProviderId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "provider_id", *params.ProviderId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetLlmUsageReportRequest constructs an http.Request for the GetLlmUsageReport method
 func NewGetLlmUsageReportRequest(server string, params *GetLlmUsageReportParams) (*http.Request, error) {
 	var err error
@@ -59488,6 +60008,40 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /model-gateway/providers/{provider}:rotate-inference-key (the `RotateModelGatewayProviderInferenceKey` operationId).
 	RotateModelGatewayProviderInferenceKeyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *RotateModelGatewayProviderInferenceKeyParams, reqEditors ...RequestEditorFn) (*RotateModelGatewayProviderInferenceKeyResp, error)
 
+	// SyncModelGatewayProviderBackendCostsWithBodyWithResponse 同步外部后端上报的实际费用
+	//
+	// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+	// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+	// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+	// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+	// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+	// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+	// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+	// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+	// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+	SyncModelGatewayProviderBackendCostsWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderBackendCostsResp, error)
+
+	// SyncModelGatewayProviderBackendCostsWithResponse 同步外部后端上报的实际费用
+	//
+	// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+	// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+	// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+	// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+	// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+	// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+	// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+	// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+	// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+	SyncModelGatewayProviderBackendCostsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, body SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderBackendCostsResp, error)
+
 	// SyncModelGatewayProviderModelsWithResponse 立即同步连接的上游模型列表
 	//
 	// 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
@@ -62000,6 +62554,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
 	GetLlmUsageOverviewWithResponse(ctx context.Context, params *GetLlmUsageOverviewParams, reqEditors ...RequestEditorFn) (*GetLlmUsageOverviewResp, error)
+
+	// ListLlmUsageBackendCostsWithResponse 外部后端上报的实际费用
+	//
+	// 只有租户管理员（以及租户视图中的超级管理员）：项目管理员、审计员与成员 `PERMISSION_DENIED`（第 202 项）。列出 `syncModelGatewayProviderBackendCosts`
+	// 记录的后端费用（`cost_source = backend`），按尝试开始时间倒序游标分页；`totals` 按连接与原始单位合计（不同单位不相加）。每行带对应尝试的目录估算
+	// （`reversed_estimate_usd`，`estimate_reversed: true`）：在这份报表中它被后端费用替代，账本中的估算不删除。只有请求 / 尝试 ID、后端请求 ID、
+	// 连接与金额，没有成员、项目、实例与正文，也不分摊到成员。日期为 UTC（含两端），默认最近 7 天、最长 30 天、最早为今天之前 29 天（原始记录
+	// 保留 30 天）。租户安全策略 `record_backend_cost` 关闭时仍可读取已记录的条目。错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /usage/llm/backend-costs (the `ListLlmUsageBackendCosts` operationId).
+	ListLlmUsageBackendCostsWithResponse(ctx context.Context, params *ListLlmUsageBackendCostsParams, reqEditors ...RequestEditorFn) (*ListLlmUsageBackendCostsResp, error)
 
 	// GetLlmUsageReportWithResponse LLM 用量报表
 	//
@@ -74771,6 +75338,89 @@ func (r RotateModelGatewayProviderInferenceKeyResp) ContentType() string {
 	return ""
 }
 
+type SyncModelGatewayProviderBackendCostsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayBackendCostSync
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON200() *ModelGatewayBackendCostSync {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r SyncModelGatewayProviderBackendCostsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SyncModelGatewayProviderBackendCostsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SyncModelGatewayProviderBackendCostsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SyncModelGatewayProviderBackendCostsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type SyncModelGatewayProviderModelsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -86546,6 +87196,75 @@ func (r GetLlmUsageOverviewResp) ContentType() string {
 	return ""
 }
 
+type ListLlmUsageBackendCostsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *LlmBackendCostList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListLlmUsageBackendCostsResp) GetJSON200() *LlmBackendCostList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListLlmUsageBackendCostsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListLlmUsageBackendCostsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListLlmUsageBackendCostsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListLlmUsageBackendCostsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListLlmUsageBackendCostsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListLlmUsageBackendCostsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListLlmUsageBackendCostsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListLlmUsageBackendCostsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetLlmUsageReportResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -91406,6 +92125,52 @@ func (c *ClientWithResponses) RotateModelGatewayProviderInferenceKeyWithResponse
 	return ParseRotateModelGatewayProviderInferenceKeyResp(rsp)
 }
 
+// SyncModelGatewayProviderBackendCostsWithBodyWithResponse 同步外部后端上报的实际费用
+//
+// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+func (c *ClientWithResponses) SyncModelGatewayProviderBackendCostsWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderBackendCostsResp, error) {
+	rsp, err := c.SyncModelGatewayProviderBackendCostsWithBody(ctx, provider, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSyncModelGatewayProviderBackendCostsResp(rsp)
+}
+
+// SyncModelGatewayProviderBackendCostsWithResponse 同步外部后端上报的实际费用
+//
+// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+func (c *ClientWithResponses) SyncModelGatewayProviderBackendCostsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, body SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderBackendCostsResp, error) {
+	rsp, err := c.SyncModelGatewayProviderBackendCosts(ctx, provider, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSyncModelGatewayProviderBackendCostsResp(rsp)
+}
+
 // SyncModelGatewayProviderModelsWithResponse 立即同步连接的上游模型列表
 //
 // 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
@@ -95339,6 +96104,25 @@ func (c *ClientWithResponses) GetLlmUsageOverviewWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseGetLlmUsageOverviewResp(rsp)
+}
+
+// ListLlmUsageBackendCostsWithResponse 外部后端上报的实际费用
+//
+// 只有租户管理员（以及租户视图中的超级管理员）：项目管理员、审计员与成员 `PERMISSION_DENIED`（第 202 项）。列出 `syncModelGatewayProviderBackendCosts`
+// 记录的后端费用（`cost_source = backend`），按尝试开始时间倒序游标分页；`totals` 按连接与原始单位合计（不同单位不相加）。每行带对应尝试的目录估算
+// （`reversed_estimate_usd`，`estimate_reversed: true`）：在这份报表中它被后端费用替代，账本中的估算不删除。只有请求 / 尝试 ID、后端请求 ID、
+// 连接与金额，没有成员、项目、实例与正文，也不分摊到成员。日期为 UTC（含两端），默认最近 7 天、最长 30 天、最早为今天之前 29 天（原始记录
+// 保留 30 天）。租户安全策略 `record_backend_cost` 关闭时仍可读取已记录的条目。错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /usage/llm/backend-costs (the `ListLlmUsageBackendCosts` operationId).
+func (c *ClientWithResponses) ListLlmUsageBackendCostsWithResponse(ctx context.Context, params *ListLlmUsageBackendCostsParams, reqEditors ...RequestEditorFn) (*ListLlmUsageBackendCostsResp, error) {
+	rsp, err := c.ListLlmUsageBackendCosts(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListLlmUsageBackendCostsResp(rsp)
 }
 
 // GetLlmUsageReportWithResponse LLM 用量报表
@@ -105455,6 +106239,74 @@ func ParseRotateModelGatewayProviderInferenceKeyResp(rsp *http.Response) (*Rotat
 	return response, nil
 }
 
+// ParseSyncModelGatewayProviderBackendCostsResp parses an HTTP response from a SyncModelGatewayProviderBackendCostsWithResponse call
+func ParseSyncModelGatewayProviderBackendCostsResp(rsp *http.Response) (*SyncModelGatewayProviderBackendCostsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SyncModelGatewayProviderBackendCostsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayBackendCostSync
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseSyncModelGatewayProviderModelsResp parses an HTTP response from a SyncModelGatewayProviderModelsWithResponse call
 func ParseSyncModelGatewayProviderModelsResp(rsp *http.Response) (*SyncModelGatewayProviderModelsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -114617,6 +115469,60 @@ func ParseGetLlmUsageOverviewResp(rsp *http.Response) (*GetLlmUsageOverviewResp,
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest LlmUsageOverview
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListLlmUsageBackendCostsResp parses an HTTP response from a ListLlmUsageBackendCostsWithResponse call
+func ParseListLlmUsageBackendCostsResp(rsp *http.Response) (*ListLlmUsageBackendCostsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListLlmUsageBackendCostsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest LlmBackendCostList
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
