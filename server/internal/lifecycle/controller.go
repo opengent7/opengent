@@ -1926,6 +1926,16 @@ func (c *Controller) RevokeRuntimeSessions(ctx context.Context, inst sqlc.AgentI
 	return c.agent(inst).RevokeSessions(ctx)
 }
 
+// RuntimeLogs 经 Runtime Agent 读取运行中实例的系统日志缓冲（`GET /instances/{id}/logs`），对所有执行目标相同。
+func (c *Controller) RuntimeLogs(ctx context.Context, inst sqlc.AgentInstance, tail int) (runtimeagent.LogTail, error) {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return runtimeagent.LogTail{}, errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return c.agent(inst).Logs(ctx, tail)
+}
+
 // SetRuntimeRolloutSweeper injects Runtime release reconciliation.
 func (c *Controller) SetRuntimeRolloutSweeper(s RuntimeRolloutSweeper) { c.runtimeRollout = s }
 

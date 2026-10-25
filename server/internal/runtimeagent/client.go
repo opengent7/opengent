@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
@@ -254,6 +255,20 @@ func (c *Client) jobStatus(ctx context.Context, path string) (JobStatus, error) 
 
 // Check is an instance self-check result, containing no configuration or credentials.
 type Check = oginit.Check
+
+// LogTail 是实例系统日志缓冲中最近的行（旧的在前）。
+type LogTail = oginit.LogTail
+
+// Logs 读取实例系统日志缓冲中最近 tail 行（0 为上限）；旧版 Runtime Agent 没有该接口时返回 Code 为 404 的 *StatusError。
+func (c *Client) Logs(ctx context.Context, tail int) (LogTail, error) {
+	var out LogTail
+	path := "/v1/logs"
+	if tail > 0 {
+		path += "?tail=" + strconv.Itoa(tail)
+	}
+	err := c.do(ctx, http.MethodGet, path, nil, &out, http.StatusOK)
+	return out, err
+}
 
 // SelfCheck verifies the T3 and agent CLIs, agent home, and running Runtime.
 func (c *Client) SelfCheck(ctx context.Context) ([]Check, error) {

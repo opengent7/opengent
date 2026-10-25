@@ -288,5 +288,16 @@
     "retention": "Events are kept for 24 hours; see Operations for older history.",
     "warning": "Warning",
     "more": "Load more"
+  },
+  "logs": {
+    "title": "Runtime logs",
+    "description": "Recent system logs of the instance runtime (og-init, Runtime Agent, T3). No session content; cleared when the instance restarts. Viewing is audited.",
+    "load": "View logs",
+    "refresh": "Refresh",
+    "notRunning": "Runtime logs are available while the instance is running.",
+    "empty": "No logs yet",
+    "count": "{count, plural, one {# line} other {# lines}}",
+    "truncated": "Showing the latest {count, plural, one {# line} other {# lines}}; older logs are not shown",
+    "collectedAt": "Fetched at {time}"
   }
 }

@@ -1327,6 +1327,18 @@ func (r *InstancesResource) Get(ctx context.Context, instance gen.InstancePath, 
 	return resp.JSON200, nil
 }
 
+// GetLogs 调用 getInstanceLogs（GET /instances/{instance}/logs）。
+func (r *InstancesResource) GetLogs(ctx context.Context, instance gen.InstancePath, params *gen.GetInstanceLogsParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceLogs, error) {
+	resp, err := r.c.raw.GetInstanceLogsWithResponse(ctx, instance, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetOperation 调用 getOperation（GET /operations/{operation}）。
 func (r *InstancesResource) GetOperation(ctx context.Context, operation string, reqEditors ...gen.RequestEditorFn) (*gen.Operation, error) {
 	resp, err := r.c.raw.GetOperationWithResponse(ctx, operation, nil, reqEditors...)
@@ -4461,6 +4473,7 @@ var operationTable = map[string]struct {
 	"getHealth":                                {"GET", "/healthz", false},
 	"getImageBuildSettings":                    {"GET", "/platform/image-build-settings", false},
 	"getInstance":                              {"GET", "/instances/{instance}", false},
+	"getInstanceLogs":                          {"GET", "/instances/{instance}/logs", false},
 	"getInstanceSnapshot":                      {"GET", "/instances/{instance}/snapshots/{snapshot}", false},
 	"getLifecyclePolicy":                       {"GET", "/lifecycle-policies/{level}/{scope_id}", false},
 	"getLlmUsageOverview":                      {"GET", "/usage/llm", false},

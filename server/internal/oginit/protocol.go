@@ -12,6 +12,7 @@
 //   - install_acp：以 agent 身份把 ACP Agent 的固定制品安装到持久卷（校验 integrity / sha256，M6 A2）；
 //   - start_ide：以 agent 身份在回环端口按需启动 code-server（M6 C17），空闲 30 分钟后自动退出，重复调用幂等；
 //   - status：查询 T3 Runtime 是否在运行；
+//   - logs：读取实例系统日志缓冲（og-init、Runtime Agent 与 T3 写到标准输出的行，见 LogRing）；
 //   - stop_runtime / pack_volumes / unpack_volumes：快照（M2 S3）——停止 T3 后以 agent 身份打包或恢复持久卷，明文只在
 //     init.sock 上以分帧的流交给 Runtime Agent 加密上传（见 stream.go）。
 //
@@ -61,6 +62,8 @@ const (
 	OpStartIDE = "start_ide"
 	// OpSyncModels 把运行中实例的模型列表（T3 设置的 providerInstances）合并写入设置文件，不重启 T3（ValidModelSettingsFiles）。
 	OpSyncModels = "sync_models"
+	// OpLogs 返回实例系统日志缓冲（LogRing）中最近的行（`GET /instances/{id}/logs`）；Tail 为行数。
+	OpLogs = "logs"
 	// MaxRequestBytes 是 init.sock 上一个请求的上限（同步计划中带有 Skill 与插件包）。
 	MaxRequestBytes = 256 << 20
 )
@@ -131,6 +134,8 @@ type Request struct {
 	ACP []ACPInstall `json:"acp,omitempty"`
 	// IDE 是 start_ide 的设置（租户安全策略，产品负责人 2026-10-24）；nil 为默认（终端只带代理、默认扩展市场）。
 	IDE *IDEOptions `json:"ide,omitempty"`
+	// Tail 是 logs 读取的行数（≤ LogTailMax，0 为上限）。
+	Tail int `json:"tail,omitempty"`
 }
 
 // snapshotFormatRaw 是未压缩 tar 流的快照格式（snapshot.FormatV2）。
@@ -197,6 +202,14 @@ type Response struct {
 	ACP []ACPInstallResult `json:"acp,omitempty"`
 	// IDE 是 start_ide 的结果。
 	IDE *IDEStatus `json:"ide,omitempty"`
+	// Logs 是 logs 的结果。
+	Logs *LogTail `json:"logs,omitempty"`
+}
+
+// LogTail 是系统日志缓冲中最近的行（旧的在前）；Truncated 表示更早的行没有返回。
+type LogTail struct {
+	Lines     []string `json:"lines"`
+	Truncated bool     `json:"truncated"`
 }
 
 // CapabilityReport 是适配器同步的警告与移除条目名称，不包含配置值或密钥。

@@ -168,3 +168,54 @@ func TestRevokeInstanceSessions(t *testing.T) {
 		t.Fatal("the pending revocation must be audited")
 	}
 }
+
+// GET /instances/{id}/logs（需求文档 §10.2.3）：只有项目管理员与租户管理员；所有者 403，看不到实例与其他租户 404；
+// 实例须在运行中；旧版 Runtime 没有日志接口时 runtime_unsupported；读取写审计。
+func TestInstanceLogs(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "logs", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	lp.waitState(t, id, "running")
+	logs := func(token, query string, hdr opt) response {
+		t.Helper()
+		return c.do(http.MethodGet, "/instances/"+id+"/logs"+query, nil, bearer(token), hdr)
+	}
+
+	expect(t, logs(w.memberA, "", h), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, logs(w.auditorA, "", h), http.StatusNotFound, "NOT_FOUND")
+	expect(t, logs(w.memberB, "", tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	expect(t, logs(w.adminA, "?tail=0", h), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, logs(w.adminA, "?tail=1001", h), http.StatusBadRequest, "INVALID_ARGUMENT")
+
+	r = logs(w.adminA, "", h)
+	expect(t, r, http.StatusOK, "")
+	lines, _ := r.body["lines"].([]any)
+	if len(lines) != 2 || r.body["truncated"] != false || r.str("collected_at") == "" || f.rt.lastLogTail.Load() != 200 {
+		t.Fatalf("logs: %v (tail %d)", r.body, f.rt.lastLogTail.Load())
+	}
+	expect(t, logs(w.adminA, "?tail=50", h), http.StatusOK, "")
+	if f.rt.lastLogTail.Load() != 50 || auditCount(t, "getInstanceLogs", id, "success") != 2 {
+		t.Fatal("logs must pass tail through and be audited")
+	}
+
+	f.rt.noLogs.Store(true)
+	r = logs(w.adminA, "", h)
+	expect(t, r, http.StatusConflict, "INVALID_STATE")
+	if d, _ := r.body["error"].(map[string]any)["details"].(map[string]any); d["reason"] != "runtime_unsupported" {
+		t.Fatalf("old runtime: %v", r.body)
+	}
+
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "hibernated")
+	r = logs(w.adminA, "", h)
+	expect(t, r, http.StatusConflict, "INVALID_STATE")
+	if d, _ := r.body["error"].(map[string]any)["details"].(map[string]any); d["reason"] != "not_running" {
+		t.Fatalf("not running: %v", r.body)
+	}
+}

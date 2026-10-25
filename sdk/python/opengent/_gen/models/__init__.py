@@ -279,6 +279,7 @@ from .instance_ide import InstanceIde
 from .instance_image_warning import InstanceImageWarning
 from .instance_image_warning_code import InstanceImageWarningCode
 from .instance_list import InstanceList
+from .instance_logs import InstanceLogs
 from .instance_operation import InstanceOperation
 from .instance_rebuild_warning import InstanceRebuildWarning
 from .instance_rebuild_warning_code import InstanceRebuildWarningCode
@@ -1194,6 +1195,7 @@ __all__ = (
     "InstanceImageWarning",
     "InstanceImageWarningCode",
     "InstanceList",
+    "InstanceLogs",
     "InstanceOperation",
     "InstanceRebuildWarning",
     "InstanceRebuildWarningCode",

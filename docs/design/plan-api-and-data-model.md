@@ -216,6 +216,7 @@ message ControlMessage {
 | `GET /v1/status` | 就绪状态：T3 Runtime 已能响应 HTTP 请求时 `ready=true`，控制器据此把实例置为 Running |
 | `POST /v1/pairing` | 经 `og-init` 以 `agent` 身份执行 `t3 auth pairing create`，返回一次性配对凭据（12 项成员权限，见 PRD 7.3）；凭据不写日志 |
 | `POST /v1/sessions:revoke` | 吊销实例内的 T3 会话 |
+| `GET /v1/logs?tail=` | 实例系统日志缓冲中最近的行（og-init、Runtime Agent、T3 的标准输出，R12，不含会话内容） |
 | `GET /v1/activity` | 活跃度（空闲休眠，D-030） |
 | `POST /v1/drain` | 停止 / 休眠前排空 T3 Runtime（D-044） |
 | `PUT /v1/capabilities` | Skill / MCP / Agent 插件同步 |

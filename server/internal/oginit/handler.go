@@ -58,7 +58,9 @@ type Server struct {
 	Runtime Runtime
 	Agent   Agent
 	// IDE 为 nil 时 start_ide 不可用（M6 C17）。
-	IDE        IDE
+	IDE IDE
+	// Logs 为 nil 时 logs 不可用。
+	Logs       *LogRing
 	PeerUID    PeerUID
 	AllowedUID uint32
 	Logger     *slog.Logger
@@ -358,6 +360,12 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return fail(err)
 		}
 		return Response{OK: true, IDE: &st}
+	case OpLogs:
+		if s.Logs == nil {
+			return fail(errors.New("logs are not available"))
+		}
+		lines, truncated := s.Logs.Tail(req.Tail)
+		return Response{OK: true, Logs: &LogTail{Lines: lines, Truncated: truncated}}
 	case OpStatus:
 		st := s.Runtime.Status()
 		st.RestoreProtocol = RestoreProtocolStagedV1
