@@ -36,6 +36,9 @@
       "noProvider": "租户还没有 {provider} 类型的模型供应商，启用后实例中也不会出现这个 Agent。请先在“模型供应商与密钥”中添加。",
       "noVersion": "还没有发布到 stable 通道的版本，实例中暂时不会出现这个 Agent。",
       "pinnedBlocked": "固定的版本 {version} 已被平台拉黑，请选择其他版本。"
-    }
+    },
+    "channel": "通道",
+    "followChannel": "跟随通道",
+    "builtinHint": "平台的 Agent CLI 来源为“制品”时，实例使用 {version}（固定的版本被拉黑时改用通道的推荐版本）；否则使用 Runtime 镜像中预装的版本。"
   }
 }

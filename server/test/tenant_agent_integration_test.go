@@ -155,7 +155,7 @@ func TestACPAgentCatalogAndTenantEnable(t *testing.T) {
 		return nil
 	}))
 	err := db.WithTenant(ctx, w.tenantB, "", func(q *sqlc.Queries) error {
-		_, err := q.UpsertTenantAgent(ctx, sqlc.UpsertTenantAgentParams{TenantID: w.tenantA, AgentID: "agt_gemini", Enabled: true, PinnedVersionID: pgtype.Text{}})
+		_, err := q.UpsertTenantAgent(ctx, sqlc.UpsertTenantAgentParams{TenantID: w.tenantA, AgentID: "agt_gemini", Enabled: true, PinnedVersionID: pgtype.Text{}, Channel: "stable"})
 		return err
 	})
 	require.Error(t, err, "cross-tenant insert must be rejected by RLS")

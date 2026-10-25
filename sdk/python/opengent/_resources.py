@@ -9,6 +9,7 @@ from ._gen.models.accept_invitation_request import AcceptInvitationRequest
 from ._gen.models.accept_invitation_response import AcceptInvitationResponse
 from ._gen.models.add_project_member_request import AddProjectMemberRequest
 from ._gen.models.agent_definition import AgentDefinition
+from ._gen.models.agent_package_settings import AgentPackageSettings
 from ._gen.models.agent_plugin import AgentPlugin
 from ._gen.models.agent_plugin_list import AgentPluginList
 from ._gen.models.agent_plugin_version import AgentPluginVersion
@@ -1186,6 +1187,10 @@ from ._gen.api.platform.enter_tenant_view import (
     sync_detailed as _enter_tenant_view_sync,
     asyncio_detailed as _enter_tenant_view_async,
 )
+from ._gen.api.platform.get_agent_package_settings import (
+    sync_detailed as _get_agent_package_settings_sync,
+    asyncio_detailed as _get_agent_package_settings_async,
+)
 from ._gen.api.platform.get_image_build_settings import (
     sync_detailed as _get_image_build_settings_sync,
     asyncio_detailed as _get_image_build_settings_async,
@@ -1241,6 +1246,10 @@ from ._gen.api.platform.reject_relay_cert_renewal import (
 from ._gen.api.platform.reject_signup_request import (
     sync_detailed as _reject_signup_request_sync,
     asyncio_detailed as _reject_signup_request_async,
+)
+from ._gen.api.platform.update_agent_package_settings import (
+    sync_detailed as _update_agent_package_settings_sync,
+    asyncio_detailed as _update_agent_package_settings_async,
 )
 from ._gen.api.platform.update_image_build_settings import (
     sync_detailed as _update_image_build_settings_sync,
@@ -4157,6 +4166,10 @@ class PlatformResource:
         """enterTenantView（POST /tenants/{tenant}:enter-view）。"""
         return _ok(_enter_tenant_view_sync(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
+    def get_agent_package_settings(self) -> AgentPackageSettings:
+        """getAgentPackageSettings（GET /platform/agent-package-settings）。"""
+        return _ok(_get_agent_package_settings_sync(client=self._c._raw))  # type: ignore[return-value]
+
     def get_image_build_settings(self) -> ImageBuildSettings:
         """getImageBuildSettings（GET /platform/image-build-settings）。"""
         return _ok(_get_image_build_settings_sync(client=self._c._raw))  # type: ignore[return-value]
@@ -4266,6 +4279,12 @@ class PlatformResource:
         return _ok(
             _reject_signup_request_sync(signup_request, client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
+
+    def update_agent_package_settings(
+        self, *, body: AgentPackageSettings, idempotency_key: Union[Unset, str] = UNSET
+    ) -> AgentPackageSettings:
+        """updateAgentPackageSettings（PUT /platform/agent-package-settings）。"""
+        return _ok(_update_agent_package_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def update_image_build_settings(
         self, *, body: ImageBuildSettings, idempotency_key: Union[Unset, str] = UNSET
@@ -7853,6 +7872,10 @@ class AsyncPlatformResource:
         """enterTenantView（POST /tenants/{tenant}:enter-view）。"""
         return _ok(await _enter_tenant_view_async(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
+    async def get_agent_package_settings(self) -> AgentPackageSettings:
+        """getAgentPackageSettings（GET /platform/agent-package-settings）。"""
+        return _ok(await _get_agent_package_settings_async(client=self._c._raw))  # type: ignore[return-value]
+
     async def get_image_build_settings(self) -> ImageBuildSettings:
         """getImageBuildSettings（GET /platform/image-build-settings）。"""
         return _ok(await _get_image_build_settings_async(client=self._c._raw))  # type: ignore[return-value]
@@ -7969,6 +7992,14 @@ class AsyncPlatformResource:
             await _reject_signup_request_async(
                 signup_request, client=self._c._raw, body=body, idempotency_key=idempotency_key
             )
+        )  # type: ignore[return-value]
+
+    async def update_agent_package_settings(
+        self, *, body: AgentPackageSettings, idempotency_key: Union[Unset, str] = UNSET
+    ) -> AgentPackageSettings:
+        """updateAgentPackageSettings（PUT /platform/agent-package-settings）。"""
+        return _ok(
+            await _update_agent_package_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
     async def update_image_build_settings(
@@ -9334,6 +9365,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateDesktopReleasePolicy": ("PUT", "/desktop-releases/policy/{channel}"),
     "getSystemSettings": ("GET", "/settings"),
     "updateSystemSettings": ("PUT", "/settings"),
+    "getAgentPackageSettings": ("GET", "/platform/agent-package-settings"),
+    "updateAgentPackageSettings": ("PUT", "/platform/agent-package-settings"),
     "getImageBuildSettings": ("GET", "/platform/image-build-settings"),
     "updateImageBuildSettings": ("PUT", "/platform/image-build-settings"),
     "getRelaySettings": ("GET", "/platform/relay-settings"),

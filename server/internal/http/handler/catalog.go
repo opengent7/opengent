@@ -94,12 +94,17 @@ func (a *API) ListTenantAgents(ctx context.Context, _ gen.ListTenantAgentsReques
 	return resp, nil
 }
 
-// UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本。
+// UpdateTenantAgent 启用 / 停用 ACP Agent、固定版本或选择内置 Agent 的通道。
 func (a *API) UpdateTenantAgent(ctx context.Context, req gen.UpdateTenantAgentRequestObject) (gen.UpdateTenantAgentResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	v, err := a.Catalog.UpdateTenantAgent(ctx, req.Agent, service.TenantAgentUpdate{Enabled: req.Body.Enabled, PinnedVersion: req.Body.PinnedVersion})
+	in := service.TenantAgentUpdate{Enabled: req.Body.Enabled, PinnedVersion: req.Body.PinnedVersion}
+	if req.Body.Channel != nil {
+		ch := string(*req.Body.Channel)
+		in.Channel = &ch
+	}
+	v, err := a.Catalog.UpdateTenantAgent(ctx, req.Agent, in)
 	if err != nil {
 		return nil, err
 	}
@@ -269,12 +274,44 @@ func agentDTO(a sqlc.AgentDefinition) gen.AgentDefinition {
 }
 
 func tenantAgentDTO(v service.TenantAgentView) gen.TenantAgent {
-	return gen.TenantAgent{
+	out := gen.TenantAgent{
 		AgentKey: v.Agent.Key, Kind: gen.TenantAgentKind(v.Agent.Kind), DisplayName: v.Agent.DisplayName, Enabled: v.Enabled,
 		PinnedVersion: optionalString(v.PinnedVersion), EffectiveVersion: optionalString(v.EffectiveVersion),
 		RequiredProviderType: optionalString(v.RequiredProviderType), ProviderAvailable: v.ProviderAvailable,
 		UpdatedAt: timePtr(v.UpdatedAt),
 	}
+	if v.Channel != "" {
+		ch := gen.TenantAgentChannel(v.Channel)
+		out.Channel = &ch
+	}
+	return out
+}
+
+// GetAgentPackageSettings 返回 Agent 制品的平台设置（需求文档 §9.7）。
+func (a *API) GetAgentPackageSettings(ctx context.Context, _ gen.GetAgentPackageSettingsRequestObject) (gen.GetAgentPackageSettingsResponseObject, error) {
+	s, err := a.Catalog.GetAgentPackageSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetAgentPackageSettings200JSONResponse(agentPackageSettingsDTO(s)), nil
+}
+
+// UpdateAgentPackageSettings 修改 Agent 制品的平台设置。
+func (a *API) UpdateAgentPackageSettings(ctx context.Context, req gen.UpdateAgentPackageSettingsRequestObject) (gen.UpdateAgentPackageSettingsResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	s, err := a.Catalog.UpdateAgentPackageSettings(ctx, domain.AgentPackageSettings{
+		CLISource: string(req.Body.CliSource), AutoFetchOnPublish: req.Body.AutoFetchOnPublish,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateAgentPackageSettings200JSONResponse(agentPackageSettingsDTO(s)), nil
+}
+
+func agentPackageSettingsDTO(s domain.AgentPackageSettings) gen.AgentPackageSettings {
+	return gen.AgentPackageSettings{CliSource: gen.AgentPackageSettingsCliSource(s.CLISource), AutoFetchOnPublish: s.AutoFetchOnPublish}
 }
 
 func optionalString(s string) *string {

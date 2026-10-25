@@ -1146,6 +1146,7 @@ type PlatformSetting struct {
 	SandboxDrivers      []byte
 	SandboxInstance     []byte
 	ModelGateway        []byte
+	AgentPackages       []byte
 }
 
 type Project struct {
@@ -1611,6 +1612,7 @@ type TenantAgent struct {
 	UpdatedBy       pgtype.Text
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	Channel         string
 }
 
 type TenantDomain struct {

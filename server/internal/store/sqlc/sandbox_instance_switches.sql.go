@@ -217,7 +217,7 @@ func (q *Queries) SetInstanceEgressWarning(ctx context.Context, arg SetInstanceE
 }
 
 const setSandboxInstanceSettings = `-- name: SetSandboxInstanceSettings :one
-UPDATE platform_settings SET sandbox_instance = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway
+UPDATE platform_settings SET sandbox_instance = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages
 `
 
 // 平台的沙箱实例设置（domain.SandboxInstanceSettings），整体替换。
@@ -239,6 +239,7 @@ func (q *Queries) SetSandboxInstanceSettings(ctx context.Context, sandboxInstanc
 		&i.SandboxDrivers,
 		&i.SandboxInstance,
 		&i.ModelGateway,
+		&i.AgentPackages,
 	)
 	return i, err
 }

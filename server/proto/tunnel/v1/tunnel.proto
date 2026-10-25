@@ -445,6 +445,25 @@ message EnsureInstance {
   // 镜像的架构（amd64、arm64）：自定义镜像按单一架构构建时填写，K8s 目标据此设置 Pod 的 kubernetes.io/arch
   // nodeSelector（混合架构集群）；为空表示不限制。节点型目标由调度器按架构放置，忽略该字段。
   string arch = 10;
+  // 要只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（PRD §9.7，plan-execution-runtime.md 6.1）。节点在本地
+  // 缓存中准备（下载、校验 SHA-256、解压），限时内没有准备好的本次跳过，实例使用镜像中的 CLI。旧节点忽略该字段。
+  repeated AgentPackage agent_packages = 11;
+}
+
+// AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。
+message AgentPackage {
+  string agent = 1;
+  string version = 2;
+  repeated AgentPackageFile files = 3;
+}
+
+// AgentPackageFile 是制品在一个平台（linux-x64、linux-arm64）上的文件。url 是短时效的预签名 GET 地址，相当于凭据，
+// 节点只用于本次下载，不写日志、不落盘。
+message AgentPackageFile {
+  string platform = 1;
+  string sha256 = 2;
+  int64 size_bytes = 3;
+  string url = 4;
 }
 
 // RegistryAuth 是拉取平台仓库镜像的凭据：Docker / SSH 节点得到单个仓库的短期令牌（token）；K8s 得到按"目标 × 租户"

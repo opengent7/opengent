@@ -885,6 +885,11 @@ export const operations = {
       path: "/tenants/{tenant}:enter-view",
       operationId: "enterTenantView",
     },
+    getAgentPackageSettings: {
+      method: "get",
+      path: "/platform/agent-package-settings",
+      operationId: "getAgentPackageSettings",
+    },
     getImageBuildSettings: {
       method: "get",
       path: "/platform/image-build-settings",
@@ -946,6 +951,11 @@ export const operations = {
       method: "post",
       path: "/signup-requests/{signup_request}:reject",
       operationId: "rejectSignupRequest",
+    },
+    updateAgentPackageSettings: {
+      method: "put",
+      path: "/platform/agent-package-settings",
+      operationId: "updateAgentPackageSettings",
     },
     updateImageBuildSettings: {
       method: "put",

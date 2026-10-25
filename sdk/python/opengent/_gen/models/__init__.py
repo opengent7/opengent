@@ -13,6 +13,8 @@ from .agent_binary_package import AgentBinaryPackage
 from .agent_definition import AgentDefinition
 from .agent_definition_kind import AgentDefinitionKind
 from .agent_kind import AgentKind
+from .agent_package_settings import AgentPackageSettings
+from .agent_package_settings_cli_source import AgentPackageSettingsCliSource
 from .agent_packages import AgentPackages
 from .agent_packages_binary import AgentPackagesBinary
 from .agent_plugin import AgentPlugin
@@ -815,6 +817,7 @@ from .target_type import TargetType
 from .target_visibility import TargetVisibility
 from .tenant import Tenant
 from .tenant_agent import TenantAgent
+from .tenant_agent_channel import TenantAgentChannel
 from .tenant_agent_kind import TenantAgentKind
 from .tenant_default_locale import TenantDefaultLocale
 from .tenant_domain import TenantDomain
@@ -950,6 +953,7 @@ from .update_target_request_labels import UpdateTargetRequestLabels
 from .update_target_request_min_sandbox_level import UpdateTargetRequestMinSandboxLevel
 from .update_target_request_role import UpdateTargetRequestRole
 from .update_tenant_agent_request import UpdateTenantAgentRequest
+from .update_tenant_agent_request_channel import UpdateTenantAgentRequestChannel
 from .update_tenant_domain_body import UpdateTenantDomainBody
 from .upgrade_instance_request import UpgradeInstanceRequest
 from .upgrade_instance_response import UpgradeInstanceResponse
@@ -983,6 +987,8 @@ __all__ = (
     "AgentKind",
     "AgentPackages",
     "AgentPackagesBinary",
+    "AgentPackageSettings",
+    "AgentPackageSettingsCliSource",
     "AgentPlugin",
     "AgentPluginAgent",
     "AgentPluginList",
@@ -1671,6 +1677,7 @@ __all__ = (
     "TargetVisibility",
     "Tenant",
     "TenantAgent",
+    "TenantAgentChannel",
     "TenantAgentKind",
     "TenantDefaultLocale",
     "TenantDomain",
@@ -1756,6 +1763,7 @@ __all__ = (
     "UpdateTargetRequestMinSandboxLevel",
     "UpdateTargetRequestRole",
     "UpdateTenantAgentRequest",
+    "UpdateTenantAgentRequestChannel",
     "UpdateTenantDomainBody",
     "UpgradeInstanceRequest",
     "UpgradeInstanceResponse",

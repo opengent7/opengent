@@ -221,10 +221,12 @@ type Controller struct {
 	imageGC             ImageGCSweeper
 	imageBuild          ImageBuildSweeper
 	agentArtifacts      AgentArtifactSweeper
-	registryAuth        func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
-	caps                CapabilitySource
-	models              ModelSource
-	hibernateGrace      func(context.Context, sqlc.AgentInstance) (time.Duration, error)
+	// agentPackages 返回下发给节点的 Agent 制品（PRD §9.7）；为 nil 或返回空时实例使用镜像中的 CLI。
+	agentPackages  func(context.Context, sqlc.AgentInstance) []provider.AgentPackage
+	registryAuth   func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
+	caps           CapabilitySource
+	models         ModelSource
+	hibernateGrace func(context.Context, sqlc.AgentInstance) (time.Duration, error)
 }
 
 // ModelSyncSweeper 同步到期的模型网关连接的上游模型列表（M6 L，由 service 层实现）。
@@ -256,6 +258,12 @@ type ImageBuildSweeper interface {
 // AgentArtifactSweeper 拉取等待中的 Agent 制品（PRD §9.3，由 service 层实现）。
 type AgentArtifactSweeper interface {
 	SweepAgentArtifacts(ctx context.Context) error
+}
+
+// SetAgentPackageSource 设置下发给节点的 Agent 制品来源（PRD §9.7，plan-execution-runtime.md 6.1）：每次下发 Ensure 前调用，
+// 返回空时实例使用镜像中的 CLI；来源自己处理错误（只记日志），不阻止启动。
+func (c *Controller) SetAgentPackageSource(fn func(context.Context, sqlc.AgentInstance) []provider.AgentPackage) {
+	c.agentPackages = fn
 }
 
 // SetAgentArtifactSweeper 设置制品拉取（只在配置了对象存储时注入）。
@@ -1075,8 +1083,13 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			}
 			registryAuth = a
 		}
+		var agentPackages []provider.AgentPackage
+		if c.agentPackages != nil {
+			agentPackages = c.agentPackages(ctx, inst)
+		}
 		return p.Ensure(ctx, provider.EnsureRequest{
 			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image, RegistryAuth: registryAuth, Arch: arch,
+			AgentPackages:   agentPackages,
 			Resources:       provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
 			SandboxRuntime:  inst.SandboxRuntime,
 			Env:             env,
@@ -1402,6 +1415,7 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		return waitFor(2 * c.o.PollInterval), nil
 	}
 	c.reportACPAgents(ctx, inst, res.ACPAgents)
+	c.reportAgentPackages(ctx, inst, cfg.AgentPackageSkips, res.AgentPackages)
 	next, err := c.setPhase(ctx, op, phaseAwaitReady, 0)
 	if err == nil {
 		c.clearConfig(op.ID)

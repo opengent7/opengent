@@ -16,6 +16,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.tenant_agent_channel import TenantAgentChannel
 from ..models.tenant_agent_kind import TenantAgentKind
 from ..types import UNSET, Unset
 
@@ -33,9 +34,11 @@ class TenantAgent:
             display_name (str):
             enabled (bool):
             provider_available (bool): 租户是否已配置所需类型的模型供应商（内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现
-            pinned_version (Union[Unset, str]): 固定的版本号；省略表示跟随 stable 通道的最新发布版本
-            effective_version (Union[Unset, str]): ACP Agent 实际使用的版本；省略表示当前没有可用版本（没有已发布的 stable 版本，或固定的版本已被拉黑）。内置 Agent 的版本由
-                Runtime 镜像决定，不返回
+            pinned_version (Union[Unset, str]): 固定的版本号；省略表示跟随通道（内置 Agent 为 `channel`，ACP Agent 为 stable）的最新发布版本
+            channel (Union[Unset, TenantAgentChannel]): 内置 Agent 没有固定版本时跟随的通道（默认 stable；beta 通道没有发布版本时取 stable）。ACP Agent 总是
+                stable
+            effective_version (Union[Unset, str]): 实际使用的版本；省略表示当前没有可用版本。ACP Agent：没有已发布的 stable 版本，或固定的版本已被拉黑。内置 Agent：只在平台的
+                Agent CLI 来源为 `package` 时使用（否则使用 Runtime 镜像预装的 CLI）；固定的版本被拉黑时退回通道推荐版本
             required_provider_type (Union[Unset, str]): ACP Agent 所需的模型供应商类型
             updated_at (Union[Unset, datetime.datetime]):
      """
@@ -46,6 +49,7 @@ class TenantAgent:
     enabled: bool
     provider_available: bool
     pinned_version: Union[Unset, str] = UNSET
+    channel: Union[Unset, TenantAgentChannel] = UNSET
     effective_version: Union[Unset, str] = UNSET
     required_provider_type: Union[Unset, str] = UNSET
     updated_at: Union[Unset, datetime.datetime] = UNSET
@@ -68,6 +72,11 @@ class TenantAgent:
 
         pinned_version = self.pinned_version
 
+        channel: Union[Unset, str] = UNSET
+        if not isinstance(self.channel, Unset):
+            channel = self.channel.value
+
+
         effective_version = self.effective_version
 
         required_provider_type = self.required_provider_type
@@ -88,6 +97,8 @@ class TenantAgent:
         })
         if pinned_version is not UNSET:
             field_dict["pinned_version"] = pinned_version
+        if channel is not UNSET:
+            field_dict["channel"] = channel
         if effective_version is not UNSET:
             field_dict["effective_version"] = effective_version
         if required_provider_type is not UNSET:
@@ -117,6 +128,16 @@ class TenantAgent:
 
         pinned_version = d.pop("pinned_version", UNSET)
 
+        _channel = d.pop("channel", UNSET)
+        channel: Union[Unset, TenantAgentChannel]
+        if isinstance(_channel,  Unset):
+            channel = UNSET
+        else:
+            channel = TenantAgentChannel(_channel)
+
+
+
+
         effective_version = d.pop("effective_version", UNSET)
 
         required_provider_type = d.pop("required_provider_type", UNSET)
@@ -138,6 +159,7 @@ class TenantAgent:
             enabled=enabled,
             provider_available=provider_available,
             pinned_version=pinned_version,
+            channel=channel,
             effective_version=effective_version,
             required_provider_type=required_provider_type,
             updated_at=updated_at,

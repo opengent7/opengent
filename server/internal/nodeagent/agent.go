@@ -78,7 +78,13 @@ type Agent struct {
 
 	// imageGC 应用控制面下发的节点镜像回收阈值（第 78 项）；为空时忽略。
 	imageGC func(ImageGCPolicy)
+
+	// packages 是 Agent 制品的节点缓存（PRD §9.7）；为空时忽略 Ensure 中的制品，实例使用镜像中的 CLI。
+	packages *PackageCache
 }
+
+// SetPackageCache 启用 Agent 制品的节点缓存。
+func (a *Agent) SetPackageCache(c *PackageCache) { a.packages = c }
 
 // EnsureGate 把防火墙检查、容器启动与故障隔离串行化。镜像拉取和容器创建不持有安全门，
 // 防止故障隔离被慢操作阻塞；Provider 必须只在 Run 回调内调用 ContainerStart。
@@ -209,11 +215,16 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(),
 			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(), RegistryToken: e.GetRegistryAuth().GetToken(),
 		}
+		packages := e.GetAgentPackages()
 		run = func(ctx context.Context) error {
 			if a.ensureGate != nil {
 				if err := a.ensureGate.Check(ctx); err != nil {
 					return err
 				}
+			}
+			// Agent 制品：限时内在节点缓存中准备好的才挂载，其余本次使用镜像中的 CLI（不让启动失败）。
+			if a.packages != nil && len(packages) > 0 {
+				spec.AgentPackages = a.packages.Prepare(ctx, packages)
 			}
 			return a.prov.Ensure(ctx, spec)
 		}

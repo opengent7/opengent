@@ -133,7 +133,7 @@ var ErrUnknownRuntimeFeature = errors.New("unknown runtime feature")
 func NormalizeRuntimeFeatures(in []string) ([]string, error) {
 	out := make([]string, 0, len(in))
 	for _, f := range in {
-		if f != RuntimeFeatureTrustedIssuer && f != RuntimeFeatureMCPAssertion && f != RuntimeFeatureIDECodeServer &&
+		if f != RuntimeFeatureTrustedIssuer && f != RuntimeFeatureMCPAssertion && f != RuntimeFeatureIDECodeServer && f != RuntimeFeatureAgentPackages &&
 			!slices.Contains(ACPRuntimeFeatures, f) {
 			return nil, fmt.Errorf("%w %q", ErrUnknownRuntimeFeature, f)
 		}

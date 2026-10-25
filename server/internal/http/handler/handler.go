@@ -164,6 +164,8 @@ type CatalogService interface {
 	ChangeAgentVersion(ctx context.Context, ref, version string, in service.AgentVersionOp) (*service.AgentVersionView, error)
 	FetchAgentArtifacts(ctx context.Context, ref, version string, platforms []string, force bool) (*service.AgentVersionView, error)
 	UploadAgentArtifact(ctx context.Context, ref, version, platform string, body io.Reader) (*sqlc.AgentArtifact, error)
+	GetAgentPackageSettings(ctx context.Context) (domain.AgentPackageSettings, error)
+	UpdateAgentPackageSettings(ctx context.Context, in domain.AgentPackageSettings) (domain.AgentPackageSettings, error)
 	ListRuntimes(ctx context.Context) ([]service.RuntimeVersionView, error)
 	CreateRuntime(ctx context.Context, in service.CreateRuntimeInput) (service.RuntimeVersionView, error)
 	ChangeRuntime(ctx context.Context, ref, op, reason string, force ...bool) (service.RuntimeVersionView, error)

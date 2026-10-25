@@ -1,0 +1,295 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/agentartifact"
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/objectstore"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// Agent 制品的下发（PRD §9.5、§9.7，plan-execution-runtime.md 6.1）：平台开关为 package、实例的 Runtime 声明了
+// agent-packages、目标支持制品（Docker 节点）时，按租户的固定版本或通道解析每个内置 Agent 的版本，检查兼容性与就绪的
+// 制品。Ensure 时把制品（含预签名地址）交给节点挂载；配置时告诉 Runtime Agent 期望的制品。任何一步不满足都不阻止启动，
+// 该 Agent 使用镜像中的 CLI（没有改用制品的原因随配置交给控制器发出实例警告）。
+
+// AgentPackageDelivery 解析实例的 Agent 制品。
+type AgentPackageDelivery struct {
+	store   Store
+	objects ArtifactObjects
+	// targetType 返回实例所在目标的类型（docker、ssh、kubernetes、sandbox），读取失败时返回空串。
+	targetType func(ctx context.Context, inst sqlc.AgentInstance) string
+	logger     *slog.Logger
+}
+
+// NewAgentPackageDelivery 创建 AgentPackageDelivery。objects 为 nil（未配置对象存储）时从不下发制品。
+func NewAgentPackageDelivery(s Store, objects ArtifactObjects, targetType func(context.Context, sqlc.AgentInstance) string, logger *slog.Logger) *AgentPackageDelivery {
+	return &AgentPackageDelivery{store: s, objects: objects, targetType: targetType, logger: logger}
+}
+
+// resolvedPackage 是解析出的一个制品：版本与各平台就绪的文件。
+type resolvedPackage struct {
+	agent     string
+	version   string
+	artifacts []sqlc.AgentArtifact
+}
+
+// resolve 返回实例应改用的制品与没有改用的 Agent（及原因）。不在制品模式、Runtime 不支持或目标不支持时两者都为空。
+func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInstance) ([]resolvedPackage, []runtimeagent.AgentPackageSkip, error) {
+	if d == nil || d.objects == nil {
+		return nil, nil, nil
+	}
+	var (
+		out   []resolvedPackage
+		skips []runtimeagent.AgentPackageSkip
+	)
+	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		raw, err := q.GetAgentPackageSettings(ctx)
+		if err != nil {
+			return err
+		}
+		settings, err := domain.ParseAgentPackageSettings(raw)
+		if err != nil || !settings.PackageMode() {
+			return err
+		}
+		rv, err := q.GetRuntimeVersionByID(ctx, inst.RuntimeVersionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(rv.Features, domain.RuntimeFeatureAgentPackages) {
+			d.logger.DebugContext(ctx, "runtime does not support agent packages", "instance_id", inst.ID, "runtime_version", rv.Version)
+			return nil
+		}
+		if typ := d.targetType(ctx, inst); !domain.TargetSupportsAgentPackages(typ) {
+			d.logger.InfoContext(ctx, "target does not support agent packages; using the CLIs in the image", "instance_id", inst.ID, "target_type", typ)
+			return nil
+		}
+		constraints := map[string]string{}
+		if len(rv.AgentConstraints) > 0 {
+			if err := json.Unmarshal(rv.AgentConstraints, &constraints); err != nil {
+				return fmt.Errorf("decode agent constraints of %s: %w", rv.Version, err)
+			}
+		}
+		agents, err := q.ListAgentDefinitions(ctx)
+		if err != nil {
+			return err
+		}
+		rows, err := q.ListTenantAgents(ctx, inst.TenantID)
+		if err != nil {
+			return err
+		}
+		byAgent := map[string]sqlc.TenantAgent{}
+		for _, r := range rows {
+			byAgent[r.AgentID] = r
+		}
+		versions, err := q.ListAllAgentVersions(ctx)
+		if err != nil {
+			return err
+		}
+		byID := map[string]sqlc.AgentVersion{}
+		for _, v := range versions {
+			byID[v.ID] = v
+		}
+		type pick struct {
+			agent sqlc.AgentDefinition
+			ref   domain.AgentVersionRef
+		}
+		var picks []pick
+		var ids []string
+		for _, a := range agents {
+			if a.Kind != domain.AgentKindBuiltin || !slices.Contains(domain.AgentPackageAgents, a.Key) {
+				continue
+			}
+			row, configured := byAgent[a.ID]
+			pinned, channel := "", "stable"
+			if configured {
+				if row.PinnedVersionID.Valid {
+					pinned = row.PinnedVersionID.String
+				}
+				if row.Channel != "" {
+					channel = row.Channel
+				}
+			}
+			ref := domain.BuiltinAgentVersion(agentVersionRefs(versions, a.ID), pinned, channel)
+			picks = append(picks, pick{agent: a, ref: ref})
+			if ref.ID != "" {
+				ids = append(ids, ref.ID)
+			}
+		}
+		ready := map[string][]sqlc.AgentArtifact{}
+		if len(ids) > 0 {
+			arts, err := q.ListReadyAgentArtifacts(ctx, ids)
+			if err != nil {
+				return err
+			}
+			for _, it := range arts {
+				ready[it.AgentVersionID] = append(ready[it.AgentVersionID], it)
+			}
+		}
+		for _, p := range picks {
+			var platforms []string
+			for _, it := range ready[p.ref.ID] {
+				platforms = append(platforms, it.Platform)
+			}
+			ok, reason := domain.PlanAgentPackage(domain.AgentPackagePlanInput{
+				Version: p.ref, CompatibleRuntime: byID[p.ref.ID].CompatibleRuntime, RuntimeVersion: rv.Version,
+				AgentConstraint: constraints[p.agent.Key], ReadyPlatforms: platforms,
+			})
+			if !ok {
+				skips = append(skips, runtimeagent.AgentPackageSkip{Key: p.agent.Key, Version: p.ref.Version, Reason: reason})
+				continue
+			}
+			out = append(out, resolvedPackage{agent: p.agent.Key, version: p.ref.Version, artifacts: ready[p.ref.ID]})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("agent packages of %s: %w", inst.ID, err)
+	}
+	return out, skips, nil
+}
+
+// EnsurePackages 返回下发给节点的制品（含预签名地址）。出错时记日志并返回空：实例使用镜像中的 CLI，不阻止启动。
+func (d *AgentPackageDelivery) EnsurePackages(ctx context.Context, inst sqlc.AgentInstance) []provider.AgentPackage {
+	pkgs, _, err := d.resolve(ctx, inst)
+	if err != nil {
+		d.logger.WarnContext(ctx, "resolve agent packages", "instance_id", inst.ID, "error", err)
+		return nil
+	}
+	out := make([]provider.AgentPackage, 0, len(pkgs))
+	for _, p := range pkgs {
+		ap := provider.AgentPackage{Agent: p.agent, Version: p.version}
+		for _, a := range p.artifacts {
+			key, err := agentartifact.ObjectKey(a.Sha256)
+			if err != nil {
+				continue
+			}
+			u, err := d.objects.PresignGet(ctx, objectstore.PlatformScope(), key)
+			if err != nil {
+				d.logger.WarnContext(ctx, "presign agent package", "instance_id", inst.ID, "agent", p.agent, "platform", a.Platform, "error", err)
+				continue
+			}
+			ap.Files = append(ap.Files, provider.AgentPackageFile{Platform: a.Platform, SHA256: a.Sha256, Size: a.SizeBytes, URL: u.String()})
+		}
+		if len(ap.Files) > 0 {
+			out = append(out, ap)
+		}
+	}
+	return out
+}
+
+// ConfigPackages 返回配置中期望的制品与没有改用制品的 Agent（控制器据此发出实例警告）。出错时记日志并返回空。
+func (d *AgentPackageDelivery) ConfigPackages(ctx context.Context, inst sqlc.AgentInstance) ([]runtimeagent.AgentPackage, []runtimeagent.AgentPackageSkip) {
+	pkgs, skips, err := d.resolve(ctx, inst)
+	if err != nil {
+		d.logger.WarnContext(ctx, "resolve agent packages", "instance_id", inst.ID, "error", err)
+		return nil, nil
+	}
+	out := make([]runtimeagent.AgentPackage, 0, len(pkgs))
+	for _, p := range pkgs {
+		out = append(out, runtimeagent.AgentPackage{Key: p.agent, Version: p.version})
+	}
+	return out, skips
+}
+
+// ---------- 平台设置 ----------
+
+// GetAgentPackageSettings 返回 Agent 制品的平台设置（超级管理员）。
+func (s *CatalogService) GetAgentPackageSettings(ctx context.Context) (domain.AgentPackageSettings, error) {
+	if err := requireCatalogAdmin(ctx); err != nil {
+		return domain.AgentPackageSettings{}, err
+	}
+	raw, err := s.store.Queries().GetAgentPackageSettings(ctx)
+	if err != nil {
+		return domain.AgentPackageSettings{}, fmt.Errorf("get agent package settings: %w", err)
+	}
+	return domain.ParseAgentPackageSettings(raw)
+}
+
+// UpdateAgentPackageSettings 修改 Agent 制品的平台设置（超级管理员，整体替换，写审计）。变更在实例下次启动、唤醒或重启时生效。
+func (s *CatalogService) UpdateAgentPackageSettings(ctx context.Context, in domain.AgentPackageSettings) (domain.AgentPackageSettings, error) {
+	if err := in.Validate(); err != nil {
+		return in, invalidArgument("cli_source", err)
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return in, err
+	}
+	var out domain.AgentPackageSettings
+	err = s.manage(ctx, func(q *sqlc.Queries) error {
+		prevRaw, err := q.GetAgentPackageSettings(ctx)
+		if err != nil {
+			return err
+		}
+		prev, err := domain.ParseAgentPackageSettings(prevRaw)
+		if err != nil {
+			return err
+		}
+		saved, err := q.UpdateAgentPackageSettings(ctx, raw)
+		if err != nil {
+			return err
+		}
+		if out, err = domain.ParseAgentPackageSettings(saved); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "updateAgentPackageSettings", ResourceType: "platform_settings", ResourceID: "agent_packages",
+			Params: map[string]any{
+				"cli_source": out.CLISource, "auto_fetch_on_publish": out.AutoFetchOnPublish,
+				"previous_cli_source": prev.CLISource, "previous_auto_fetch_on_publish": prev.AutoFetchOnPublish,
+			},
+		})
+	})
+	return out, err
+}
+
+// autoFetchOnPublish 在发布版本的事务中按平台开关请求拉取还没有就绪制品的平台（待确认第 252 项）。返回是否请求了拉取。
+func (s *CatalogService) autoFetchOnPublish(ctx context.Context, q *sqlc.Queries, a sqlc.AgentDefinition, v sqlc.AgentVersion) (bool, error) {
+	if s.artifactObjects == nil {
+		return false, nil
+	}
+	raw, err := q.GetAgentPackageSettings(ctx)
+	if err != nil {
+		return false, err
+	}
+	settings, err := domain.ParseAgentPackageSettings(raw)
+	if err != nil || !settings.AutoFetchOnPublish {
+		return false, err
+	}
+	src, err := domain.ParseAgentSource(a.Source)
+	if err != nil {
+		return false, err
+	}
+	if domain.CheckArtifactTarget(a.Kind, v.Status, src, true) != nil {
+		return false, nil
+	}
+	requested := false
+	for _, p := range agentartifact.Platforms {
+		_, err := q.RequestAgentArtifactFetch(ctx, sqlc.RequestAgentArtifactFetchParams{
+			ID: ids.New(ids.AgentArtifact), AgentVersionID: v.ID, Platform: p, RequestedBy: pgText(actorUserID(ctx)),
+		})
+		switch {
+		case err == nil:
+			requested = true
+		case !errors.Is(err, pgx.ErrNoRows):
+			return false, err
+		}
+	}
+	return requested, nil
+}

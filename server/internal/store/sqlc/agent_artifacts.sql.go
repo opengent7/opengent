@@ -173,6 +173,18 @@ func (q *Queries) GetAgentArtifactByID(ctx context.Context, id string) (AgentArt
 	return i, err
 }
 
+const getAgentPackageSettings = `-- name: GetAgentPackageSettings :one
+SELECT agent_packages FROM platform_settings WHERE id = 'default'
+`
+
+// Agent 制品的平台设置（platform_settings 不启用 RLS，任何作用域都能读取）。
+func (q *Queries) GetAgentPackageSettings(ctx context.Context) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getAgentPackageSettings)
+	var agent_packages []byte
+	err := row.Scan(&agent_packages)
+	return agent_packages, err
+}
+
 const getAgentVersionByID = `-- name: GetAgentVersionByID :one
 SELECT id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at FROM agent_versions WHERE id = $1
 `
@@ -193,6 +205,32 @@ func (q *Queries) GetAgentVersionByID(ctx context.Context, id string) (AgentVers
 		&i.BlockedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getRuntimeVersionByID = `-- name: GetRuntimeVersionByID :one
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features FROM runtime_versions WHERE id = $1
+`
+
+// 实例启动时读取 Runtime 版本（不加锁）。
+func (q *Queries) GetRuntimeVersionByID(ctx context.Context, id string) (RuntimeVersion, error) {
+	row := q.db.QueryRow(ctx, getRuntimeVersionByID, id)
+	var i RuntimeVersion
+	err := row.Scan(
+		&i.ID,
+		&i.Version,
+		&i.ImageRef,
+		&i.T3Version,
+		&i.RuntimeAgentVersion,
+		&i.MinClientVersion,
+		&i.AgentConstraints,
+		&i.Status,
+		&i.IsDefault,
+		&i.BlockedReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Features,
 	)
 	return i, err
 }
@@ -280,6 +318,48 @@ func (q *Queries) ListAgentArtifactsByAgent(ctx context.Context, agentID string)
 	return items, nil
 }
 
+const listReadyAgentArtifacts = `-- name: ListReadyAgentArtifacts :many
+SELECT id, agent_version_id, platform, status, source, sha256, size_bytes, entry, error, attempts, lease_until, requested_by, ready_at, created_at, updated_at FROM agent_artifacts WHERE agent_version_id = ANY($1::text[]) AND status = 'ready'
+ORDER BY agent_version_id, platform
+`
+
+// 版本已就绪的制品（实例启动时解析下发）。
+func (q *Queries) ListReadyAgentArtifacts(ctx context.Context, versionIds []string) ([]AgentArtifact, error) {
+	rows, err := q.db.Query(ctx, listReadyAgentArtifacts, versionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentArtifact{}
+	for rows.Next() {
+		var i AgentArtifact
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentVersionID,
+			&i.Platform,
+			&i.Status,
+			&i.Source,
+			&i.Sha256,
+			&i.SizeBytes,
+			&i.Entry,
+			&i.Error,
+			&i.Attempts,
+			&i.LeaseUntil,
+			&i.RequestedBy,
+			&i.ReadyAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const requestAgentArtifactFetch = `-- name: RequestAgentArtifactFetch :one
 INSERT INTO agent_artifacts (id, agent_version_id, platform, status, source, requested_by)
 VALUES ($1, $2, $3, 'pending', 'fetch', $4)
@@ -326,6 +406,17 @@ func (q *Queries) RequestAgentArtifactFetch(ctx context.Context, arg RequestAgen
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const updateAgentPackageSettings = `-- name: UpdateAgentPackageSettings :one
+UPDATE platform_settings SET agent_packages = $1, updated_at = now() WHERE id = 'default' RETURNING agent_packages
+`
+
+func (q *Queries) UpdateAgentPackageSettings(ctx context.Context, agentPackages []byte) ([]byte, error) {
+	row := q.db.QueryRow(ctx, updateAgentPackageSettings, agentPackages)
+	var agent_packages []byte
+	err := row.Scan(&agent_packages)
+	return agent_packages, err
 }
 
 const upsertUploadedAgentArtifact = `-- name: UpsertUploadedAgentArtifact :one

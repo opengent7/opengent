@@ -68,10 +68,10 @@ SELECT * FROM tenant_agents WHERE tenant_id = $1 ORDER BY agent_id;
 SELECT * FROM tenant_agents WHERE tenant_id = $1 AND agent_id = $2 FOR UPDATE;
 
 -- name: UpsertTenantAgent :one
-INSERT INTO tenant_agents (tenant_id, agent_id, enabled, pinned_version_id, updated_by)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO tenant_agents (tenant_id, agent_id, enabled, pinned_version_id, updated_by, channel)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (tenant_id, agent_id) DO UPDATE
-SET enabled = EXCLUDED.enabled, pinned_version_id = EXCLUDED.pinned_version_id,
+SET enabled = EXCLUDED.enabled, pinned_version_id = EXCLUDED.pinned_version_id, channel = EXCLUDED.channel,
     updated_by = EXCLUDED.updated_by, updated_at = now()
 RETURNING *;
 
