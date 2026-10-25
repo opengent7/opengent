@@ -42,6 +42,18 @@ it("requires and sends the Vercel team and project options (M7-1)", () => {
   expect(sandboxBody(ok).options).toEqual({ team_id: "team_abc", project_id: "prj_def" });
 });
 
+it("applies the request length limits (endpoint 500, region 100, data processor 200)", () => {
+  const ok = { ...vercel, teamId: "team_abc", projectId: "prj_def" };
+  const long = (n: number) => `https://api.vercel.com/${"a".repeat(n - 23)}`;
+  expect(long(500)).toHaveLength(500);
+  expect(sandboxInputValid({ ...ok, endpoint: long(500) })).toBe(true);
+  expect(sandboxInputValid({ ...ok, endpoint: long(501) })).toBe(false);
+  expect(sandboxInputValid({ ...ok, region: "r".repeat(100) })).toBe(true);
+  expect(sandboxInputValid({ ...ok, region: "r".repeat(101) })).toBe(false);
+  expect(sandboxInputValid({ ...ok, dataProcessor: "p".repeat(200) })).toBe(true);
+  expect(sandboxInputValid({ ...ok, dataProcessor: "p".repeat(201) })).toBe(false);
+});
+
 it("sends the optional Daytona region and no options for existing drivers", () => {
   const daytona = { ...vercel, driver: "daytona" as const, endpoint: "https://app.daytona.io/api" };
   expect(sandboxInputValid(daytona)).toBe(true);

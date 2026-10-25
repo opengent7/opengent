@@ -39,7 +39,7 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type InstanceClass = components["schemas"]["InstanceClass"];
 const GiB = 1024 ** 3;
 const LEVELS = ["standard", "gvisor", "kata"] as const;
-const TARGET_TYPES = ["docker", "kubernetes", "ssh"] as const;
+const TARGET_TYPES = ["docker", "kubernetes", "ssh", "sandbox"] as const;
 
 type InstanceClassDialogProps = {
   tenant: string;

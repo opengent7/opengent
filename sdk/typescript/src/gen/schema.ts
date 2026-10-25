@@ -7676,9 +7676,10 @@ export interface components {
       deletion_grace_hours?: number;
       /**
        * Format: int64
-       * @description 长期未用回收（M4 实现，当前只保存与展示）
+       * @description 休眠或停止的实例超过这么多天未使用后被回收（钉住的实例不回收）
        */
       reclaim_after_days?: number;
+      /** @description 回收前提醒所有者的提前天数 */
       reclaim_notice_days?: number[];
       snapshot_on_reclaim?: boolean;
       /** Format: int64 */
@@ -8811,6 +8812,7 @@ export interface components {
        * @enum {string}
        */
       min_sandbox_level?: "standard" | "gvisor" | "kata";
+      /** @description 键 1–63 个字符且不含空白，值最多 255 个字符 */
       labels?: {
         [key: string]: string;
       };
@@ -9178,6 +9180,7 @@ export interface components {
       name?: string;
       /** @enum {string} */
       min_sandbox_level?: "standard" | "gvisor" | "kata";
+      /** @description 键 1–63 个字符且不含空白，值最多 255 个字符 */
       labels?: {
         [key: string]: string;
       };
@@ -9318,16 +9321,22 @@ export interface components {
       name: string;
       /** Format: int64 */
       cpu_millis: number;
-      /** Format: int64 */
+      /**
+       * Format: int64
+       * @description 512 MiB – 256 GiB
+       */
       memory_bytes: number;
-      /** Format: int64 */
+      /**
+       * Format: int64
+       * @description 1 GiB – 2 TiB
+       */
       disk_bytes: number;
       /**
        * @description 省略时为 `standard`。
        * @enum {string}
        */
       sandbox_level?: "standard" | "gvisor" | "kata";
-      allowed_target_types?: ("docker" | "kubernetes" | "ssh")[];
+      allowed_target_types?: ("docker" | "kubernetes" | "ssh" | "sandbox")[];
       allowed_project_ids?: string[];
       /** @description 省略时为 `false`。 */
       default?: boolean;

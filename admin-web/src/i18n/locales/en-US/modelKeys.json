@@ -51,7 +51,8 @@
   "validation": {
     "project": "Select a project.",
     "name": "Use at most 100 characters.",
-    "ttl": "Enter a whole number of days between 1 and {max}."
+    "ttl": "Enter a whole number of days between 1 and {max}.",
+    "patterns": "Use at most 20 patterns of up to 128 characters each, with balanced brackets."
   },
   "empty": {
     "title": "No model API keys",

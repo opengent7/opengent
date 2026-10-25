@@ -126,7 +126,7 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="delete-reason">{t("settings:danger.reason")}</FieldLabel>
-              <Textarea id="delete-reason" maxLength={2000} {...form.register("reason")} />
+              <Textarea id="delete-reason" maxLength={500} {...form.register("reason")} />
             </Field>
             <Field>
               <FieldLabel htmlFor="delete-slug">

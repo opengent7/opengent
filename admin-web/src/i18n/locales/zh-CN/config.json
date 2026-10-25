@@ -8,7 +8,8 @@
   "targetTypes": {
     "docker": "Docker",
     "kubernetes": "Kubernetes",
-    "ssh": "SSH"
+    "ssh": "SSH",
+    "sandbox": "沙箱平台"
   },
   "classes": {
     "create": "新建规格",
@@ -87,7 +88,7 @@
     "yes": "是",
     "no": "否",
     "range": "取值范围 {min} – {max}",
-    "daysInvalid": "用逗号分隔的天数，例如 7, 1",
+    "daysInvalid": "最多 5 个用逗号分隔的天数，每个 1 – 90，例如 7, 1",
     "fields": {
       "idle_timeout_minutes": "存活时间（分钟）",
       "member_adjustable": "成员可调整存活时间",
@@ -111,7 +112,7 @@
       "hibernate_grace_seconds": "休眠前给进程优雅退出的时间。",
       "member_pin_allowed": "钉住的实例不会被长期未用回收。",
       "deletion_grace_hours": "删除后可以撤销的时间。",
-      "reclaim_after_days": "长期未使用的实例被回收（M4 生效，当前只保存）。",
+      "reclaim_after_days": "休眠或停止的实例超过这么多天未使用后被回收；钉住的实例不回收。",
       "reclaim_notice_days": "回收前按这些天数提前通知所有者。",
       "snapshot_on_reclaim": "回收前保存快照以便恢复。",
       "archive_retention_days": "归档实例的保留时间。",
@@ -236,8 +237,9 @@
       "updated": "更新时间"
     },
     "validation": {
-      "name": "字母或数字开头，可包含字母、数字、_ . -",
-      "env": "大写字母、数字与下划线，例如 GH_TOKEN"
+      "name": "1–64 个字符，字母或数字开头，可包含字母、数字、_ . -",
+      "env": "大写字母、数字与下划线，最长 128 个字符，例如 GH_TOKEN",
+      "valueTooLarge": "值不能超过 64 KiB"
     }
   },
   "egress": {

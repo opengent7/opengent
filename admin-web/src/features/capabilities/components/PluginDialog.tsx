@@ -18,6 +18,7 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { capKeys } from "~/features/capabilities/api";
+import { CAPABILITY_DESCRIPTION_MAX, CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Plugin = components["schemas"]["AgentPlugin"];
@@ -35,7 +36,7 @@ export function PluginDialog({ tenant, onClose, onCreated }: PluginDialogProps) 
   const [agent, setAgent] = useState<"claude-code" | "codex">("claude-code");
   const [mode, setMode] = useState<"default" | "optional">("optional");
   const [error, setError] = useState<unknown>(null);
-  const valid = /^[a-z0-9][a-z0-9-]{0,62}$/.test(name);
+  const valid = CAPABILITY_NAME_RE.test(name) && description.length <= CAPABILITY_DESCRIPTION_MAX;
   const save = useApiMutation({
     mutationFn: () => api.agentPlugins.create({ body: { name, description, agent, mode } }),
     invalidate: [capKeys.all(tenant)],
@@ -70,6 +71,7 @@ export function PluginDialog({ tenant, onClose, onCreated }: PluginDialogProps) 
             </FieldLabel>
             <Input
               id="plugin-description"
+              maxLength={CAPABILITY_DESCRIPTION_MAX}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />

@@ -41,7 +41,7 @@ class UpdateTargetRequest:
         Attributes:
             name (Union[Unset, str]):
             min_sandbox_level (Union[Unset, UpdateTargetRequestMinSandboxLevel]):
-            labels (Union[Unset, UpdateTargetRequestLabels]):
+            labels (Union[Unset, UpdateTargetRequestLabels]): 键 1–63 个字符且不含空白，值最多 255 个字符
             platform_entry (Union[Unset, SandboxPlatformEntry]): 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-
                 080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如
                 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口

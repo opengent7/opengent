@@ -335,7 +335,7 @@
   "validation": {
     "name": "Enter a name (up to 100 characters).",
     "description": "The description can be up to 1000 characters.",
-    "url": "Enter a URL starting with http:// or https://.",
+    "url": "Enter a URL starting with http:// or https:// (up to 512 characters, without ?, # or user credentials).",
     "upstreamProvider": "Select an upstream provider.",
     "compatibleUrl": "An OpenAI-compatible upstream requires a URL.",
     "inferenceUrl": "Enter the inference URL.",
@@ -344,6 +344,7 @@
     "managementKey": "A management URL needs a management credential.",
     "accountLabel": "Enter an account name (up to 100 characters).",
     "apiKey": "Enter an API key.",
+    "apiKeyFormat": "API keys are up to 4096 characters without spaces or control characters.",
     "backendModel": "Enter a backend model name (no whitespace, quotes or backslashes; up to 256 characters).",
     "modelSlug": "Public model names start with a letter or digit and contain only letters, digits and . _ : / @ + - (up to 128 characters).",
     "protocols": "Select at least one protocol.",

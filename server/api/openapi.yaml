@@ -15510,6 +15510,7 @@ components:
           maxLength: 256
         new_password:
           type: string
+          minLength: 12
           maxLength: 256
 
     User:
@@ -15919,6 +15920,8 @@ components:
         idle_timeout_minutes:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 43200
           description: 存活时间（分钟）；0 表示不自动休眠，否则 10 – 43200
         member_adjustable:
           type: boolean
@@ -15943,23 +15946,35 @@ components:
         deletion_grace_hours:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 720
         reclaim_after_days:
           type: integer
           format: int64
-          description: 长期未用回收（M4 实现，当前只保存与展示）
+          minimum: 1
+          maximum: 3650
+          description: 休眠或停止的实例超过这么多天未使用后被回收（钉住的实例不回收）
         reclaim_notice_days:
           type: array
+          maxItems: 5
+          description: 回收前提醒所有者的提前天数
           items:
             type: integer
             format: int64
+            minimum: 1
+            maximum: 90
         snapshot_on_reclaim:
           type: boolean
         archive_retention_days:
           type: integer
           format: int64
+          minimum: 1
+          maximum: 3650
         snapshot_interval_hours:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 720
           description: 定时快照的间隔小时数（需求文档 §5.3.7），0 表示关闭，否则 6–720；只能由租户管理员设置
         snapshot_retain:
           type: integer
@@ -16740,6 +16755,7 @@ components:
           type: string
           minLength: 2
           maxLength: 63
+          pattern: ^[a-z0-9][a-z0-9-]*$
           description: 小写字母、数字与连字符，用于 URL；部分保留字不可用
         plan_id:
           type: string
@@ -16814,6 +16830,7 @@ components:
           type: string
           minLength: 1
           maxLength: 63
+          pattern: ^[a-z0-9][a-z0-9-]*$
           description: 小写字母、数字与连字符，租户内唯一
         description:
           type: string
@@ -16997,9 +17014,11 @@ components:
           maxLength: 256
         name:
           type: string
+          minLength: 1
           maxLength: 100
         password:
           type: string
+          minLength: 12
           maxLength: 256
 
     AcceptInvitationResponse:
@@ -17807,8 +17826,11 @@ components:
           description: 省略时为 `standard`。
         labels:
           type: object
+          maxProperties: 50
+          description: 键 1–63 个字符且不含空白，值最多 255 个字符
           additionalProperties:
             type: string
+            maxLength: 255
         sandbox:
           $ref: "#/components/schemas/SandboxTargetInput"
 
@@ -18355,8 +18377,11 @@ components:
           enum: [standard, gvisor, kata]
         labels:
           type: object
+          maxProperties: 50
+          description: 键 1–63 个字符且不含空白，值最多 255 个字符
           additionalProperties:
             type: string
+            maxLength: 255
         platform_entry:
           $ref: "#/components/schemas/SandboxPlatformEntry"
         platform_entry_migration:
@@ -18594,9 +18619,11 @@ components:
         key:
           type: string
           maxLength: 63
+          pattern: ^[a-z0-9][a-z0-9-]*$
           description: 小写字母、数字与连字符，租户内唯一；修改时忽略
         name:
           type: string
+          minLength: 1
           maxLength: 100
         cpu_millis:
           type: integer
@@ -18606,19 +18633,25 @@ components:
         memory_bytes:
           type: integer
           format: int64
+          minimum: 536870912
+          maximum: 274877906944
+          description: 512 MiB – 256 GiB
         disk_bytes:
           type: integer
           format: int64
+          minimum: 1073741824
+          maximum: 2199023255552
+          description: 1 GiB – 2 TiB
         sandbox_level:
           type: string
           enum: [standard, gvisor, kata]
           description: 省略时为 `standard`。
         allowed_target_types:
           type: array
-          maxItems: 3
+          maxItems: 4
           items:
             type: string
-            enum: [docker, kubernetes, ssh]
+            enum: [docker, kubernetes, ssh, sandbox]
         allowed_project_ids:
           type: array
           maxItems: 200
@@ -19842,6 +19875,7 @@ components:
           type: string
           minLength: 2
           maxLength: 63
+          pattern: ^[a-z0-9][a-z0-9-]*$
         locale:
           type: string
           enum: [zh-CN, en-US]
@@ -21805,12 +21839,14 @@ components:
         backend_model:
           type: string
           maxLength: 256
+          pattern: '^[^\s"\\]+$'
         backend_route_ref:
           type: string
           maxLength: 256
         model_slug:
           type: string
           maxLength: 128
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$
         display_name:
           type: string
           maxLength: 128
@@ -21836,6 +21872,7 @@ components:
         model_slug:
           type: string
           maxLength: 128
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$
         display_name:
           type: string
           maxLength: 128
@@ -21891,6 +21928,7 @@ components:
         backend_model:
           type: string
           maxLength: 256
+          pattern: '^[^\s"\\]+$'
         backend_route_ref:
           type: string
           maxLength: 256
@@ -21969,6 +22007,7 @@ components:
         model_slug:
           type: string
           maxLength: 128
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$
         description:
           type: string
           maxLength: 1000
@@ -21995,6 +22034,7 @@ components:
         model_slug:
           type: string
           maxLength: 128
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$
         description:
           type: string
           maxLength: 1000
@@ -23816,8 +23856,10 @@ components:
         key:
           type: string
           maxLength: 63
+          pattern: ^[a-z0-9][a-z0-9-]*$
         name:
           type: string
+          minLength: 1
           maxLength: 100
         description:
           type: string
@@ -23840,6 +23882,7 @@ components:
       properties:
         name:
           type: string
+          minLength: 1
           maxLength: 100
         description:
           type: string

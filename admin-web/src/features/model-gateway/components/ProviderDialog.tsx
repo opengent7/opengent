@@ -39,11 +39,13 @@ import {
   EffortRoundingField,
 } from "~/features/model-gateway/components/EffortRoundingField";
 import {
+  API_KEY_RE,
   type GatewayProvider,
   gatewayPluginsQuery,
   modelGatewayKeys,
   PLUGIN_KEYS,
   UPSTREAM_PROVIDERS,
+  validGatewayURL,
 } from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
@@ -57,7 +59,6 @@ type ProviderDialogProps = {
   onSaved?: (provider: GatewayProvider) => void;
 };
 
-const URL_RE = /^https?:\/\/\S+$/;
 /** Sub2API 的 dedicated 级别需要连接分组的数字 ID（external_scope_ref）。 */
 const GROUP_ID_RE = /^[1-9][0-9]{0,18}$/;
 const MANAGEMENT_SCOPES = ["none", "self", "dedicated"] as const;
@@ -92,7 +93,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
     z
       .string()
       .trim()
-      .refine((v) => v === "" || URL_RE.test(v), msg);
+      .refine((v) => v === "" || validGatewayURL(v), msg);
   const schema = z
     .object({
       plugin_key: z.enum(PLUGIN_KEYS),
@@ -106,9 +107,15 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       upstream_provider: z.enum(UPSTREAM_PROVIDERS).or(z.literal("")),
       upstream_base_url: url(t("modelGateway:validation.url")),
       inference_base_url: url(t("modelGateway:validation.url")),
-      inference_api_key: z.string().max(4096),
+      inference_api_key: z
+        .string()
+        .trim()
+        .refine((v) => v === "" || API_KEY_RE.test(v), t("modelGateway:validation.apiKeyFormat")),
       management_base_url: url(t("modelGateway:validation.url")),
-      management_api_key: z.string().max(4096),
+      management_api_key: z
+        .string()
+        .trim()
+        .refine((v) => v === "" || API_KEY_RE.test(v), t("modelGateway:validation.apiKeyFormat")),
       backend_version: z.string().trim().max(64),
       external_scope_ref: z.string().trim().max(256),
       allowed_project_ids: z.array(z.string()).max(200),

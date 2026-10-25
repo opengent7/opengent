@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -22,7 +23,7 @@ import (
 // snapshot_on_reclaim 影响），保留期按生效策略。原因写入审计。
 func (s *InstanceService) Archive(ctx context.Context, instanceID, reason, idempotencyKey string) (*InstanceOp, error) {
 	reason = strings.TrimSpace(reason)
-	if reason == "" || len(reason) > 500 {
+	if reason == "" || utf8.RuneCountInString(reason) > 500 {
 		return nil, invalidArgument("reason", errors.New("reason is required (at most 500 characters)"))
 	}
 	if err := validIdempotencyKey(idempotencyKey); err != nil {

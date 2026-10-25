@@ -71,6 +71,24 @@ export const MODEL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
 /** 与服务端一致：1–256 个非空白字符，不含引号与反斜杠。 */
 export const BACKEND_MODEL_RE = /^[^\s"\\]{1,256}$/;
 
+/**
+ * 与服务端 domain.NormalizeBaseURL 一致：http(s)、有主机，不带查询串、片段与用户信息，最长 512 个字符。回环、链路本地与
+ * 云元数据地址由服务端拒绝。
+ */
+export function validGatewayURL(raw: string): boolean {
+  if (raw.length > 512 || !/^https?:\/\/\S+$/.test(raw) || /[?#]/.test(raw)) return false;
+  try {
+    const u = new URL(raw);
+    return u.host !== "" && u.username === "" && u.password === "";
+  } catch {
+    return false;
+  }
+}
+
+/** 与服务端 domain.ValidateAPIKey 一致：1–4096 个字符，不含空白与控制字符（会进入环境变量与请求头）。 */
+// oxlint-disable-next-line no-control-regex -- 与后端一致，拒绝空白与控制字符。
+export const API_KEY_RE = /^[^\x00-\x20\x7f]{1,4096}$/;
+
 const PAGE_SIZE = 50;
 
 /**

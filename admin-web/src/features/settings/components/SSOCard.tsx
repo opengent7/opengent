@@ -192,6 +192,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
               <FieldLabel htmlFor="sso-issuer">{t("settings:sso.issuer")}</FieldLabel>
               <Input
                 id="sso-issuer"
+                maxLength={512}
                 className="font-mono"
                 placeholder="https://login.example.com"
                 value={issuer}
@@ -211,6 +212,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
               </FieldLabel>
               <Input
                 id="sso-client"
+                maxLength={256}
                 className="font-mono"
                 value={v.client_id}
                 onChange={(e) => setV({ ...v, client_id: e.target.value })}
@@ -223,6 +225,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
               <Input
                 id="sso-secret"
                 type="password"
+                maxLength={1024}
                 autoComplete="off"
                 placeholder={
                   config
@@ -239,6 +242,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
               <FieldLabel htmlFor="sso-org">{t("settings:sso.orgId")}</FieldLabel>
               <Input
                 id="sso-org"
+                maxLength={128}
                 className="font-mono"
                 value={v.org_id ?? ""}
                 onChange={(e) => setV({ ...v, org_id: e.target.value.trim() })}
@@ -254,6 +258,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
               <FieldLabel htmlFor="sso-agent">{t("settings:sso.agentId")}</FieldLabel>
               <Input
                 id="sso-agent"
+                maxLength={32}
                 className="font-mono"
                 inputMode="numeric"
                 value={v.agent_id ?? ""}
@@ -271,6 +276,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
                   <FieldLabel htmlFor="sso-claim">{t("settings:sso.groupsClaim")}</FieldLabel>
                   <Input
                     id="sso-claim"
+                    maxLength={64}
                     className="font-mono"
                     value={v.groups_claim ?? ""}
                     onChange={(e) => setV({ ...v, groups_claim: e.target.value })}

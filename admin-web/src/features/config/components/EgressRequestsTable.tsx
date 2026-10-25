@@ -286,6 +286,7 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
               <Textarea
                 id="reject-reason"
                 rows={3}
+                maxLength={1000}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
               />

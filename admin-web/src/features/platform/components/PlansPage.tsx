@@ -115,6 +115,7 @@ function PlanCard({ plan }: PlanCardProps) {
               <FieldLabel htmlFor={`plan-${plan.id}-name`}>{t("platform:plans.name")}</FieldLabel>
               <Input
                 id={`plan-${plan.id}-name`}
+                maxLength={100}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />

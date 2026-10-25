@@ -1,7 +1,7 @@
 # 生命周期策略与空闲休眠
 
 > 状态：有效
-> 最后核对：2026-10-25（基线提交 03bd57ec；M4 计划收尾：回收提醒的内容、实例响应的 `reclaim_at`、Admin Web 中的回收参数）。此前 2026-10-22（M6 C17：浏览器 IDE 有连接时不休眠）。此前 2026-10-20（M6 J：定时任务唤醒）
+> 最后核对：2026-10-25（回收参数的取值范围写明，与服务端校验一致）。此前 2026-10-25（基线提交 03bd57ec；M4 计划收尾：回收提醒的内容、实例响应的 `reclaim_at`、Admin Web 中的回收参数）。此前 2026-10-22（M6 C17：浏览器 IDE 有连接时不休眠）。此前 2026-10-20（M6 J：定时任务唤醒）
 > 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/reclaim.go、server/internal/service/snapshot_schedule.go、server/internal/domain/snapshot_schedule.go、server/internal/domain/reclaim.go、server/internal/gateway/、server/internal/runtimeagent/activity.go、server/internal/oginit/scheduled.go、server/internal/service/instance_wake.go
 
 需求见 PRD §5.3（空闲判定、休眠、唤醒、保持唤醒、钉住、删除宽限）与 §5.3.6（策略层级）；决策见 D-025、D-029、D-030。接口以 `openapi.yaml` 的 `lifecycle-policies` 为准，实例状态与操作矩阵见 `spec-instance-state-machine.md`。
@@ -19,7 +19,7 @@
 | `deletion_grace_hours` 删除宽限 | 24 | 0 – 720 | 生效 |
 | `pending_approval_hold_minutes` 待处理确认阻止休眠 | 0（不阻止） | 0 – 10080 | 生效（见下文"空闲判定"） |
 | `hibernate_grace_seconds` 休眠优雅停止时间 | 60 | 10 – 600 | 保存与展示 |
-| `reclaim_after_days`、`reclaim_notice_days`、`snapshot_on_reclaim`、`archive_retention_days` | 30、[7, 1]、是、30 | 见校验 | 生效（见下文"长期未用回收"） |
+| `reclaim_after_days`、`reclaim_notice_days`、`snapshot_on_reclaim`、`archive_retention_days` | 30、[7, 1]、是、30 | 1 – 3650、至多 5 个且每个 1 – 90、—、1 – 3650 | 生效（见下文"长期未用回收"） |
 | `snapshot_interval_hours` 定时快照间隔、`snapshot_retain` 保留份数 | 0（关闭）、7 | 0 或 6 – 720、1 – 30 | 生效（见下文"定时快照"） |
 
 项目、机器、规格或实例记录物理删除时，其策略由数据库在同一事务中级联删除；项目删除时被级联删除的实例策略也随之清理。迁移会清理旧版本留下的孤儿策略，仍有效的策略保持不变。复合外键同时约束资源与策略属于同一租户，并防止并发写入重新留下孤儿。

@@ -31,7 +31,7 @@
     "label": "可信主机",
     "description": "实例以 systemd 服务运行，共享宿主机内核，隔离弱于 Docker（L1）。请仅使用可信主机；主机有 Docker 时建议使用 Docker 模式。"
   },
-  "labelsHelp": "用逗号分隔的 key=value，例如 env=prod, zone=sh-a。",
+  "labelsHelp": "用逗号分隔的 key=value，例如 env=prod, zone=sh-a；最多 50 个，键最长 63 个字符且不含空格，值最长 255 个字符。",
   "settingsDescription": "最低沙箱等级：{level}。",
   "validation": {
     "name": "请输入名称",
@@ -433,9 +433,9 @@
     "output": "安装输出",
     "noOutput": "等待安装输出…",
     "validation": {
-      "host": "请输入主机地址",
+      "host": "请输入主机名或 IP 地址（不含空格、/ 或 @）",
       "port": "请输入 1 至 65535 之间的整数端口",
-      "username": "请输入用户名",
+      "username": "请输入用户名（不含空格、@ 或 :）",
       "credential": "请提供且仅提供与所选认证方式对应的一项凭据。",
       "fingerprint": "主机密钥指纹须以 SHA256: 开头。"
     },

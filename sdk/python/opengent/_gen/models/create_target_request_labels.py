@@ -12,7 +12,8 @@ T = TypeVar("T", bound="CreateTargetRequestLabels")
 
 @_attrs_define
 class CreateTargetRequestLabels:
-    """ 
+    """ 键 1–63 个字符且不含空白，值最多 255 个字符
+
      """
 
     additional_properties: dict[str, str] = _attrs_field(init=False, factory=dict)

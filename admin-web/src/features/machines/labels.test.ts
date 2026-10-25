@@ -14,6 +14,17 @@ describe("labels", () => {
     expect(parseLabels("=x, novalue, ok=1").invalid).toEqual(["=x", "novalue"]);
   });
 
+  it("applies the server limits on keys, values and count", () => {
+    expect(parseLabels(`${"k".repeat(63)}=v`).invalid).toEqual([]);
+    expect(parseLabels(`${"k".repeat(64)}=v`).invalid).toHaveLength(1);
+    expect(parseLabels(`k=${"v".repeat(255)}`).invalid).toEqual([]);
+    expect(parseLabels(`k=${"v".repeat(256)}`).invalid).toHaveLength(1);
+    expect(parseLabels("my key=v").invalid).toEqual(["my key=v"]);
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `k${i}=v`).join(", ");
+    expect(parseLabels(many(50)).invalid).toEqual([]);
+    expect(parseLabels(many(51)).invalid).toEqual(["k50=v"]);
+  });
+
   it("round-trips", () => {
     expect(formatLabels(parseLabels("a=1, b=2").labels)).toBe("a=1, b=2");
   });

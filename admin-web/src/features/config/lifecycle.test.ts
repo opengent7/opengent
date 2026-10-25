@@ -15,6 +15,16 @@ describe("lifecycle fields", () => {
     ["hibernate_grace_seconds", 5, "range"],
     ["hibernate_grace_seconds", 1.5, "range"],
     ["member_adjustable", true, null],
+    ["deletion_grace_hours", 0, null],
+    ["deletion_grace_hours", 720, null],
+    ["deletion_grace_hours", 721, "range"],
+    ["reclaim_after_days", 0, "range"],
+    ["reclaim_after_days", 1, null],
+    ["reclaim_after_days", 3650, null],
+    ["reclaim_after_days", 3651, "range"],
+    ["archive_retention_days", 0, "range"],
+    ["archive_retention_days", 1, null],
+    ["archive_retention_days", 3650, null],
   ])("%s = %s", (key, value, want) => {
     expect(fieldError(field(key), value)).toBe(want);
   });
@@ -25,6 +35,13 @@ describe("lifecycle fields", () => {
     expect(parseDays("")).toEqual([]);
     expect(parseDays("a")).toBeNull();
     expect(parseDays("0")).toBeNull();
+  });
+
+  it("limits notice days to five values of 1–90 like the server", () => {
+    expect(parseDays("90, 1")).toEqual([90, 1]);
+    expect(parseDays("91")).toBeNull();
+    expect(parseDays("30, 14, 7, 3, 1")).toEqual([30, 14, 7, 3, 1]);
+    expect(parseDays("30, 14, 7, 3, 2, 1")).toBeNull();
   });
 });
 

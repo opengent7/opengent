@@ -32,8 +32,8 @@ class LifecycleSettings:
             hibernate_grace_seconds (Union[Unset, int]):
             member_pin_allowed (Union[Unset, bool]):
             deletion_grace_hours (Union[Unset, int]):
-            reclaim_after_days (Union[Unset, int]): 长期未用回收（M4 实现，当前只保存与展示）
-            reclaim_notice_days (Union[Unset, list[int]]):
+            reclaim_after_days (Union[Unset, int]): 休眠或停止的实例超过这么多天未使用后被回收（钉住的实例不回收）
+            reclaim_notice_days (Union[Unset, list[int]]): 回收前提醒所有者的提前天数
             snapshot_on_reclaim (Union[Unset, bool]):
             archive_retention_days (Union[Unset, int]):
             snapshot_interval_hours (Union[Unset, int]): 定时快照的间隔小时数（需求文档 §5.3.7），0 表示关闭，否则 6–720；只能由租户管理员设置

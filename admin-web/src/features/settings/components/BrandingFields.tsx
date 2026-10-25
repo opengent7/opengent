@@ -64,6 +64,7 @@ export function BrandingFields({
         <FieldLabel htmlFor="brand-name">{t("settings:branding.displayName")}</FieldLabel>
         <Input
           id="brand-name"
+          maxLength={100}
           placeholder={fallbackName}
           value={b.display_name ?? ""}
           onChange={(e) => setB({ ...b, display_name: e.target.value || undefined })}

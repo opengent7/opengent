@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -139,13 +140,13 @@ func normalizeServiceAccount(cur normalized, in SAInput) (normalized, error) {
 	if in.Name != nil {
 		out.name = strings.TrimSpace(*in.Name)
 	}
-	if out.name == "" || len(out.name) > 100 {
+	if out.name == "" || utf8.RuneCountInString(out.name) > 100 {
 		return out, invalidArgument("name", errors.New("name must be 1-100 characters"))
 	}
 	if in.Description != nil {
 		out.description = strings.TrimSpace(*in.Description)
 	}
-	if len(out.description) > 500 {
+	if utf8.RuneCountInString(out.description) > 500 {
 		return out, invalidArgument("description", errors.New("description must be at most 500 characters"))
 	}
 	if in.Role != nil {
@@ -408,7 +409,7 @@ func (s *SAService) ListKeys(ctx context.Context, id string) ([]sqlc.ApiToken, e
 // CreateKey 生成 API Key（只在返回值中出现一次）；RotateFrom 非空时旧 Key 在重叠期后失效。
 func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (sqlc.ApiToken, string, error) {
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || len(in.Name) > 100 {
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 {
 		return sqlc.ApiToken{}, "", invalidArgument("name", errors.New("name must be 1-100 characters"))
 	}
 	if in.ExpiresInDays < 1 || in.ExpiresInDays > maxAPITokenDays {

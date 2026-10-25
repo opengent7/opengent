@@ -25,9 +25,12 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Secret = components["schemas"]["Secret"];
 type SecretType = Secret["type"];
 
-/** 与后端一致的名称规则；保留名与前缀由后端校验（返回 INVALID_ARGUMENT）。 */
-const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const ENV = /^[A-Z_][A-Z0-9_]*$/;
+/** 与后端 domain/secret.go 一致的名称规则；保留名与前缀由后端校验（返回 INVALID_ARGUMENT）。 */
+const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const ENV = /^[A-Z_][A-Z0-9_]{0,127}$/;
+/** 值最多 64 KiB（UTF-8 字节），描述最多 500 个字符。 */
+const MAX_VALUE_BYTES = 64 * 1024;
+const MAX_DESCRIPTION = 500;
 
 type SecretDialogProps = {
   tenant: string;
@@ -55,9 +58,23 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
   const errors = {
     name: !NAME.test(name) ? t("config:secrets.validation.name") : null,
     env: type === "env" && !ENV.test(envName) ? t("config:secrets.validation.env") : null,
-    value: !initial && value === "" ? t("config:validation.required") : null,
+    file:
+      type === "file" && fileName !== "" && !NAME.test(fileName)
+        ? t("config:secrets.validation.name")
+        : null,
+    value:
+      !initial && value === ""
+        ? t("config:validation.required")
+        : new TextEncoder().encode(value).length > MAX_VALUE_BYTES
+          ? t("config:secrets.validation.valueTooLarge")
+          : null,
   };
-  const valid = !errors.name && !errors.env && !errors.value;
+  const valid =
+    !errors.name &&
+    !errors.env &&
+    !errors.file &&
+    !errors.value &&
+    description.length <= MAX_DESCRIPTION;
   const save = useApiMutation({
     mutationFn: () => {
       const common = {
@@ -135,7 +152,7 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
               </Field>
             ) : null}
             {type === "file" ? (
-              <Field>
+              <Field data-invalid={Boolean(errors.file)}>
                 <FieldLabel htmlFor="secret-file">{t("config:secrets.fields.fileName")}</FieldLabel>
                 <Input
                   id="secret-file"
@@ -147,9 +164,10 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
                 <FieldDescription>
                   {t("config:secrets.fileHelp", { name: fileName || name || "…" })}
                 </FieldDescription>
+                {errors.file ? <FieldError>{errors.file}</FieldError> : null}
               </Field>
             ) : null}
-            <Field>
+            <Field data-invalid={Boolean(errors.value && value)}>
               <FieldLabel htmlFor="secret-value">
                 {initial ? t("config:secrets.fields.newValue") : t("config:secrets.fields.value")}
               </FieldLabel>
@@ -165,6 +183,7 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
               />
+              {errors.value && value ? <FieldError>{errors.value}</FieldError> : null}
             </Field>
             <Field>
               <FieldLabel htmlFor="secret-description">
@@ -172,6 +191,7 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
               </FieldLabel>
               <Input
                 id="secret-description"
+                maxLength={MAX_DESCRIPTION}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />

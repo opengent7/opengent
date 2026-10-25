@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { z } from "zod";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -54,7 +55,13 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
   const [result, setResult] = useState<Result | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const valid = name.trim() !== "" && TENANT_SLUG.test(slug) && /^\S+@\S+\.\S+$/.test(email);
+  // 与后端一致：名称 1–100 个字符，邮箱最长 254（CreateTenantRequest）。
+  const valid =
+    name.trim() !== "" &&
+    name.trim().length <= 100 &&
+    adminName.trim().length <= 100 &&
+    TENANT_SLUG.test(slug) &&
+    z.email().max(254).safeParse(email.trim()).success;
   const create = useApiMutation({
     mutationFn: () =>
       api.tenants.create({
@@ -127,6 +134,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
                   <Input
                     id="tenant-create-name"
                     autoFocus
+                    maxLength={100}
                     value={name}
                     onChange={(e) => {
                       setName(e.target.value);
@@ -185,6 +193,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
                   <Input
                     id="tenant-create-email"
                     type="email"
+                    maxLength={254}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
@@ -195,6 +204,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
                   </FieldLabel>
                   <Input
                     id="tenant-create-admin"
+                    maxLength={100}
                     value={adminName}
                     onChange={(e) => setAdminName(e.target.value)}
                   />

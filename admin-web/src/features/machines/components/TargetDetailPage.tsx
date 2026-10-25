@@ -339,7 +339,12 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
           <FieldGroup>
             <Field data-invalid={name.trim() === ""}>
               <FieldLabel htmlFor="target-edit-name">{t("machines:fields.name")}</FieldLabel>
-              <Input id="target-edit-name" value={name} onChange={(e) => setName(e.target.value)} />
+              <Input
+                id="target-edit-name"
+                maxLength={100}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
             </Field>
             {pool ? (
               <Field>

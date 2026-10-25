@@ -42,7 +42,7 @@ class CreateTargetRequest:
             access_mode (Union[Unset, CreateTargetRequestAccessMode]): 省略时为 `agent`。`api`（K8s API 直连）只适用于
                 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
             min_sandbox_level (Union[Unset, CreateTargetRequestMinSandboxLevel]): 省略时为 `standard`。
-            labels (Union[Unset, CreateTargetRequestLabels]):
+            labels (Union[Unset, CreateTargetRequestLabels]): 键 1–63 个字符且不含空白，值最多 255 个字符
             sandbox (Union[Unset, SandboxTargetInput]): `type=sandbox` 时必填（需求文档 §8.8.3）。创建后驱动与托管方式不能修改；API Key
                 另行填写（`setTargetSandboxCredential`）。
      """

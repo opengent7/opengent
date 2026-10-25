@@ -13,6 +13,15 @@ describe("egress helpers", () => {
     ["2001:db8::/32", "cidr"],
     ["not a host", null],
     ["*.", null],
+    ["_dmarc.example.com", "domain"],
+    ["example.xn--p1ai", "domain"],
+    ["intranet", "domain"],
+    ["Registry.NPMjs.org", "domain"],
+    ["-bad.example.com", null],
+    ["example.com.", null],
+    ["a.*.example.com", null],
+    [`${"a".repeat(63)}.com`, "domain"],
+    [`${"a".repeat(64)}.com`, null],
   ])("%s", (v, want) => {
     expect(classifyTarget(v)).toBe(want);
   });

@@ -20,6 +20,7 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import {
+  API_KEY_RE,
   type GatewayAccount,
   type GatewayAccountLimits,
   MAX_ACCOUNT_CONCURRENCY,
@@ -70,7 +71,7 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
           .string()
           .trim()
           .min(1, t("modelGateway:validation.apiKey"))
-          .max(4096, t("modelGateway:validation.apiKey"))
+          .regex(API_KEY_RE, t("modelGateway:validation.apiKeyFormat"))
       : z.string(),
     active: z.boolean(),
     max_concurrency: limitField(
