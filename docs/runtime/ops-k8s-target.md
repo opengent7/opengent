@@ -1,7 +1,7 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-10-24（凭据告警显示在机器详情的凭据卡片中，只在开启构建服务时通知）。此前 2026-10-23（模式 B 隧道组件写入 `og-registry` 拉取 Secret 的权限与凭据检查告警）。此前 2026-10-20（Kata：kata-deploy 安装的 handler 映射与真实验证）
+> 最后核对：2026-10-26（Kata 集群兼作自定义镜像构建机时的两项 Kata 配置，见 ops-image-build.md）。此前 2026-10-24（凭据告警显示在机器详情的凭据卡片中，只在开启构建服务时通知）。此前 2026-10-23（模式 B 隧道组件写入 `og-registry` 拉取 Secret 的权限与凭据检查告警）。此前 2026-10-20（Kata：kata-deploy 安装的 handler 映射与真实验证）
 > 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/internal/service/k8s_api.go、server/internal/domain/instance.go、server/internal/operator/clusterinfo.go、deploy/helm/opengent-operator/
 
 接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
@@ -101,3 +101,4 @@ kubectl -n og-<租户>-<项目> describe pod ins-<实例 ULID>-0
 - **验证：**
   - 以 `runtimeClassName: kata-qemu` 运行一个 busybox Pod，`uname -r` 显示 Kata 客户机内核，与主机内核不同。
   - 2026-10-20 在办公测试机（Debian 13、K3s 1.36、Kata 4.2.0）上验证：实例 Pod 以 `kata-qemu` 运行，`ogctl e2e-m1a m5` 的真实 Runtime 检查（成员凭据兑换、受控访问只读与吊销）通过。
+- **用作镜像构建机：** rootless BuildKit 在 Kata 中还需要 virtiofsd `--xattr` 与 `emptydir_mode = "block-plain"`（只影响落盘的 emptyDir，实例不受影响），见 `ops-image-build.md`"准备 K8s / K3s 构建机"第 4 步；2026-10-26 在同一测试机上验收通过。
