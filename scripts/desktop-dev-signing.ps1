@@ -102,8 +102,9 @@ if ($Action -eq 'Init') {
 
 $null = Get-Command node -ErrorAction Stop
 $null = Get-Command pnpm -ErrorAction Stop
-$nodeMajor = & node -p 'process.versions.node.split(".")[0]'
-if ($LASTEXITCODE -ne 0 -or $nodeMajor -ne '24') { throw 'Use Node.js 24 before building.' }
+# Parse `node -v` instead of `node -p`: Windows PowerShell 5.1 strips inner double quotes from native arguments.
+$nodeVersion = & node -v
+if ($LASTEXITCODE -ne 0 -or ($nodeVersion.TrimStart('v') -split '\.')[0] -ne '24') { throw 'Use Node.js 24 before building.' }
 Initialize-SigningMaterials
 $password = [IO.File]::ReadAllText($passwordPath).Trim()
 if ([string]::IsNullOrEmpty($password)) { throw 'The signing password is empty.' }

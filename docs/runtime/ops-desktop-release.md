@@ -146,13 +146,15 @@ Start-Process 'opengent://callback'
 
 ### Windows 验证边界（2026-10-26）
 
-- **本轮已验证**：恢复后的 114 项聚焦测试、scripts 类型检查、定向 lint，以及 Windows x64 / arm64 的 electron-builder 26.15.6 配置 schema 均通过；本轮未重复执行 Windows 打包。
-- **此前已验证**：P12 → PFX/公共证书导出、指纹一致与权限检查；PowerShell 语法解析；两架构 electron-builder 26.15.6 配置 schema 校验；独立 Linux NSIS 3.11 编译探针成功展开协议安装/卸载宏。这些结果不代表完整 OpenGent 安装包成功。
-- **仅静态检查**：NSIS 注册表路径、命令引号、安装作用域、卸载属主保护；PFX 签名配置、OpenGent 包身份与产物文件名。
-- **此前构建失败（本轮未重试）**：本机 macOS arm64 上两种 Windows 构建（`--signed --skip-build`，复用已构建的 JS）在安装对应 Rust std 后，均于 resource-monitor 链接阶段报 `linker link.exe not found`；没有生成 Windows 安装包，未检查真实 Windows `app.asar`。
-- **未验证**：Windows 原生证书生成与 ACL、Authenticode 实际签名、安装运行、真实注册表及回调；缺 Windows 主机/VM 与 MSVC/Windows SDK。需要 x64 与 ARM64 Windows 运行环境补验。
+- **已验证（2026-10-26，真实 Windows 10 企业版 x64）**：VS Build Tools 17.14（MSVC 14.44、x64 与 arm64 的 `link.exe` 与 Spectre 库、Windows SDK 22621）、Node 24.22.1、pnpm 11.10.0、Rust 1.99.1、Python 3.12.8 下，`desktop-dev-signing.ps1 Build -Arch x64` 退出码 0，产出 `OpenGent-0.0.45-x64.exe`（141.4 MB）、`latest.yml` 与 blockmap；构建日志 `Validated Windows payload (54 files, 12 sidecar natives)`。脚本在该机生成自签证书；`Get-AuthenticodeSignature` 显示签名者 `CN=OpenGent Dev Signing, O=OpenGent Development`、带 DigiCert 时间戳，`Status=UnknownError`（"证书链终止于不受信任的根证书"），符合自签预期。`VersionInfo.ProductName=OpenGent`。
+- **未验证**：安装运行、真实注册表项与 `opengent://` 回调、内置服务端就绪、升级与卸载行为（待在构建机或其他 x64 Windows 上安装后补）；Windows arm64 构建与运行（缺 ARM64 Windows 主机，x64 主机构建 ARM64 包不能代替运行验收）。
+- **此前已验证**：恢复后的 114 项聚焦测试、scripts 类型检查、定向 lint、两架构 electron-builder 配置 schema；P12 → PFX/公共证书导出与权限；Linux NSIS 3.11 协议宏编译探针。
+- **构建机注意事项**：
+  - 通过 SSH 登录的会话里 `winget` 不可用（应用别名报 `Access is denied`），工具链需用官方安装包安装；Windows OpenSSH 会在会话结束时杀掉后台子进程，长任务用计划任务或保持 SSH 会话。
+  - 构建 Web 时 `third-party-licenses` 插件会从 `raw.githubusercontent.com` 下载 SPDX 模板；该域名不可达时，先在能访问的机器上 `pnpm licenses:sync`，再把 `t3code/.generated/` 拷到构建机，构建会优先读缓存。
+  - VS Build Tools 安装退出码 3010 表示成功但建议重启，构建不需要重启即可进行。
 
-上游脚本只在 Windows 宿主运行 Windows 前置检查，并未在 macOS/Linux 上直接拒绝；它仍要求 Windows MSVC 原生组件。通用 electron-builder 可用 Wine/Linux 构建 NSIS，但不能因此跳过 OpenGent 的原生依赖。当前机器没有 Wine，不能将最小 NSIS 语法探针冒充完整交叉包。[electron-builder 跨平台限制](https://www.electron.build/v26/docs/features/multi-platform-build/)、[签名环境变量](https://www.electron.build/v26/docs/features/code-signing/)。
+在 macOS 上构建 Windows 包不可行：上游脚本只在 Windows 宿主运行 Windows 前置检查，并未在 macOS/Linux 上直接拒绝，但仍要求 Windows MSVC 原生组件。通用 electron-builder 可用 Wine/Linux 构建 NSIS，但不能因此跳过 OpenGent 的原生依赖。当前机器没有 Wine，不能将最小 NSIS 语法探针冒充完整交叉包。[electron-builder 跨平台限制](https://www.electron.build/v26/docs/features/multi-platform-build/)、[签名环境变量](https://www.electron.build/v26/docs/features/code-signing/)。
 
 ## CI
 
