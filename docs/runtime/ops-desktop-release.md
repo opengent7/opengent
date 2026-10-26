@@ -147,7 +147,8 @@ Start-Process 'opengent://callback'
 ### Windows 验证边界（2026-10-26）
 
 - **已验证（2026-10-26，真实 Windows 10 企业版 x64）**：VS Build Tools 17.14（MSVC 14.44、x64 与 arm64 的 `link.exe` 与 Spectre 库、Windows SDK 22621）、Node 24.22.1、pnpm 11.10.0、Rust 1.99.1、Python 3.12.8 下，`desktop-dev-signing.ps1 Build -Arch x64` 退出码 0，产出 `OpenGent-0.0.45-x64.exe`（141.4 MB）、`latest.yml` 与 blockmap；构建日志 `Validated Windows payload (54 files, 12 sidecar natives)`。脚本在该机生成自签证书；`Get-AuthenticodeSignature` 显示签名者 `CN=OpenGent Dev Signing, O=OpenGent Development`、带 DigiCert 时间戳，`Status=UnknownError`（"证书链终止于不受信任的根证书"），符合自签预期。`VersionInfo.ProductName=OpenGent`。
-- **未验证**：安装运行、真实注册表项与 `opengent://` 回调、内置服务端就绪、升级与卸载行为（待在构建机或其他 x64 Windows 上安装后补）；Windows arm64 构建与运行（缺 ARM64 Windows 主机，x64 主机构建 ARM64 包不能代替运行验收）。
+- **安装运行（产品负责人口头确认，2026-10-26）**：在构建机上安装并测试，反馈"没有问题"；未留存注册表项、`opengent://` 回调、升级与卸载的逐项输出，这些细项仍按"未单独验证"对待。
+- **未验证**：Windows arm64 构建与运行（缺 ARM64 Windows 主机，x64 主机构建 ARM64 包不能代替运行验收）；升级与卸载后的注册行为。
 - **此前已验证**：恢复后的 114 项聚焦测试、scripts 类型检查、定向 lint、两架构 electron-builder 配置 schema；P12 → PFX/公共证书导出与权限；Linux NSIS 3.11 协议宏编译探针。
 - **构建机注意事项**：
   - 通过 SSH 登录的会话里 `winget` 不可用（应用别名报 `Access is denied`），工具链需用官方安装包安装；Windows OpenSSH 会在会话结束时杀掉后台子进程，长任务用计划任务或保持 SSH 会话。
