@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -129,5 +130,137 @@ func TestRunSSHInstallCancelsStalledSessionOpen(t *testing.T) {
 	}
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatal("test did not cancel the installation context")
+	}
+}
+
+func TestLockedBufferKeepsDiagnosticTail(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		size int
+	}{
+		{name: "single large write", size: 4 * sshInstallOutputMB},
+		{name: "rolling writes", size: 97},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out lockedBuffer
+			chunk := []byte(strings.Repeat("x", tc.size))
+			for written := 0; written < 4*sshInstallOutputMB; written += len(chunk) {
+				n, err := out.Write(chunk)
+				if err != nil || n != len(chunk) {
+					t.Fatalf("Write = %d, %v; want %d, nil", n, err, len(chunk))
+				}
+				if got := len(out.String()); got > sshInstallOutputMB {
+					t.Fatalf("retained output = %d bytes, limit = %d", got, sshInstallOutputMB)
+				}
+			}
+			const diagnostic = "\ninstallation failed: disk full\n"
+			out.WriteString(diagnostic)
+			want := strings.Repeat("x", sshInstallOutputMB-len(diagnostic)) + diagnostic
+			if out.String() != want {
+				t.Fatal("output did not preserve the most recent diagnostic tail")
+			}
+		})
+	}
+}
+
+func TestLockedBufferRedactsBeforeTruncation(t *testing.T) {
+	t.Parallel()
+	const token = "ogn_test_00000000000000000000"
+	for _, tc := range []struct {
+		name   string
+		suffix int
+	}{
+		{name: "token retained", suffix: 100},
+		{name: "truncation inside token", suffix: sshInstallOutputMB - len(token)/2},
+		{name: "token discarded", suffix: sshInstallOutputMB},
+	} {
+		for split := 1; split < len(token); split++ {
+			t.Run(fmt.Sprintf("%s/split_%d", tc.name, split), func(t *testing.T) {
+				out := lockedBuffer{token: token}
+				prefix := strings.Repeat("x", 2*sshInstallOutputMB)
+				suffix := strings.Repeat("y", tc.suffix)
+				out.WriteString(prefix + token[:split])
+				before := out.String()
+				if before != strings.Repeat("x", sshInstallOutputMB-len("[token]"))+"[token]" {
+					t.Fatal("snapshot exposed an incomplete token prefix")
+				}
+				out.WriteString(token[split:] + suffix)
+				want := prefix + "[token]" + suffix
+				want = want[len(want)-sshInstallOutputMB:]
+				if out.String() != want {
+					t.Fatal("output differs from redacting the complete stream before truncation")
+				}
+			})
+		}
+	}
+}
+
+func TestLockedBufferRedactionAcrossInternalChunks(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		token     string
+		input     string
+		writeSize int
+	}{
+		{name: "internal chunk boundary", token: "ogn_secret", input: strings.Repeat("x", sshInstallOutputMB-3) + "ogn_secret"},
+		{name: "repeated tokens", token: "ogn_secret", input: strings.Repeat("ogn_secret", 4*sshInstallOutputMB)},
+		{name: "overlapping prefixes", token: "ababac", input: "ababababac!", writeSize: 1},
+		{name: "prefix followed by mismatch", token: "ogn_secret", input: "ogn_separate!", writeSize: 1},
+		{name: "empty token", input: "ordinary output"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := lockedBuffer{token: tc.token}
+			size := tc.writeSize
+			if size == 0 {
+				size = len(tc.input)
+			}
+			for offset := 0; offset < len(tc.input); offset += size {
+				out.WriteString(tc.input[offset:min(offset+size, len(tc.input))])
+			}
+			want := tc.input
+			if tc.token != "" {
+				want = strings.ReplaceAll(want, tc.token, "[token]")
+			}
+			if len(want) > sshInstallOutputMB {
+				want = want[len(want)-sshInstallOutputMB:]
+			}
+			if out.String() != want {
+				t.Fatal("streaming redaction changed the diagnostic tail")
+			}
+			if out.buf.Cap() > 2*sshInstallOutputMB {
+				t.Fatalf("buffer capacity = %d, want at most %d", out.buf.Cap(), 2*sshInstallOutputMB)
+			}
+		})
+	}
+}
+
+func TestLockedBufferConcurrentWritesAndSnapshots(t *testing.T) {
+	t.Parallel()
+	const token = "ogn_test_00000000000000000000"
+	out := lockedBuffer{token: token}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			for range 1000 {
+				out.WriteString("output " + token + "\n")
+			}
+		})
+	}
+	wg.Go(func() {
+		for range 1000 {
+			text := out.String()
+			if len(text) > sshInstallOutputMB || strings.Contains(text, token) {
+				t.Error("concurrent snapshot exceeded the limit or exposed a token")
+				return
+			}
+		}
+	})
+	wg.Wait()
+	want := strings.Repeat("output [token]\n", 2000)
+	want = want[len(want)-sshInstallOutputMB:]
+	if out.String() != want {
+		t.Fatal("concurrent writes lost or changed the diagnostic tail")
 	}
 }

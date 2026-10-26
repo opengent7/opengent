@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -15,11 +16,19 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// maxSSELine 是 ReadSSE 接受的单行上限（与上游相同）。
-const maxSSELine = 32 << 20
+const (
+	// maxSSELine 是 ReadSSE 接受的单行上限（与上游相同）。
+	maxSSELine = 32 << 20
+	// maxSSEEvent 限制合并后的 data（含行间换行），不缩小现有单行的可接受范围。
+	maxSSEEvent = 32 << 20
+)
+
+// ErrSSEEventTooLarge 表示多行事件超过上限；固定文案不包含上游正文。
+var ErrSSEEventTooLarge = errors.New("SSE event exceeds gateway limit")
 
 // ReadSSE walks a server-sent event stream, calling fn with each event's
-// name and data. Data lines of one event are joined with newlines.
+// name and data. Data lines of one event are joined with newlines; an event
+// exceeding maxSSEEvent returns ErrSSEEventTooLarge without calling fn for it.
 func ReadSSE(r io.Reader, fn func(event, data string) error) error {
 	return ReadSSEAlive(r, fn, nil)
 }
@@ -31,14 +40,16 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxSSELine)
 	var event string
-	var data []string
+	var data strings.Builder
+	var hasData bool
 	flush := func() error {
-		if len(data) == 0 {
+		if !hasData {
 			event = ""
 			return nil
 		}
-		err := fn(event, strings.Join(data, "\n"))
-		event, data = "", nil
+		err := fn(event, data.String())
+		event, hasData = "", false
+		data.Reset()
 		if err == nil && alive != nil {
 			alive()
 		}
@@ -58,7 +69,19 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 		case strings.HasPrefix(line, "event:"):
 			event = strings.TrimSpace(line[6:])
 		case strings.HasPrefix(line, "data:"):
-			data = append(data, strings.TrimPrefix(line[5:], " "))
+			part := strings.TrimPrefix(line[5:], " ")
+			size := len(part)
+			if hasData {
+				size++
+			}
+			if size > maxSSEEvent-data.Len() {
+				return ErrSSEEventTooLarge
+			}
+			if hasData {
+				data.WriteByte('\n')
+			}
+			data.WriteString(part)
+			hasData = true
 		}
 	}
 	if err := flush(); err != nil {
