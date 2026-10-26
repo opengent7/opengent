@@ -78,6 +78,7 @@ func e2e(c *client, args []string) error {
 	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
 	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
 	pool := fs.Bool("pool", false, "connect the machine in the platform resource pool (super admin, tenant platform-pool) and grant it to the e2e tenant; docker or kubernetes only, instances run in gVisor (prepare; M6 R)")
+	tenantBuilder := fs.Bool("tenant-builder", false, "super admin marks the machine build_enabled so it also builds the tenant's custom images; the deployment needs image_build.allow_tenant_builders (prepare; not with --pool)")
 	sandboxLevel := fs.String("sandbox-level", "standard", "sandbox level of the instance classes, e.g. gvisor (prepare; Docker needs runsc on the host)")
 	targetType := fs.String("target-type", "docker", "machine type to connect: docker (prints opengent-node register arguments), kubernetes (prints helm --set-string arguments for the Operator chart; M2 K3) or sandbox (connects OPENGENT_E2E_SANDBOX_ENDPOINT as an OpenSandbox target; prints nothing) (prepare)")
 	checkEgress := fs.Bool("check-egress", false, "verify the egress proxy inside the instance with docker exec (verify)")
@@ -112,7 +113,7 @@ func e2e(c *client, args []string) error {
 		if err != nil {
 			return err
 		}
-		return prepare(c, *stateFile, *image, splitList(*features), *mailpit, *superEmail, *targetType, *sandboxLevel, *pool, initial)
+		return prepare(c, *stateFile, *image, splitList(*features), *mailpit, *superEmail, *targetType, *sandboxLevel, *pool, *tenantBuilder, initial)
 	case "verify", "bench", "accept", "m2", "m5", "k8s-api-target", "k8s-api-credential", "target-ready", "k8s-api-revoke", "k8s-tunnel-outage", "ssh-target":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
@@ -197,7 +198,7 @@ func createTenant(c *client, super, slug string) (adminEmail, adminPassword stri
 	return adminEmail, adminPassword, err
 }
 
-func prepare(c *client, stateFile, image string, features []string, mailpit, superEmail, targetType, sandboxLevel string, pool bool, initial string) error {
+func prepare(c *client, stateFile, image string, features []string, mailpit, superEmail, targetType, sandboxLevel string, pool, tenantBuilder bool, initial string) error {
 	s := e2eState{SuperEmail: superEmail}
 	suffix := randHex(3)
 
@@ -316,6 +317,15 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 			return err
 		}
 	}
+	if tenantBuilder {
+		if pool || targetType != "docker" {
+			return errors.New("--tenant-builder needs a docker target outside the pool")
+		}
+		step("super admin lets the machine build the tenant's custom images (build_enabled)")
+		if err := enableTenantBuilder(c, as(super, s.Tenant), s.Target); err != nil {
+			return err
+		}
+	}
 	r = c.call(http.MethodPost, "/targets/"+s.Target+"/registration-tokens", nil, owner)
 	if err := expect("registration token", r, http.StatusCreated, ""); err != nil {
 		return err
@@ -340,6 +350,12 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 	// 标准输出只有 opengent-node register（或 helm）的参数，供脚本执行注册。
 	fmt.Println(args)
 	return nil
+}
+
+// enableTenantBuilder 让租户机器兼作本租户的构建机（只有超级管理员可以设置，部署需要 image_build.allow_tenant_builders；
+// 同一主机只能运行一套 Node Agent，e2e 用它在接入的 Docker 机器上构建自定义镜像）。
+func enableTenantBuilder(c *client, super opt, target string) error {
+	return expect("enable tenant builder", c.call(http.MethodPatch, "/targets/"+target, map[string]any{"build_enabled": true}, super), http.StatusOK, "")
 }
 
 // poolTenant 是平台资源池的系统租户（M6 R）。

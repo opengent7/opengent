@@ -525,7 +525,7 @@ func prepareScanDBs(ctx context.Context, a stepArgs, log io.Writer) {
 			continue
 		}
 		dir := filepath.Join(a.trivy, k.kind.Kind)
-		for _, repo := range k.repos {
+		for i, repo := range k.repos {
 			_, _ = fmt.Fprintf(log, "[prepare] downloading the %s vulnerability database from %s\n", k.kind.Kind, repo)
 			reg := Registry{Proxy: a.dbReg.Proxy, Transport: a.dbReg.Transport}
 			if a.request.DBServer != "" && RegistryHost(repo) == a.request.DBServer {
@@ -540,8 +540,11 @@ func prepareScanDBs(ctx context.Context, a stepArgs, log io.Writer) {
 			if ctx.Err() != nil {
 				return
 			}
-			_, _ = fmt.Fprintf(log, "[prepare] could not download the %s vulnerability database from %s: %s\n", k.kind.Kind, repo,
-				Redact(err.Error(), a.dbReg.Token))
+			next := ""
+			if i+1 < len(k.repos) {
+				next = k.repos[i+1]
+			}
+			_, _ = io.WriteString(log, ScanDBSourceFailure("prepare", k.kind, repo, next, err, a.dbReg.Token))
 		}
 	}
 }

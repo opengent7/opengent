@@ -2,6 +2,9 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/yaml"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/imagebuild"
@@ -235,6 +239,89 @@ func capNames(cs []corev1.Capability) []string {
 		out = append(out, string(c))
 	}
 	return out
+}
+
+// Kata 的 emptydir_mode = "block-plain"（rootless BuildKit 在 Kata 中需要，见 ops-image-build.md）把 emptyDir 作为客户机中的
+// 块设备挂载，而 subPath 由 kubelet 在主机侧解析、经 virtio-fs 共享，看到的是主机上的空目录（2026-10-26 Kata 构建机验收：
+// 扫描步骤因此找不到漏洞库）。构建 Pod 的任何挂载都不能用 subPath；扫描容器把只读的漏洞库卷整体挂载，在可写的缓存目录中链接。
+func TestRenderBuildPodWithoutSubPath(t *testing.T) {
+	for _, rescan := range []bool{false, true} {
+		ib := testImageBuild()
+		if rescan {
+			ib.Spec.RescanImage = "registry.example/opengent/t-x/java@sha256:" + strings.Repeat("d", 64)
+		}
+		pod, err := RenderBuildPod(ib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range append(append([]corev1.Container{}, pod.Spec.InitContainers...), pod.Spec.Containers...) {
+			for _, m := range c.VolumeMounts {
+				if m.SubPath != "" || m.SubPathExpr != "" {
+					t.Errorf("rescan=%v: %s mounts %s with subPath %q", rescan, c.Name, m.Name, m.SubPath+m.SubPathExpr)
+				}
+				if c.Name == BuildContainerScan && m.Name == "trivy-db" && (!m.ReadOnly || m.MountPath != trivyDBMount) {
+					t.Errorf("rescan=%v: the scanner mounts the vulnerability databases at %s (read-only %v)", rescan, m.MountPath, m.ReadOnly)
+				}
+			}
+		}
+	}
+	script := scanScript()
+	for _, kind := range []string{imagebuild.VulnDB.Kind, imagebuild.JavaDB.Kind} {
+		if !strings.Contains(script, "ln -s "+trivyDBMount+"/"+kind+" "+trivyCache+"/"+kind) {
+			t.Errorf("the scan script does not link %s into the cache directory:\n%s", kind, script)
+		}
+	}
+}
+
+// 重新扫描不推送，ImageBuild 没有推送目标：CRD 不能要求 pushRepository / pushTag（2026-10-26 Kata 构建机验收发现：
+// 真实 API Server 按 CRD 校验，K8s 构建机上的 :rescan 一律以 PREPARE_FAILED "spec.pushTag ... at least 1 chars long" 结束；
+// fake client 不校验 CRD，单元测试没有发现）。构建仍然必须有推送目标，由 RenderBuildPod 检查。
+func TestImageBuildCRDAllowsRescanWithoutPushTarget(t *testing.T) {
+	raw, err := os.ReadFile("crd/opengent.io_imagebuilds.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd struct {
+		Spec struct {
+			Versions []struct {
+				Schema struct {
+					OpenAPIV3Schema struct {
+						Properties struct {
+							Spec struct {
+								Required []string `json:"required"`
+							} `json:"spec"`
+						} `json:"properties"`
+					} `json:"openAPIV3Schema"`
+				} `json:"schema"`
+			} `json:"versions"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(raw, &crd); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range crd.Spec.Versions {
+		required := v.Schema.OpenAPIV3Schema.Properties.Spec.Required
+		if slices.Contains(required, "pushRepository") || slices.Contains(required, "pushTag") {
+			t.Fatalf("the CRD requires the push target: %v", required)
+		}
+	}
+	ib := testImageBuild()
+	ib.Spec.RescanImage = "registry.example/opengent/t-x/java@sha256:" + strings.Repeat("d", 64)
+	ib.Spec.PushRepository, ib.Spec.PushTag = "", ""
+	b, err := json.Marshal(ib.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"pushRepository"`) || strings.Contains(string(b), `"pushTag"`) {
+		t.Fatalf("a rescan sends an empty push target: %s", b)
+	}
+	if _, err := RenderBuildPod(ib); err != nil {
+		t.Fatalf("rescan without a push target: %v", err)
+	}
+	ib.Spec.RescanImage = ""
+	if _, err := RenderBuildPod(ib); err == nil {
+		t.Fatal("a build without a push target must be rejected")
+	}
 }
 
 func TestRenderBuildNetworkPolicyAndNamespace(t *testing.T) {

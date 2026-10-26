@@ -109,3 +109,41 @@ func TestAllowTargetTypeRejectsInvalidInstanceClass(t *testing.T) {
 		t.Fatal("invalid instance class must return an error")
 	}
 }
+
+func TestEnableTenantBuilder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		wantErr bool
+	}{
+		{name: "enabled", status: http.StatusOK},
+		{name: "deployment does not allow tenant builders", status: http.StatusBadRequest, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var method, path, tenant, auth string
+			var body map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				method, path = r.Method, r.URL.Path
+				tenant, auth = r.Header.Get("X-OpenGent-Tenant"), r.Header.Get("Authorization")
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				w.WriteHeader(tc.status)
+				if err := json.NewEncoder(w).Encode(map[string]any{"id": "tgt_1"}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer srv.Close()
+			err := enableTenantBuilder(newClient(srv.URL), as("super-token", "e2e-x"), "tgt_1")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error = %v, want error %v", err, tc.wantErr)
+			}
+			if method != http.MethodPatch || path != "/api/v1/targets/tgt_1" || tenant != "e2e-x" || auth != "Bearer super-token" {
+				t.Fatalf("request = %s %s tenant=%q auth=%q", method, path, tenant, auth)
+			}
+			if len(body) != 1 || body["build_enabled"] != true {
+				t.Fatalf("body = %v, want only build_enabled=true", body)
+			}
+		})
+	}
+}

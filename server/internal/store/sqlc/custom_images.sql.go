@@ -1514,7 +1514,7 @@ func (q *Queries) ListImageBuildLogs(ctx context.Context, arg ListImageBuildLogs
 }
 
 const listImageBuilderNodes = `-- name: ListImageBuilderNodes :many
-SELECT n.id, n.tenant_id, n.target_id, n.arch, n.sandbox_runtimes, n.capacity, n.created_at, t.role, t.build_enabled,
+SELECT n.id, n.tenant_id, n.target_id, n.arch, n.sandbox_runtimes, n.capacity, n.created_at, t.type AS target_type, t.role, t.build_enabled,
        (SELECT count(*) FROM custom_image_builds b
         WHERE b.builder_node_id = n.id AND b.status IN ('preparing', 'building', 'scanning', 'publishing'))::integer AS active_builds
 FROM target_nodes n
@@ -1535,6 +1535,7 @@ type ListImageBuilderNodesRow struct {
 	SandboxRuntimes []string
 	Capacity        []byte
 	CreatedAt       pgtype.Timestamptz
+	TargetType      string
 	Role            string
 	BuildEnabled    bool
 	ActiveBuilds    int32
@@ -1559,6 +1560,7 @@ func (q *Queries) ListImageBuilderNodes(ctx context.Context, heartbeatAfter pgty
 			&i.SandboxRuntimes,
 			&i.Capacity,
 			&i.CreatedAt,
+			&i.TargetType,
 			&i.Role,
 			&i.BuildEnabled,
 			&i.ActiveBuilds,
