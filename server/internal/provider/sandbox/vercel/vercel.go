@@ -139,7 +139,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistenceSnapshot, Hibernate: provider.HibernateStop, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSaaS,
-		// 命令接口的 sudo 以 root 运行 og-init，og-init 再切换到 og-runtime / agent（真实平台待一致性测试核实）。
+		// 命令以镜像的用户运行：Runtime 镜像没有 USER，即 root（全部能力，2026-10-26 实测），og-init 再切换到 og-runtime / agent。
 		UserIsolation: true, MaxRun: SessionCap,
 		// 自定义镜像（M7-8）：控制面以平台仓库的机器人凭据拉取构建，再用目标的 Token 推送到租户的 VCR（image.go）。
 		CustomImage: true,
@@ -614,7 +614,10 @@ func (d *Driver) SessionDeadline(ctx context.Context, t sandbox.Target, inst pro
 // prepareScript 以 root 在会话中执行（等待结束）：把 og-runtime 的私有目录挂为 tmpfs（实例证书私钥与引导令牌不进入
 // Vercel 的文件系统快照；冷启动后为空，Runtime Agent 用本次的令牌重新注册），挂载失败即失败（不让私钥落到 rootfs）。
 // og-init 已在运行时输出 og-init-running（同一会话内重复 Ensure）。第一行是标记（测试替身据此识别）。
+// 不用命令接口的 sudo：它在镜像中执行 sudo，Runtime 镜像没有 sudo（400 executable_not_found）；镜像没有 USER 时命令本来
+// 就以 root 运行，带 USER 的镜像在这里失败（exit 4）。
 const prepareScript = `# opengent:vercel-prepare
+[ "$(id -u)" = 0 ] || { echo "commands run as uid $(id -u); the image must not set USER" >&2; exit 4; }
 d=` + runtimeStateDir + `
 u=$(id -u og-runtime) && g=$(id -g og-runtime) || exit 2
 mkdir -p "$d" || exit 2
@@ -641,7 +644,7 @@ printf %s "$OG_TOKEN" >"$f.tmp" && chown og-runtime:og-runtime "$f.tmp" && mv -f
 
 // startInit 挂载 identity tmpfs 并（未运行时）分离启动 og-init，随后确认它没有立即退出。
 func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sessionID string, env map[string]string) error {
-	res, err := d.runWait(ctx, t, sessionID, map[string]any{"command": "/bin/sh", "args": []string{"-c", prepareScript}, "sudo": true})
+	res, err := d.runWait(ctx, t, sessionID, map[string]any{"command": "/bin/sh", "args": []string{"-c", prepareScript}})
 	if err != nil {
 		return fmt.Errorf("vercel: prepare og-init: %w", err)
 	}
@@ -654,7 +657,7 @@ func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sessionID stri
 	var started struct {
 		Command commandRecord `json:"command"`
 	}
-	cmd := map[string]any{"command": "/bin/sh", "args": []string{"-c", initScript}, "sudo": true, "env": maps.Clone(env)}
+	cmd := map[string]any{"command": "/bin/sh", "args": []string{"-c", initScript}, "env": maps.Clone(env)}
 	if err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(sessionID)+"/cmd", nil, cmd, &started); err != nil {
 		return fmt.Errorf("vercel: start og-init: %w", err)
 	}
@@ -689,7 +692,7 @@ func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provid
 		return sandbox.ErrNoRunningSandbox
 	}
 	res, err := d.runWait(ctx, t, s.Sandbox.CurrentSessionID, map[string]any{
-		"command": "/bin/sh", "args": []string{"-c", tokenScript}, "sudo": true, "env": map[string]string{"OG_TOKEN": token},
+		"command": "/bin/sh", "args": []string{"-c", tokenScript}, "env": map[string]string{"OG_TOKEN": token},
 	})
 	if err != nil {
 		return fmt.Errorf("vercel: deliver the bootstrap token: %w", err)

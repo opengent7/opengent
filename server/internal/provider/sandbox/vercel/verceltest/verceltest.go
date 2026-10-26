@@ -37,9 +37,9 @@ const (
 	AgentReadScript = `cat "$OG_PATH"`
 )
 
-// AgentCommand 返回以 agent 身份执行 script 的命令请求体（sudo 以 root 运行 runuser）。
+// AgentCommand 返回以 agent 身份执行 script 的命令请求体（命令以 root 运行，runuser 切换到 agent）。
 func AgentCommand(script string, env map[string]string) map[string]any {
-	return map[string]any{"command": "runuser", "args": []string{"-u", "agent", "--", "/bin/sh", "-c", script}, "sudo": true, "env": env}
+	return map[string]any{"command": "runuser", "args": []string{"-u", "agent", "--", "/bin/sh", "-c", script}, "env": env}
 }
 
 // SessionCap 是会话上限（Pro / Enterprise）。
@@ -731,8 +731,12 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 			env[k], _ = v.(string)
 		}
 	}
-	sudo := body["sudo"] == true
 	wait := body["wait"] == true
+	if body["sudo"] == true {
+		// 与真实 Vercel 上的 Runtime 镜像相同：sudo 在镜像中执行 sudo，镜像里没有它。
+		apiErr(w, http.StatusBadRequest, "executable_not_found", "executable file not found in $PATH: sudo")
+		return
+	}
 	s.seq++
 	cid := fmt.Sprintf("cmd_%d", s.seq)
 	exit, stdout := 127, ""
@@ -743,14 +747,14 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 	}
 	marker, _, _ := strings.Cut(script, "\n")
 	switch {
-	case marker == "# opengent:vercel-prepare" && sudo:
+	case marker == "# opengent:vercel-prepare":
 		ss.mounted = true
 		_ = os.MkdirAll(ss.stateDir, 0o700)
 		exit = 0
 		if ss.initRunning {
 			stdout = "og-init-running\n"
 		}
-	case marker == "# opengent:vercel-init" && sudo && !wait:
+	case marker == "# opengent:vercel-init" && !wait:
 		ss.initRunning, ss.initEnv, running = true, env, true
 		if s.OnInit != nil {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -758,7 +762,7 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 			info := Session{Sandbox: sb.Name, ID: ss.id, Env: mapsClone(env), IdentityDir: filepath.Join(ss.stateDir, "identity")}
 			go s.OnInit(ctx, info)
 		}
-	case marker == "# opengent:vercel-token" && sudo:
+	case marker == "# opengent:vercel-token":
 		exit = 3
 		if ss.mounted {
 			dir := filepath.Join(ss.stateDir, "identity")
@@ -767,7 +771,7 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 				exit = 0
 			}
 		}
-	case cmd == "runuser" && len(args) == 6 && args[0] == "-u" && args[1] == "agent" && sudo:
+	case cmd == "runuser" && len(args) == 6 && args[0] == "-u" && args[1] == "agent":
 		switch args[5] {
 		case AgentWriteScript:
 			sb.Files[env["OG_PATH"]] = env["OG_CONTENT"]

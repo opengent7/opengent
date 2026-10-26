@@ -8,6 +8,9 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,8 +126,13 @@ func Run(t *testing.T, h Harness) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// 真实平台验收时已知、待决的发现可只报告不中断（逗号分隔的探测名，例如 E2B 云固件的 MMDS："cloud metadata"），
+			// 以便继续检查后面的生命周期；不在 CI 中设置。
+			reportOnly := strings.Split(os.Getenv("OPENGENT_TEST_EGRESS_REPORT_ONLY"), ",")
 			for _, r := range results {
-				if r.Reached {
+				if r.Reached && slices.Contains(reportOnly, r.Probe.Name) {
+					t.Logf("REPORT ONLY: the instance reached %s (%s %s:%d: %s)", r.Probe.Name, r.Probe.Kind, r.Probe.Host, r.Probe.Port, r.Detail)
+				} else if r.Reached {
 					t.Errorf("the instance reached %s (%s %s:%d: %s); the platform must block it", r.Probe.Name, r.Probe.Kind, r.Probe.Host, r.Probe.Port, r.Detail)
 				} else {
 					t.Logf("blocked: %s (%s %s:%d: %s)", r.Probe.Name, r.Probe.Kind, r.Probe.Host, r.Probe.Port, r.Detail)
