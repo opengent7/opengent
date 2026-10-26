@@ -113,6 +113,9 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		for _, v := range []string{name + "-home", name + "-workspace"} {
 			_, _ = cli.VolumeRemove(ctx, v, dockerclient.VolumeRemoveOptions{Force: true})
 		}
+		// 开放模式下租户网络在实例删除后保留（docker.Provider.removeInstanceNetwork），测试自己删除，避免每次运行在宿主机上
+		// 留下一个 og-{租户} 网络并占用地址池中的子网。
+		_, _ = cli.NetworkRemove(ctx, "og-"+w.tenantA, dockerclient.NetworkRemoveOptions{})
 	})
 	lp.waitState(t, id, "running")
 	write := func(content string) {
