@@ -50,6 +50,11 @@
 #                                 E2E_K8S_PLATFORM_HOST 时，本地镜像仓库也发布在该地址上（回环地址保留），Runtime 按
 #                                 <该地址>:<仓库端口> 登记；Docker 模式的外部节点要把它配置为 insecure registry
 #   E2E_OBJECTSTORE=1             启用本地对象存储（E2E_M2 自动启用）：快照与重建，例如 Docker 目标上的重建用例
+#   E2E_IMAGE_BUILDS=1            Docker 目标（本机节点）：启用平台内置镜像仓库（profile images，镜像引用中的仓库地址为
+#                                 localhost:<Gateway 端口>，Docker 把回环地址上的仓库视为 insecure，守护进程不需要额外配置）与
+#                                 自定义镜像构建服务；接入后超级管理员把机器设为 build_enabled，本机 Node Agent 兼作本租户的构建机
+#                                 （allow_tenant_builders，同一主机只能运行一套 Node Agent）。构建容器默认要求 gVisor（主机 Docker
+#                                 注册了 runsc）；E2E_IMAGE_BUILDS=runc 关闭 require_sandboxed_builders，构建以 runc 运行
 #   E2E_K8S_API_SERVER=URL        与 E2E_M2 一起使用：控制面（Compose 容器中）访问集群 API Server 的 https 地址，默认取 kubeconfig
 #   E2E_POOL=1                    机器接入平台资源池（超级管理员）并分配给 e2e 租户；实例强制 gVisor，Docker 需要主机上的 runsc（M6 R）
 #   E2E_SANDBOX_LEVEL=gvisor      实例规格的沙箱等级：K8s 需要 handler 为 runsc 的 RuntimeClass（M2 N2）；Docker 需要主机上的 runsc（M5 G）
@@ -111,6 +116,15 @@ case "$TARGET" in
     ;;
   *) echo "E2E_TARGET must be docker, k8s, ssh or opensandbox" >&2; exit 1 ;;
 esac
+IMAGE_BUILDS=${E2E_IMAGE_BUILDS:-}
+case "$IMAGE_BUILDS" in
+  ''|1|runc) ;;
+  *) echo "E2E_IMAGE_BUILDS must be 1 (gVisor builders) or runc" >&2; exit 1 ;;
+esac
+if [ -n "$IMAGE_BUILDS" ] && { [ "$TARGET" != docker ] || [ "${E2E_NODE_EXTERNAL:-}" = 1 ] || [ -n "${E2E_POOL:-}" ]; }; then
+  echo "E2E_IMAGE_BUILDS needs the local Docker machine (E2E_TARGET=docker, no E2E_NODE_EXTERNAL or E2E_POOL)." >&2
+  exit 1
+fi
 # 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）用的宿主机地址：K8s 集群访问不到 Compose 容器地址时由
 # E2E_K8S_PLATFORM_HOST 指定；OpenSandbox 的沙箱在默认网桥上，用该网桥的网关地址。
 PLATFORM_HOST=${E2E_K8S_PLATFORM_HOST:-}
@@ -161,6 +175,14 @@ if [ "$REGISTRY_PULL_HOST" != 127.0.0.1 ]; then
   # 叠加的 Compose 文件只增加一个端口发布（Compose 合并 ports 列表），不改主文件的默认值。
   printf 'services:\n  registry:\n    ports:\n      - "%s:%s:5000"\n' "$REGISTRY_PULL_HOST" "${E2E_REGISTRY_PORT:-5000}" > "$WORK/registry-external.yml"
   COMPOSE_FILES+=(-f "$WORK/registry-external.yml")
+fi
+PROFILES=(--profile node --profile objectstore)
+if [ -n "$IMAGE_BUILDS" ]; then
+  # 构建服务的部署开关不在 Compose 文件的环境变量中（单租户部署才需要），叠加文件只给控制面加上这两项。
+  printf 'services:\n  server:\n    environment:\n      OPENGENT_IMAGE_BUILD__ALLOW_TENANT_BUILDERS: "true"\n      OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS: "%s"\n' \
+    "$([ "$IMAGE_BUILDS" = runc ] && echo false || echo true)" > "$WORK/image-builds.yml"
+  COMPOSE_FILES+=(-f "$WORK/image-builds.yml")
+  PROFILES+=(--profile images)
 fi
 compose() { docker compose -p "$PROJECT" "${COMPOSE_FILES[@]}" --env-file "$ENV_FILE" "$@"; }
 
@@ -275,6 +297,16 @@ clean_host_firewall() {
   fi
 }
 
+# clean_scan_db_volumes 删除本次运行中构建机创建的漏洞库卷（opengent-trivy-*，带 opengent.trivy_db 标签，但不带作用域标签）：
+# 只删除开始时不存在的（E2E_IMAGE_BUILDS）。
+clean_scan_db_volumes() {
+  local v
+  for v in $(docker volume ls -q --filter label=opengent.trivy_db); do
+    case " $SCAN_DB_VOLUMES_PREEXISTING " in *" $v "*) continue ;; esac
+    docker volume rm "$v" >/dev/null 2>&1 || echo "could not remove volume $v (still in use?)" >&2
+  done
+}
+
 cleanup() {
   status=$?
   # 外部节点（E2E_NODE_EXTERNAL）还要用这个令牌注册：保留环境时不删除。
@@ -313,11 +345,12 @@ cleanup() {
       compose --profile node stop node >/dev/null 2>&1 || true
       clean_scoped_docker
     fi
-    compose --profile node --profile objectstore down -v >/dev/null 2>&1 || true
+    compose "${PROFILES[@]}" down -v >/dev/null 2>&1 || true
     if [ "$TARGET" = docker ] && [ "${E2E_KEEP_INSTANCES:-}" != 1 ]; then
       # 策略卷在代理删除之后才能删除（compose down -v 时可能仍被占用）。
       clean_egress_volume
       clean_host_firewall
+      [ -z "$IMAGE_BUILDS" ] || clean_scan_db_volumes
     fi
     # 失败时实例可能残留。只在 CI 或显式同意时清理本机全部 OpenGent 实例（不分作用域），避免误删 make dev 环境中的实例；
     # 即使这样也只删除带 opengent.managed 标签的资源，不按名称删除用户自己的容器、网络与卷。
@@ -338,6 +371,7 @@ EGRESS_OUT_PREEXISTING=0
 docker network inspect "$EGRESS_OUT_NET" >/dev/null 2>&1 && EGRESS_OUT_PREEXISTING=1
 EGRESS_VOLUME_PREEXISTING=0
 docker volume inspect "$EGRESS_VOLUME" >/dev/null 2>&1 && EGRESS_VOLUME_PREEXISTING=1
+SCAN_DB_VOLUMES_PREEXISTING=$(docker volume ls -q --filter label=opengent.trivy_db | tr '\n' ' ')
 NFT_TABLE_PREEXISTING=n/a
 if [ "$TARGET" = docker ] && [ "${E2E_NODE_EXTERNAL:-}" != 1 ]; then
   NFT_TABLE_PREEXISTING=$(nft_table_state)
@@ -410,6 +444,13 @@ cp deploy/compose/.env.example "$ENV_FILE"
     echo "OPENGENT_K8S_OPERATOR_IMAGE=opengent-e2e/operator:$IMAGE_TAG"
     echo "OPENGENT_K8S_EGRESS_IMAGE=opengent-e2e/egress:$IMAGE_TAG"
   fi
+  if [ -n "$IMAGE_BUILDS" ]; then
+    # 平台内置仓库经 Gateway 的 /v2/ 提供；镜像引用用回环地址，Node Agent（宿主机网络）推送、Docker 拉取都走 HTTP，
+    # Docker 默认把 127.0.0.0/8 上的仓库视为 insecure，不需要改守护进程配置。令牌 realm 是 OPENGENT_PUBLIC_URL（同一主机）。
+    echo "OPENGENT_REGISTRY_ENABLED=true"
+    echo "OPENGENT_REGISTRY_HOST=localhost:${E2E_HTTP_PORT:-8080}"
+    echo "OPENGENT_IMAGE_BUILD_ENABLED=true"
+  fi
   echo "GOPROXY=${GOPROXY:-https://proxy.golang.org,direct}"
   if [ "${E2E_MODEL_GATEWAY:-}" = 1 ]; then
     echo "OPENGENT_MODEL_GATEWAY__ENABLED=true"
@@ -436,6 +477,11 @@ if [ "${E2E_M2:-}" = 1 ] || [ "${E2E_OBJECTSTORE:-}" = 1 ]; then
   compose exec -T -e MC_HOST_s="http://opengent:$secret@127.0.0.1:9000" objectstore mc mb -p s/opengent >/dev/null
 fi
 compose up -d "$BUILD_FLAG" --wait postgres mailpit registry server gateway
+if [ -n "$IMAGE_BUILDS" ]; then
+  echo "==> starting the platform registry (custom image builds)"
+  # 控制面首次启动时才生成令牌签名证书，仓库在此之前会重启几次。
+  compose --profile images up -d --wait image-registry
+fi
 
 if [ -n "${E2E_RUNTIME_IMAGE:-}" ]; then
   echo "==> pushing the Runtime image $E2E_RUNTIME_IMAGE to the local registry"
@@ -505,7 +551,7 @@ echo "==> prepare: tenants, project, member invitation, Runtime version, model p
 ARGS=$(docker cp "$(compose ps -q server)":/var/lib/opengent/initial-admin-password - 2>/dev/null | tar -xO | \
   "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" ${E2E_RUNTIME_FEATURES:+--runtime-features "$E2E_RUNTIME_FEATURES"} --mailpit "http://localhost:${E2E_MAILPIT_PORT:-8025}" \
     --target-type "$(case "$TARGET" in (k8s) echo kubernetes ;; (opensandbox) echo sandbox ;; (ssh) echo ssh ;; (*) echo docker ;; esac)" \
-    --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}" ${E2E_POOL:+--pool})
+    --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}" ${E2E_POOL:+--pool} ${IMAGE_BUILDS:+--tenant-builder})
 
 # 三种 SDK 的契约测试（M5 K4）：同一份用例、同一个环境。
 sdk_contracts() {
