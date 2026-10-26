@@ -523,6 +523,21 @@ func (q *Queries) LockModelKeyServiceAccount(ctx context.Context, arg LockModelK
 	return i, err
 }
 
+const lockModelVirtualKeyQuota = `-- name: LockModelVirtualKeyQuota :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_virtual_keys:' || $1::text || ':' || $2::text, 0))
+`
+
+type LockModelVirtualKeyQuotaParams struct {
+	TenantID string
+	UserID   string
+}
+
+// 同一成员跨项目共用租户内的上限；签发与过期 Key 轮换在计数前取事务锁，提交或回滚时自动释放。
+func (q *Queries) LockModelVirtualKeyQuota(ctx context.Context, arg LockModelVirtualKeyQuotaParams) error {
+	_, err := q.db.Exec(ctx, lockModelVirtualKeyQuota, arg.TenantID, arg.UserID)
+	return err
+}
+
 const revokeModelVirtualKey = `-- name: RevokeModelVirtualKey :one
 UPDATE model_virtual_keys SET revoked_at = $1, revoked_reason = $2,
     revoked_by = $3, updated_at = $1

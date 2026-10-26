@@ -50,6 +50,10 @@ INSERT INTO model_virtual_keys (
 SELECT count(*) FROM model_virtual_keys
 WHERE tenant_id = sqlc.arg('tenant_id') AND user_id = sqlc.arg('user_id') AND revoked_at IS NULL AND expires_at > sqlc.arg('now');
 
+-- name: LockModelVirtualKeyQuota :exec
+-- 同一成员跨项目共用租户内的上限；签发与过期 Key 轮换在计数前取事务锁，提交或回滚时自动释放。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_virtual_keys:' || sqlc.arg('tenant_id')::text || ':' || sqlc.arg('user_id')::text, 0));
+
 -- name: GetModelVirtualKeyForUpdate :one
 SELECT * FROM model_virtual_keys WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') FOR UPDATE;
 

@@ -387,7 +387,7 @@ func imageStorageHeadroom(ctx context.Context, q *sqlc.Queries, tenantID string)
 	if err != nil {
 		return false, 0, nil, err
 	}
-	return true, max(*limit<<30-used, 0), stored, nil
+	return true, domain.ImageStorageHeadroom(used, *limit), stored, nil
 }
 
 // CanTag 报告能否给构建打排查标签（需要仓库的内部地址）。

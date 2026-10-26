@@ -910,6 +910,8 @@ type Querier interface {
 	LockModelKeyProjectMember(ctx context.Context, arg LockModelKeyProjectMemberParams) (string, error)
 	// 服务账号签发方的当前状态与 scope（FOR SHARE，与修改服务账号的 FOR UPDATE 串行）。
 	LockModelKeyServiceAccount(ctx context.Context, arg LockModelKeyServiceAccountParams) (LockModelKeyServiceAccountRow, error)
+	// 同一成员跨项目共用租户内的上限；签发与过期 Key 轮换在计数前取事务锁，提交或回滚时自动释放。
+	LockModelVirtualKeyQuota(ctx context.Context, arg LockModelVirtualKeyQuotaParams) error
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
