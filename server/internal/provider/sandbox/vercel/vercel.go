@@ -155,9 +155,10 @@ func (d *Driver) PlatformEgressEnabled() bool { return d.PlatformEgress }
 // EgressSpec 实现 sandbox.EgressApplier（plan-m7-sandbox-drivers.md 5.2；https://vercel.com/docs/sandbox/concepts/firewall，
 // 2026-10-24）：域名按 TLS SNI 匹配（任意端口，明文 HTTP 只能按 CIDR，因此不支持），`*.x.com` 匹配任意深度的子域、不含
 // x.com；subnets.deny 优先于所有放行（红线由此显式下发）；没有域名拒绝；未写明条数上限、也未写明是否默认拒绝元数据与
-// 私有段（不依赖）。
+// 私有段（不依赖）。subnets 只接受 IPv4（IPv6 网段返回 400 Invalid CIDR），沙箱也只有链路本地 IPv6、没有 IPv6 路由
+// （2026-10-26 实测），因此 IPv6 规则不下发（红线中的 IPv6 网段不需要也无法表达）。
 func (d *Driver) EgressSpec() provider.EgressSpec {
-	return provider.EgressSpec{Domains: true, Wildcards: true, IPv6: true, DenyCIDRs: true, DenyOverridesAllow: true}
+	return provider.EgressSpec{Domains: true, Wildcards: true, DenyCIDRs: true, DenyOverridesAllow: true}
 }
 
 func (d *Driver) interval() time.Duration {
@@ -748,7 +749,9 @@ func (d *Driver) toPolicy(native provider.NativeEgress, serverName string) (netw
 	deny := slices.Clone(native.DenyCIDRs)
 	if len(deny) == 0 {
 		for _, p := range domain.RedLineDenyPrefixes() {
-			deny = append(deny, p.String())
+			if p.Addr().Is4() {
+				deny = append(deny, p.String())
+			}
 		}
 	}
 	slices.Sort(deny)

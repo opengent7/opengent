@@ -144,21 +144,31 @@ func (h *e2bHarness) run(ctx context.Context, inst provider.Instance, cmd string
 	if err := h.api(ctx, http.MethodPost, "/sandboxes/"+id+"/connect", map[string]any{"timeout": 600}, &sess); err != nil {
 		return "", err
 	}
-	out, status, err := h.runOnce(ctx, id, "", sess.EnvdAccessToken, cmd)
+	// 沙箱流量入口：目标没有配置时（E2B 云）按官方约定 https://sandbox.<域名>（与驱动相同）。
+	base := h.target.SandboxURL
+	if base == "" {
+		domain := sess.Domain
+		if domain == "" {
+			u, _ := url.Parse(h.target.Endpoint)
+			domain = strings.TrimPrefix(u.Hostname(), "api.")
+		}
+		base = "https://sandbox." + domain
+	}
+	out, status, err := h.runOnce(ctx, base, id, "", sess.EnvdAccessToken, cmd)
 	if (status == http.StatusBadRequest || status == http.StatusNotFound) && sess.Domain != "" {
 		// CubeProxy（400）与 Perplexity SPACE 的数据面（404）只认 Host 路由（与驱动相同的回退）。
-		out, _, err = h.runOnce(ctx, id, "49983-"+id+"."+sess.Domain, sess.EnvdAccessToken, cmd)
+		out, _, err = h.runOnce(ctx, base, id, "49983-"+id+"."+sess.Domain, sess.EnvdAccessToken, cmd)
 	}
 	return out, err
 }
 
-func (h *e2bHarness) runOnce(ctx context.Context, id, host, token, cmd string) (string, int, error) {
+func (h *e2bHarness) runOnce(ctx context.Context, base, id, host, token, cmd string) (string, int, error) {
 	msg, _ := json.Marshal(map[string]any{"process": map[string]any{"cmd": "/bin/sh", "args": []string{"-c", cmd}}})
 	var body bytes.Buffer
 	body.WriteByte(0)
 	_ = binary.Write(&body, binary.BigEndian, uint32(len(msg)))
 	body.Write(msg)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.target.SandboxURL+"/process.Process/Start", &body)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/process.Process/Start", &body)
 	req.Header.Set("Content-Type", "application/connect+json")
 	req.Header.Set("E2b-Sandbox-Id", id)
 	req.Header.Set("E2b-Sandbox-Port", "49983")

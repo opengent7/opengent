@@ -141,8 +141,11 @@ func TestEnsureSyncsImageCreatesPersistentSandboxAndStartsInit(t *testing.T) {
 	pol := policyOf(t, body["networkPolicy"])
 	assert.ElementsMatch(t, []string{"enroll.example.net", "hub.example.net", "gw.example.net"}, pol.Allow)
 	require.NotNil(t, pol.Subnets)
-	for _, red := range []string{"169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8", "fc00::/7", "fe80::/10"} {
+	for _, red := range []string{"169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8"} {
 		assert.Contains(t, pol.Subnets.Deny, red)
+	}
+	for _, c := range pol.Subnets.Deny {
+		assert.NotContains(t, c, ":", "Vercel rejects IPv6 CIDRs (and sandboxes have no IPv6 route)")
 	}
 
 	st, ok := x.f.Session("og-01ABC")
@@ -529,7 +532,7 @@ func TestEgressSpecTranslationKeepsRedLines(t *testing.T) {
 	assert.Equal(t, []string{"github.com"}, native.AllowDomains)
 	assert.Contains(t, native.DenyCIDRs, "198.51.100.0/24", "public CIDR denies win over domain allows on Vercel")
 	assert.Contains(t, native.DenyCIDRs, "169.254.0.0/16")
-	assert.Contains(t, native.DenyCIDRs, "fc00::/7")
+	assert.NotContains(t, native.DenyCIDRs, "fc00::/7", "Vercel subnets only take IPv4")
 
 	pol, err := d.toPolicy(native, "gw.example.net")
 	require.NoError(t, err)

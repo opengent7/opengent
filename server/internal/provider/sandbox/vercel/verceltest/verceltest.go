@@ -117,6 +117,7 @@ type session struct {
 	initRunning   bool
 	cancel        context.CancelFunc
 	commands      map[string]*int
+	output        map[string]string // 命令的标准输出（经 /cmd/{id}/logs 读取）
 	tokens        []string
 	initEnv       map[string]string
 	policyUpdates int
@@ -331,6 +332,15 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	p, q := r.URL.Path, r.URL.Query()
 	parts := strings.Split(strings.Trim(p, "/"), "/")
+	// 与真实 Vercel 相同，网络策略的 subnets 只接受 IPv4 网段（创建、PATCH 与会话的 network-policy）。
+	pol := body
+	if np, ok := body["networkPolicy"].(map[string]any); ok {
+		pol = np
+	}
+	if cidr := ipv6CIDR(pol); cidr != "" {
+		apiErr(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("Invalid CIDR %q.", cidr))
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && p == "/v2/teams/"+s.TeamID:
 		team := map[string]any{"id": s.TeamID, "slug": s.TeamSlug, "billing": nil}
@@ -499,7 +509,7 @@ func (s *Server) startSession(sb *Sandbox) {
 	dir := filepath.Join(s.Dir, fmt.Sprintf("session-%d", s.seq))
 	sb.Session = &session{
 		id: fmt.Sprintf("sbx_%d", s.seq), status: "running", startedAt: s.now().UnixMilli(), timeout: sb.Timeout,
-		policy: sb.Policy, stateDir: dir, commands: map[string]*int{},
+		policy: sb.Policy, stateDir: dir, commands: map[string]*int{}, output: map[string]string{},
 	}
 	sb.Status = "running"
 	sb.Sessions++
@@ -688,12 +698,23 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, id string,
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"command": map[string]any{"id": rest[1], "exitCode": code}})
+	case r.Method == http.MethodGet && rest[0] == "cmd" && len(rest) == 3 && rest[2] == "logs":
+		if _, ok := ss.commands[rest[1]]; !ok {
+			apiErr(w, http.StatusNotFound, "command_not_found_or_exited", "command not found")
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.WriteHeader(http.StatusOK)
+		if out := ss.output[rest[1]]; out != "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"stream": "stdout", "data": out})
+		}
 	default:
 		apiErr(w, http.StatusNotFound, "not_found", "no route")
 	}
 }
 
-// command 执行命令（见包注释）。wait 时以 JSON 行流应答，否则立即返回命令记录（分离运行）。
+// command 执行命令（见包注释）。wait 时以 JSON 行流应答（与真实 Vercel 相同只有命令记录，输出经 /cmd/{id}/logs 读取），
+// 否则立即返回命令记录（分离运行）。
 func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any) {
 	ss := sb.Session
 	cmd, _ := body["command"].(string)
@@ -764,6 +785,7 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 	} else {
 		ss.commands[cid] = &exit
 	}
+	ss.output[cid] = stdout
 	rec := map[string]any{"id": cid, "name": cmd, "args": args, "sessionId": ss.id, "exitCode": nil, "startedAt": s.now().UnixMilli()}
 	if !wait {
 		if !running {
@@ -776,9 +798,6 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 	w.WriteHeader(http.StatusOK)
 	enc := json.NewEncoder(w)
 	_ = enc.Encode(map[string]any{"command": rec})
-	if stdout != "" {
-		_ = enc.Encode(map[string]any{"stream": "stdout", "data": stdout})
-	}
 	done := mapsClone(rec)
 	done["exitCode"] = exit
 	_ = enc.Encode(map[string]any{"command": done})
@@ -815,6 +834,20 @@ func (s *Server) response(sb *Sandbox, resumed bool) map[string]any {
 		res["session"] = s.sessionView(sb.Session)
 	}
 	return res
+}
+
+// ipv6CIDR 返回策略 subnets 中第一个 IPv6 网段。
+func ipv6CIDR(pol map[string]any) string {
+	sub, _ := pol["subnets"].(map[string]any)
+	for _, k := range []string{"allow", "deny"} {
+		list, _ := sub[k].([]any)
+		for _, v := range list {
+			if c, _ := v.(string); strings.Contains(c, ":") {
+				return c
+			}
+		}
+	}
+	return ""
 }
 
 // legacyPolicy 把下发的策略（SDK 格式）换成应答中的旧格式。

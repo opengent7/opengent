@@ -326,15 +326,17 @@ type commandResult struct {
 	Stderr   string
 }
 
-// runWait 在会话中执行命令并等待结束（`wait: true` 的应答是 JSON 行流：先 {command}，然后 {stream, data}，最后带退出码
-// 的 {command}；出错时 {stream:"error", data:{code, message}}）。输出只保留前 64 KiB。
+// runWait 在会话中执行命令并等待结束。`wait: true` 的应答是 JSON 行流：先 {command}，最后带退出码的 {command}；出错时
+// {stream:"error", data:{code, message}}。真实 Vercel 的流中没有输出（与 @vercel/sandbox 相同，输出只能经
+// GET …/cmd/{id}/logs 读取，2026-10-26 实测），命令结束后再读一次日志。输出只保留前 64 KiB。
 func (d *Driver) runWait(ctx context.Context, t sandbox.Target, sessionID string, cmd map[string]any) (commandResult, error) {
 	cmd["wait"] = true
 	raw, err := json.Marshal(cmd)
 	if err != nil {
 		return commandResult{}, err
 	}
-	resp, err := d.send(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(sessionID)+"/cmd", nil, raw, "application/json")
+	base := "/v2/sandboxes/sessions/" + url.PathEscape(sessionID) + "/cmd"
+	resp, err := d.send(ctx, t, http.MethodPost, base, nil, raw, "application/json")
 	if err != nil {
 		return commandResult{}, err
 	}
@@ -344,49 +346,90 @@ func (d *Driver) runWait(ctx context.Context, t sandbox.Target, sessionID string
 		return commandResult{}, decodeError(resp, data, t.APIKey)
 	}
 	var res commandResult
-	var stdout, stderr strings.Builder
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
+		ev, err := decodeCommandEvent(sc.Bytes())
+		if err != nil {
+			return res, err
+		}
+		if ev == nil || ev.Command == nil || ev.Command.ExitCode == nil {
 			continue
 		}
-		var ev struct {
-			Command *commandRecord  `json:"command"`
-			Stream  string          `json:"stream"`
-			Data    json.RawMessage `json:"data"`
-		}
-		if err := json.Unmarshal(line, &ev); err != nil {
-			return res, fmt.Errorf("vercel: command stream: %w", err)
-		}
-		switch {
-		case ev.Stream == "error":
-			var e struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			}
-			_ = json.Unmarshal(ev.Data, &e)
-			return res, fmt.Errorf("vercel: command failed: %s %s", e.Code, e.Message)
-		case ev.Stream == "stdout" || ev.Stream == "stderr":
-			var s string
-			if json.Unmarshal(ev.Data, &s) != nil {
-				s = string(ev.Data)
-			}
-			b := &stdout
-			if ev.Stream == "stderr" {
-				b = &stderr
-			}
-			if b.Len() < 64<<10 {
-				b.WriteString(s)
-			}
-		case ev.Command != nil && ev.Command.ExitCode != nil:
-			res.ExitCode, res.Stdout, res.Stderr = *ev.Command.ExitCode, stdout.String(), stderr.String()
-			return res, nil
-		}
+		res.ExitCode = *ev.Command.ExitCode
+		res.Stdout, res.Stderr, err = d.commandLogs(ctx, t, base+"/"+url.PathEscape(ev.Command.ID)+"/logs")
+		return res, err
 	}
 	if err := sc.Err(); err != nil {
 		return res, fmt.Errorf("vercel: command stream: %w", err)
 	}
 	return res, errors.New("vercel: the command stream ended before the command exited")
+}
+
+// commandEvent 是命令流或日志流中的一行。
+type commandEvent struct {
+	Command *commandRecord  `json:"command"`
+	Stream  string          `json:"stream"`
+	Data    json.RawMessage `json:"data"`
+}
+
+// decodeCommandEvent 解析一行；空行返回 nil，{stream:"error"} 返回错误。
+func decodeCommandEvent(line []byte) (*commandEvent, error) {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return nil, nil
+	}
+	var ev commandEvent
+	if err := json.Unmarshal(line, &ev); err != nil {
+		return nil, fmt.Errorf("vercel: command stream: %w", err)
+	}
+	if ev.Stream == "error" {
+		var e struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(ev.Data, &e)
+		return nil, fmt.Errorf("vercel: command failed: %s %s", e.Code, e.Message)
+	}
+	return &ev, nil
+}
+
+// commandLogs 读取已结束命令的输出（JSON 行流 {stream, data}）。
+func (d *Driver) commandLogs(ctx context.Context, t sandbox.Target, path string) (stdout, stderr string, err error) {
+	resp, err := d.send(ctx, t, http.MethodGet, path, nil, nil, "")
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return "", "", fmt.Errorf("vercel: command logs: %w", decodeError(resp, data, t.APIKey))
+	}
+	var out, errOut strings.Builder
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		ev, err := decodeCommandEvent(sc.Bytes())
+		if err != nil {
+			return out.String(), errOut.String(), err
+		}
+		if ev == nil || (ev.Stream != "stdout" && ev.Stream != "stderr") {
+			continue
+		}
+		var s string
+		if json.Unmarshal(ev.Data, &s) != nil {
+			s = string(ev.Data)
+		}
+		b := &out
+		if ev.Stream == "stderr" {
+			b = &errOut
+		}
+		if b.Len() < 64<<10 {
+			b.WriteString(s)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return out.String(), errOut.String(), fmt.Errorf("vercel: command logs: %w", err)
+	}
+	return out.String(), errOut.String(), nil
 }
