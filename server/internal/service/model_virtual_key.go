@@ -292,6 +292,19 @@ func (s *ModelVirtualKeyService) event(ctx context.Context, q *sqlc.Queries, ten
 	})
 }
 
+// checkModelVirtualKeyQuota 在持有成员配额事务锁时检查新增有效 Key 的名额。
+func checkModelVirtualKeyQuota(ctx context.Context, q *sqlc.Queries, tenantID, userID string, now time.Time, limit int) error {
+	n, err := q.CountActiveModelVirtualKeys(ctx, sqlc.CountActiveModelVirtualKeysParams{TenantID: tenantID, UserID: userID, Now: ts(now)})
+	if err != nil {
+		return err
+	}
+	if n >= int64(limit) {
+		return errs.New(errs.CodeQuotaExceeded, "too many model API keys").
+			WithDetails(map[string]any{"limit": limit, "quota": "model_virtual_keys", "scope": "user"})
+	}
+	return nil
+}
+
 // CreateMine 为调用者本人签发虚拟 Key。
 func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelVirtualKeyInput) (*IssuedModelVirtualKey, error) {
 	tenantID, userID, err := s.caller(ctx, true)
@@ -318,9 +331,13 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 	if err != nil {
 		return nil, err
 	}
-	now := s.clock.Now()
 	out := &IssuedModelVirtualKey{Token: token, Endpoints: s.endpoints()}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries) error {
+		// 配额锁先于身份行锁，避免并发签发在共享锁下同时通过数量检查。
+		if err := q.LockModelVirtualKeyQuota(ctx, sqlc.LockModelVirtualKeyQuotaParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
+		now := s.clock.Now()
 		policy, err := loadSecurityPolicy(ctx, q, tenantID)
 		if err != nil {
 			return err
@@ -353,13 +370,8 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 				return invalidArgument("route_group_ids", errors.New("unknown route group"))
 			}
 		}
-		n, err := q.CountActiveModelVirtualKeys(ctx, sqlc.CountActiveModelVirtualKeysParams{TenantID: tenantID, UserID: userID, Now: ts(now)})
-		if err != nil {
+		if err := checkModelVirtualKeyQuota(ctx, q, tenantID, userID, now, policy.ModelVirtualKeyMemberLimit); err != nil {
 			return err
-		}
-		if n >= int64(policy.ModelVirtualKeyMemberLimit) {
-			return errs.New(errs.CodeQuotaExceeded, "too many model API keys").
-				WithDetails(map[string]any{"limit": policy.ModelVirtualKeyMemberLimit, "quota": "model_virtual_keys", "scope": "user"})
 		}
 		rec, err := q.CreateModelVirtualKey(ctx, sqlc.CreateModelVirtualKeyParams{
 			ID: keyID, TenantID: tenantID, UserID: userID, ProjectID: in.ProjectID, InstanceID: optText(in.InstanceID),
@@ -403,9 +415,12 @@ func (s *ModelVirtualKeyService) RotateMine(ctx context.Context, keyID string, t
 	if err != nil {
 		return nil, err
 	}
-	now := s.clock.Now()
 	out := &IssuedModelVirtualKey{Token: token, Endpoints: s.endpoints()}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries) error {
+		if err := q.LockModelVirtualKeyQuota(ctx, sqlc.LockModelVirtualKeyQuotaParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
+		now := s.clock.Now()
 		k, err := q.GetModelVirtualKeyForUpdate(ctx, sqlc.GetModelVirtualKeyForUpdateParams{TenantID: tenantID, ID: keyID})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && k.UserID != userID) {
 			return errs.NotFound("model virtual key")
@@ -429,6 +444,12 @@ func (s *ModelVirtualKeyService) RotateMine(ctx context.Context, keyID string, t
 		}
 		if err := lockIssuer(ctx, q, tenantID, k.ProjectID, userID, policy.ModelVirtualKeyIssuers); err != nil {
 			return err
+		}
+		// 已有效的 Key 原地轮换不新增名额，过期 Key 恢复有效则与签发共用配额。
+		if !k.ExpiresAt.Time.After(now) {
+			if err := checkModelVirtualKeyQuota(ctx, q, tenantID, userID, now, policy.ModelVirtualKeyMemberLimit); err != nil {
+				return err
+			}
 		}
 		rec, err := q.RotateModelVirtualKey(ctx, sqlc.RotateModelVirtualKeyParams{
 			TenantID: tenantID, ID: keyID, SecretHash: hash, Last4: last4,
