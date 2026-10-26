@@ -1,7 +1,7 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-10-26（Kata 集群兼作自定义镜像构建机时的两项 Kata 配置，见 ops-image-build.md）。此前 2026-10-24（凭据告警显示在机器详情的凭据卡片中，只在开启构建服务时通知）。此前 2026-10-23（模式 B 隧道组件写入 `og-registry` 拉取 Secret 的权限与凭据检查告警）。此前 2026-10-20（Kata：kata-deploy 安装的 handler 映射与真实验证）
+> 最后核对：2026-10-26（Operator 在连接期间每分钟重新读取集群信息，RuntimeClass 增删后 1 分钟内上报；早于该日期的 Operator 只在连接时上报，要重启 Operator）。此前同日（Kata 集群兼作自定义镜像构建机时的两项 Kata 配置，见 ops-image-build.md）。此前 2026-10-24（凭据告警显示在机器详情的凭据卡片中，只在开启构建服务时通知）。此前 2026-10-23（模式 B 隧道组件写入 `og-registry` 拉取 Secret 的权限与凭据检查告警）。此前 2026-10-20（Kata：kata-deploy 安装的 handler 映射与真实验证）
 > 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/internal/service/k8s_api.go、server/internal/domain/instance.go、server/internal/operator/clusterinfo.go、deploy/helm/opengent-operator/
 
 接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
@@ -79,7 +79,7 @@ kubectl -n og-<租户>-<项目> describe pod ins-<实例 ULID>-0
    handler: runsc
    ```
 
-5. 验证：以 `runtimeClassName: gvisor` 运行一个 busybox Pod，`uname -r` 输出 `4.19.0-gvisor`、`dmesg` 第一行为 `Starting gVisor...`。Operator 在下一次集群信息上报（1 分钟内）后，机器详情的 RuntimeClass 列表出现 `gvisor (runsc)`。
+5. 验证：以 `runtimeClassName: gvisor` 运行一个 busybox Pod，`uname -r` 输出 `4.19.0-gvisor`、`dmesg` 第一行为 `Starting gVisor...`。Operator 每分钟重新读取集群信息，有变化时重新上报（1 分钟内），之后机器详情的 RuntimeClass 列表出现 `gvisor (runsc)`。
 
 ### 验证情况
 

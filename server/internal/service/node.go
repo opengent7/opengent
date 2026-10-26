@@ -96,27 +96,16 @@ func (s *NodeService) Redeem(ctx context.Context, token string, node *tunnelv1.N
 // NodeConnected 在节点连上隧道时调用：节点必须仍然存在（被移除的节点即使证书有效也被拒绝），
 // 并记录 Hello 中上报的能力（需求文档 §8.7"能力上报"）。
 func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello *tunnelv1.Hello) error {
-	n := hello.GetNode()
-	capacity, err := json.Marshal(resources(n.GetCapacity()))
-	if err != nil {
-		return err
-	}
-	runtimes, err := normalizeRuntimes(n.GetSandboxRuntimes())
-	if err != nil {
-		return err
-	}
-	cluster, err := json.Marshal(clusterInfo(n.GetCluster()))
+	c, err := nodeCapabilitiesOf(nodeID, hello.GetNode())
 	if err != nil {
 		return err
 	}
 	// 单条 UPDATE 同时完成"节点仍存在"的检查与写入：与删除并发时不会把已删除的节点标记为在线。
 	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		n, err := q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
-			ID: nodeID, Hostname: truncate(n.GetHostname(), 255), AgentVersion: truncate(n.GetAgentVersion(), 64),
-			Os: truncate(n.GetOs(), 64), Arch: truncate(n.GetArch(), 32), Kernel: truncate(n.GetKernel(), 128),
-			FormFactor: truncate(n.GetFormFactor(), 32), Kvm: n.GetKvm(), SandboxRuntimes: runtimes,
-			CgroupVersion: truncate(n.GetCgroupVersion(), 16), Capacity: capacity, ConnectedAt: ts(s.clock.Now()),
-			Cluster: cluster,
+			ID: c.ID, Hostname: c.Hostname, AgentVersion: c.AgentVersion, Os: c.Os, Arch: c.Arch, Kernel: c.Kernel,
+			FormFactor: c.FormFactor, Kvm: c.Kvm, SandboxRuntimes: c.SandboxRuntimes, CgroupVersion: c.CgroupVersion,
+			Capacity: c.Capacity, ConnectedAt: ts(s.clock.Now()), Cluster: c.Cluster,
 		})
 		if err != nil {
 			return err
@@ -128,6 +117,47 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 	})
 }
 
+// nodeInfo 记录节点在连接期间重新上报的能力（例如注册了 runsc、增删了 RuntimeClass）：校验与截断同连接时，
+// 只更新能力列，不改连接时间与防火墙状态。
+func (s *NodeService) nodeInfo(ctx context.Context, nodeID string, info *tunnelv1.NodeInfo) error {
+	c, err := nodeCapabilitiesOf(nodeID, info)
+	if err != nil {
+		return err
+	}
+	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		n, err := q.UpdateNodeInfo(ctx, c)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("node %s: %w", nodeID, tunnel.ErrNodeRemoved)
+		}
+		return nil
+	})
+}
+
+// nodeCapabilitiesOf 把节点上报的 NodeInfo 转为能力列（Hello 与连接期间的更新共用）。
+func nodeCapabilitiesOf(nodeID string, n *tunnelv1.NodeInfo) (sqlc.UpdateNodeInfoParams, error) {
+	capacity, err := json.Marshal(resources(n.GetCapacity()))
+	if err != nil {
+		return sqlc.UpdateNodeInfoParams{}, err
+	}
+	runtimes, err := normalizeRuntimes(n.GetSandboxRuntimes())
+	if err != nil {
+		return sqlc.UpdateNodeInfoParams{}, err
+	}
+	cluster, err := json.Marshal(clusterInfo(n.GetCluster()))
+	if err != nil {
+		return sqlc.UpdateNodeInfoParams{}, err
+	}
+	return sqlc.UpdateNodeInfoParams{
+		ID: nodeID, Hostname: truncate(n.GetHostname(), 255), AgentVersion: truncate(n.GetAgentVersion(), 64),
+		Os: truncate(n.GetOs(), 64), Arch: truncate(n.GetArch(), 32), Kernel: truncate(n.GetKernel(), 128),
+		FormFactor: truncate(n.GetFormFactor(), 32), Kvm: n.GetKvm(), SandboxRuntimes: runtimes,
+		CgroupVersion: truncate(n.GetCgroupVersion(), 16), Capacity: capacity, Cluster: cluster,
+	}, nil
+}
+
 // NodeMessage 处理心跳、实例实际状态、指令结果与全量对账（B5）。
 // 心跳更新不到节点（已被移除）时返回 ErrNodeRemoved，Hub 随即断开该节点的在线会话。
 // 节点只能影响放置在它自己身上的实例与操作（查询按节点 ID 限定）。
@@ -135,6 +165,8 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.AgentMessage_Heartbeat:
 		return s.heartbeat(ctx, nodeID, m.Heartbeat)
+	case *tunnelv1.AgentMessage_NodeInfo:
+		return s.nodeInfo(ctx, nodeID, m.NodeInfo)
 	case *tunnelv1.AgentMessage_Result:
 		return s.result(ctx, nodeID, m.Result)
 	case *tunnelv1.AgentMessage_Status:

@@ -891,6 +891,7 @@ type AgentMessage struct {
 	//	*AgentMessage_VolumeUsage
 	//	*AgentMessage_ImageBuildLog
 	//	*AgentMessage_ImageBuildStatus
+	//	*AgentMessage_NodeInfo
 	Payload       isAgentMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1014,6 +1015,15 @@ func (x *AgentMessage) GetImageBuildStatus() *ImageBuildStatus {
 	return nil
 }
 
+func (x *AgentMessage) GetNodeInfo() *NodeInfo {
+	if x != nil {
+		if x, ok := x.Payload.(*AgentMessage_NodeInfo); ok {
+			return x.NodeInfo
+		}
+	}
+	return nil
+}
+
 type isAgentMessage_Payload interface {
 	isAgentMessage_Payload()
 }
@@ -1054,6 +1064,12 @@ type AgentMessage_ImageBuildStatus struct {
 	ImageBuildStatus *ImageBuildStatus `protobuf:"bytes,9,opt,name=image_build_status,json=imageBuildStatus,proto3,oneof"`
 }
 
+type AgentMessage_NodeInfo struct {
+	// 连接期间能力发生变化（例如注册了 runsc、增删了 RuntimeClass）时重新上报的节点信息，内容与 Hello 相同；
+	// 控制面据此更新沙箱运行时、容量与集群信息，不需要重连。旧版控制面忽略该消息。
+	NodeInfo *NodeInfo `protobuf:"bytes,10,opt,name=node_info,json=nodeInfo,proto3,oneof"`
+}
+
 func (*AgentMessage_Hello) isAgentMessage_Payload() {}
 
 func (*AgentMessage_Heartbeat) isAgentMessage_Payload() {}
@@ -1071,6 +1087,8 @@ func (*AgentMessage_VolumeUsage) isAgentMessage_Payload() {}
 func (*AgentMessage_ImageBuildLog) isAgentMessage_Payload() {}
 
 func (*AgentMessage_ImageBuildStatus) isAgentMessage_Payload() {}
+
+func (*AgentMessage_NodeInfo) isAgentMessage_Payload() {}
 
 // ImageBuildLog 是一次自定义镜像构建的日志分块（自定义镜像 CI3）：seq 从 0 递增，每块不超过 64 KiB。节点对日志做掩码，
 // 构建步骤本身不持有任何令牌。truncated 表示节点已达到日志上限，之后的输出被丢弃。
@@ -3938,7 +3956,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"cpu_millis\x18\x01 \x01(\x03R\tcpuMillis\x12!\n" +
 	"\fmemory_bytes\x18\x02 \x01(\x03R\vmemoryBytes\x12\x1d\n" +
 	"\n" +
-	"disk_bytes\x18\x03 \x01(\x03R\tdiskBytes\"\xae\x04\n" +
+	"disk_bytes\x18\x03 \x01(\x03R\tdiskBytes\"\xe2\x04\n" +
 	"\fAgentMessage\x12(\n" +
 	"\x05hello\x18\x01 \x01(\v2\x10.tunnel.v1.HelloH\x00R\x05hello\x124\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x14.tunnel.v1.HeartbeatH\x00R\theartbeat\x123\n" +
@@ -3948,7 +3966,9 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\regress_blocks\x18\x06 \x01(\v2\x17.tunnel.v1.EgressBlocksH\x00R\fegressBlocks\x12;\n" +
 	"\fvolume_usage\x18\a \x01(\v2\x16.tunnel.v1.VolumeUsageH\x00R\vvolumeUsage\x12B\n" +
 	"\x0fimage_build_log\x18\b \x01(\v2\x18.tunnel.v1.ImageBuildLogH\x00R\rimageBuildLog\x12K\n" +
-	"\x12image_build_status\x18\t \x01(\v2\x1b.tunnel.v1.ImageBuildStatusH\x00R\x10imageBuildStatusB\t\n" +
+	"\x12image_build_status\x18\t \x01(\v2\x1b.tunnel.v1.ImageBuildStatusH\x00R\x10imageBuildStatus\x122\n" +
+	"\tnode_info\x18\n" +
+	" \x01(\v2\x13.tunnel.v1.NodeInfoH\x00R\bnodeInfoB\t\n" +
 	"\apayload\"\x8b\x01\n" +
 	"\rImageBuildLog\x12\x19\n" +
 	"\bbuild_id\x18\x01 \x01(\tR\abuildId\x12\x1b\n" +
@@ -4287,60 +4307,61 @@ var file_tunnel_v1_tunnel_proto_depIdxs = []int32{
 	18, // 18: tunnel.v1.AgentMessage.volume_usage:type_name -> tunnel.v1.VolumeUsage
 	13, // 19: tunnel.v1.AgentMessage.image_build_log:type_name -> tunnel.v1.ImageBuildLog
 	14, // 20: tunnel.v1.AgentMessage.image_build_status:type_name -> tunnel.v1.ImageBuildStatus
-	17, // 21: tunnel.v1.ImageBuildStatus.layers:type_name -> tunnel.v1.ImageLayer
-	15, // 22: tunnel.v1.ImageBuildStatus.scan:type_name -> tunnel.v1.ImageScanResult
-	16, // 23: tunnel.v1.ImageScanResult.vulnerabilities:type_name -> tunnel.v1.ImageVulnerability
-	19, // 24: tunnel.v1.VolumeUsage.instances:type_name -> tunnel.v1.InstanceVolumeUsage
-	21, // 25: tunnel.v1.EgressBlocks.blocks:type_name -> tunnel.v1.EgressBlock
-	6,  // 26: tunnel.v1.Hello.node:type_name -> tunnel.v1.NodeInfo
-	11, // 27: tunnel.v1.Heartbeat.used:type_name -> tunnel.v1.Resources
-	24, // 28: tunnel.v1.Heartbeat.host_firewall:type_name -> tunnel.v1.HostFirewallStatus
-	25, // 29: tunnel.v1.ReconcileReport.instances:type_name -> tunnel.v1.InstanceStatus
-	38, // 30: tunnel.v1.ControlMessage.hello_ack:type_name -> tunnel.v1.HelloAck
-	39, // 31: tunnel.v1.ControlMessage.ensure:type_name -> tunnel.v1.EnsureInstance
-	43, // 32: tunnel.v1.ControlMessage.stop:type_name -> tunnel.v1.StopInstance
-	44, // 33: tunnel.v1.ControlMessage.delete:type_name -> tunnel.v1.DeleteInstance
-	45, // 34: tunnel.v1.ControlMessage.open_stream:type_name -> tunnel.v1.OpenStream
-	34, // 35: tunnel.v1.ControlMessage.egress_policy:type_name -> tunnel.v1.EgressPolicy
-	31, // 36: tunnel.v1.ControlMessage.run_image_build:type_name -> tunnel.v1.RunImageBuild
-	33, // 37: tunnel.v1.ControlMessage.cancel_image_build:type_name -> tunnel.v1.CancelImageBuild
-	29, // 38: tunnel.v1.ControlMessage.node_settings:type_name -> tunnel.v1.NodeSettings
-	30, // 39: tunnel.v1.NodeSettings.image_gc:type_name -> tunnel.v1.NodeImageGC
-	42, // 40: tunnel.v1.RunImageBuild.base_auth:type_name -> tunnel.v1.RegistryAuth
-	11, // 41: tunnel.v1.RunImageBuild.limits:type_name -> tunnel.v1.Resources
-	36, // 42: tunnel.v1.RunImageBuild.egress:type_name -> tunnel.v1.EgressRules
-	32, // 43: tunnel.v1.RunImageBuild.scan:type_name -> tunnel.v1.ImageScanConfig
-	42, // 44: tunnel.v1.RunImageBuild.rescan_auth:type_name -> tunnel.v1.RegistryAuth
-	42, // 45: tunnel.v1.ImageScanConfig.db_auth:type_name -> tunnel.v1.RegistryAuth
-	35, // 46: tunnel.v1.EgressPolicy.instances:type_name -> tunnel.v1.EgressInstance
-	50, // 47: tunnel.v1.EgressPolicy.policies:type_name -> tunnel.v1.EgressPolicy.PoliciesEntry
-	37, // 48: tunnel.v1.EgressRules.rules:type_name -> tunnel.v1.EgressRule
-	11, // 49: tunnel.v1.EnsureInstance.limits:type_name -> tunnel.v1.Resources
-	51, // 50: tunnel.v1.EnsureInstance.env:type_name -> tunnel.v1.EnsureInstance.EnvEntry
-	42, // 51: tunnel.v1.EnsureInstance.registry_auth:type_name -> tunnel.v1.RegistryAuth
-	40, // 52: tunnel.v1.EnsureInstance.agent_packages:type_name -> tunnel.v1.AgentPackage
-	41, // 53: tunnel.v1.AgentPackage.files:type_name -> tunnel.v1.AgentPackageFile
-	52, // 54: tunnel.v1.RenewCertificateResponse.expires_at:type_name -> google.protobuf.Timestamp
-	36, // 55: tunnel.v1.EgressPolicy.PoliciesEntry.value:type_name -> tunnel.v1.EgressRules
-	0,  // 56: tunnel.v1.EnrollmentService.Register:input_type -> tunnel.v1.RegisterRequest
-	12, // 57: tunnel.v1.TunnelService.Connect:input_type -> tunnel.v1.AgentMessage
-	46, // 58: tunnel.v1.TunnelService.OpenData:input_type -> tunnel.v1.DataFrame
-	47, // 59: tunnel.v1.TunnelService.RenewCertificate:input_type -> tunnel.v1.RenewCertificateRequest
-	46, // 60: tunnel.v1.TunnelService.Egress:input_type -> tunnel.v1.DataFrame
-	2,  // 61: tunnel.v1.NodeControlService.SendControl:input_type -> tunnel.v1.SendControlRequest
-	5,  // 62: tunnel.v1.NodeControlService.Dial:input_type -> tunnel.v1.DialFrame
-	1,  // 63: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
-	28, // 64: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
-	46, // 65: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
-	48, // 66: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
-	46, // 67: tunnel.v1.TunnelService.Egress:output_type -> tunnel.v1.DataFrame
-	3,  // 68: tunnel.v1.NodeControlService.SendControl:output_type -> tunnel.v1.SendControlResponse
-	46, // 69: tunnel.v1.NodeControlService.Dial:output_type -> tunnel.v1.DataFrame
-	63, // [63:70] is the sub-list for method output_type
-	56, // [56:63] is the sub-list for method input_type
-	56, // [56:56] is the sub-list for extension type_name
-	56, // [56:56] is the sub-list for extension extendee
-	0,  // [0:56] is the sub-list for field type_name
+	6,  // 21: tunnel.v1.AgentMessage.node_info:type_name -> tunnel.v1.NodeInfo
+	17, // 22: tunnel.v1.ImageBuildStatus.layers:type_name -> tunnel.v1.ImageLayer
+	15, // 23: tunnel.v1.ImageBuildStatus.scan:type_name -> tunnel.v1.ImageScanResult
+	16, // 24: tunnel.v1.ImageScanResult.vulnerabilities:type_name -> tunnel.v1.ImageVulnerability
+	19, // 25: tunnel.v1.VolumeUsage.instances:type_name -> tunnel.v1.InstanceVolumeUsage
+	21, // 26: tunnel.v1.EgressBlocks.blocks:type_name -> tunnel.v1.EgressBlock
+	6,  // 27: tunnel.v1.Hello.node:type_name -> tunnel.v1.NodeInfo
+	11, // 28: tunnel.v1.Heartbeat.used:type_name -> tunnel.v1.Resources
+	24, // 29: tunnel.v1.Heartbeat.host_firewall:type_name -> tunnel.v1.HostFirewallStatus
+	25, // 30: tunnel.v1.ReconcileReport.instances:type_name -> tunnel.v1.InstanceStatus
+	38, // 31: tunnel.v1.ControlMessage.hello_ack:type_name -> tunnel.v1.HelloAck
+	39, // 32: tunnel.v1.ControlMessage.ensure:type_name -> tunnel.v1.EnsureInstance
+	43, // 33: tunnel.v1.ControlMessage.stop:type_name -> tunnel.v1.StopInstance
+	44, // 34: tunnel.v1.ControlMessage.delete:type_name -> tunnel.v1.DeleteInstance
+	45, // 35: tunnel.v1.ControlMessage.open_stream:type_name -> tunnel.v1.OpenStream
+	34, // 36: tunnel.v1.ControlMessage.egress_policy:type_name -> tunnel.v1.EgressPolicy
+	31, // 37: tunnel.v1.ControlMessage.run_image_build:type_name -> tunnel.v1.RunImageBuild
+	33, // 38: tunnel.v1.ControlMessage.cancel_image_build:type_name -> tunnel.v1.CancelImageBuild
+	29, // 39: tunnel.v1.ControlMessage.node_settings:type_name -> tunnel.v1.NodeSettings
+	30, // 40: tunnel.v1.NodeSettings.image_gc:type_name -> tunnel.v1.NodeImageGC
+	42, // 41: tunnel.v1.RunImageBuild.base_auth:type_name -> tunnel.v1.RegistryAuth
+	11, // 42: tunnel.v1.RunImageBuild.limits:type_name -> tunnel.v1.Resources
+	36, // 43: tunnel.v1.RunImageBuild.egress:type_name -> tunnel.v1.EgressRules
+	32, // 44: tunnel.v1.RunImageBuild.scan:type_name -> tunnel.v1.ImageScanConfig
+	42, // 45: tunnel.v1.RunImageBuild.rescan_auth:type_name -> tunnel.v1.RegistryAuth
+	42, // 46: tunnel.v1.ImageScanConfig.db_auth:type_name -> tunnel.v1.RegistryAuth
+	35, // 47: tunnel.v1.EgressPolicy.instances:type_name -> tunnel.v1.EgressInstance
+	50, // 48: tunnel.v1.EgressPolicy.policies:type_name -> tunnel.v1.EgressPolicy.PoliciesEntry
+	37, // 49: tunnel.v1.EgressRules.rules:type_name -> tunnel.v1.EgressRule
+	11, // 50: tunnel.v1.EnsureInstance.limits:type_name -> tunnel.v1.Resources
+	51, // 51: tunnel.v1.EnsureInstance.env:type_name -> tunnel.v1.EnsureInstance.EnvEntry
+	42, // 52: tunnel.v1.EnsureInstance.registry_auth:type_name -> tunnel.v1.RegistryAuth
+	40, // 53: tunnel.v1.EnsureInstance.agent_packages:type_name -> tunnel.v1.AgentPackage
+	41, // 54: tunnel.v1.AgentPackage.files:type_name -> tunnel.v1.AgentPackageFile
+	52, // 55: tunnel.v1.RenewCertificateResponse.expires_at:type_name -> google.protobuf.Timestamp
+	36, // 56: tunnel.v1.EgressPolicy.PoliciesEntry.value:type_name -> tunnel.v1.EgressRules
+	0,  // 57: tunnel.v1.EnrollmentService.Register:input_type -> tunnel.v1.RegisterRequest
+	12, // 58: tunnel.v1.TunnelService.Connect:input_type -> tunnel.v1.AgentMessage
+	46, // 59: tunnel.v1.TunnelService.OpenData:input_type -> tunnel.v1.DataFrame
+	47, // 60: tunnel.v1.TunnelService.RenewCertificate:input_type -> tunnel.v1.RenewCertificateRequest
+	46, // 61: tunnel.v1.TunnelService.Egress:input_type -> tunnel.v1.DataFrame
+	2,  // 62: tunnel.v1.NodeControlService.SendControl:input_type -> tunnel.v1.SendControlRequest
+	5,  // 63: tunnel.v1.NodeControlService.Dial:input_type -> tunnel.v1.DialFrame
+	1,  // 64: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
+	28, // 65: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
+	46, // 66: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
+	48, // 67: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
+	46, // 68: tunnel.v1.TunnelService.Egress:output_type -> tunnel.v1.DataFrame
+	3,  // 69: tunnel.v1.NodeControlService.SendControl:output_type -> tunnel.v1.SendControlResponse
+	46, // 70: tunnel.v1.NodeControlService.Dial:output_type -> tunnel.v1.DataFrame
+	64, // [64:71] is the sub-list for method output_type
+	57, // [57:64] is the sub-list for method input_type
+	57, // [57:57] is the sub-list for extension type_name
+	57, // [57:57] is the sub-list for extension extendee
+	0,  // [0:57] is the sub-list for field type_name
 }
 
 func init() { file_tunnel_v1_tunnel_proto_init() }
@@ -4362,6 +4383,7 @@ func file_tunnel_v1_tunnel_proto_init() {
 		(*AgentMessage_VolumeUsage)(nil),
 		(*AgentMessage_ImageBuildLog)(nil),
 		(*AgentMessage_ImageBuildStatus)(nil),
+		(*AgentMessage_NodeInfo)(nil),
 	}
 	file_tunnel_v1_tunnel_proto_msgTypes[28].OneofWrappers = []any{
 		(*ControlMessage_HelloAck)(nil),

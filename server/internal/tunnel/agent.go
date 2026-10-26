@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/opengent7/opengent/server/internal/pki"
 	tunnelstream "github.com/opengent7/opengent/server/internal/tunnel/stream"
@@ -83,6 +84,9 @@ func (m *MemoryCertStore) Replace(cert tls.Certificate) error {
 	return nil
 }
 
+// DefaultNodeRefresh 是 Node Agent 与 Operator 重新读取节点能力的周期（ops-k8s-target：新建 RuntimeClass 后 1 分钟内上报）。
+const DefaultNodeRefresh = time.Minute
+
 // AgentConfig 是 Agent 的配置。
 type AgentConfig struct {
 	// Address 是 Tunnel Hub 的 host:port，ServerName 用于校验其证书。
@@ -93,6 +97,9 @@ type AgentConfig struct {
 	Certs CertStore
 	// Node 返回 Hello 中上报的节点信息，每次连接时调用。
 	Node func() *tunnelv1.NodeInfo
+	// NodeRefresh 大于 0 时，连接期间按该周期重新调用 Node，内容与上一次上报的不同时发送 NodeInfo 消息（沙箱运行时、
+	// RuntimeClass 等能力在节点运行中变化后，控制面不必等到重连才知道）。0 表示只在连接时上报。
+	NodeRefresh time.Duration
 	// Reconcile 返回启动、重连及每个心跳周期上报的全量实例状态；为 nil 时不上报。
 	Reconcile func(ctx context.Context) *tunnelv1.ReconcileReport
 	// ReconcileGuard 在取得快照到写入控制流期间持有。Node Agent 用它与操作结果/状态的发送互斥，
@@ -146,6 +153,11 @@ func (a *Agent) Send(ctx context.Context, msg *tunnelv1.AgentMessage) error {
 	if s == nil {
 		return ErrNotConnected
 	}
+	return sendOn(ctx, s, msg)
+}
+
+// sendOn 把消息交给指定的会话并等待写入结果。
+func sendOn(ctx context.Context, s *agentSession, msg *tunnelv1.AgentMessage) error {
 	o := outbound{msg: msg, result: make(chan error, 1)}
 	select {
 	case s.send <- o:
@@ -247,8 +259,9 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	if err != nil {
 		return false, err
 	}
+	node := a.cfg.Node()
 	if err := stream.Send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Hello{
-		Hello: &tunnelv1.Hello{Node: a.cfg.Node()},
+		Hello: &tunnelv1.Hello{Node: node},
 	}}); err != nil {
 		return false, err
 	}
@@ -280,6 +293,9 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	a.cfg.Logger.InfoContext(ctx, "tunnel connected", "node_id", ack.GetNodeId())
 	if a.cfg.OnConnected != nil {
 		a.cfg.OnConnected()
+	}
+	if a.cfg.NodeRefresh > 0 {
+		go a.refreshNodeInfo(ctx, sess, node)
 	}
 	sendHeartbeat := func() error {
 		hb := &tunnelv1.Heartbeat{}
@@ -492,4 +508,31 @@ func (a *Agent) renewIfNeeded(ctx context.Context, client tunnelv1.TunnelService
 	}
 	a.cfg.Logger.InfoContext(ctx, "node certificate renewed", "expires_at", leaf.NotAfter)
 	return true
+}
+
+// refreshNodeInfo 在会话期间按 NodeRefresh 周期重新读取节点信息，与上一次上报的不同时发送一次 NodeInfo；
+// 发送失败时下一个周期重试。会话结束（ctx 取消）时退出。
+func (a *Agent) refreshNodeInfo(ctx context.Context, sess *agentSession, last *tunnelv1.NodeInfo) {
+	t := time.NewTicker(a.cfg.NodeRefresh)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		info := a.cfg.Node()
+		if info == nil || proto.Equal(info, last) {
+			continue
+		}
+		sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := sendOn(sendCtx, sess, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_NodeInfo{NodeInfo: info}})
+		cancel()
+		if err != nil {
+			a.cfg.Logger.DebugContext(ctx, "report changed node info", "error", err)
+			continue
+		}
+		a.cfg.Logger.InfoContext(ctx, "reported changed node info", "sandbox_runtimes", info.GetSandboxRuntimes())
+		last = info
+	}
 }

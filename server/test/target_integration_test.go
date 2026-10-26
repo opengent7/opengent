@@ -7,6 +7,7 @@ package test
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -628,6 +629,57 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 		if n := auditCount(t, action, nodeID, "success"); n != want {
 			t.Errorf("%s audits: %d, want %d", action, n, want)
 		}
+	}
+}
+
+// TestNodeCapabilitiesRefresh：节点在连接期间重新上报能力（例如注册 runsc、删除 Kata RuntimeClass）后，控制面更新
+// 沙箱运行时与容量，不需要重连；校验与连接时相同，已移除的节点被拒绝。
+func TestNodeCapabilitiesRefresh(t *testing.T) {
+	c, built := newNodeClient(t)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	np := startNodePlatform(t, built)
+	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "host", "type": "docker"}, bearer(w.adminA), h).str("id")
+	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
+	nodeID, _ := np.runNode(token)
+	node := func() map[string]any {
+		items, _ := c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.adminA), h).body["items"].([]any)
+		if len(items) != 1 {
+			return nil
+		}
+		return items[0].(map[string]any)
+	}
+	eventually(t, "node ready", func() bool { n := node(); return n != nil && n["status"] == "ready" })
+
+	update := func(info *tunnelv1.NodeInfo) error {
+		return built.Nodes.NodeMessage(context.Background(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_NodeInfo{NodeInfo: info}})
+	}
+	info := &tunnelv1.NodeInfo{
+		Hostname: "build-host-1", AgentVersion: "0.1.0-test", Os: "linux", Arch: "amd64", Kernel: "6.8.0",
+		FormFactor: "kvm-vm", Kvm: true, SandboxRuntimes: []string{"runc", "kata"}, CgroupVersion: "2",
+		Capacity: &tunnelv1.Resources{CpuMillis: 4000, MemoryBytes: 8 << 30, DiskBytes: 100 << 30},
+	}
+	if err := update(info); err != nil {
+		t.Fatal(err)
+	}
+	n := node()
+	if rt := n["sandbox_runtimes"].([]any); len(rt) != 2 || rt[1] != "kata" || n["capacity"].(map[string]any)["cpu_millis"] != float64(4000) ||
+		n["status"] != "ready" {
+		t.Fatalf("refreshed capabilities: %v", n)
+	}
+	tooMany := make([]string, 65)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("rt-%d", i)
+	}
+	if err := update(&tunnelv1.NodeInfo{SandboxRuntimes: tooMany}); err == nil {
+		t.Fatal("an update with too many runtimes must be rejected")
+	}
+	if rt := node()["sandbox_runtimes"].([]any); len(rt) != 2 {
+		t.Fatalf("a rejected update must not change the node: %v", rt)
+	}
+	expect(t, c.do(http.MethodDelete, "/targets/"+target+"/nodes/"+nodeID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	if err := update(info); !errors.Is(err, tunnel.ErrNodeRemoved) {
+		t.Fatalf("update from a removed node: %v", err)
 	}
 }
 
