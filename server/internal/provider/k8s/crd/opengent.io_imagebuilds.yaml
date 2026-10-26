@@ -88,7 +88,8 @@ spec:
                 pattern: ^linux/(amd64|arm64)$
                 type: string
               pushRepository:
-                description: PushRepository / PushTag 是 publish 的推送目标。
+                description: PushRepository / PushTag 是 publish 的推送目标；重新扫描（RescanImage）不推送，两者为空。构建时必须有，由渲染
+                  Pod 时检查。
                 minLength: 1
                 type: string
               pushTag:
@@ -147,8 +148,6 @@ spec:
             - dockerfileSHA256
             - inputSecret
             - platform
-            - pushRepository
-            - pushTag
             - resources
             - stepImage
             - tenantID
