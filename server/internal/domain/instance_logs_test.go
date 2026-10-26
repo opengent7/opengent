@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -102,35 +103,104 @@ func TestRedactLinesPEMBlock(t *testing.T) {
 	}
 }
 
-// TestRedactSecretsLargeInput: the patterns are RE2 (linear time); inputs built to hurt backtracking engines
-// (long runs of almost-matching prefixes, unterminated PEM blocks, long assignment values) stay fast.
-func TestRedactSecretsLargeInput(t *testing.T) {
+// largeRedactInputs are inputs built to hurt backtracking engines (long runs of almost-matching prefixes, unterminated PEM
+// blocks, long assignment values), with the expected output and replacement count.
+func largeRedactInputs() []struct {
+	name, in, want string
+	n              int
+} {
 	const size = 256 << 10
-	inputs := map[string]string{
-		"near-miss prefixes": strings.Repeat("sk-a ghp_ eyJa.eyJ AKIA %3D", size/27),
-		"assignments":        strings.Repeat("password=", size/9),
-		"long value":         "password=" + strings.Repeat("x", size),
-		"open pem":           "-----BEGIN PRIVATE KEY-----" + strings.Repeat("A", size),
-		"authorization":      strings.Repeat("Authorization: Token a ", size/23),
-		"json escapes":       `"password":"` + strings.Repeat(`\"`, size/3),
-		"plain":              strings.Repeat("the quick brown fox jumps over the lazy dog ", size/44),
+	return []struct {
+		name, in, want string
+		n              int
+	}{
+		{"near-miss prefixes", strings.Repeat("sk-a ghp_ eyJa.eyJ AKIA %3D", size/27), "", 0},
+		{"assignments", strings.Repeat("password=", size/9), "password=" + RedactedMarker, 1},
+		{"long value", "password=" + strings.Repeat("x", size), "password=" + RedactedMarker, 1},
+		{"open pem", "-----BEGIN PRIVATE KEY-----" + strings.Repeat("A", size), RedactedMarker, 1},
+		{"authorization", strings.Repeat("Authorization: Token a ", size/23), "", 0},
+		{"json escapes", `"password":"` + strings.Repeat(`\"`, size/3), `"password":"` + RedactedMarker, 1},
+		{"plain", strings.Repeat("the quick brown fox jumps over the lazy dog ", size/44), "", 0},
 	}
-	for name, in := range inputs {
-		start := time.Now()
-		RedactSecrets(in)
-		if d := time.Since(start); d > 5*time.Second {
-			t.Errorf("%s: %d bytes took %s", name, len(in), d)
-		}
-	}
+}
+
+// manyRedactLines are 2000 log lines of 2 KiB, each with 128 assignments to redact and 128 near-miss sk- prefixes.
+func manyRedactLines() []string {
 	lines := make([]string, 2000)
 	for i := range lines {
 		lines[i] = strings.Repeat("password=x sk-a ", 128)
 	}
+	return lines
+}
+
+// TestRedactSecretsLargeInput: the patterns are RE2 (linear time) and only run on the parts of a line that can match, so
+// adversarial inputs stay correct and fast. The time bound is deliberately generous (a loaded CI host must not fail it);
+// BenchmarkRedactSecrets measures throughput.
+func TestRedactSecretsLargeInput(t *testing.T) {
 	start := time.Now()
-	RedactLines(lines)
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("2000 lines took %s", d)
+	for _, c := range largeRedactInputs() {
+		got, n := RedactSecrets(c.in)
+		want := c.want
+		if want == "" {
+			want = c.in
+		}
+		if got != want || n != c.n {
+			t.Errorf("%s: got %d bytes, %d replacements; want %q, %d", c.name, len(got), n, want, c.n)
+		}
 	}
+	lines := manyRedactLines()
+	if n := RedactLines(lines); n != len(lines)*128 {
+		t.Errorf("2000 lines: %d replacements, want %d", n, len(lines)*128)
+	}
+	if want := strings.Repeat("password="+RedactedMarker+" sk-a ", 128); lines[0] != want || lines[len(lines)-1] != want {
+		t.Errorf("2000 lines: got %q", lines[0])
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("large inputs took %s", d)
+	}
+}
+
+// BenchmarkRedactSecrets reports throughput (MB/s) for the adversarial inputs, many lines full of matches, and typical runtime
+// log lines (mostly without secrets).
+func BenchmarkRedactSecrets(b *testing.B) {
+	for _, c := range largeRedactInputs() {
+		b.Run(strings.ReplaceAll(c.name, " ", "-"), func(b *testing.B) {
+			b.SetBytes(int64(len(c.in)))
+			for b.Loop() {
+				RedactSecrets(c.in)
+			}
+		})
+	}
+	benchLines := func(name string, lines []string) {
+		size := 0
+		for _, l := range lines {
+			size += len(l)
+		}
+		b.Run(name, func(b *testing.B) {
+			b.SetBytes(int64(size))
+			buf := make([]string, len(lines))
+			for b.Loop() {
+				copy(buf, lines)
+				RedactLines(buf)
+			}
+		})
+	}
+	benchLines("many-matches", manyRedactLines())
+	typical := []string{
+		`{"time":"2026-10-26T09:30:00.123Z","level":"INFO","msg":"runtime ready","instance_id":"ins_01j9z3k6x8q2w5e7r9t1y3u5i7","port":3773}`,
+		`{"time":"2026-10-26T09:30:01.456Z","level":"DEBUG","msg":"http request","method":"GET","path":"/api/v1/sessions?limit=50","status":200,"duration_ms":3}`,
+		`{"time":"2026-10-26T09:30:02.789Z","level":"WARN","msg":"provider retry","provider":"anthropic","attempt":2,"error":"upstream returned 529 overloaded"}`,
+		`2026-10-26T09:30:03Z INFO og-init: started process pid=42 user=dev cmd="/opt/opengent/runtime/bin/t3 serve --port 3773"`,
+		`2026-10-26T09:30:04Z INFO sync: skills=3 mcp_servers=2 plugins=1 took=120ms`,
+		`{"time":"2026-10-26T09:30:05Z","level":"INFO","msg":"agent env","ANTHROPIC_API_KEY":"og-ph-anthropic","base_url":"https://gw.example.com/v1"}`,
+		`{"time":"2026-10-26T09:30:06Z","level":"ERROR","msg":"git clone failed","url":"https://user:` + fake("", 20) + `@git.example.com/repo.git"}`,
+		`2026-10-26T09:30:07Z DEBUG headers authorization="Bearer ` + fake("", 32) + `" accept=application/json`,
+	}
+	lines := make([]string, 0, 1000)
+	for i := range 1000 {
+		lines = append(lines, typical[i%len(typical)])
+	}
+	benchLines("typical-log", lines)
 }
 
 func TestInstanceLogSettings(t *testing.T) {
@@ -162,4 +232,132 @@ func TestVisibilitySwitchesInSecurityPolicy(t *testing.T) {
 	if !strings.Contains(string(p.JSON()), `"hide_tenant_egress_rules":true`) {
 		t.Fatalf("stored keys: %s", p.JSON())
 	}
+}
+
+// referenceRedactSecrets is the plain algorithm: every pattern runs over the whole line. RedactSecrets must give the same
+// result; anchors, stop bytes and segments only skip work.
+// hits (if not nil) counts the replacements per pattern.
+func referenceRedactSecrets(line string, hits []int) (string, int) {
+	n := 0
+	for i, p := range logSecretPatterns {
+		locs := p.re.FindAllStringSubmatchIndex(line, -1)
+		if locs == nil {
+			continue
+		}
+		if hits != nil {
+			hits[i] += len(locs)
+		}
+		var b strings.Builder
+		last := 0
+		for _, loc := range locs {
+			from, to := loc[0], loc[1]
+			if len(loc) >= 6 {
+				from, to = loc[4], loc[5]
+			}
+			if from < 0 || strings.HasPrefix(line[from:to], placeholderPrefix) {
+				continue
+			}
+			b.WriteString(line[last:from])
+			b.WriteString(RedactedMarker)
+			last = to
+			n++
+		}
+		b.WriteString(line[last:])
+		line = b.String()
+	}
+	return line, n
+}
+
+// redactFragments build random lines around every pattern's anchors, separators and the characters the fast path treats
+// specially (stop bytes, quotes around "=", ſ / K that fold to ASCII letters, non-ASCII, markers and placeholders).
+var redactFragments = []string{
+	"password", "PassWord", "passwd", "passphrase", "secret", "client_secret", "SECRET", "secret_access_key", "secret-access-key",
+	"AWS_SECRET_ACCESS_KEY", "aws_secretaccesskey", "SecretAccessKey", "api_key", "api-key", "apikey", "API_KEY", "x.api", "access_token",
+	"auth_token", "refresh_token", "private_key", "private-key", "authorization", "Authorization", "AUTHORIZATION", "bearer", "Bearer",
+	"basic", "BASIC", "Token", "Digest", "_authToken", "token", "pa\u017fsword", "ba\u017fic", "private_\u212aey", "secret_access_\u212aey",
+	"sk-", "sk-ant-api03-", "ghp_", "gho_", "github_pat_", "glpat-", "AKIA", "ASIA", "AIza", "xoxb-", "hf_", "eyJ", ".eyJ", "ogvk.",
+	"ogt_", "ogsa_", "ogv_", "npm_", "og-ph-", "og-ph-x", "https://", "postgres://", "x://", "-----BEGIN RSA PRIVATE KEY-----",
+	"-----END RSA PRIVATE KEY-----", "-----BEGIN PUBLIC KEY-----", "PRIVATE KEY-----", RedactedMarker,
+	"=", " = ", "  =", "=  ", ":", ": ", `"`, `'`, `":"`, `": "`, `"="`, ` "`, " ", "  ", "\t", "\n", "\r", "\f", "\v", "&", ",", ";",
+	`"password":"`, `{"client_secret": "`, `"Authorization": "`, `"SecretAccessKey":"`, `"paſsword":"`, "_authToken=", "Bearer ",
+	"Basic ", "Authorization: Token ", "aws_secret_access_key = ", "%3D", "%2F", "%", "@", "/", ".", "-", "_", "\\", `\"`, "\\\n", "[", "]", "{", "}", "~", "+", "=", "==", "é", "中文", "\xff", "\xc5",
+}
+
+func randomRedactLine(r *rand.Rand) string {
+	var b strings.Builder
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	word := func(set string, n int) string {
+		w := make([]byte, n)
+		for i := range w {
+			w[i] = set[r.IntN(len(set))]
+		}
+		return string(w)
+	}
+	for range 1 + r.IntN(14) {
+		switch r.IntN(5) {
+		case 4: // fixed-shape secrets (sometimes one character short or long)
+			d := r.IntN(3) - 1
+			shapes := []string{
+				"AKIA" + word(alphabet[:26]+alphabet[52:], 16+d),
+				"npm_" + word(alphabet, 36+d),
+				"eyJ" + word(alphabet, 8+d) + ".eyJ" + word(alphabet, 9) + "." + word(alphabet+"_-", 8+d),
+				"ogvk." + word(alphabet, 1+r.IntN(4)) + "." + word(alphabet, 20+d),
+				word(alphabet[26:52], 1+r.IntN(5)) + "://" + word(alphabet, r.IntN(4)) + ":" + word(alphabet+"%:", r.IntN(6)) + "@",
+			}
+			b.WriteString(shapes[r.IntN(len(shapes))])
+		case 0, 1:
+			b.WriteString(redactFragments[r.IntN(len(redactFragments))])
+		case 2:
+			sets := []string{alphabet, alphabet[:26] + alphabet[52:], alphabet + "_-", alphabet + "/+="}
+			b.WriteString(word(sets[r.IntN(len(sets))], r.IntN(48)))
+		default:
+			b.WriteString(fake("", 1+r.IntN(44)))
+		}
+	}
+	return b.String()
+}
+
+func TestRedactSecretsMatchesReference(t *testing.T) {
+	r := rand.New(rand.NewPCG(228, 333)) //nolint:gosec // G404: deterministic test input
+	iterations := 30000
+	if testing.Short() {
+		iterations = 3000
+	}
+	matched := 0
+	hits := make([]int, len(logSecretPatterns))
+	for range iterations {
+		line := randomRedactLine(r)
+		got, n := RedactSecrets(line)
+		want, wn := referenceRedactSecrets(line, hits)
+		if got != want || n != wn {
+			t.Fatalf("RedactSecrets(%q) = %q, %d; reference %q, %d", line, got, n, want, wn)
+		}
+		if n > 0 {
+			matched++
+		}
+	}
+	// The generator must actually exercise the patterns.
+	if matched < iterations/10 {
+		t.Fatalf("only %d of %d random lines had a secret", matched, iterations)
+	}
+	for i, h := range hits {
+		if h == 0 {
+			t.Errorf("pattern %d (%s) never matched a random line", i, logSecretPatterns[i].re)
+		}
+	}
+	t.Logf("matches per pattern: %v", hits)
+}
+
+func FuzzRedactSecrets(f *testing.F) {
+	r := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // G404: deterministic seed corpus
+	for range 200 {
+		f.Add(randomRedactLine(r))
+	}
+	f.Fuzz(func(t *testing.T, line string) {
+		got, n := RedactSecrets(line)
+		want, wn := referenceRedactSecrets(line, nil)
+		if got != want || n != wn {
+			t.Fatalf("RedactSecrets(%q) = %q, %d; reference %q, %d", line, got, n, want, wn)
+		}
+	})
 }
