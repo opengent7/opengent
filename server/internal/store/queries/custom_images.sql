@@ -124,7 +124,7 @@ WHERE status IN ('preparing', 'building', 'scanning', 'publishing') GROUP BY ten
 -- name: ListImageBuilderNodes :many
 -- 平台作用域：可以执行构建的 Docker 节点与 K8s / K3s 集群（CI7a，集群作为一个节点；构建机角色的目标，或标记了
 -- build_enabled 的目标）及其进行中的构建数。是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
-SELECT n.id, n.tenant_id, n.target_id, n.arch, n.sandbox_runtimes, n.capacity, n.created_at, t.role, t.build_enabled,
+SELECT n.id, n.tenant_id, n.target_id, n.arch, n.sandbox_runtimes, n.capacity, n.created_at, t.type AS target_type, t.role, t.build_enabled,
        (SELECT count(*) FROM custom_image_builds b
         WHERE b.builder_node_id = n.id AND b.status IN ('preparing', 'building', 'scanning', 'publishing'))::integer AS active_builds
 FROM target_nodes n

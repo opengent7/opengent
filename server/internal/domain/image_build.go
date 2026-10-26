@@ -120,6 +120,8 @@ const MaxBuildLogChunk = 64 << 10
 // BuilderNode 是一台候选构建机节点。
 type BuilderNode struct {
 	ID, TenantID, TargetID string
+	// TargetType 是节点所属目标的类型（docker / kubernetes）：Docker 构建机不使用 Kata（见 BuilderSandboxRuntime）。
+	TargetType             string
 	Arch                   string
 	SandboxRuntimes        []string
 	CPUMillis, MemoryBytes int64
@@ -149,13 +151,19 @@ var kataRuntimes = []string{"kata", "kata-runtime", "kata-qemu", "kata-clh", "ka
 
 // BuilderSandboxRuntime 返回构建容器使用的运行时：优先 gVisor（runsc），其次 Kata；都没有时 require 为真则不可用，
 // 否则为空（节点默认 runc）。
-func BuilderSandboxRuntime(runtimes []string, require bool) (string, bool) {
+//
+// Kata 只用于 K8s / K3s 构建机（emptyDir 可以按 emptydir_mode = "block-plain" 成为客户机中的块设备）。Docker 构建机上
+// Kata 容器的卷与根文件系统总是经 virtio-fs 共享，virtiofsd 按客户机中的原始 UID 检查权限，rootless BuildKit 读不了
+// 基础镜像中子 UID 所有的文件，构建一律失败（2026-10-26 测试机验收），因此 Docker 节点只上报 Kata 时视为没有沙箱运行时。
+func BuilderSandboxRuntime(targetType string, runtimes []string, require bool) (string, bool) {
 	if slices.Contains(runtimes, "runsc") {
 		return "runsc", true
 	}
-	for _, k := range kataRuntimes {
-		if slices.Contains(runtimes, k) {
-			return k, true
+	if targetType != "docker" {
+		for _, k := range kataRuntimes {
+			if slices.Contains(runtimes, k) {
+				return k, true
+			}
 		}
 	}
 	if require {
@@ -203,7 +211,7 @@ func SelectBuilder(nodes []BuilderNode, req BuilderRequirements) (BuilderNode, s
 		if a := archOf(req.Platform); a != "" && n.Arch != a {
 			continue
 		}
-		rt, ok := BuilderSandboxRuntime(n.SandboxRuntimes, req.RequireSandbox)
+		rt, ok := BuilderSandboxRuntime(n.TargetType, n.SandboxRuntimes, req.RequireSandbox)
 		if !ok || n.ActiveBuilds >= BuilderSlots(n, req.CPUMillis, req.MemoryBytes) {
 			continue
 		}

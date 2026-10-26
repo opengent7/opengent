@@ -67,22 +67,29 @@ func TestBuildStatusClasses(t *testing.T) {
 
 func TestBuilderSandboxRuntime(t *testing.T) {
 	cases := []struct {
+		target   string
 		runtimes []string
 		require  bool
 		want     string
 		ok       bool
 	}{
-		{[]string{"runc", "runsc"}, true, "runsc", true},
-		{[]string{"runc", "kata-runtime"}, true, "kata-runtime", true},
-		{[]string{"io.containerd.kata.v2", "runsc"}, true, "runsc", true},
-		{[]string{"runc"}, true, "", false},
-		{nil, true, "", false},
-		{[]string{"runc"}, false, "", true},
+		{"kubernetes", []string{"runc", "runsc"}, true, "runsc", true},
+		{"kubernetes", []string{"runc", "kata-runtime"}, true, "kata-runtime", true},
+		{"kubernetes", []string{"io.containerd.kata.v2", "runsc"}, true, "runsc", true},
+		{"kubernetes", []string{"runc"}, true, "", false},
+		{"kubernetes", nil, true, "", false},
+		{"kubernetes", []string{"runc"}, false, "", true},
+		{"docker", []string{"runc", "runsc"}, true, "runsc", true},
+		{"docker", []string{"runc", "kata", "runsc"}, true, "runsc", true},
+		// Docker 构建机不用 Kata：卷与根文件系统经 virtio-fs 共享，rootless BuildKit 读不了子 UID 所有的文件（2026-10-26 验收）。
+		{"docker", []string{"runc", "kata"}, true, "", false},
+		{"docker", []string{"io.containerd.kata.v2", "kata-runtime"}, true, "", false},
+		{"docker", []string{"runc", "kata"}, false, "", true},
 	}
 	for _, c := range cases {
-		got, ok := BuilderSandboxRuntime(c.runtimes, c.require)
+		got, ok := BuilderSandboxRuntime(c.target, c.runtimes, c.require)
 		if got != c.want || ok != c.ok {
-			t.Errorf("BuilderSandboxRuntime(%v, %v) = %q, %v", c.runtimes, c.require, got, ok)
+			t.Errorf("BuilderSandboxRuntime(%s, %v, %v) = %q, %v", c.target, c.runtimes, c.require, got, ok)
 		}
 	}
 }
@@ -142,6 +149,21 @@ func TestSelectBuilder(t *testing.T) {
 			"tenant builder for its own tenant",
 			[]BuilderNode{big(BuilderNode{ID: "n1", TenantID: tenant, Role: "instances", BuildEnabled: true, Arch: "amd64", SandboxRuntimes: gv})},
 			func(r BuilderRequirements) BuilderRequirements { r.AllowTenantBuilders = true; return r }, "n1", "runsc",
+		},
+		{
+			"kata cluster builder",
+			[]BuilderNode{big(BuilderNode{ID: "n1", TenantID: pool, TargetType: "kubernetes", Role: "builder", Arch: "amd64", SandboxRuntimes: []string{"runc", "kata-qemu", "kata-runtime"}})},
+			nil, "n1", "kata-runtime",
+		},
+		{
+			"docker builder with only kata is not sandboxed for builds",
+			[]BuilderNode{big(BuilderNode{ID: "n1", TenantID: pool, TargetType: "docker", Role: "builder", Arch: "amd64", SandboxRuntimes: []string{"kata", "runc"}})},
+			nil, "", "",
+		},
+		{
+			"docker builder with only kata runs runc when sandboxes are not required",
+			[]BuilderNode{big(BuilderNode{ID: "n1", TenantID: pool, TargetType: "docker", Role: "builder", Arch: "amd64", SandboxRuntimes: []string{"kata", "runc"}})},
+			func(r BuilderRequirements) BuilderRequirements { r.RequireSandbox = false; return r }, "n1", "",
 		},
 		{
 			"tenant builder never builds for another tenant",

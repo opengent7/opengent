@@ -458,7 +458,7 @@
   },
   "builder": {
     "title": "Custom image builder",
-    "poolDescription": "As a builder, this pool machine only runs custom image builds: it no longer runs instances and should not be assigned to tenants. Multi-tenant deployments require gVisor or Kata on the machine (a RuntimeClass on K8s / K3s clusters).",
+    "poolDescription": "As a builder, this pool machine only runs custom image builds: it no longer runs instances and should not be assigned to tenants. Multi-tenant deployments require gVisor (runsc) registered as a Docker runtime on Docker machines, or a gVisor or Kata RuntimeClass on K8s / K3s clusters (Kata on Docker machines is not used for builds).",
     "tenantDescription": "In single-tenant deployments this machine can also build this tenant's images (the deployment must allow tenant builders).",
     "kubernetesHelp": "K8s / K3s clusters need the operator chart installed with builds.enabled=true (in API mode, apply the RBAC manifest again). Builds run as one-shot pods in the opengent-builds namespace.",
     "role": "Role",
