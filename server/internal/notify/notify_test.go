@@ -1,8 +1,9 @@
 package notify
 
 import (
+	"bytes"
 	"context"
-	"io"
+	"errors"
 	"log/slog"
 	"net"
 	"strings"
@@ -23,9 +24,44 @@ type missingTranslation struct{}
 
 func (missingTranslation) T(string, map[string]any, ...string) (string, bool) { return "", false }
 
+type failingMailer struct{ err error }
+
+func (m failingMailer) Send(context.Context, Message) error { return m.err }
+
+func TestNotifierReturnsMailFailureWithoutLogging(t *testing.T) {
+	wantErr := errors.New("smtp unavailable")
+	for _, tc := range []struct {
+		name string
+		send func(*Notifier) error
+	}{
+		{"invitation", func(n *Notifier) error { return n.SendInvitation(t.Context(), Invitation{}) }},
+		{"joined", func(n *Notifier) error { return n.SendJoined(t.Context(), Joined{}) }},
+		{"template", func(n *Notifier) error {
+			return n.SendTemplate(t.Context(), "member@example.com", "en-US", "joined", nil)
+		}},
+		{"sso verification", func(n *Notifier) error {
+			return n.SendSSOVerification(t.Context(), "member@example.com", "en-US", "Tenant", "token")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(logger) })
+			n := New(failingMailer{err: wantErr}, i18n.MustNew(), "https://opengent.test")
+			if err := tc.send(n); !errors.Is(err, wantErr) {
+				t.Fatalf("send error = %v, want %v", err, wantErr)
+			}
+			if logs.Len() != 0 {
+				t.Fatalf("returned mail error must be logged only by its caller: %s", logs.String())
+			}
+		})
+	}
+}
+
 func TestInvitationMail(t *testing.T) {
 	mc := &capture{}
-	n := New(mc, i18n.MustNew(), "https://opengent.example.com", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	n := New(mc, i18n.MustNew(), "https://opengent.example.com")
 	exp := time.Date(2026, 10, 18, 8, 0, 0, 0, time.UTC)
 	// 有序表：每种语言单独断言自己的主题与角色文案（map 遍历顺序随机，不能在循环外依赖"最后一次"的结果）。
 	cases := []struct{ locale, wantSubject, wantRole string }{
@@ -59,7 +95,7 @@ func TestInvitationMail(t *testing.T) {
 }
 
 func TestMailDisabled(t *testing.T) {
-	n := New(nil, i18n.MustNew(), "http://x", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	n := New(nil, i18n.MustNew(), "http://x")
 	if err := n.SendJoined(context.Background(), Joined{To: "a@b.c"}); err != ErrMailDisabled {
 		t.Fatalf("got %v", err)
 	}
@@ -74,7 +110,7 @@ func TestMailDisabled(t *testing.T) {
 
 func TestJoinedMailLink(t *testing.T) {
 	mc := &capture{}
-	n := New(mc, i18n.MustNew(), "https://opengent.example.com", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	n := New(mc, i18n.MustNew(), "https://opengent.example.com")
 	if err := n.SendJoined(context.Background(), Joined{To: "alice@acme.com", Locale: "en-US", TenantName: "Acme", Role: "member"}); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +121,7 @@ func TestJoinedMailLink(t *testing.T) {
 
 func TestSSOVerificationMail(t *testing.T) {
 	mc := &capture{}
-	n := New(mc, i18n.MustNew(), "https://opengent.example.com", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	n := New(mc, i18n.MustNew(), "https://opengent.example.com")
 	if err := n.SendSSOVerification(context.Background(), "alice@acme.com", "en-US", "Acme", "ogv_abc+/"); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +132,7 @@ func TestSSOVerificationMail(t *testing.T) {
 }
 
 func TestNotifierRejectsMissingTemplate(t *testing.T) {
-	n := New(&capture{}, missingTranslation{}, "http://x", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	n := New(&capture{}, missingTranslation{}, "http://x")
 	if err := n.SendJoined(context.Background(), Joined{To: "a@b.c", Locale: "en-US"}); err == nil {
 		t.Fatal("missing subject template must fail")
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"time"
 )
@@ -17,7 +16,6 @@ type Notifier struct {
 	mailer    Mailer
 	tr        translator
 	publicURL string
-	logger    *slog.Logger
 }
 
 type translator interface {
@@ -25,8 +23,8 @@ type translator interface {
 }
 
 // New 创建 Notifier。mailer 为 nil 表示未配置邮件；publicURL 是用户访问平台的地址，用于生成链接。
-func New(mailer Mailer, tr translator, publicURL string, logger *slog.Logger) *Notifier {
-	return &Notifier{mailer: mailer, tr: tr, publicURL: publicURL, logger: logger}
+func New(mailer Mailer, tr translator, publicURL string) *Notifier {
+	return &Notifier{mailer: mailer, tr: tr, publicURL: publicURL}
 }
 
 // MailEnabled 报告是否配置了 SMTP。依赖邮件才能完成的流程据此在写入状态前拒绝。
@@ -102,9 +100,7 @@ func (n *Notifier) send(ctx context.Context, to, locale, key string, data map[st
 		return fmt.Errorf("render %s.body", key)
 	}
 	if err := n.mailer.Send(ctx, Message{To: to, Subject: subject, Body: body}); err != nil {
-		// 只记录模板键与错误，不记录正文（可能含一次性令牌）。
-		n.logger.WarnContext(ctx, "send mail failed", "template", key, "error", err)
-		return err
+		return fmt.Errorf("send %s: %w", key, err)
 	}
 	return nil
 }

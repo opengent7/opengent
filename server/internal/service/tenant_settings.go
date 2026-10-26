@@ -314,7 +314,9 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 	}
 	if s.notifier.MailEnabled() {
 		for _, m := range mails {
-			_ = s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data) // 尽力而为，站内信已写入
+			if err := s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data); err != nil {
+				s.logger.WarnContext(ctx, "tenant policy notification mail not sent", "tenant_id", v.Tenant.ID, "error", err)
+			}
 		}
 	}
 	return v, nil

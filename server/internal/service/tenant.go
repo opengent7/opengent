@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -39,13 +40,16 @@ type TenantService struct {
 	stops    InstanceStopper
 	notifier *notify.Notifier
 	capSync  CapabilitySyncer
+	logger   *slog.Logger
 }
 
 // SetCapabilitySyncer 设置安全策略变更后的实例能力推送（应用组装时注入）。
 func (s *TenantService) SetCapabilitySyncer(syncer CapabilitySyncer) { s.capSync = syncer }
 
 // SetNotifier 设置通知（修改受控访问审批方式时通知全体成员）；不设置时只写审计。
-func (s *TenantService) SetNotifier(n *notify.Notifier) { s.notifier = n }
+func (s *TenantService) SetNotifier(n *notify.Notifier, logger *slog.Logger) {
+	s.notifier, s.logger = n, logger
+}
 
 // InstanceStopper 在调用方的事务中停止匹配的实例（*lifecycle.Queue 满足该接口）。
 type InstanceStopper interface {
