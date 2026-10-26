@@ -1,10 +1,20 @@
 # 成员客户端使用指南（用户 Web 与桌面端）
 
 > 状态：有效
-> 最后核对：2026-10-26（t3code#63：在实例详情中为自己的实例选择 Agent 版本）。此前 2026-10-24（t3code e94b3e9e4：沙箱实例的出站策略警告与升级提示、成员重建沙箱实例、保存在实例上的被拒绝重建与"从快照恢复"；同日 t3code 92e397cef：创建实例的镜像选择与换镜像、镜像警告、沙箱冷启动唤醒与单次运行上限、个人 API Token 与模型 Key、"只用托管条目"提示、打开 IDE 按钮；同日租户的 IDE 设置与重建确认）。此前 2026-10-22（浏览器 IDE：`:open-ide` 与 code-server，客户端按钮另做）。此前 2026-10-20（t3code b9dde93f9：OpenGent 界面多语言）
+> 最后核对：2026-10-26（补充 D-087 自签名安装说明；t3code#63：在实例详情中为自己的实例选择 Agent 版本）。此前 2026-10-24（t3code e94b3e9e4：沙箱实例的出站策略警告与升级提示、成员重建沙箱实例、保存在实例上的被拒绝重建与"从快照恢复"；同日 t3code 92e397cef：创建实例的镜像选择与换镜像、镜像警告、沙箱冷启动唤醒与单次运行上限、个人 API Token 与模型 Key、"只用托管条目"提示、打开 IDE 按钮；同日租户的 IDE 设置与重建确认）。此前 2026-10-22（浏览器 IDE：`:open-ide` 与 code-server，客户端按钮另做）。此前 2026-10-20（t3code b9dde93f9：OpenGent 界面多语言）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/apps/desktop/src/opengent/、t3code/apps/server/src/opengent/、server/internal/gateway/、server/internal/service/instance_ide.go
 
 成员使用 OpenGent 改造版的 T3 Code 客户端使用自己的实例：浏览器打开平台地址即为**用户 Web**（只有平台模式），也可以安装**桌面端**（平台模式 + 本地模式）。管理员的操作见 `guide-admin-tenant.md`；原理见 `arch-client.md`。
+
+## 桌面端安装
+
+当前 macOS / Windows 安装包使用自签名证书。先从平台管理员提供的下载地址取得对应系统与架构的安装包，并核对管理员公布的校验和与签名身份。自签名不提供系统默认信任，安装时可能显示“无法验证开发者”或“Windows 已保护你的电脑”。
+
+- **macOS**：尝试打开应用后，若提示开发者无法验证或未公证，在确认来源与文件完整性后，前往“系统设置 → 隐私与安全性”，找到对应应用并选择“仍要打开”（Open Anyway），按提示确认。具体入口以系统界面为准，见 [Apple 安装指引](https://support.apple.com/en-gb/102445)。
+- **Windows**：若出现 SmartScreen 的未识别应用提示，确认包的来源与完整性后，可在界面提供该选项时选择“更多信息 → 仍要运行”。企业策略可能禁止继续运行，见 [Microsoft SmartScreen 说明](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)。
+- **没有允许入口或被策略阻止**：联系平台或设备管理员。Windows Smart App Control 不提供针对单个应用的放行选项，见 [Microsoft 说明](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)。若提示文件损坏、包含恶意软件或校验不符，也应交由管理员核查。
+
+保持系统防护开启；若设备策略不允许当前包，请联系管理员获取符合策略的安装方式。包校验方法与签名方案见[桌面发布手册](ops-desktop-release.md#当前签名方式与验收)。
 
 ## 登录
 

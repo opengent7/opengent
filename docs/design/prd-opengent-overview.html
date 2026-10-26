@@ -330,7 +330,7 @@
       <div class="card"><div class="icon">◐</div><h3>多语言与多主题 <span class="tag p0">P0</span></h3>
         <ul class="tight"><li>简体中文与英文同为 P0</li><li>明暗模式 × 多个色彩主题</li><li>租户品牌：Logo、名称、主色</li><li>SaaS 控制台风格，⌘K 命令面板</li></ul></div>
       <div class="card"><div class="icon">⌂</div><h3>客户端双模式 <span class="tag p0">P0</span></h3>
-        <ul class="tight"><li>平台模式：登录后连接平台实例</li><li>本地模式：本机运行，可用个人订阅</li><li>随时切换，设置共享、数据隔离</li><li>桌面端签名公证与自动更新</li></ul></div>
+        <ul class="tight"><li>平台模式：登录后连接平台实例</li><li>本地模式：本机运行，可用个人订阅</li><li>随时切换，设置共享、数据隔离</li><li>桌面端自签名与自动更新</li></ul></div>
       <div class="card"><div class="icon">{ }</div><h3>SDK 与服务账号 <span class="tag p1">P1</span></h3>
         <ul class="tight"><li>Go / Python 3.10+ / TypeScript</li><li>从 OpenAPI 生成，带分页、重试、等待操作</li><li>租户服务账号，角色与项目范围可限定</li><li>服务账号不能进入实例</li></ul></div>
       <div class="card"><div class="icon">⬢</div><h3>平台部署 <span class="tag p0">P0</span></h3>
@@ -417,7 +417,7 @@
       <div class="ms p0"><div class="id">M1a</div><div><b>平台基础</b><br /><span class="muted">认证与 RBAC、租户与项目、通知、Docker 目标与隧道、实例生命周期、Gateway 鉴权、Compose 部署</span></div><div class="dep">前置：M0</div></div>
       <div class="ms p0"><div class="id">M1b</div><div><b>治理能力</b><br /><span class="muted">出站白名单与审批、Skill / MCP、三级配额、密钥、休眠唤醒、审计、i18n 与主题、Admin Web</span></div><div class="dep">前置：M1a</div></div>
       <div class="ms p0"><div class="id">M2</div><div><b>K8s / K3s 与数据可靠性</b><br /><span class="muted">统一 Provider 接口、Operator、gVisor、快照与重建、Helm、Gateway 多副本；沙箱平台驱动（P1）</span></div><div class="dep">前置：M1a，可与 M1b 并行</div></div>
-      <div class="ms p0"><div class="id">M3</div><div><b>用户前端</b><br /><span class="muted">T3 Code 改造的 Web 与桌面端、本地模式、签名公证与自动更新</span></div><div class="dep">前置：M0，可与 M1 / M2 并行</div></div>
+      <div class="ms p0"><div class="id">M3</div><div><b>用户前端</b><br /><span class="muted">T3 Code 改造的 Web 与桌面端、本地模式、自签名与自动更新</span></div><div class="dep">前置：M0，可与 M1 / M2 并行</div></div>
       <div class="divider">— 首个可用版本 —</div>
       <div class="ms"><div class="id">M4</div><div><b>SSH 与生命周期完善</b><br /><span class="muted">SSH 主机、长期未用回收、归档恢复、成员离职处理</span></div><div class="dep">前置：M1b</div></div>
       <div class="ms"><div class="id">M5</div><div><b>增强（P1）</b><br /><span class="muted">移动端、SDK 与服务账号、Break-glass、gVisor（Docker）、定时快照、灰度升级、自助注册、离线部署包……</span></div><div class="dep">前置：M0–M3</div></div>

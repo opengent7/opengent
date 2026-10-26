@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# 开发测试阶段桌面安装包的自签名材料（M3 D2，正式证书到位前；见 docs/runtime/ops-desktop-release.md）。
+# 当前桌面交付的自签名材料（M3 D2，D-087；见 docs/runtime/ops-desktop-release.md）。
 #
 #   scripts/desktop-dev-signing.sh init             生成自签代码签名证书（导入独立的钥匙串文件）与 GPG 签名密钥
 #   scripts/desktop-dev-signing.sh unlock           解锁独立钥匙串（构建前执行）
 #   scripts/desktop-dev-signing.sh env              输出构建 macOS 包所需的环境变量（eval "$(… env)"）
 #   scripts/desktop-dev-signing.sh export-windows   从现有 signing.p12 导出 signing.pfx 与公共 signing.cer
 #   scripts/desktop-dev-signing.sh import-macos     将已有 signing.p12 导入独立钥匙串（可恢复 init 的导入失败）
-#   scripts/desktop-dev-signing.sh checksums DIR    为 DIR 中的 Linux 包生成 SHA256SUMS 并用开发 GPG 密钥签名
+#   scripts/desktop-dev-signing.sh checksums DIR    为 DIR 中的 Linux 包生成 SHA256SUMS 并用 GPG 密钥签名
 #
 # 所有材料放在 OPENGENT_DEV_SIGNING_DIR（默认 ~/.opengent-dev-signing，权限 0700）：不修改登录钥匙串、
-# 不加入钥匙串搜索列表、不使用 ~/.gnupg。这些证书与密钥只用于开发测试，不得用于对外分发，也不得提交到仓库；
-# CI 中以密钥库保存 signing.p12 与其密码。
+# 不加入钥匙串搜索列表、不使用 ~/.gnupg。私钥、含私钥的证书容器与口令不得入库、写入日志或随安装包分发；
+# CI 中以密钥库保存 signing.p12 与其密码。公开证书与 GPG 公钥可供核对；自签名不提供系统默认信任。
 set -euo pipefail
 
 dir=${OPENGENT_DEV_SIGNING_DIR:-$HOME/.opengent-dev-signing}

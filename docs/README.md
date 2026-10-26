@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-10-25（基线提交 a9a48d58；plan-m3-client、plan-model-gateway-plugins、plan-api-and-data-model、plan-execution-runtime 的状态按已合并工作核对，均仍有未完成项，保留在 design/）。此前同日（基线提交 03bd57ec；M4、M5 计划已完成并删除：有效内容并入 runtime/（spec-lifecycle-policy、spec-instance-state-machine、ops-ssh-target、guide-admin-tenant、arch-platform），M5 未做的客户端全量翻译与移动端在 plan-m6-p2.md 第九节"待办"）。此前同日（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
+> 最后核对：2026-10-26（基线提交 3fe1e41f；更新桌面自签名方案、PRD v1.31 与 D1 / D2 状态；其余索引沿用原核对记录）。此前 2026-10-25（基线提交 a9a48d58；plan-m3-client、plan-model-gateway-plugins、plan-api-and-data-model、plan-execution-runtime 的状态按已合并工作核对，均仍有未完成项，保留在 design/）。此前同日（基线提交 03bd57ec；M4、M5 计划已完成并删除：有效内容并入 runtime/（spec-lifecycle-policy、spec-instance-state-machine、ops-ssh-target、guide-admin-tenant、arch-platform），M5 未做的客户端全量翻译与移动端在 plan-m6-p2.md 第九节"待办"）。此前同日（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -107,14 +107,14 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
-| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求设计文档 v1.30（已确认，当前需求基线，含 M0 结论） |
+| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求设计文档 v1.31（已确认，当前需求基线，含 M0 结论与桌面自签名方案） |
 | [prd-opengent-overview.html](design/prd-opengent-overview.html) | 有效 | 需求概览页（单文件 HTML，浏览器直接打开）：系统是什么、架构、租户与角色、核心能力、生命周期、典型流程、推进计划；内容随 PRD 更新 |
 | [plan-api-and-data-model.md](design/plan-api-and-data-model.md) | 进行中 | 平台 API、Gateway 代理、隧道协议与数据模型初版设计（从 PRD §15–16 拆出） |
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |
 | [plan-m6-p2.md](design/plan-m6-p2.md) | 进行中 | M6 执行计划：P2 功能（只读分享、MCP 端点、端口预览、定时任务、平台资源池、LLM 代理等）的顺序与设计 |
 | [plan-m7-sandbox-drivers.md](design/plan-m7-sandbox-drivers.md) | 进行中 | M7 执行计划：Vercel Sandbox 与 Daytona 驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）的能力映射、框架改动、规则翻译与红线、一致性测试与真实验收、PR 拆分 |
 | [plan-custom-images.md](design/plan-custom-images.md) | 进行中 | 自定义镜像（PRD §9.6）：受限规范、平台构建机上的一次性构建、内置仓库与按租户拉取凭据、漏洞扫描与验证、数据模型与接口、各目标支持与 PR 拆分 |
-| [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项；只剩等待正式签名证书的 D1 / D2 |
+| [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项；D1 与 D2 当前自签名方案已完成，CI 与各平台执行记录单独跟踪 |
 | [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 进行中 | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
 | [plan-e2b-public-relay.md](design/plan-e2b-public-relay.md) | 进行中（PR1–PR3 已实现，待真实环境验收） | 沙箱目标的公网中继（E2B 兼容回退）：按端口透传 TCP、Gateway 向外连接中继、中继证书与指纹固定、目标级平台入口、故障模式、PR 拆分与真实 E2B 验收 |
 | [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 进行中 | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |
@@ -127,7 +127,7 @@ flowchart LR
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
 | [ops-t3code-sync.md](runtime/ops-t3code-sync.md) | 有效 | T3 Code 私有镜像与上游同步流程 |
-| [ops-desktop-release.md](runtime/ops-desktop-release.md) | 有效 | 桌面端打包与签名：开发测试阶段的自签名材料、macOS / Linux 签名与核对、CI 密钥、正式签名计划 |
+| [ops-desktop-release.md](runtime/ops-desktop-release.md) | 有效 | 桌面端打包与分发：macOS / Windows 自签名、Linux 校验和与 GPG 签名、CI 密钥、安装与更新验收 |
 | [ops-local-dev.md](runtime/ops-local-dev.md) | 有效 | 本地开发：工具链、常用命令、go run 调试、集成测试注意事项 |
 | [ops-deploy-compose.md](runtime/ops-deploy-compose.md) | 有效 | 单机 Compose 部署：首次启动、接入同机 Docker 机器、Runtime 镜像、使用实例、端到端检查、排障 |
 | [ops-deploy-helm.md](runtime/ops-deploy-helm.md) | 有效 | 平台 Helm Chart：安装、对外暴露（HTTP、节点注册与隧道）、数据库与对象存储、密钥与 CA 的生成与沿用、安全设置与当前限制 |
