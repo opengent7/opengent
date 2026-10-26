@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -18,6 +20,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 )
 
@@ -233,4 +236,68 @@ func TestInviteWithoutMailConfigured(t *testing.T) {
 	if r.body["email_sent"] != false || r.body["invitation_token"] != nil {
 		t.Fatalf("without SMTP the invitation is created but its token stays private: %v", r.body)
 	}
+}
+
+func TestNotificationMailFailureIsLoggedOnceWithoutRollingBack(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = fmt.Fprint(conn, "421 test mail unavailable\r\n")
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-done
+	})
+	c := newClient(t, nil)
+	w := setupWorld(t, c)
+	cfg := testConfig()
+	cfg.Mail = config.Mail{SMTPAddr: ln.Addr().String(), From: "noreply@opengent.test", Timeout: time.Second}
+	var logs syncBuffer
+	c.h, err = app.NewServerHandler(t.Context(), cfg, db, fastArgon, slog.New(slog.NewJSONHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { checkAuditLogs(t, &logs) })
+	for _, tc := range []struct{ name, email, status string }{
+		{"invitation", "failure-" + w.slugA + "@example.com", "invited"},
+		{"joined", "memberb-" + w.slugA + "@example.com", "joined"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(logs.String())
+			r := c.do(http.MethodPost, "/tenants/"+w.slugA+"/members", map[string]any{"email": tc.email, "role": "member"}, bearer(w.adminA))
+			expect(t, r, http.StatusCreated, "")
+			if r.str("status") != tc.status || r.body["email_sent"] != false {
+				t.Fatalf("mail failure must not roll back membership or invitation: %v", r.body)
+			}
+			out := logs.String()[before:]
+			if strings.Count(out, "test mail unavailable") != 1 || !strings.Contains(out, "member notification mail not sent") {
+				t.Errorf("mail failure must be logged once by the member service: %s", out)
+			}
+		})
+	}
+	t.Run("policy", func(t *testing.T) {
+		before := len(logs.String())
+		r := c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{"min_sandbox_level": "standard", "allow_member_capabilities": true, "allow_mcp_endpoint": true}, bearer(w.adminA))
+		expect(t, r, http.StatusOK, "")
+		out := logs.String()[before:]
+		failures := strings.Count(out, "test mail unavailable")
+		if failures == 0 || strings.Count(out, "tenant policy notification mail not sent") != failures {
+			t.Errorf("each mail failure must be logged once by the tenant service: %s", out)
+		}
+		r = c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.adminA))
+		if r.body["security_policy"].(map[string]any)["allow_mcp_endpoint"] != true {
+			t.Fatal("mail failure rolled back the policy change")
+		}
+	})
 }

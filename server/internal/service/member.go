@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -44,11 +45,12 @@ type MemberService struct {
 	clock    clock.Clock
 	notifier Notifier
 	stops    InstanceStopper
+	logger   *slog.Logger
 }
 
 // NewMemberService 创建 MemberService。
-func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Clock, n Notifier, stops InstanceStopper) *MemberService {
-	return &MemberService{store: s, audit: rec, hasher: h, clock: c, notifier: n, stops: stops}
+func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Clock, n Notifier, stops InstanceStopper, logger *slog.Logger) *MemberService {
+	return &MemberService{store: s, audit: rec, hasher: h, clock: c, notifier: n, stops: stops, logger: logger}
 }
 
 // TenantMember 是租户成员。
@@ -239,6 +241,9 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 		})
 	}
 	res.EmailSent = mailErr == nil
+	if mailErr != nil && !errors.Is(mailErr, notify.ErrMailDisabled) {
+		s.logger.WarnContext(ctx, "member notification mail not sent", "tenant_id", sc.TenantID, "error", mailErr)
+	}
 	return res, nil
 }
 

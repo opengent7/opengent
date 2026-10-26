@@ -318,7 +318,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	} else {
 		logger.WarnContext(ctx, "mail.smtp_addr is not set; emails will not be sent")
 	}
-	notifier := notify.New(mailer, tr, cfg.HTTP.PublicURL, logger)
+	notifier := notify.New(mailer, tr, cfg.HTTP.PublicURL)
 	masterKey, err := secret.ParseMasterKey(cfg.Secrets.MasterKey)
 	if err != nil {
 		return nil, err
@@ -559,7 +559,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		instances.EnableSnapshots()
 	}
 	tenants := service.NewTenantService(db, rec, hasher, lc.Queue)
-	tenants.SetNotifier(notifier)
+	tenants.SetNotifier(notifier, logger.With("component", "tenants"))
 	breakGlass := service.NewBreakGlassService(db, rec, clk, notifier, instances, pairing, logger.With("component", "break-glass"))
 	bus := pubsub.NewPostgres(db.Pool(), logger)
 	policies := service.NewLifecyclePolicyService(db, rec, clk)
@@ -620,7 +620,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
-		Members:         service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue),
+		Members:         service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue, logger.With("component", "members")),
 		ServiceAccounts: service.NewSAService(db, rec, clk),
 		BreakGlass:      breakGlass,
 		MCP:             mcpEndpoints,
