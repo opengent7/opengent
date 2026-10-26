@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/opengent7/opengent/server/internal/egress"
+	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
 // 模型供应商类型（需求文档 §6.5）：M1a 支持 Anthropic 兼容接口（Claude Code）与 OpenAI 兼容接口（Codex）。

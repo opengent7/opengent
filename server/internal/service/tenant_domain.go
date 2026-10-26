@@ -122,7 +122,7 @@ func (s *TenantDomainService) List(ctx context.Context, pageSize int, pageToken 
 func (s *TenantDomainService) Create(ctx context.Context, name string) (sqlc.TenantDomain, error) {
 	var out sqlc.TenantDomain
 	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
-		normalized, err := domain.NormalizeTenantDomain(name)
+		normalized, err := normalizeTenantDomain(name)
 		if err != nil {
 			return invalidArgument("domain", err)
 		}
@@ -239,7 +239,7 @@ func (s *TenantDomainService) Delete(ctx context.Context, id string) error {
 
 func lookupSSORoute(ctx context.Context, db Store, email string, requiredOnly bool) (sqlc.GetSSORouteRow, error) {
 	var route sqlc.GetSSORouteRow
-	name := domain.EmailDomain(email)
+	name := emailDomain(email)
 	if !validEmail(domain.NormalizeEmail(email)) || name == "" {
 		return route, pgx.ErrNoRows
 	}

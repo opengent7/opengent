@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -78,23 +77,6 @@ func (b Branding) AssetIDs() []string {
 func (b Branding) JSON() []byte {
 	raw, _ := json.Marshal(b) // 只含字符串字段，不会失败
 	return raw
-}
-
-// ValidateBrandImage 校验品牌图片：大小不超过上限，实际内容与声明的类型一致且只允许 PNG、JPEG、WebP。
-// 不接受 SVG：素材公开读取，SVG 可以携带脚本。
-func ValidateBrandImage(contentType string, data []byte) error {
-	if len(data) > MaxBrandImageBytes {
-		return ErrBrandImageTooLarge
-	}
-	switch contentType {
-	case "image/png", "image/jpeg", "image/webp":
-	default:
-		return ErrInvalidBrandImage
-	}
-	if len(data) == 0 || http.DetectContentType(data) != contentType {
-		return ErrInvalidBrandImage
-	}
-	return nil
 }
 
 // SecurityPolicy 是租户安全策略（需求文档 §6.8.5）。出站策略与 Break-glass 审批方式随对应功能加入。

@@ -403,7 +403,7 @@ type BrandAsset struct {
 
 // CreateBrandAsset 为当前租户上传品牌图片（租户管理员）。
 func (s *TenantService) CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*BrandAsset, error) {
-	if err := domain.ValidateBrandImage(contentType, data); err != nil {
+	if err := validateBrandImage(contentType, data); err != nil {
 		return nil, invalidArgument("data", err)
 	}
 	sc, p, err := scopeAndPrincipal(ctx)

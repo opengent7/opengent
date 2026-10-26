@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/opengent7/opengent/server/internal/egress"
+	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
 // Agent 的种类（M6 A1，D-074）：builtin 是 T3 原生 Provider（Claude Code、Codex 等），acp 是经 T3 acpRegistry 驱动、
