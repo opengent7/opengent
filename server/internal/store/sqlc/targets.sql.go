@@ -2137,6 +2137,50 @@ func (q *Queries) UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbe
 	return result.RowsAffected(), nil
 }
 
+const updateNodeInfo = `-- name: UpdateNodeInfo :execrows
+UPDATE target_nodes
+SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
+    sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, cluster = $12, updated_at = now()
+WHERE id = $1
+`
+
+type UpdateNodeInfoParams struct {
+	ID              string
+	Hostname        string
+	AgentVersion    string
+	Os              string
+	Arch            string
+	Kernel          string
+	FormFactor      string
+	Kvm             bool
+	SandboxRuntimes []string
+	CgroupVersion   string
+	Capacity        []byte
+	Cluster         []byte
+}
+
+// 节点在连接期间重新上报的能力（与 UpdateNodeOnConnect 相同的列，不改连接时间与防火墙状态）。
+func (q *Queries) UpdateNodeInfo(ctx context.Context, arg UpdateNodeInfoParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateNodeInfo,
+		arg.ID,
+		arg.Hostname,
+		arg.AgentVersion,
+		arg.Os,
+		arg.Arch,
+		arg.Kernel,
+		arg.FormFactor,
+		arg.Kvm,
+		arg.SandboxRuntimes,
+		arg.CgroupVersion,
+		arg.Capacity,
+		arg.Cluster,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateNodeOnConnect = `-- name: UpdateNodeOnConnect :execrows
 UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,

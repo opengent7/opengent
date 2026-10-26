@@ -283,7 +283,7 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	agent.CleanupOrphanBuilds(ctx)
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,
-		Node: agent.NodeInfo, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
+		Node: agent.NodeInfo, NodeRefresh: tunnel.DefaultNodeRefresh, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
 		Handler: agent, Dial: agent.Dial, Logger: logger,
 	})
 	agent.SetSender(tun)
@@ -365,7 +365,7 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 	agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,
-		Node: agent.NodeInfo, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
+		Node: agent.NodeInfo, NodeRefresh: tunnel.DefaultNodeRefresh, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
 		Handler: agent, Dial: agent.Dial, Logger: logger,
 	})
 	agent.SetSender(tun)

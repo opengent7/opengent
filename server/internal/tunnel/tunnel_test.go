@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -585,4 +586,64 @@ func TestSendAfterDisconnectFailsFast(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("Send never reported ErrNotConnected after the hub went away")
+}
+
+// TestNodeInfoRefresh：能力（沙箱运行时、集群 RuntimeClass 等）在连接期间变化时，Agent 不重连，按周期发送一次 NodeInfo；
+// 没有变化时不发送。
+func TestNodeInfoRefresh(t *testing.T) {
+	p := startPlatform(t)
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu       sync.Mutex
+		runtimes = []string{"runc", "kata"}
+	)
+	_, _, _ = p.startAgent(e, nil, func(c *AgentConfig) {
+		c.NodeRefresh = 50 * time.Millisecond
+		c.Node = func() *tunnelv1.NodeInfo {
+			mu.Lock()
+			defer mu.Unlock()
+			return &tunnelv1.NodeInfo{Hostname: "node-1", SandboxRuntimes: slices.Clone(runtimes)}
+		}
+	})
+	waitFor(t, p.rec.connected, "connect")
+	quiet := time.After(400 * time.Millisecond)
+	for done := false; !done; {
+		select {
+		case m := <-p.rec.messages:
+			if m.GetNodeInfo() != nil {
+				t.Fatalf("unchanged capabilities must not be re-reported: %v", m.GetNodeInfo())
+			}
+		case <-quiet:
+			done = true
+		}
+	}
+	mu.Lock()
+	runtimes = []string{"runc", "runsc"}
+	mu.Unlock()
+	for {
+		m := waitFor(t, p.rec.messages, "node info update")
+		if n := m.GetNodeInfo(); n != nil {
+			if !slices.Equal(n.GetSandboxRuntimes(), []string{"runc", "runsc"}) {
+				t.Fatalf("updated runtimes: %v", n.GetSandboxRuntimes())
+			}
+			break
+		}
+	}
+	if p.rec.count(e.NodeID) != 1 {
+		t.Fatal("a capability update must not reconnect the tunnel")
+	}
+	quiet = time.After(400 * time.Millisecond)
+	for done := false; !done; {
+		select {
+		case m := <-p.rec.messages:
+			if m.GetNodeInfo() != nil {
+				t.Fatal("the same update must be sent once")
+			}
+		case <-quiet:
+			done = true
+		}
+	}
 }

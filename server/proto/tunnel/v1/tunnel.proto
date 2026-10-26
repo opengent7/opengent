@@ -148,6 +148,9 @@ message AgentMessage {
     VolumeUsage volume_usage = 7;
     ImageBuildLog image_build_log = 8;
     ImageBuildStatus image_build_status = 9;
+    // 连接期间能力发生变化（例如注册了 runsc、增删了 RuntimeClass）时重新上报的节点信息，内容与 Hello 相同；
+    // 控制面据此更新沙箱运行时、容量与集群信息，不需要重连。旧版控制面忽略该消息。
+    NodeInfo node_info = 10;
   }
 }
 

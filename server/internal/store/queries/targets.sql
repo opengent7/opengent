@@ -128,6 +128,13 @@ SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_fac
     updated_at = now()
 WHERE id = $1;
 
+-- name: UpdateNodeInfo :execrows
+-- 节点在连接期间重新上报的能力（与 UpdateNodeOnConnect 相同的列，不改连接时间与防火墙状态）。
+UPDATE target_nodes
+SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
+    sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, cluster = sqlc.arg('cluster'), updated_at = now()
+WHERE id = $1;
+
 -- name: UpdateNodeHeartbeat :execrows
 UPDATE target_nodes SET used = $2, running_instances = $3, last_heartbeat_at = $4 WHERE id = $1;
 

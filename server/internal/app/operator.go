@@ -175,7 +175,7 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 	}
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: id.HubAddr, ServerName: id.ServerName, CA: id.CA, Certs: store,
-		Node: agent.NodeInfo, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
+		Node: agent.NodeInfo, NodeRefresh: tunnel.DefaultNodeRefresh, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
 		Handler: agent, Dial: agent.Dial, Logger: logger,
 	})
 	agent.SetSender(tun)
