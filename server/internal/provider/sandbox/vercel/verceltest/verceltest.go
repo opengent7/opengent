@@ -39,7 +39,11 @@ const (
 
 // AgentCommand 返回以 agent 身份执行 script 的命令请求体（命令以 root 运行，runuser 切换到 agent）。
 func AgentCommand(script string, env map[string]string) map[string]any {
-	return map[string]any{"command": "runuser", "args": []string{"-u", "agent", "--", "/bin/sh", "-c", script}, "env": env}
+	cmd := map[string]any{"command": "runuser", "args": []string{"-u", "agent", "--", "/bin/sh", "-c", script}}
+	if env != nil {
+		cmd["env"] = env // Vercel 拒绝 "env": null（400）
+	}
+	return cmd
 }
 
 // SessionCap 是会话上限（Pro / Enterprise）。
@@ -324,6 +328,11 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, f.status, f.code, "injected failure")
 			return
 		}
+	}
+	// 与真实 Vercel 相同：POST 必须带 JSON 正文（没有 Content-Type 时 415）。
+	if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		apiErr(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Unsupported Media Type")
+		return
 	}
 	var body map[string]any
 	raw, _ := io.ReadAll(io.LimitReader(r.Body, 8<<20))

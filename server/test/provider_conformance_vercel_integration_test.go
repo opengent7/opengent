@@ -4,6 +4,7 @@ package test
 
 import (
 	"bufio"
+	"cmp"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -468,8 +469,11 @@ func TestVercelConformance(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.EnrollListenAddr = enrollListen })
 	hubListen, hubPublic := listenOn()
 	serveHubOn(t, lp, hubListen)
+	// Vercel 的防火墙核对 SNI 解析到的地址（2026-10-26 实测：SNI localhost 连平台 IP 被重置），实例的 tunnel.server_name
+	// 必须是解析到平台地址的公网主机名。
+	serverName := cmp.Or(os.Getenv("OPENGENT_TEST_TUNNEL_SERVER_NAME"), "localhost")
 	install := service.InstallInfo{
-		EnrollAddr: enrollPublic, HubAddr: hubPublic, ServerName: "localhost",
+		EnrollAddr: enrollPublic, HubAddr: hubPublic, ServerName: serverName,
 		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()),
 	}
 	allowedDomain := os.Getenv("OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN")

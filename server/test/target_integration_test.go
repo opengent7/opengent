@@ -96,7 +96,7 @@ func startNodePlatformWith(t *testing.T, built *app.Server, handler tunnel.NodeH
 func startNodePlatformListen(t *testing.T, built *app.Server, handler tunnel.NodeHandler, enrollListen string) *nodePlatform {
 	t.Helper()
 	np := &nodePlatform{t: t, built: built}
-	cert, err := built.CA.IssueServer([]string{"localhost"}, time.Hour)
+	cert, err := built.CA.IssueServer(testServerNames(), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func startNodePlatformListen(t *testing.T, built *app.Server, handler tunnel.Nod
 
 func (np *nodePlatform) serveHub(addr string) {
 	np.t.Helper()
-	cert, err := np.built.CA.IssueServer([]string{"localhost"}, time.Hour)
+	cert, err := np.built.CA.IssueServer(testServerNames(), time.Hour)
 	if err != nil {
 		np.t.Fatal(err)
 	}

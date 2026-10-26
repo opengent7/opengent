@@ -465,7 +465,7 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 			return err
 		}
 		if s.Sandbox.Status == "running" && s.Sandbox.CurrentSessionID != "" {
-			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(s.Sandbox.CurrentSessionID)+"/stop", nil, nil, nil)
+			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(s.Sandbox.CurrentSessionID)+"/stop", nil, map[string]any{}, nil) // 不带 JSON 正文时 415
 			if err != nil && !isGone(err) && !isBusy(err) && !isNotFound(err) {
 				return fmt.Errorf("vercel: stop sandbox %s: %w", name, err)
 			}
