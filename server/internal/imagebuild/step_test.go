@@ -339,6 +339,23 @@ func TestStepsScanFailures(t *testing.T) {
 			}
 		})
 	}
+	t.Run("first database source fails", func(t *testing.T) {
+		e := newStepEnv(t)
+		missing := e.reg.host + "/opengent/platform/missing:2"
+		e.request.DBRepositories = []string{missing, e.dbArtRepo}
+		code, out, o := e.run(t, "prepare")
+		if code != 0 {
+			t.Fatalf("prepare: %+v\n%s", o, out)
+		}
+		// 切换来源的原因写进构建日志。
+		want := "[prepare] could not download the db vulnerability database from " + missing + " (not found): "
+		if !strings.Contains(out, want) || !strings.Contains(out, "; trying "+e.dbArtRepo+"\n") {
+			t.Fatalf("log lacks the fallback reason:\n%s", out)
+		}
+		if _, ok := ReadScanDBMeta(filepath.Join(e.trivy, VulnDB.Kind), VulnDB); !ok {
+			t.Fatal("the second source should provide the database")
+		}
+	})
 	t.Run("database download fails", func(t *testing.T) {
 		e := newStepEnv(t)
 		e.request.DBRepositories = []string{e.reg.host + "/opengent/platform/missing:2"}

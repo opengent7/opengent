@@ -74,8 +74,9 @@ func readScanDBMeta(dir, file string) (scanDBMeta, bool) {
 	return imagebuild.ReadScanDBMeta(dir, imagebuild.ScanDBKind{File: file})
 }
 
-// ensureScanDB 返回可用的漏洞库目录与元数据：库不存在或已过期时按顺序从 repos 下载；下载失败时用已有的库。
-func (r *buildRunner) ensureScanDB(ctx context.Context, k scanDBKind, repos []string, auth *tunnelv1.RegistryAuth, log io.Writer) (string, scanDBMeta, error) {
+// ensureScanDB 返回可用的漏洞库目录与元数据：库不存在或已过期时按顺序从 repos 下载（每个来源的失败原因写进构建日志）；
+// 全部失败时用已有的库。
+func (r *buildRunner) ensureScanDB(ctx context.Context, buildID string, k scanDBKind, repos []string, auth *tunnelv1.RegistryAuth, log io.Writer) (string, scanDBMeta, error) {
 	root := filepath.Join(r.opts.WorkDir, "trivy")
 	dir := filepath.Join(root, k.Kind)
 	l := r.dbs.lock(k.Kind)
@@ -99,10 +100,23 @@ func (r *buildRunner) ensureScanDB(ctx context.Context, k scanDBKind, repos []st
 		return "", meta, fmt.Errorf("the %s vulnerability database is not available on this build machine", k.Kind)
 	}
 	var errs []error
-	for _, repo := range repos {
+	for i, repo := range repos {
 		_, _ = fmt.Fprintf(log, "[scan] downloading the %s vulnerability database from %s\n", k.Kind, repo)
 		if err := r.downloadScanDB(ctx, k, repo, auth, root, dir); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", repo, err))
+			if ctx.Err() != nil {
+				break
+			}
+			next := ""
+			if i+1 < len(repos) {
+				next = repos[i+1]
+			}
+			// 每个来源的失败原因都写进构建日志与 Node Agent 日志（之前只在全部来源失败时记录，切换来源的原因无从查起）。
+			_, _ = io.WriteString(log, imagebuild.ScanDBSourceFailure("scan", k, repo, next, err, auth.GetToken()))
+			if r.logger != nil {
+				r.logger.Warn("vulnerability database source unavailable", "build_id", buildID, "kind", k.Kind, "repo", repo,
+					"reason", imagebuild.ScanDBFailureReason(err), "next", next, "error", redact(err.Error(), auth.GetToken()))
+			}
 			continue
 		}
 		if m, ok := readScanDBMeta(dir, k.File); ok {
@@ -150,7 +164,7 @@ func (r *buildRunner) scanImage(ctx context.Context, m *tunnelv1.RunImageBuild, 
 		return &tunnelv1.ImageScanResult{Ok: false, Error: msg}
 	}
 	cfg := m.GetScan()
-	dbDir, meta, err := r.ensureScanDB(ctx, vulnDB, cfg.GetDbRepositories(), cfg.GetDbAuth(), log)
+	dbDir, meta, err := r.ensureScanDB(ctx, m.GetBuildId(), vulnDB, cfg.GetDbRepositories(), cfg.GetDbAuth(), log)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -168,7 +182,7 @@ func (r *buildRunner) scanImage(ctx context.Context, m *tunnelv1.RunImageBuild, 
 	}
 	javaVol := ""
 	if repos := cfg.GetJavaDbRepositories(); len(repos) > 0 || r.hasLocalDB(javaDB) {
-		if jdir, _, err := r.ensureScanDB(ctx, javaDB, repos, cfg.GetDbAuth(), log); err == nil {
+		if jdir, _, err := r.ensureScanDB(ctx, m.GetBuildId(), javaDB, repos, cfg.GetDbAuth(), log); err == nil {
 			if javaVol, err = r.scanDBVolume(ctx, javaDB, jdir); err != nil {
 				javaVol = ""
 			}
