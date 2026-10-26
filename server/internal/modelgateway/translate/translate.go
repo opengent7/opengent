@@ -168,7 +168,8 @@ func stopEnds(upstream wire.Protocol) bool {
 // Stream translates an upstream SSE reply (protocol upstream) into a streaming reply to the client (protocol
 // client) on w. r is the client's request as ParseRequest gave it. A failed or cut reply ends with an error
 // event of the client's protocol carrying OpenGent's fixed text. The error is a read error of body (the
-// caller's ctx cancelled, the connection lost), ErrUpstreamFailed or ErrEndedShort.
+// caller's ctx cancelled, the connection lost), wire.ErrSSEEventTooLarge,
+// ErrUpstreamFailed or ErrEndedShort.
 func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.ResponseWriter, opt Options) (Outcome, error) {
 	clk := opt.Clock
 	if clk == nil {
@@ -225,7 +226,7 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 
 // Collect reads a whole upstream SSE reply (protocol upstream) and renders it as the non-streaming reply of
 // protocol client. A reply that failed before saying anything, or ended short, is an error (ErrUpstreamFailed,
-// ErrEndedShort, or a read error of body) and renders nothing.
+// ErrEndedShort, wire.ErrSSEEventTooLarge, or a read error of body) and renders nothing.
 func Collect(client, upstream wire.Protocol, r *Request, body io.Reader, opt Options) ([]byte, Outcome, error) {
 	dec := decoderFor(upstream)
 	var col collector
