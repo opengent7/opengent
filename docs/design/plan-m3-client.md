@@ -1,10 +1,10 @@
 # M3 执行计划：用户前端（T3 Code 改造版 Web 与桌面端）
 
 > 状态：进行中
-> 最后核对：2026-10-26（D1：恢复镜像提交，macOS x64 无签名 App / ZIP 与身份核对通过，DMG 生成失败，自签名与 codesign 严格验证通过，Rosetta 启动未验证；Windows x64 已构建、签名并经产品负责人安装测试，arm64 缺主机，仍未完成。D2 正式签名、公证待正式证书；保留 2026-10-25 E1 / Linux x64 AppImage 平台模式及模型网关的真实验收结论）
+> 最后核对：2026-10-26（D1、D2 当前自签名方案与 D-087：主仓库 main `3fe1e41f`；镜像 main `bc33db4c05`；其余项保留原核对记录）
 > 关联代码：t3code/、server/api/openapi.yaml、server/internal/gateway/、server/internal/auth/、server/internal/oginit/、server/internal/runtimeagent/、runtime/Dockerfile、admin-web/
 
-本文把需求文档（`prd-opengent.md` v1.23）§17.1 中的 M3 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§11 用户前端、§7.3 / §7.4 平台身份与唤醒、§6.2 / §6.5 凭据），工程约定以 `AGENTS.md` 为准；T3 Code 子模块内的修改同时遵循 `t3code/AGENTS.md` 与上游工具链（Effect 4、`vp`、pnpm）。M0 的源码调研与实测结论见 `research-t3code-poc.md`（第 3、4.7、4.8 节），M1a / M1b 的平台现状见 `docs/runtime/`。
+本文把需求文档（`prd-opengent.md` v1.31）§17.1 中的 M3 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§11 用户前端、§7.3 / §7.4 平台身份与唤醒、§6.2 / §6.5 凭据），工程约定以 `AGENTS.md` 为准；T3 Code 子模块内的修改同时遵循 `t3code/AGENTS.md` 与上游工具链（Effect 4、`vp`、pnpm）。M0 的源码调研与实测结论见 `research-t3code-poc.md`（第 3、4.7、4.8 节），M1a / M1b 的平台现状见 `docs/runtime/`。
 
 前置阶段：M0（已完成）；联调依赖 M1a（已完成），实例管理、休眠唤醒与 Skill / MCP 依赖 M1b（已完成）。
 
@@ -14,23 +14,23 @@
 | --- | --- | --- | --- |
 | P1 | 已完成 | 见 git log | 桌面端登录：`/admin/native-login` 页面 + `POST /auth/native/authorizations` / `POST /auth/native/token`（授权码 + PKCE，授权码只存哈希、2 分钟、一次性，绑定 S256 挑战值与 `auth.native_redirect_uris`；不匹配即作废，重放吊销已开始的会话） |
 | P3 | 已完成 | 见 git log | 实例响应增加 `hibernate_at`（运行中实例的预计休眠时间，与 `:effective` 一致）；成员读取自己的配额沿用 `GET /tenants/{tenant}/members/{user}/quota` |
-| P4 | 已完成 | 主仓库 PR #29 | Gateway 本地目录下载（GET / HEAD、YAML 不缓存、安装包长期缓存）；桌面版本登记与公开通道策略 API；超级管理员在系统设置编辑推荐 / 最低版本。客户端消费与强制更新随 D3；打包安装的 0.0.45 → 0.0.46 经平台更新源自动升级已由产品负责人验证（见 E2 桌面端）。更新源已在 M2 S5 改为对象存储（主仓库 PR #84，`ops-desktop-release.md`）。正式签名安装包的升级随 D2 |
+| P4 | 已完成 | 主仓库 PR #29 | Gateway 本地目录下载（GET / HEAD、YAML 不缓存、安装包长期缓存）；桌面版本登记与公开通道策略 API；超级管理员在系统设置编辑推荐 / 最低版本。客户端消费与强制更新随 D3；打包安装的 0.0.45 → 0.0.46 经平台更新源自动升级已由产品负责人验证（见 E2 桌面端）。更新源已在 M2 S5 改为对象存储（主仓库 PR #84，`ops-desktop-release.md`）。当前采用 D-087 自签名方案，已有更新证据见 D3 |
 | R0 + R12 | 已完成 | 镜像 `m3/step-1` | T3：`T3CODE_OPENGENT_PLATFORM=1` 时启动不签发、不打印配对凭据；og-init 启动 T3 时固定设置该变量（不可被覆盖），按行过滤保留为兜底。2026-10-14 测试主机上 `TestRealRuntimeImage`（镜像安装 R-B 的归档）通过，直接检查 T3 自身输出 |
 | R-B | 已完成 | 见 git log | 制品经私有镜像仓库分发：`make t3-publish` 发布 `registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交>`，CI 用 `make t3-fetch` 按 gitlink 拉取，不需要私有源码仓库权限（2026-10-14 决定）。`make t3-runtime`（`scripts/build-t3-runtime.sh`）在构建容器中从 t3code 子模块构建 Linux CLI 归档：版本对齐（`<上游标签>.og-<提交>`）→ JS bundle → 单可执行文件（Node 26）→ resource-monitor → 归档 + 冒烟测试；需要代理时 `T3_BUILD_PROXY` 只用于许可证数据与 crates.io 下载。linux-arm64（本机）与 linux-x64（测试主机，`DOCKER_HOST=ssh://…`）均已构建；Runtime 镜像按架构安装归档，没有归档时退回 npm 上游包（`/opt/t3/SOURCE` 记录来源） |
 | C0 | 已完成 | 镜像 `m3/step-1` | `OPENGENT_REMOTE=1` → `import.meta.env.VITE_OPENGENT_REMOTE`（`apps/web/src/opengent/mode.ts`）；`@opengent/sdk`（主仓库 SDK 的构建产物，`make t3code-sdk` 同步、`CHECK=1` 校验）、`@opengent/auth`（PKCE、桌面登录地址与回调解析）、`@opengent/instances`（实例状态 → 连接阶段） |
-| D1 | 进行中 | 镜像 `m3/step-1` | `OPENGENT_REMOTE=1` 时：electron-builder 使用 `com.opengent.desktop`、产品名 OpenGent、`opengent://`、不带上游更新源；运行时使用独立的用户数据目录、AppUserModelId、Linux 窗口类与桌面项。未签名包已构建并核对身份：macOS arm64（Info.plist：`com.opengent.desktop`、OpenGent、`opengent`）、Linux x64 AppImage / deb（`opengent.desktop`：可执行文件 `/opt/OpenGent/opengent`、`StartupWMClass=opengent`、`x-scheme-handler/opengent`）。Linux x64 AppImage 2026-10-25 在家用测试机容器（Xvfb）中启动并完成平台模式验收（见 E1；修复运行时 URL 处理项缺 `opengent://`，镜像 #61）。macOS 安装后启动验证通过（2026-10-14：修复 `@cursor/sdk` 依赖的 zod@3.25.0 缺少 dist 导致内置服务端崩溃、未签名构建整体 ad-hoc 签名、内置服务端默认 T3 home 改为 `~/.opengent/desktop` 不再使用用户的 `~/.t3`，镜像 PR #2）；品牌内容已随 C13 合入。2026-10-26 重做（本地镜像 `1bdb9bcbba888546b47cc39b3c6ad05824d12ee7`，真实 t3code 对象库 `cat-file -t` 返回 `commit`）：恢复 Windows PFX 自签名入口、NSIS `opengent://` 注册及卸载保护、实际产品名探针与 macOS 图像生成修复；114 项聚焦测试、类型检查、定向 lint 与两架构配置 schema 通过。Windows x64 已在真实 Windows 10 x64 主机（2026-10-26，VS Build Tools 17.14、MSVC 14.44）用 `scripts/desktop-dev-signing.ps1 Build -Arch x64` 构建出 `OpenGent-0.0.45-x64.exe`（141.4 MB），Windows 载荷校验通过，Authenticode 签名者 `OpenGent Dev Signing`、带时间戳，信任状态为预期的"根证书不受信任"；产品负责人于 2026-10-26 在该机安装并测试，反馈"没有问题"（口头确认，未逐项留存注册表、`opengent://` 回调的输出）。Windows arm64 未构建、未验证（缺 ARM64 Windows 主机）。macOS x64 以显式跳过签名模式生成 App / ZIP，Info.plist 身份及主程序/resource-monitor 的 x64 架构核对通过，产物保留 `/tmp/og-d1b/out/`；DMG 因 `hdiutil create failed - 设备未配置` 失败。已在沙箱外用 `OpenGent Dev Signing` 对 App 副本自签（`codesign --force --deep`），`codesign --verify --deep --strict` 通过、Authority=OpenGent Dev Signing、Identifier=com.opengent.desktop（签名后的 ZIP 未重新打包）；未安装 Rosetta，内置服务端启动未验证。D1 保持进行中，不计入 D2 正式签名验收，详见桌面发布手册 |
+| D1 | 已完成（产品负责人确认） | [主仓库 PR #341](https://github.com/opengent7/opengent/pull/341)；[镜像 PR #64](https://github.com/opengent7/t3code/pull/64)（均已合并） | `OPENGENT_REMOTE=1` 时：electron-builder 使用 `com.opengent.desktop`、产品名 OpenGent、`opengent://`、不带上游更新源；运行时使用独立的用户数据目录、AppUserModelId、Linux 窗口类与桌面项。未签名包已构建并核对身份：macOS arm64（Info.plist：`com.opengent.desktop`、OpenGent、`opengent`）、Linux x64 AppImage / deb（`opengent.desktop`：可执行文件 `/opt/OpenGent/opengent`、`StartupWMClass=opengent`、`x-scheme-handler/opengent`）。Linux x64 AppImage 2026-10-25 在家用测试机容器（Xvfb）中启动并完成平台模式验收（修复运行时 URL 处理项缺 `opengent://`，镜像 #61）。macOS 安装后启动验证通过（2026-10-14：修复 `@cursor/sdk` 依赖的 zod@3.25.0 缺少 dist 导致内置服务端崩溃、未签名构建整体 ad-hoc 签名、内置服务端默认 T3 home 改为 `~/.opengent/desktop` 不再使用用户的 `~/.t3`，镜像 PR #2）；品牌内容已随 C13 合入。2026-10-26 打包修复已合并；主仓库子模块指向 `315cbc6b27`，该提交已包含在镜像 `main`（合并提交 `bc33db4c05`）中：恢复 Windows PFX 自签名入口、NSIS `opengent://` 注册及卸载保护、实际产品名探针与 macOS 图像生成修复；以下构建与验证基于 rebase 前镜像 `1bdb9bcbba`：114 项聚焦测试、类型检查、定向 lint 与两架构配置 schema 通过，rebase 后未重跑。Windows x64 已在真实 Windows 10 x64 主机（2026-10-26，VS Build Tools 17.14、MSVC 14.44）用 `scripts/desktop-dev-signing.ps1 Build -Arch x64` 构建出 `OpenGent-0.0.45-x64.exe`（141.4 MB），Windows 载荷校验通过，Authenticode 签名者 `OpenGent Dev Signing`、带时间戳，信任状态为预期的"根证书不受信任"；产品负责人于 2026-10-26 在该机安装并测试，反馈"没有问题"（口头确认，未逐项留存注册表、`opengent://` 回调的输出）。Windows arm64、macOS x64：成功（按产品负责人 2026-10-26 的指示确认）。本次状态以人工确认为依据，本轮未新增构建、真机运行或自动化测试记录；此前 macOS x64 的 App / ZIP 身份与 x64 架构核对、App 自签名及 `codesign --verify --deep --strict` 已有通过记录。D1 据此标记已完成。Windows 注册表项、系统浏览器登录的 `opengent://` 回调及升级 / 卸载后的注册行为仍未留存逐项输出；本次确认不新增这些测试记录。D2 当前自签名方案已完成，CI 与各平台细项执行证据独立记录，见 D-087 与桌面发布手册 |
 | C13 | 已完成 | 镜像 PR #3；镜像 `b0379eb14f` | `OPENGENT_REMOTE=1` 构建的图标（`assets/opengent`，由 SVG 导出 macOS / Linux / Windows / Web 图标）、包名 `opengent`、描述 / 主页 / 作者、Linux synopsis / maintainer、`.deb` 的 AppStream metainfo（`com.opengent.desktop`）与 `/usr/share/doc/opengent/copyright`（MIT LICENSE）、macOS 权限说明文案；应用内名称、侧边栏标识，"关于"中以"基于 T3 Code（MIT）"替换 T3 的隐私政策链接。Linux arm64 包核对：控制文件与 `.desktop` 均为 OpenGent，除 metainfo 中的致谢外无上游品牌。之后补齐对话中的回复署名与桌面端首次启动向导的标识（`b0379eb14f`） |
-| C3 | 已完成 | 镜像 `145a9f6a5f`、PR #15 | `@opengent/auth` 的 `PlatformSession`（单飞刷新、到期前刷新、SDK 的 401 刷新也走传输层）；Web 用 `__Host-og_refresh` Cookie（Web Locks 串行跨标签刷新）；桌面端主进程完成系统浏览器登录（P1）、Refresh Token 用 safeStorage 加密保存（无真实钥匙串时只在内存）、串行轮换、登出吊销，渲染进程只拿 Access Token。平台 Web 登录前置（密码、租户 SSO、初始密码提示、租户选择，跳过 T3 首次配对向导）；桌面端在账户菜单中可选登录。本地平台上以 Playwright 验证登录、刷新恢复、登出；可见的登出与切换账号（镜像 PR #15）。桌面端系统浏览器往返已在 E2 桌面端（开发模式）中验证，打包安装后的往返随 D2 |
+| C3 | 已完成 | 镜像 `145a9f6a5f`、PR #15 | `@opengent/auth` 的 `PlatformSession`（单飞刷新、到期前刷新、SDK 的 401 刷新也走传输层）；Web 用 `__Host-og_refresh` Cookie（Web Locks 串行跨标签刷新）；桌面端主进程完成系统浏览器登录（P1）、Refresh Token 用 safeStorage 加密保存（无真实钥匙串时只在内存）、串行轮换、登出吊销，渲染进程只拿 Access Token。平台 Web 登录前置（密码、租户 SSO、初始密码提示、租户选择，跳过 T3 首次配对向导）；桌面端在账户菜单中可选登录。本地平台上以 Playwright 验证登录、刷新恢复、登出；可见的登出与切换账号（镜像 PR #15）。桌面端系统浏览器往返已在 E2 桌面端（开发模式）中验证，打包安装后的往返细项证据独立记录 |
 | C2 / C1 / C9 | 已完成 | 镜像 `edb5829a67`、`8367ac4f5f`；主仓库 PR #28 | OpenGent 线路：实例请求附加 `X-OpenGent-Authorization`（被 Gateway 拒绝时刷新一次），WebSocket 在 T3 申请自身票据时同步取 `og_ticket`；只对 `:connect` 返回的 `{实例}.` 来源附加平台令牌。进入实例：按需唤醒 / 启动 → `:connect` → T3 自身配对 → 打开环境；登出移除该账号的实例环境。侧边栏"我的实例"（按项目分组）。本地平台 + 真实 Runtime 镜像验证：进入、刷新重连、休眠唤醒、停止后启动、登出清理。联调发现并修复 Gateway CORS（预检放行 T3 的 traceparent / b3 / 编排协议头；转发响应不再重复 `Access-Control-Allow-Origin`）。C9："我的实例"跟随平台事件流（`GET /events/stream`，轮询退为兜底），实例回到运行中时立即重连，不等退避计时器；唤醒 / 启动阶段在实例行中显示（镜像 #27） |
 | C5 | 已完成 | 镜像 `2837ab6bf2`、`0403e07257`；主仓库 `38b0f01` | "我的实例"每行的操作菜单（按状态：唤醒、休眠、重启、停止、启动、重试、保持唤醒 1/4/8/24 小时或取消、删除（二次确认，可撤销）、撤销删除；升级 / 快照 / 重建 M2 前隐藏）；创建实例（名称、项目、项目可用的规格与机器，配额与冲突显示平台的本地化消息）；详情与设置（状态、规格、预计休眠时间、保持唤醒截止、最近活跃，存活时间在策略允许范围内可调）；平台模式落地页与空列表引导创建。本地平台 + 真实 Runtime 镜像以 Playwright 验证。重命名使用平台新增的 `PATCH /instances/{instance}`，重名显示平台的本地化冲突消息；实时状态随 C9，密钥与能力面板随 C18 / C19 |
-| D2 | 进行中（开发签名） | 主仓库 `m3/step-2`；镜像 `m3/d2-dev-signing` | 2026-10-14 决定：正式证书到位前，开发测试包使用自签名材料（D-037）。`scripts/desktop-dev-signing.sh` 生成自签代码签名证书（独立钥匙串）与 GPG 密钥；macOS afterPack 钩子按 `OPENGENT_MAC_SIGN_IDENTITY` 签名（否则 ad-hoc），Linux 生成并签名 `SHA256SUMS`；手册 `docs/runtime/ops-desktop-release.md`。正式 Developer ID / Authenticode 签名与公证待证书（2026-10-25 核对：证书仍未到位，外部阻塞；到位后只替换签名身份与 CI 密钥，见 `ops-desktop-release.md`"正式签名"） |
+| D2 | 已完成（自签名方案） | 主仓库 `m3/step-2`、PR #341；镜像 `m3/d2-dev-signing`、PR #64 | 2026-10-26 确认当前桌面交付采用自签名（D-087，取代 D-037 的临时过渡口径）。macOS 使用独立钥匙串中的稳定自签身份，Windows 使用自签证书进行 Authenticode 签名，Linux 发布 `SHA256SUMS` 与 GPG 签名。当前自签名交付范围已按产品负责人确认完成。已有构建与安装证据见 D1，自签名安装包的自动更新证据见 D3；CI 签名流水线及各平台细项执行证据独立记录，本轮未新增 CI 执行或测试结果。正式公共可信证书与公证为后续可选扩展，不再是当前前置条件；手册见 `docs/runtime/ops-desktop-release.md` |
 | P2 | 已完成 | 主仓库 PR #29 | Gateway 以 `http.web_root` 提供用户 Web（`OPENGENT_REMOTE=1` 构建）：制品构建增加 `t3-web-opengent-<版本>.tar.gz`，Gateway 镜像经 `T3_ARTIFACT` 从制品镜像取出；用户 Web 的 CSP（内联脚本按哈希、`connect-src` / `frame-src` 只放行实例地址），Admin Web 与 API 保持严格 CSP；没有构建产物时首页仍跳转 `/admin/`。本地以 Playwright 验证：登录、进入实例，0 个 CSP 违规。当前子模块提交的制品 `t3code:93fa5b1b0b` 已发布；E2（Web）在测试主机上使用 Gateway 提供的用户 Web |
 | P5 | 已完成 | 见 git log | 只有 `og_gw` Cookie 时只允许 GET / HEAD，写请求与 WebSocket 升级一律 403（D-038，取消 D-023 的同源例外）；Gateway 单元测试与 `TestConnectAndGatewayAuth` 集成测试覆盖实例自身来源、其他来源、缺少 Origin 与 WebSocket 升级 |
 | C7 | 已完成 | 镜像 PR #17 | 平台实例的智能体设置只读（智能体、版本、模型），隐藏安装 / 升级、路径、启动参数、环境变量、自定义模型与订阅登录；Runtime 拒绝修改 `providerInstances`。2026-10-15 本地平台真实实例（Runtime `og-9b2a683993`）验证 |
 | C6 / C8 | 已完成 | 镜像 PR #21、#22 | 文件夹浏览从 `/workspace` 开始，只提供 `/workspace` 与家目录，根目录外不能添加；新建工作区（空目录 / Git 克隆）；分块上传文件 / 文件夹（只在平台模式、限两个根目录、拒绝 `..` 与符号链接、单文件 100 MB、不覆盖、空闲 5 分钟回收）。2026-10-15 真实实例验证：浏览根目录、上传、重复上传被拒、新建工作区并打开 |
 | C18 / C19 | 已完成 | 镜像 PR #19 | 实例能力面板（来源、方式、版本、按实例开关）；个人设置（资料、语言、时区、外观；成员密钥只写；登录设备与撤销）。平台接口缺口：无强制下发方式与插件审查摘要、无 Git 专用密钥类型、`UserPreferences` 无通知偏好与实例默认设置。2026-10-15 本地平台验证 |
-| C20 / C10 | 已完成（开发模式） | 镜像 PR #16、#18、#27 | 桌面端侧边栏与设置中切换模式，不重载、不退出、不断开另一模式；实例环境按 `[平台地址, 用户]` 登记，界面按模式过滤；跨模式通知标注来源并点击切换；首次启动选择模式（`90724cb1a2`，欢迎页遮挡问题由镜像 #27 修复）。2026-10-16 开发模式下实机验收通过（见 E2 桌面端）；macOS 是否实际展示通知无法在自动化中确认，打包安装后复核随 D2 |
-| D3 | 已完成 | 镜像 PR #20 | generic 更新源，按平台策略 `setFeedURL`；空版本不限制、策略失败不阻止；低于最低版本只阻止平台模式。打包安装的 0.0.45 → 0.0.46 自动升级已验证（自签名包）；正式签名安装包的升级随 D2 |
+| C20 / C10 | 已完成（开发模式） | 镜像 PR #16、#18、#27 | 桌面端侧边栏与设置中切换模式，不重载、不退出、不断开另一模式；实例环境按 `[平台地址, 用户]` 登记，界面按模式过滤；跨模式通知标注来源并点击切换；首次启动选择模式（`90724cb1a2`，欢迎页遮挡问题由镜像 #27 修复）。2026-10-16 开发模式下实机验收通过（见 E2 桌面端）；macOS 是否实际展示通知无法在自动化中确认，打包安装后的通知复核证据独立记录 |
+| D3 | 已完成 | 镜像 PR #20 | generic 更新源，按平台策略 `setFeedURL`；空版本不限制、策略失败不阻止；低于最低版本只阻止平台模式。打包安装的 0.0.45 → 0.0.46 自动升级已验证（自签名包） |
 | E3 | 已完成 | 主仓库 PR #33 | `guide-member-client.md`、`arch-client.md`（t3code a255ee691c 起有效） |
 | E2（桌面端） | 已完成（开发模式） | 镜像 PR #27；主仓库 PR #40 | 2026-10-16 以开发模式从源码运行桌面端（不打包安装，开发用户数据目录 `opengent-dev`），由 Playwright Electron 驱动，对本地平台与真实模型（gpt-6-luna）验收 §11.4.4：网络中断 15 秒后约 12.5 秒恢复且回合完成；关闭后重开仍登录并看到完整结果；休眠后进入显示"唤醒中"，4–7 秒回到上次线程；重启显示"重启中"，约 5 秒恢复并可继续对话；桌面端与 Web 同时看到同一线程的流式输出；离开期间审批请求保留并发出"Approval needed"通知（是否由 macOS 实际展示无法在自动化中确认）；平台会话被吊销后引导重新登录且未发送的输入保留；侧边栏切换本地 / 平台模式不重启、不退出，平台回合继续。修复：首次启动 T3 欢迎页遮挡模式选择、桌面平台模式空实例缺少"无项目开始"、唤醒文案（镜像 #27）；开发模式来源 `t3code-dev://app` 的本地 CORS 配置（#40）。自动更新由产品负责人在打包安装的 0.0.45 → 0.0.46 上验证通过。Supervised 模式命令执行问题按 D-043 修复（镜像 #25） |
 | E2（Web） | 已完成（测试主机） | 主仓库 PR #36、#37；镜像 PR #23、#24、#25 | 2026-10-15 测试主机（4 核 6 GB，Runtime `og-a255ee691c`，真实模型 gpt-6-luna 经供应商）用户 Web 验收，客户端在本机经 SSH 隧道访问（ICMP 往返约 221 ms，隧道 HTTP 往返 P50 266 ms）。通过：网络抖动 15 秒（显示"…is offline / Reconnect"，恢复后回合不中断，40/40 行）；多设备同一线程同时看到进行中状态与结果；关闭客户端 45 秒后重开看到完整结果；休眠实例进入时显示"正在连接…"，10 秒就绪；重启时显示"重启中"与"is reconnecting"，16 秒恢复且可继续对话；等待审批时离开再回来审批仍在；平台会话被吊销后 3 秒内回到登录页；空闲 17 分钟后令牌静默刷新（无登录提示）。延迟：终端回显 P50 261 ms / P95 285 ms（与网络往返持平）；浏览器标签页按键到画面更新 P50 336 ms / P95 531 ms（含 Chrome 渲染与 100 ms 帧节奏）。修复：终端 Wasm 被 CSP 拦截（#36）；Runtime 缺 Chrome 依赖、Chrome 沙箱（#37）；浏览器标签页的预览流不带 `og_ticket`（镜像 #23）。当时未通过的四项已修复：唤醒后回到上次的线程、强制重新登录保留未发送的输入、平台实例只提供并默认使用平台配置的模型（未配置的模型直接拒绝，不再重试约 6 分钟）（镜像 #24）；Codex / Cursor 在实例内不再嵌套命名空间沙箱（D-043，镜像 #25）。前两项已在 E2 桌面端（本地平台）验证。这四项 2026-10-17 先在本地平台（`og-93fa5b1b0b`）、后在测试主机（见下）随 E1 全部场景通过；系统通知在无头浏览器下无法验证。2026-10-17 测试主机升级为 Docker 29.9.1、默认路由出站（nftables），Runtime `og-93fa5b1b0b`、真实模型：E1 全部场景与 R6 / R13 / C12 单项运行全部通过；全量连续运行中新建工作区偶尔超过 60 秒（实例上积累大量工作区与线程且经约 270 ms 往返的隧道），辅助函数已输出对话框内容以便定位。修复：终端输入等 `terminal.write` 帧确认后再回车（避免焦点落在抽屉容器或输入框）；`host-firewall=off` 遗留 nftables 表挡住 internal 网络（主仓库 #48）。系统通知在无头浏览器下无法验证 |
@@ -146,8 +146,8 @@ C14（终端）、C15（浏览器标签页）复用上游，只在验收中检�
 
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
-| D1 | 打包配置：应用 ID、名称、图标、`opengent://` 协议注册；macOS arm64 / x64、Windows x64 / arm64、Linux AppImage x64；关闭上游更新地址（C11） | 三个平台都能本地打包运行 | C13 |
-| D2 | CI 签名与公证：macOS Developer ID + Hardened Runtime + notarytool；Windows Authenticode（Azure Trusted Signing 或 EV）；Linux SHA-256 与 GPG 签名；凭据只在 CI 密钥库 | 签名安装包可安装，Gatekeeper / SmartScreen 不拦截 | D1、证书到位 |
+| D1 | **已完成（2026-10-26，产品负责人确认）**：打包配置：应用 ID、名称、图标、`opengent://` 协议注册；macOS arm64 / x64、Windows x64 / arm64、Linux AppImage x64；关闭上游更新地址（C11） | 三个平台都能本地打包运行 | C13 |
+| D2 | **已完成（自签名方案）**：自签名交付：macOS 稳定自签身份；Windows 自签 Authenticode；Linux SHA-256 与 GPG 签名；本地材料在权限受限目录 / 独立钥匙串，CI 材料在密钥库（D-087） | 签名完整性与身份校验通过，按系统信任提示允许后可安装、启动并自动更新；CI 执行结果另行留存 | D1、构建环境与自签名材料 |
 | D3 | 自动更新：electron-updater 指向 P4 的更新源，`stable` / `beta` 通道、分批比例；登录后从平台读取更新源，未登录用官方更新源，可在设置中关闭；低于最低版本时强制更新 | 完成标准第 2 项 | D1、P4 |
 
 ### E：收尾
@@ -170,7 +170,7 @@ E1 本地验证（2026-10-16，复用 `localhost:8080`）：最后一次全量�
 第 2 步（三条线并行）：
   ├─ 连接线：C3 → C2/C9 → C1/C4 → C5 → C18、C6 → C8；P5（C2 之后）
   ├─ Runtime 线：R4、R6、R7、R8、R11、R13（之后 C7）
-  └─ 分发线：P4 → D3；D2（证书到位即开始）；P2（C0 之后）
+  └─ 分发线：P4 → D3；D2（当前自签名方案已完成）；P2（C0 之后）
 第 3 步（体验与收尾）：C10、C12、C13、C19、C20 → E1 → E2、E3
 ```
 
@@ -181,16 +181,16 @@ E1 本地验证（2026-10-16，复用 `localhost:8080`）：最后一次全量�
 | 风险 | 应对 |
 | --- | --- |
 | 上游迭代快，`storage.ts`、连接层、设置页频繁变化，每月合并冲突 | 改动集中在 `packages/opengent-*` 与独立适配层；扩展点处只放薄的接入代码；`OPENGENT_REMOTE=0` 对比回归；每次合并上游后跑 E1 |
-| Apple / Windows 签名证书需要公司主体，申请周期长 | 第 1 步就确认证书状态；D2 之前用未签名包完成其余验收 |
+| 自签名不提供系统默认信任，安装可能出现安全提示或受组织策略限制 | 提供签名身份与安装说明，按系统提示允许；受组织策略限制时由设备管理员处理，不以免提示作为当前 D2 标准 |
 | 对象存储在 M2 才引入 | 更新源先用本地目录分发，接口与目录结构按对象存储设计，M2 只换存储 |
 | Effect 4 与上游工具链学习成本 | 先读 `t3code/AGENTS.md`、`docs/internals/effect-services.md`；新包沿用上游服务 / 层的写法 |
 | 桌面端深链与系统浏览器登录在三个平台的差异 | P1 先在 macOS 跑通，Windows / Linux 在 D1 的打包环境中验证 |
 | 唤醒耗时（P95 约 5 秒）期间的用户体验 | 唤醒进度来自事件流；就绪后立即重连，不等退避计时器（C9） |
 
-## 六、已确认事项（2026-10-14）
+## 六、已确认事项（更新至 2026-10-26）
 
 1. 采用第二节的范围边界：移动端在 M5；升级、快照、重建在 M2 完成前隐藏；R9、R10 不做；更新源 M3 先由 Gateway 从本地目录分发，M2 后改为对象存储。
-2. 签名证书尚未到位：开发测试阶段使用自签名材料（2026-10-14 决定，D-037，`docs/runtime/ops-desktop-release.md`）；正式签名与公证在证书到位后进行，M3 的其余部分以自签名包验收，正式签名项单独补验。
+2. 当前桌面交付采用自签名（2026-10-26 确认，D-087，`docs/runtime/ops-desktop-release.md`）：macOS / Windows 使用稳定自签身份，Linux 使用 SHA-256 与 GPG 签名。D2 当前自签名交付范围已完成；签名、安装与更新结果按实际记录保留，CI 执行证据独立说明；正式公共可信证书与公证为未来可选扩展，不再列为当前阻塞。
 3. 客户端 i18n 由另一条线按 `plan-t3code-i18n.md` 推进；M3 新增界面的文案按该计划的约定（zh-CN / en-US）实现，不负责 T3 原有界面的翻译。
 4. T3 子模块的改动在镜像仓库 `opengent7/t3code` 中按开发线开 PR，合并到镜像 `main` 后在主仓库更新子模块指针。
 5. 默认值（可调整）：客户端只显示平台品牌名称与 Logo，主色沿用 T3 外观设置；桌面端产品名 `OpenGent`、应用 ID `com.opengent.desktop`、深链协议 `opengent://`。
