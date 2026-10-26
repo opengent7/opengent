@@ -1,4 +1,4 @@
-package domain
+package service
 
 import (
 	"errors"
@@ -6,10 +6,12 @@ import (
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
+
+	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-// NormalizeTenantDomain validates a DNS name used as an exact email domain.
-func NormalizeTenantDomain(value string) (string, error) {
+// normalizeTenantDomain validates a DNS name used as an exact email domain.
+func normalizeTenantDomain(value string) (string, error) {
 	name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
 	labels := strings.Split(name, ".")
 	if len(name) > 253 || len(labels) < 2 || net.ParseIP(name) != nil {
@@ -38,13 +40,13 @@ func NormalizeTenantDomain(value string) (string, error) {
 	return name, nil
 }
 
-// EmailDomain returns the normalized exact domain, or empty for an invalid email.
-func EmailDomain(email string) string {
-	email = NormalizeEmail(email)
+// emailDomain returns the normalized exact domain, or empty for an invalid email.
+func emailDomain(email string) string {
+	email = domain.NormalizeEmail(email)
 	if strings.Count(email, "@") != 1 {
 		return ""
 	}
-	name, err := NormalizeTenantDomain(strings.SplitN(email, "@", 2)[1])
+	name, err := normalizeTenantDomain(strings.SplitN(email, "@", 2)[1])
 	if err != nil {
 		return ""
 	}

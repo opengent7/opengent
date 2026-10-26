@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/opengent7/opengent/server/internal/egress"
+	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
 func TestNormalizeBaseURL(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/opengent7/opengent/server/internal/egress"
+	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 	"github.com/opengent7/opengent/server/internal/provider"
 )
 

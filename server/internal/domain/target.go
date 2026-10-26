@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/opengent7/opengent/server/internal/egress"
+	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
 // NodeOfflineGrace 是节点断线后保持 Ready 的宽限期（需求文档 §7.5 node_offline_grace，默认 2 分钟）。

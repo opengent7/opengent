@@ -1,15 +1,10 @@
 package domain
 
 import (
-	"bytes"
-	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
 )
-
-// 1×1 PNG。
-var tinyPNG, _ = base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==")
 
 func TestBrandingNormalize(t *testing.T) {
 	for _, tc := range []struct {
@@ -30,25 +25,6 @@ func TestBrandingNormalize(t *testing.T) {
 	}
 	if ids := (Branding{LogoDarkAssetID: "ast_1"}).AssetIDs(); len(ids) != 1 || ids[0] != "ast_1" {
 		t.Errorf("AssetIDs: %v", ids)
-	}
-}
-
-func TestValidateBrandImage(t *testing.T) {
-	for _, tc := range []struct {
-		name, ct string
-		data     []byte
-		want     error
-	}{
-		{"png", "image/png", tinyPNG, nil},
-		{"declared jpeg but png", "image/jpeg", tinyPNG, ErrInvalidBrandImage},
-		{"svg", "image/svg+xml", []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), ErrInvalidBrandImage},
-		{"html as png", "image/png", []byte("<html><script>alert(1)</script>"), ErrInvalidBrandImage},
-		{"empty", "image/png", nil, ErrInvalidBrandImage},
-		{"too large", "image/png", append(append([]byte{}, tinyPNG...), bytes.Repeat([]byte{0}, MaxBrandImageBytes)...), ErrBrandImageTooLarge},
-	} {
-		if err := ValidateBrandImage(tc.ct, tc.data); !errors.Is(err, tc.want) {
-			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
-		}
 	}
 }
 

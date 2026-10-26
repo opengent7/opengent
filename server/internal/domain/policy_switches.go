@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/opengent7/opengent/server/internal/egress"
+	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
 // 实例与 Runtime 的可选行为（产品负责人 2026-10-24：已确认的默认做法在有合理替代时改为管理员开关，默认值保持原行为；
