@@ -1,7 +1,7 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-10-26（主仓库基线 5df35105；M3 D1 目标平台补验）
+> 最后核对：2026-10-26（主仓库基线 376ce0b2；恢复镜像提交并重验 macOS x64 无签名构建）
 > 关联代码：server/internal/gateway/downloads.go、server/internal/app/gateway.go、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts、t3code/scripts/lib/opengent-nsis.nsh
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，决策见 D-037。
@@ -48,7 +48,7 @@ eval "$(scripts/desktop-dev-signing.sh env)"   # OPENGENT_MAC_SIGN_IDENTITY / OP
 cd t3code && OPENGENT_REMOTE=1 pnpm dist:desktop:dmg:arm64
 ```
 
-未签名构建（不带 `--signed`）的 afterPack 钩子用 `OPENGENT_MAC_SIGN_IDENTITY` 签名整个应用；没有设置时退回 ad-hoc 签名。核对：
+默认开发构建（不带 `--signed`）的 afterPack 钩子用 `OPENGENT_MAC_SIGN_IDENTITY` 签名整个应用；没有设置时退回 ad-hoc 签名。核对：
 
 ```bash
 codesign -dv --verbose=2 /Applications/OpenGent.app 2>&1 | grep Authority   # Authority=OpenGent Dev Signing
@@ -79,16 +79,27 @@ codesign --verify --deep --strict "$app"
 T3CODE_HOME="$(mktemp -d)" arch -x86_64 "$app/Contents/MacOS/OpenGent"
 ```
 
-预期身份为 `com.opengent.desktop` / `OpenGent` / `opengent`，签名为 `Authority=OpenGent Dev Signing`。启动使用独立 `T3CODE_HOME`，不要覆盖 `HOME` 或使用已有用户数据；核对内置服务端实际就绪及持续存活，不能只看窗口出现。结束后关闭自己启动的应用并删除测试数据目录。Rosetta 必须已安装；系统钥匙串与安装服务不可访问的沙箱会阻断自签名及 Rosetta 安装，需在允许访问这些系统服务的本机会话补验。
+预期身份为 `com.opengent.desktop` / `OpenGent` / `opengent`，签名为 `Authority=OpenGent Dev Signing`。启动使用独立 `T3CODE_HOME`，不要覆盖 `HOME` 或使用已有用户数据；核对内置服务端实际就绪及持续存活，不能只看窗口出现。结束后关闭自己启动的应用并删除测试数据目录。Rosetta 必须已安装；缺少时将启动验收标为未验证。本轮按要求不安装 Rosetta，不在沙箱中调用 codesign 或访问钥匙串。
 
-2026-10-26 在 arm64 Mac 上的实际结果（镜像 `1b5d4b9b6d`）：
+只生成待签名产物时，在没有签名环境变量的 shell 中使用显式开关：
 
-- **已验证**：x64 resource-monitor 编译、x64 node-pty 原生依赖准备，以及签名前 staging App 的 `Info.plist` 身份；`file` 对主程序和 resource-monitor 均返回 `Mach-O 64-bit executable x86_64`。
-- **已修复并验证**：本机 `sips` SVG 转换报 exit 13、`iconutil` 编码报 `Invalid Iconset`；改用仓库已有 sharp 渲染背景与 PNG ICNS 编码后，系统 `iconutil` 反解成功，完整构建越过资源生成阶段。
-- **签名失败**：`init` 生成自签证书/P12 后，`security create-keychain` 在当前受限会话报 `The specified keychain could not be found`；`import-macos` 重试同样失败。构建最终到达 afterPack，报 `OpenGent Dev Signing: no identity found`，没有生成 DMG/ZIP。staging App 的 `codesign -dv` 无 Authority，`codesign --verify --deep --strict` exit 1（`code object is not signed at all`）。
-- **启动未验证**：对实际 x64 主程序执行 `arch -x86_64` 返回 `Bad CPU type in executable`；Rosetta 安装请求被 `com.apple.softwareupdated` 的 `Sandbox restriction` 拒绝，未运行内置服务端。
+```bash
+(cd t3code && OPENGENT_REMOTE=1 OPENGENT_MAC_SKIP_SIGNING=1 pnpm dist:desktop:dmg:x64 --keep-stage)
+```
 
-本次重试使用 `--skip-build --keep-stage` 复用已成功构建的 JS 并检查失败后的 staging App。用户级 Electron 缓存不可写时，可设置 `ELECTRON_DOWNLOAD_CACHE_MODE=1`（electron-builder 26.15.6 的只读缓存模式）、`ELECTRON_BUILDER_CACHE=<可写临时目录>` 与 `TMPDIR=<可写临时目录>`，无需覆盖 `HOME`；这不解决钥匙串或 Rosetta 的系统服务权限。以上未签名中间产物不可作为 D1 成功安装包。
+`OPENGENT_MAC_SKIP_SIGNING=1` 仅允许 OpenGent 的 macOS 未指定 `--signed` 构建：省略 afterPack 签名钩子，设置 `mac.identity=null`、`mac.notarize=false`、`dmg.sign=false`，不执行 ad-hoc 签名。与 `--signed`、自签身份/钥匙串或 CSC 签名配置并用会报错，不会静默忽略签名意图。此模式只用于先产出文件、再在沙箱外签名；不能作为自签名验收通过。
+
+2026-10-26 重做验证（镜像 `1bdb9bcbba888546b47cc39b3c6ad05824d12ee7`，从 `d026d67361` 创建真实仓库 worktree）：
+
+- **已验证**：恢复 Windows NSIS 协议注册、显式 PFX 签名配置、按实际产品名检查 Windows 可执行文件，以及 sharp 背景/PNG ICNS 生成。3 个聚焦测试文件共 114 项通过，scripts 类型检查与定向 lint 通过。提交后在真实 `opengent/t3code` 中执行 `git cat-file -t 1bdb9bcbba888546b47cc39b3c6ad05824d12ee7` 返回 `commit`。
+- **已生成并核对**：无签名 x64 `.app` 与 ZIP；保留在 `/tmp/og-d1b/out/OpenGent.app`、`/tmp/og-d1b/out/OpenGent-0.0.45-x64.zip`（含 ZIP blockmap）。`PlistBuddy` 返回 `com.opengent.desktop` / `OpenGent` / `opengent`；主程序和 resource-monitor 的 `file` 均为 `Mach-O 64-bit executable x86_64`。`unzip -tq` 返回 `No errors detected`；`iconutil -c iconset` 成功反解出 10 个图标尺寸。node-pty x64 构建完成，构建日志明确输出 `skipped macOS code signing reason=identity explicitly is set to null`。
+- **DMG 失败**：上述完整命令退出 1，`hdiutil: create failed - 设备未配置`，随后 dmgbuild 报 `plistlib.InvalidFileException`；本轮没有 DMG 可交付，不能将已有 `.app` / ZIP 写成 DMG 成功。需在可访问磁盘映像服务的 macOS 会话补做 DMG。
+- **签名与 codesign 验证：待补**。用户已修复 `~/.opengent-dev-signing/signing.keychain-db`，本轮只确认文件存在，未调用 security/codesign。上一轮钥匙串创建及签名失败不能作为当前钥匙串状态；由用户在沙箱外签名并补充 Authority 与 `--verify --deep --strict` 证据。
+- **启动未验证**：本机未安装 Rosetta，本轮没有安装或启动 x64 应用；内置服务端持续存活待有 Rosetta 的 macOS 主机会话补验。
+
+本轮 `pnpm install --frozen-lockfile` 完成依赖链接后，prepare 的 `vp config --no-agent` 因 Git 公共配置文件不可写而失败。随后以 `--frozen-lockfile --ignore-scripts` 恢复锁定依赖，构建进程设置 `pnpm_config_verify_deps_before_run=false` 避免 pnpm 自动重装再次触发该步骤，未提交锁文件变更。Rust target 与 Cargo 下载使用可写的临时 `RUSTUP_HOME` / `CARGO_HOME`；`HTTPS_PROXY=http://127.0.0.1:6152`、`NODE_USE_ENV_PROXY=1`、`CARGO_HTTP_PROXY` 按要求设置，未覆盖 `HOME`。
+
+用户级 Electron 缓存不可写时，可设置 `ELECTRON_DOWNLOAD_CACHE_MODE=1`（electron-builder 26.15.6 的只读缓存模式）、`ELECTRON_BUILDER_CACHE=<可写临时目录>` 与 `TMPDIR=<可写临时目录>`。这些设置不代替签名或启动验证。
 
 ## Linux：校验文件与签名
 
@@ -133,11 +144,12 @@ Start-Process 'opengent://callback'
 
 自签名不建立发布者公有信任或应用信誉。SmartScreen 仍可能显示 “Windows protected your PC”，组织策略或 Smart App Control 可能禁止继续；导入测试证书也不能承诺消除 SmartScreen。D1 开发验收不代表 D2 正式签名验收。[Microsoft SmartScreen 说明](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)、[Smart App Control 签名要求](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/code-signing-for-smart-app-control)。
 
-### 本次验证边界（2026-10-26）
+### Windows 验证边界（2026-10-26）
 
-- **已验证**：P12 → PFX/公共证书导出、指纹一致与权限检查；PowerShell 语法解析；两架构 electron-builder 26.15.6 配置 schema 校验；独立 Linux NSIS 3.11 编译探针成功展开协议安装/卸载宏。这些结果不代表完整 OpenGent 安装包成功。
+- **本轮已验证**：恢复后的 114 项聚焦测试、scripts 类型检查、定向 lint，以及 Windows x64 / arm64 的 electron-builder 26.15.6 配置 schema 均通过；本轮未重复执行 Windows 打包。
+- **此前已验证**：P12 → PFX/公共证书导出、指纹一致与权限检查；PowerShell 语法解析；两架构 electron-builder 26.15.6 配置 schema 校验；独立 Linux NSIS 3.11 编译探针成功展开协议安装/卸载宏。这些结果不代表完整 OpenGent 安装包成功。
 - **仅静态检查**：NSIS 注册表路径、命令引号、安装作用域、卸载属主保护；PFX 签名配置、OpenGent 包身份与产物文件名。
-- **构建失败**：本机 macOS arm64 上两种 Windows 构建（`--signed --skip-build`，复用已构建的 JS）在安装对应 Rust std 后，均于 resource-monitor 链接阶段报 `linker link.exe not found`；没有生成 Windows 安装包，未检查真实 Windows `app.asar`。
+- **此前构建失败（本轮未重试）**：本机 macOS arm64 上两种 Windows 构建（`--signed --skip-build`，复用已构建的 JS）在安装对应 Rust std 后，均于 resource-monitor 链接阶段报 `linker link.exe not found`；没有生成 Windows 安装包，未检查真实 Windows `app.asar`。
 - **未验证**：Windows 原生证书生成与 ACL、Authenticode 实际签名、安装运行、真实注册表及回调；缺 Windows 主机/VM 与 MSVC/Windows SDK。需要 x64 与 ARM64 Windows 运行环境补验。
 
 上游脚本只在 Windows 宿主运行 Windows 前置检查，并未在 macOS/Linux 上直接拒绝；它仍要求 Windows MSVC 原生组件。通用 electron-builder 可用 Wine/Linux 构建 NSIS，但不能因此跳过 OpenGent 的原生依赖。当前机器没有 Wine，不能将最小 NSIS 语法探针冒充完整交叉包。[electron-builder 跨平台限制](https://www.electron.build/v26/docs/features/multi-platform-build/)、[签名环境变量](https://www.electron.build/v26/docs/features/code-signing/)。
