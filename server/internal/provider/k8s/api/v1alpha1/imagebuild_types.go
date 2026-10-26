@@ -46,11 +46,13 @@ type ImageBuildSpec struct {
 	// DockerfileSHA256 是修订中 Dockerfile 的摘要，prepare 渲染后核对。
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
 	DockerfileSHA256 string `json:"dockerfileSHA256"`
-	// PushRepository / PushTag 是 publish 的推送目标。
+	// PushRepository / PushTag 是 publish 的推送目标；重新扫描（RescanImage）不推送，两者为空。构建时必须有，由渲染 Pod 时检查。
 	// +kubebuilder:validation:MinLength=1
-	PushRepository string `json:"pushRepository"`
+	// +optional
+	PushRepository string `json:"pushRepository,omitempty"`
 	// +kubebuilder:validation:MinLength=1
-	PushTag string `json:"pushTag"`
+	// +optional
+	PushTag string `json:"pushTag,omitempty"`
 	// MaxAddedBytes 是新增层（压缩后）合计上限，0 表示不限。
 	// +kubebuilder:validation:Minimum=0
 	// +optional

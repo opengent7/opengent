@@ -173,8 +173,10 @@ var (
 const (
 	smokeTimeout = 3 * time.Minute
 	scanTimeout  = 20 * time.Minute
-	// trivyCache 是扫描容器的 Trivy 缓存目录（可写的 emptyDir；db、java-db 是只读挂载的漏洞库）。
+	// trivyCache 是扫描容器的 Trivy 缓存目录（可写的 emptyDir；db、java-db 是指向只读漏洞库的链接）。
 	trivyCache = "/trivy-cache"
+	// trivyDBMount 是扫描容器中只读挂载漏洞库卷（prepare 写入的 db、java-db）的位置。
+	trivyDBMount = "/trivy-db"
 )
 
 // BuildContainers 返回构建 Pod 中容器的执行顺序（最后一个是主容器 publish）：构建为 prepare → build → check → smoke →
@@ -195,14 +197,20 @@ func shellQuote(args []string) string {
 }
 
 // scanScript 在 Trivy 容器中运行离线扫描：总是以 0 退出（扫描失败不结束构建，由 publish 回报 ok = false），退出状态写到
-// ScanDir/exit（没有漏洞库时为 nodb）。
+// ScanDir/exit（没有漏洞库时为 nodb）。漏洞库卷整体只读挂载在 trivyDBMount，先在可写的缓存目录中链接 db、java-db（链接失败时
+// 按没有漏洞库处理）；不用 subPath 挂载，因为 Kata 以块设备挂载 emptyDir（emptydir_mode = "block-plain"）时 subPath 指向主机上的空目录。
 func scanScript() string {
 	in := imagebuild.CheckedDir + "/" + imagebuild.CheckedTar
 	out := imagebuild.ScanDir + "/" + imagebuild.ScanReport
 	exit := imagebuild.ScanDir + "/" + imagebuild.ScanExit
 	withJava := shellQuote(imagebuild.TrivyArgs(in, out, trivyCache, scanTimeout, true))
 	noJava := shellQuote(imagebuild.TrivyArgs(in, out, trivyCache, scanTimeout, false))
-	return "if [ ! -s " + trivyCache + "/db/trivy.db ]; then echo nodb > " + exit + "; exit 0; fi\n" +
+	link := ""
+	for _, kind := range []string{imagebuild.VulnDB.Kind, imagebuild.JavaDB.Kind} {
+		link += "rm -rf " + trivyCache + "/" + kind + "; ln -s " + trivyDBMount + "/" + kind + " " + trivyCache + "/" + kind + "\n"
+	}
+	return link +
+		"if [ ! -s " + trivyCache + "/db/trivy.db ]; then echo nodb > " + exit + "; exit 0; fi\n" +
 		"if [ -s " + trivyCache + "/java-db/trivy-java.db ]; then trivy " + withJava + "; else trivy " + noJava + "; fi\n" +
 		"echo $? > " + exit + "\nexit 0\n"
 }
@@ -230,6 +238,9 @@ func RenderBuildPod(ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 		return nil, fmt.Errorf("image build %s is in namespace %s, want %s", s.BuildID, ib.Namespace, BuildNamespace)
 	}
 	rescan := s.RescanImage != ""
+	if !rescan && (s.PushRepository == "" || s.PushTag == "") {
+		return nil, fmt.Errorf("the push repository and tag are required")
+	}
 	f, t := false, true
 	uid := int64(buildUID)
 	grace := int64(10)
@@ -348,9 +359,7 @@ func RenderBuildPod(ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 		Resources: limits(1000, 2<<30), SecurityContext: stepSecurity,
 		VolumeMounts: []corev1.VolumeMount{
 			mount("checked", imagebuild.CheckedDir, true), mount("scan", imagebuild.ScanDir, false),
-			mount("trivy-cache", trivyCache, false), mount("scan-tmp", "/tmp", false),
-			{Name: "trivy-db", MountPath: trivyCache + "/db", SubPath: imagebuild.VulnDB.Kind, ReadOnly: true},
-			{Name: "trivy-db", MountPath: trivyCache + "/java-db", SubPath: imagebuild.JavaDB.Kind, ReadOnly: true},
+			mount("trivy-cache", trivyCache, false), mount("scan-tmp", "/tmp", false), mount("trivy-db", trivyDBMount, true),
 		},
 	}
 	publishArgs := stepArgs("publish")
