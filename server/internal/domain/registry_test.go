@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -174,19 +175,68 @@ func TestTargetSupportsCustomImage(t *testing.T) {
 }
 
 func TestImageStorageExceeded(t *testing.T) {
-	limit := int64(1)
+	t.Parallel()
 	cases := []struct {
+		name      string
 		used, add int64
 		limit     *int64
 		want      bool
 	}{
-		{0, 1 << 30, &limit, false},
-		{1, 1 << 30, &limit, true},
-		{5 << 30, 1, nil, false},
+		{"exact limit", 0, 1 << 30, i64(1), false},
+		{"one byte over", 1, 1 << 30, i64(1), true},
+		{"unlimited", math.MaxInt64, math.MaxInt64, nil, false},
+		{"zero empty", 0, 0, i64(0), false},
+		{"zero exceeded", 0, 1, i64(0), true},
+		{"negative limit", 0, 0, i64(-1), true},
+		{"negative adjustment", 1 << 30, -1, i64(1), false},
+		{"largest exact GiB", 0, (math.MaxInt64 >> 30) << 30, i64(math.MaxInt64 >> 30), false},
+		{"largest exact GiB exceeded", 1, (math.MaxInt64 >> 30) << 30, i64(math.MaxInt64 >> 30), true},
+		{"first overflowing GiB", 0, 1, i64(1 << 33), false},
+		{"GiB wrapping to zero", 0, 1, i64(1 << 34), false},
+		{"maximum GiB", 0, math.MaxInt64, i64(math.MaxInt64), false},
+		{"sum overflow", math.MaxInt64, 1, i64(1), true},
+		{"saturated limit exceeded", math.MaxInt64, 1, i64(math.MaxInt64), true},
+		{"sum underflow", math.MinInt64, -1, i64(0), false},
+		{"minimum GiB", 0, 0, i64(math.MinInt64), true},
 	}
 	for _, c := range cases {
-		if got := ImageStorageExceeded(c.used, c.add, c.limit); got != c.want {
-			t.Errorf("%+v = %v", c, got)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := ImageStorageExceeded(c.used, c.add, c.limit); got != c.want {
+				t.Errorf("ImageStorageExceeded(%d, %d, %v) = %v, want %v", c.used, c.add, c.limit, got, c.want)
+			}
+		})
+	}
+}
+
+func TestImageStorageHeadroom(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name        string
+		used, limit int64
+		want        int64
+	}{
+		{"empty", 0, 1, 1 << 30},
+		{"partly used", 1, 1, 1<<30 - 1},
+		{"exact limit", 1 << 30, 1, 0},
+		{"over limit", 1<<30 + 1, 1, 0},
+		{"zero", 0, 0, 0},
+		{"negative limit", 0, -1, 0},
+		{"largest exact GiB", 1, math.MaxInt64 >> 30, (math.MaxInt64>>30)<<30 - 1},
+		{"first overflowing GiB", 1, 1 << 33, math.MaxInt64 - 1},
+		{"GiB wrapping to zero", 1, 1 << 34, math.MaxInt64 - 1},
+		{"maximum GiB", 1, math.MaxInt64, math.MaxInt64 - 1},
+		{"saturated limit reached", math.MaxInt64, math.MaxInt64, 0},
+		{"minimum GiB", 1, math.MinInt64, 0},
+		{"negative usage", -1, 1, 1<<30 + 1},
+		{"headroom overflow", math.MinInt64, 0, math.MaxInt64},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := ImageStorageHeadroom(c.used, c.limit); got != c.want {
+				t.Errorf("ImageStorageHeadroom(%d, %d) = %d, want %d", c.used, c.limit, got, c.want)
+			}
+		})
 	}
 }

@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/opengent7/opengent/server/internal/egress"
+	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
 // 出站规则的校验错误（需求文档 §8.6.7）。

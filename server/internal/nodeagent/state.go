@@ -15,7 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// State 是节点持久化的身份（状态目录中的 node.json）。证书与私钥另存为 PEM 文件。
+// State 是节点持久化的身份（状态目录中的 node.json）。证书链与私钥共存于 node.pem。
 type State struct {
 	NodeID     string `json:"node_id"`
 	TargetID   string `json:"target_id"`
@@ -87,15 +87,26 @@ type FileCertStore struct {
 func (s *FileCertStore) Certificate() (*tls.Certificate, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, err := tls.LoadX509KeyPair(filepath.Join(s.dir, certFile), filepath.Join(s.dir, keyFile))
+	certPEM, err := os.ReadFile(filepath.Join(s.dir, certFile)) //nolint:gosec // 路径来自本机配置
+	if err != nil {
+		return nil, fmt.Errorf("read node certificate: %w", err)
+	}
+	keyPEM := certPEM
+	// 旧版本分开保存证书和私钥。只在没有内嵌私钥时读取旧文件，避免损坏的新身份回退到旧私钥。
+	if !hasPrivateKey(certPEM) {
+		keyPEM, err = os.ReadFile(filepath.Join(s.dir, keyFile)) //nolint:gosec // 同上
+		if err != nil {
+			return nil, fmt.Errorf("read node private key: %w", err)
+		}
+	}
+	c, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("load node certificate: %w", err)
 	}
 	return &c, nil
 }
 
-// Replace 先写私钥再写证书，每个文件都用临时文件 + rename 替换。
-// 互斥锁避免进程内读写交错，但两次 rename 不构成跨文件的原子事务。
+// Replace 把证书链和私钥写入同一个临时 PEM 文件，再通过一次 rename 原子替换。
 func (s *FileCertStore) Replace(cert tls.Certificate) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -107,20 +118,35 @@ func (s *FileCertStore) Replace(cert tls.Certificate) error {
 	if err != nil {
 		return fmt.Errorf("encode node private key: %w", err)
 	}
-	if err := writeAtomic(filepath.Join(s.dir, keyFile), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
-		return fmt.Errorf("write node private key: %w", err)
-	}
 	var certPEM []byte
 	for _, c := range cert.Certificate {
 		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c})...)
 	}
-	if err := writeAtomic(filepath.Join(s.dir, certFile), certPEM, 0o644); err != nil {
+	certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})...)
+	if _, err := tls.X509KeyPair(certPEM, certPEM); err != nil {
+		return fmt.Errorf("validate node certificate: %w", err)
+	}
+	if err := writeAtomic(filepath.Join(s.dir, certFile), certPEM, 0o600); err != nil {
 		return fmt.Errorf("write node certificate: %w", err)
 	}
 	return nil
 }
 
 var _ tunnel.CertStore = (*FileCertStore)(nil)
+
+func hasPrivateKey(data []byte) bool {
+	for len(data) > 0 {
+		block, rest := pem.Decode(data)
+		if block == nil {
+			return false
+		}
+		if block.Type == "PRIVATE KEY" {
+			return true
+		}
+		data = rest
+	}
+	return false
+}
 
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")

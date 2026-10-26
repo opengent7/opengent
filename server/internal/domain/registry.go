@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -214,10 +215,40 @@ func TargetSupportsCustomImage(targetType string) bool {
 }
 
 // ImageStorageExceeded 报告租户镜像存储在追加 addBytes 后是否超出配额 limitGiB（nil 表示不限）。口径是新增层的
-// 压缩大小（基础层归平台，plan 5.3）。
+// 压缩大小（基础层归平台，plan 5.3）；超出 int64 的配额按 MaxInt64 字节封顶。
 func ImageStorageExceeded(usedBytes, addBytes int64, limitGiB *int64) bool {
 	if limitGiB == nil {
 		return false
 	}
-	return usedBytes+addBytes > *limitGiB<<30
+	// 用量相加也可能溢出；不能让回绕后的负值绕过配额。
+	if addBytes > 0 && usedBytes > math.MaxInt64-addBytes {
+		return true
+	}
+	if addBytes < 0 && usedBytes < math.MinInt64-addBytes {
+		return false
+	}
+	return usedBytes+addBytes > imageStorageLimitBytes(*limitGiB)
+}
+
+// ImageStorageHeadroom 返回有限镜像配额的剩余字节数；超出 int64 的配额按 MaxInt64 字节封顶。
+func ImageStorageHeadroom(usedBytes, limitGiB int64) int64 {
+	limitBytes := imageStorageLimitBytes(limitGiB)
+	if usedBytes >= limitBytes {
+		return 0
+	}
+	if usedBytes < 0 && limitBytes > math.MaxInt64+usedBytes {
+		return math.MaxInt64
+	}
+	return limitBytes - usedBytes
+}
+
+// 检查与构建机的剩余空间使用同一饱和转换，防止大配额左移后变为零或负值。
+func imageStorageLimitBytes(limitGiB int64) int64 {
+	if limitGiB > math.MaxInt64>>30 {
+		return math.MaxInt64
+	}
+	if limitGiB < math.MinInt64>>30 {
+		return math.MinInt64
+	}
+	return limitGiB << 30
 }

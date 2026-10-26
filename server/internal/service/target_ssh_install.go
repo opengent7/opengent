@@ -222,7 +222,7 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 		return q.StartSSHInstall(ctx, sqlc.StartSSHInstallParams{TenantID: rec.TenantID, ID: rec.ID})
 	})
 	// 标准输出与标准错误由两个 goroutine 写入同一个缓冲区：加锁。
-	out := &lockedBuffer{}
+	out := &lockedBuffer{token: token}
 	finish := func(err error) {
 		// 安装超时后仍需记录失败并清除不保留的凭据；收尾使用独立、有界的上下文。
 		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), sshInstallFinishTimeout)
@@ -231,10 +231,7 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 		if err != nil {
 			status, msg = "failed", err.Error()
 		}
-		text := strings.ReplaceAll(out.String(), token, "[token]")
-		if len(text) > sshInstallOutputMB {
-			text = text[len(text)-sshInstallOutputMB:]
-		}
+		text := out.String()
 		update(finishCtx, func(q *sqlc.Queries) error {
 			return q.FinishSSHInstall(finishCtx, sqlc.FinishSSHInstallParams{TenantID: rec.TenantID, ID: rec.ID, Status: status, Error: msg, Output: text})
 		})
@@ -329,15 +326,56 @@ command -v curl >/dev/null || { echo "curl is required" >&2; exit 1; }
 `
 
 type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	token   string
+	pending string
 }
 
 // Write 串行化 SSH 标准输出与标准错误的并发写入。
 func (b *lockedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.Write(p)
+	n := len(p)
+	for len(p) > 0 {
+		// 限制单次脱敏的临时分配，避免一次大 Write 绕过内存上限。
+		size := min(len(p), sshInstallOutputMB)
+		data := b.pending + string(p[:size])
+		p = p[size:]
+		b.pending = ""
+		if b.token != "" {
+			for {
+				i := strings.Index(data, b.token)
+				if i < 0 {
+					break
+				}
+				b.appendTail(data[:i])
+				b.appendTail("[token]")
+				data = data[i+len(b.token):]
+			}
+			// 未完成的令牌前缀必须留到下次 Write；先截断原始流会泄漏令牌尾部。
+			for size := min(len(data), len(b.token)-1); size > 0; size-- {
+				if strings.HasSuffix(data, b.token[:size]) {
+					b.pending = strings.Clone(data[len(data)-size:])
+					data = data[:len(data)-size]
+					break
+				}
+			}
+		}
+		b.appendTail(data)
+	}
+	return n, nil
+}
+
+// appendTail 只保留已经脱敏的输出；调用方持有 mu。
+func (b *lockedBuffer) appendTail(s string) {
+	if len(s) >= sshInstallOutputMB {
+		b.buf.Reset()
+		s = s[len(s)-sshInstallOutputMB:]
+	} else if excess := b.buf.Len() + len(s) - sshInstallOutputMB; excess > 0 {
+		b.buf.Next(excess)
+	}
+	_, _ = b.buf.WriteString(s)
 }
 
 // WriteString 将安装阶段标记与远端输出写入同一并发安全缓冲区。
@@ -347,5 +385,13 @@ func (b *lockedBuffer) WriteString(s string) { _, _ = b.Write([]byte(s)) }
 func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.String()
+	text := b.buf.String()
+	if b.pending != "" {
+		// 超时可能在令牌尚未写完时取快照，不能暴露未决前缀。
+		text += "[token]"
+	}
+	if len(text) > sshInstallOutputMB {
+		text = text[len(text)-sshInstallOutputMB:]
+	}
+	return text
 }

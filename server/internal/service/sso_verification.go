@@ -324,7 +324,7 @@ func (s *SSOService) autoJoinDomain(ctx context.Context, tenant sqlc.Tenant,
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		d, err := q.GetAutoJoinTenantDomain(ctx, sqlc.GetAutoJoinTenantDomainParams{TenantID: tenant.ID, Domain: domain.EmailDomain(email)})
+		d, err := q.GetAutoJoinTenantDomain(ctx, sqlc.GetAutoJoinTenantDomainParams{TenantID: tenant.ID, Domain: emailDomain(email)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

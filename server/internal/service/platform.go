@@ -179,7 +179,7 @@ func (s *PlatformService) PublicBranding(ctx context.Context) (domain.Branding, 
 
 // CreateBrandAsset 上传平台品牌素材（超级管理员）。
 func (s *PlatformService) CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*BrandAsset, error) {
-	if err := domain.ValidateBrandImage(contentType, data); err != nil {
+	if err := validateBrandImage(contentType, data); err != nil {
 		return nil, invalidArgument("data", err)
 	}
 	var out *BrandAsset

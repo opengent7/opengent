@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/opengent7/opengent/server/internal/egress"
+	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
 // MCP Server 的配置（需求文档 §9.8"管理对象"）。环境变量与请求头的值引用平台密钥（SecretID）或为非敏感的字面值（Value）。

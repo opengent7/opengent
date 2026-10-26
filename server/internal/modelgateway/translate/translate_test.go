@@ -15,6 +15,31 @@ import (
 
 const secretMarker = "SECRET_"
 
+func TestOversizedSSEEvent(t *testing.T) {
+	// Short individual lines bypass the scanner's 32 MiB line limit, but
+	// together exceed the event limit before any JSON reaches the decoder.
+	stream := "data: {\"padding\":\"SECRET_EVENT_CONTENT\",\n" +
+		strings.Repeat("data: "+strings.Repeat(" ", 1<<20)+"\n", 32) +
+		"data: \"choices\":[]}\n\n"
+	for _, client := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses} {
+		t.Run(string(client), func(t *testing.T) {
+			r := &Request{Model: "client-model"}
+			rec := httptest.NewRecorder()
+			_, err := Stream(client, wire.Chat, r, strings.NewReader(stream), rec, Options{})
+			if !errors.Is(err, wire.ErrSSEEventTooLarge) {
+				t.Fatalf("stream error: %v", err)
+			}
+			if !strings.Contains(rec.Body.String(), "error") || strings.Contains(rec.Body.String(), secretMarker) {
+				t.Fatal("stream must emit a content-free error event")
+			}
+			body, _, err := Collect(client, wire.Chat, r, strings.NewReader(stream), Options{})
+			if !errors.Is(err, wire.ErrSSEEventTooLarge) || body != nil {
+				t.Fatalf("collect error: %v, rendered %d bytes", err, len(body))
+			}
+		})
+	}
+}
+
 // clientRequests are one turn with a tool call already answered, a tool offered and streaming on, in each
 // client protocol. Content the gateway must not keep carries SECRET_.
 var clientRequests = map[wire.Protocol]string{

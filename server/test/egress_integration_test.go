@@ -286,7 +286,7 @@ func TestEgressRuleExpiryNotice(t *testing.T) {
 
 	logger := slog.New(slog.DiscardHandler)
 	svc := service.NewEgressService(db, audit.NewRecorder(clock.Real{}), clock.Real{}, nil, nil,
-		notify.New(nil, i18n.MustNew(), "https://og.test", logger), logger)
+		notify.New(nil, i18n.MustNew(), "https://og.test"), logger)
 	count := func() int {
 		n := 0
 		for _, typ := range notificationTypes(t, c, w.adminA) {

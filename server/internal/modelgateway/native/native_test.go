@@ -512,6 +512,34 @@ func TestTranslatedUpstreamIgnoredStream(t *testing.T) {
 	}
 }
 
+func TestTranslatedOversizedSSEEvent(t *testing.T) {
+	reply := "data: {\"type\":\"ping\",\"padding\":\"SECRET_EVENT_CONTENT\",\n" +
+		strings.Repeat("data: "+strings.Repeat(" ", 1<<20)+"\n", 32) +
+		"data: \"value\":0}\n\n"
+	srv, _ := fakeUpstream(t, http.StatusOK, "text/event-stream", reply, nil)
+	for _, stream := range []bool{true, false} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			var logs bytes.Buffer
+			rec := httptest.NewRecorder()
+			res, err := call(t.Context(), t, newPlugin(&logs), modelgateway.CallRequest{
+				Upstream: upstream(t, srv, wire.Anthropic, ""), Protocol: wire.Chat, Path: "v1/chat/completions",
+				Body: fmt.Appendf(nil, `{"model":"m","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream),
+			}, rec)
+			if modelgateway.Classify(err) != modelgateway.ErrorUpstreamStream || res.Wrote != stream || res.Complete {
+				t.Fatalf("oversized event: result=%+v err=%v", res, err)
+			}
+			if stream {
+				if res.StatusCode != http.StatusOK || !strings.Contains(rec.Body.String(), "error") {
+					t.Fatal("streaming failure must emit an error event")
+				}
+			} else if res.StatusCode != http.StatusBadGateway || rec.Body.Len() != 0 {
+				t.Fatal("non-streaming failure must not render a reply")
+			}
+			assertNoLeak(t, logs.String(), res, err, rec.Body.String())
+		})
+	}
+}
+
 func TestStreamErrorEventFlagsFailure(t *testing.T) {
 	reply := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_e\",\"model\":\"m\",\"usage\":{\"input_tokens\":3}}}\n\n" +
 		"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"SECRET_ERROR_TEXT\"}}\n\n"

@@ -2,7 +2,6 @@ package domain
 
 import (
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
 )
@@ -86,6 +85,8 @@ const (
 	// LLMTargetPlatform 标记平台资源池实例的模型用量。
 	LLMTargetPlatform = "platform"
 	llmMethodOther    = "other"
+	// 账本把 400 及以上的响应状态归为上游错误。
+	llmFailureStatus = 400
 )
 
 var (
@@ -95,7 +96,7 @@ var (
 		LLMErrorUpstreamStream, LLMErrorClientAborted, LLMErrorInternal, LLMErrorPluginDisabled,
 	}
 	llmMethods = []string{
-		http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions,
+		"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS",
 	}
 	llmPaths = []string{
 		LLMPathMessages, LLMPathChatCompletions, LLMPathResponses, LLMPathModels, LLMPathEmbeddings, LLMPathOther,
@@ -144,7 +145,7 @@ func LLMOutcome(status int, proxyFailed, streamBroken, clientGone bool) (outcome
 		return LLMStatusFailed, LLMErrorUpstreamUnreachable
 	case streamBroken:
 		return LLMStatusFailed, LLMErrorUpstreamStream
-	case status >= http.StatusBadRequest:
+	case status >= llmFailureStatus:
 		return LLMStatusFailed, LLMErrorUpstreamHTTP
 	default:
 		return LLMStatusSucceeded, LLMErrorNone

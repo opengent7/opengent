@@ -27,7 +27,10 @@ func TestLLMProtocolPath(t *testing.T) {
 }
 
 func TestLLMMethod(t *testing.T) {
-	for in, want := range map[string]string{"POST": "POST", "GET": "GET", "PROPFIND": "other", "post": "other"} {
+	for in, want := range map[string]string{
+		"GET": "GET", "POST": "POST", "PUT": "PUT", "PATCH": "PATCH", "DELETE": "DELETE", "HEAD": "HEAD", "OPTIONS": "OPTIONS",
+		"PROPFIND": "other", "TRACE": "other", "CONNECT": "other", "post": "other", "": "other",
+	} {
 		if got := LLMMethod(in); got != want {
 			t.Errorf("LLMMethod(%q) = %q, want %q", in, got, want)
 		}
@@ -44,6 +47,8 @@ func TestLLMOutcome(t *testing.T) {
 		{"ok", 200, false, false, false, LLMStatusSucceeded, LLMErrorNone},
 		{"websocket upgrade", 101, false, false, false, LLMStatusSucceeded, LLMErrorNone},
 		{"redirect", 302, false, false, false, LLMStatusSucceeded, LLMErrorNone},
+		{"last non-error status", 399, false, false, false, LLMStatusSucceeded, LLMErrorNone},
+		{"first error status", 400, false, false, false, LLMStatusFailed, LLMErrorUpstreamHTTP},
 		{"upstream 4xx", 429, false, false, false, LLMStatusFailed, LLMErrorUpstreamHTTP},
 		{"upstream 5xx", 503, false, false, false, LLMStatusFailed, LLMErrorUpstreamHTTP},
 		{"unreachable", 502, true, false, false, LLMStatusFailed, LLMErrorUpstreamUnreachable},
