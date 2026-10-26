@@ -4,6 +4,8 @@
 #   scripts/desktop-dev-signing.sh init             生成自签代码签名证书（导入独立的钥匙串文件）与 GPG 签名密钥
 #   scripts/desktop-dev-signing.sh unlock           解锁独立钥匙串（构建前执行）
 #   scripts/desktop-dev-signing.sh env              输出构建 macOS 包所需的环境变量（eval "$(… env)"）
+#   scripts/desktop-dev-signing.sh export-windows   从现有 signing.p12 导出 signing.pfx 与公共 signing.cer
+#   scripts/desktop-dev-signing.sh import-macos     将已有 signing.p12 导入独立钥匙串（可恢复 init 的导入失败）
 #   scripts/desktop-dev-signing.sh checksums DIR    为 DIR 中的 Linux 包生成 SHA256SUMS 并用开发 GPG 密钥签名
 #
 # 所有材料放在 OPENGENT_DEV_SIGNING_DIR（默认 ~/.opengent-dev-signing，权限 0700）：不修改登录钥匙串、
@@ -17,6 +19,26 @@ keychain=$dir/signing.keychain-db
 gnupg=$dir/gnupg
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "missing tool: $1" >&2; exit 1; }; }
+
+import_macos() {
+  need security
+  [ -s "$dir/signing.p12" ] && [ -s "$dir/p12-password" ] || {
+    echo "run init first (signing.p12 and p12-password are required)" >&2
+    exit 1
+  }
+  umask 077
+  if [ ! -e "$keychain" ]; then
+    need openssl
+    [ -s "$dir/keychain-password" ] || openssl rand -hex 24 >"$dir/keychain-password"
+    security create-keychain -p "$(cat "$dir/keychain-password")" "$keychain"
+  fi
+  security set-keychain-settings "$keychain"
+  security unlock-keychain -p "$(cat "$dir/keychain-password")" "$keychain"
+  security import "$dir/signing.p12" -k "$keychain" -f pkcs12 \
+    -P "$(cat "$dir/p12-password")" -T /usr/bin/codesign >/dev/null
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+    -k "$(cat "$dir/keychain-password")" "$keychain" >/dev/null
+}
 
 init() {
   need openssl
@@ -42,15 +64,7 @@ init() {
   rm -f "$dir/key.pem"
 
   if [ "$(uname -s)" = Darwin ]; then
-    need security
-    openssl rand -hex 24 >"$dir/keychain-password"
-    security create-keychain -p "$(cat "$dir/keychain-password")" "$keychain"
-    security set-keychain-settings "$keychain" # 不自动锁定
-    security unlock-keychain -p "$(cat "$dir/keychain-password")" "$keychain"
-    security import "$dir/signing.p12" -k "$keychain" -f pkcs12 \
-      -P "$(cat "$dir/p12-password")" -T /usr/bin/codesign >/dev/null
-    security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
-      -k "$(cat "$dir/keychain-password")" "$keychain" >/dev/null
+    import_macos
   fi
 
   if command -v gpg >/dev/null 2>&1; then
@@ -77,6 +91,31 @@ print_env() {
   printf 'export OPENGENT_MAC_SIGN_KEYCHAIN=%q\n' "$keychain"
 }
 
+export_windows() {
+  local certificate_tmp
+  need openssl
+  [ -s "$dir/signing.p12" ] && [ -s "$dir/p12-password" ] || {
+    echo "run init first (signing.p12 and p12-password are required)" >&2
+    exit 1
+  }
+  umask 077
+  # PKCS#12 与 PFX 是同一格式；保留原私钥与密码，无需导出明文私钥。
+  # 从容器提取公共证书，避免 cert.pem 与已有 signing.p12 不一致。
+  certificate_tmp=$(mktemp "$dir/.windows-cert.XXXXXX")
+  if ! openssl pkcs12 -in "$dir/signing.p12" -passin file:"$dir/p12-password" -clcerts -nokeys |
+    openssl x509 -outform DER -out "$certificate_tmp"; then
+    rm -f "$certificate_tmp"
+    exit 1
+  fi
+  mv "$certificate_tmp" "$dir/signing.cer"
+  cp "$dir/signing.p12" "$dir/signing.pfx"
+  chmod 600 "$dir/signing.pfx" "$dir/signing.cer"
+  echo "exported $dir/signing.pfx and $dir/signing.cer"
+  echo "Securely transfer signing.pfx, signing.cer and p12-password to OPENGENT_DEV_SIGNING_DIR on Windows."
+  echo 'Then run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/desktop-dev-signing.ps1 Build -Arch x64'
+  echo "Self-signed certificates do not establish public trust or bypass SmartScreen."
+}
+
 checksums() {
   local out=${1:?usage: checksums DIR}
   (
@@ -98,6 +137,8 @@ case "${1:-}" in
   init) init ;;
   unlock) unlock ;;
   env) print_env ;;
+  export-windows) export_windows ;;
+  import-macos) import_macos ;;
   checksums) checksums "${2:-}" ;;
   *)
     sed -n '2,12p' "$0" >&2
