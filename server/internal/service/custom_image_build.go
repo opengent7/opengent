@@ -221,7 +221,7 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 		var capacity resourceJSON
 		_ = json.Unmarshal(r.Capacity, &capacity) // 容量未知时按 1 个构建计
 		nodes = append(nodes, domain.BuilderNode{
-			ID: r.ID, TenantID: r.TenantID, TargetID: r.TargetID, Arch: r.Arch, SandboxRuntimes: r.SandboxRuntimes,
+			ID: r.ID, TenantID: r.TenantID, TargetID: r.TargetID, TargetType: r.TargetType, Arch: r.Arch, SandboxRuntimes: r.SandboxRuntimes,
 			CPUMillis: capacity.CPUMillis, MemoryBytes: capacity.MemoryBytes, Role: r.Role, BuildEnabled: r.BuildEnabled,
 			ActiveBuilds: int(r.ActiveBuilds),
 		})

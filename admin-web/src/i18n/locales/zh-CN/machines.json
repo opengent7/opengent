@@ -458,7 +458,7 @@
   },
   "builder": {
     "title": "自定义镜像构建机",
-    "poolDescription": "把这台资源池机器设为构建机后，它只执行自定义镜像构建，不再运行实例，也不应分配给租户。多租户部署要求机器（K8s / K3s 集群为 RuntimeClass）支持 gVisor 或 Kata。",
+    "poolDescription": "把这台资源池机器设为构建机后，它只执行自定义镜像构建，不再运行实例，也不应分配给租户。多租户部署要求 Docker 机器把 gVisor（runsc）注册为 Docker 运行时，K8s / K3s 集群有 gVisor 或 Kata 的 RuntimeClass（Docker 机器上的 Kata 不用于构建）。",
     "tenantDescription": "单租户部署可以让这台机器兼作本租户的构建机（需要部署配置允许租户构建机）。",
     "kubernetesHelp": "K8s / K3s 集群需要以 builds.enabled=true 安装 Operator Chart（模式 B 重新执行 RBAC 清单），构建在命名空间 opengent-builds 中以一次性 Pod 运行。",
     "role": "用途",

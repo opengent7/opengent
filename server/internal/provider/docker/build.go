@@ -119,7 +119,7 @@ func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) 
 			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
 			// rootless BuildKit 需要创建用户命名空间（newuidmap 是 setuid 程序，因此不能设置 no-new-privileges），
 			// 默认 seccomp / AppArmor 配置禁止 unshare 与 mount；放宽只作用于这个一次性容器。多租户部署时容器运行在
-			// gVisor / Kata 中，放宽的系统调用只到达沙箱内核。
+			// gVisor 中，放宽的系统调用只到达沙箱内核（Docker 构建机不使用 Kata，见 domain.BuilderSandboxRuntime）。
 			CapDrop:     []string{"ALL"},
 			CapAdd:      []string{"SETUID", "SETGID"},
 			SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"},
