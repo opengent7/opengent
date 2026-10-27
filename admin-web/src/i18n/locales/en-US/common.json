@@ -61,7 +61,8 @@
       "ADDRESS_NOT_ALLOWED": "This address points to a cloud metadata or link-local destination, which the platform never allows.",
       "IMAGE_APPROVAL_REQUIRED": "The image revision requires tenant admin approval.",
       "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE": "This connection lacks the capability.",
-      "OBJECT_STORAGE_NOT_CONFIGURED": "Object storage is not configured in this deployment, so packages cannot be used. Configure object storage first."
+      "OBJECT_STORAGE_NOT_CONFIGURED": "Object storage is not configured in this deployment, so packages cannot be used. Configure object storage first.",
+      "INVITATION_INVALID": "This invitation is invalid, expired, or already used."
     },
     "unexpected": "Something went wrong",
     "network": "Can't reach the server. Check your connection and try again."
