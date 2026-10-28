@@ -379,10 +379,10 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 
 ## 真实账号验收记录（2026-10-28，免费账号）
 
-平台部署在公网主机，经 Admin Web 与成员 Web 走完整流程（实例同一时刻最多 1 个，测完即删；三家账号验收后均无残留沙箱）。
+平台部署在公网主机，经 Admin Web 与成员 Web 走完整流程（实例同一时刻最多 1 个，测完即删；三家账号验收后均无残留沙箱；Vercel 需要 Pro 套餐，暂不验收）。
 
 - **E2B**：接入校验、默认规格模板就绪；成员创建实例并完成 Claude Code 回合；关闭标签页 60 秒后会话仍在；休眠后由访问唤醒，历史保留；删除后 Admin 清除。
-- **Daytona**：接入通过并带 `daytona_network_tier_unknown` 提示；Admin 侧休眠、唤醒、删除正常。成员端进入实例一直停在"正在连接…"，服务端日志为 `node is not connected`，沙箱没有回连 Tunnel Hub。免费组织很可能是 Tier 1 / 2（沙箱只能访问 Daytona 基础服务，见上文"组织为 Tier 3 及以上"），**未在真实沙箱内核实**；Daytona 的端到端回合需要 Tier 3 及以上的组织。
+- **Daytona**：接入通过并带 `daytona_network_tier_unknown` 提示（组织读不到分级）。第一轮成员端进入实例时一直停在"正在连接…"（服务端 `node is not connected`），原因未查明；同一账号从沙箱内访问公网正常，不是 Tier 1 / 2 的网络限制。全新部署后重试通过：成员创建实例并完成两个 Claude Code 回合（首回合约 2 分钟，含冷启动）、关闭标签页后会话仍在、休眠与唤醒（唤醒约 22 秒）、删除并清除；编辑预置规格为沙箱可用也成功。
 - **Vercel**：Hobby 套餐校验不通过，界面显示 `vercel_plan_hobby` 与原因，符合预期；Pro 或 Enterprise 的创建、休眠、唤醒未验收。
 - 验收中发现并修复：邀请链接 `/admin/invite` 在 Admin Web 没有路由（404）；Vercel 的命令输出、`env: null`、停止请求体与公网隧道 SNI；Admin Web 编辑、设默认与删除实例规格误用 key 作为路径参数。
 
