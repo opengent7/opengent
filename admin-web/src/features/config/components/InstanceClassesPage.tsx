@@ -38,7 +38,7 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
   const makeDefault = useApiMutation({
     mutationFn: (c: InstanceClass) =>
       api.instanceClasses.update({
-        path: { class: c.key },
+        path: { class: c.id },
         body: {
           key: c.key,
           name: c.name,
@@ -56,7 +56,7 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
     success: (_, c) => t("config:classes.defaultSet", { name: c.name }),
   });
   const remove = useApiMutation({
-    mutationFn: (c: InstanceClass) => api.instanceClasses.delete({ path: { class: c.key } }),
+    mutationFn: (c: InstanceClass) => api.instanceClasses.delete({ path: { class: c.id } }),
     invalidate,
     success: t("config:classes.deleted"),
   });

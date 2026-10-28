@@ -131,7 +131,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
         default: v.default,
       };
       return initial
-        ? api.instanceClasses.update({ path: { class: initial.key }, body })
+        ? api.instanceClasses.update({ path: { class: initial.id }, body })
         : api.instanceClasses.create({ body });
     },
     invalidate: [configKeys.classes(tenant)],
