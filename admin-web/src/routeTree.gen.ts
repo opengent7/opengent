@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as ChangePasswordRouteImport } from './routes/change-password'
+import { Route as InviteRouteImport } from './routes/invite'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NativeLoginRouteImport } from './routes/native-login'
 import { Route as NoAccessRouteImport } from './routes/no-access'
@@ -82,6 +83,11 @@ const AppRoute = AppRouteImport.update({
 const ChangePasswordRoute = ChangePasswordRouteImport.update({
   id: '/change-password',
   path: '/change-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InviteRoute = InviteRouteImport.update({
+  id: '/invite',
+  path: '/invite',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -432,6 +438,7 @@ const AppTTenantSlugConfigCustomImagesBuildsBuildIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/change-password': typeof ChangePasswordRoute
+  '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/native-login': typeof NativeLoginRoute
   '/no-access': typeof NoAccessRoute
@@ -497,6 +504,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/change-password': typeof ChangePasswordRoute
+  '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/native-login': typeof NativeLoginRoute
   '/no-access': typeof NoAccessRoute
@@ -557,6 +565,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/change-password': typeof ChangePasswordRoute
+  '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/native-login': typeof NativeLoginRoute
   '/no-access': typeof NoAccessRoute
@@ -626,6 +635,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/change-password'
+    | '/invite'
     | '/login'
     | '/native-login'
     | '/no-access'
@@ -691,6 +701,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/change-password'
+    | '/invite'
     | '/login'
     | '/native-login'
     | '/no-access'
@@ -750,6 +761,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_app'
     | '/change-password'
+    | '/invite'
     | '/login'
     | '/native-login'
     | '/no-access'
@@ -818,6 +830,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   ChangePasswordRoute: typeof ChangePasswordRoute
+  InviteRoute: typeof InviteRoute
   LoginRoute: typeof LoginRoute
   NativeLoginRoute: typeof NativeLoginRoute
   NoAccessRoute: typeof NoAccessRoute
@@ -841,6 +854,13 @@ declare module '@tanstack/react-router' {
       path: '/change-password'
       fullPath: '/change-password'
       preLoaderRoute: typeof ChangePasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invite': {
+      id: '/invite'
+      path: '/invite'
+      fullPath: '/invite'
+      preLoaderRoute: typeof InviteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -1516,6 +1536,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   ChangePasswordRoute: ChangePasswordRoute,
+  InviteRoute: InviteRoute,
   LoginRoute: LoginRoute,
   NativeLoginRoute: NativeLoginRoute,
   NoAccessRoute: NoAccessRoute,

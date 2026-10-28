@@ -37,9 +37,13 @@ const (
 	AgentReadScript = `cat "$OG_PATH"`
 )
 
-// AgentCommand 返回以 agent 身份执行 script 的命令请求体（sudo 以 root 运行 runuser）。
+// AgentCommand 返回以 agent 身份执行 script 的命令请求体（命令以 root 运行，runuser 切换到 agent）。
 func AgentCommand(script string, env map[string]string) map[string]any {
-	return map[string]any{"command": "runuser", "args": []string{"-u", "agent", "--", "/bin/sh", "-c", script}, "sudo": true, "env": env}
+	cmd := map[string]any{"command": "runuser", "args": []string{"-u", "agent", "--", "/bin/sh", "-c", script}}
+	if env != nil {
+		cmd["env"] = env // Vercel 拒绝 "env": null（400）
+	}
+	return cmd
 }
 
 // SessionCap 是会话上限（Pro / Enterprise）。
@@ -117,6 +121,7 @@ type session struct {
 	initRunning   bool
 	cancel        context.CancelFunc
 	commands      map[string]*int
+	output        map[string]string // 命令的标准输出（经 /cmd/{id}/logs 读取）
 	tokens        []string
 	initEnv       map[string]string
 	policyUpdates int
@@ -324,6 +329,11 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// 与真实 Vercel 相同：POST 必须带 JSON 正文（没有 Content-Type 时 415）。
+	if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		apiErr(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Unsupported Media Type")
+		return
+	}
 	var body map[string]any
 	raw, _ := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 	if len(raw) > 0 {
@@ -331,6 +341,15 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	p, q := r.URL.Path, r.URL.Query()
 	parts := strings.Split(strings.Trim(p, "/"), "/")
+	// 与真实 Vercel 相同，网络策略的 subnets 只接受 IPv4 网段（创建、PATCH 与会话的 network-policy）。
+	pol := body
+	if np, ok := body["networkPolicy"].(map[string]any); ok {
+		pol = np
+	}
+	if cidr := ipv6CIDR(pol); cidr != "" {
+		apiErr(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("Invalid CIDR %q.", cidr))
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && p == "/v2/teams/"+s.TeamID:
 		team := map[string]any{"id": s.TeamID, "slug": s.TeamSlug, "billing": nil}
@@ -499,7 +518,7 @@ func (s *Server) startSession(sb *Sandbox) {
 	dir := filepath.Join(s.Dir, fmt.Sprintf("session-%d", s.seq))
 	sb.Session = &session{
 		id: fmt.Sprintf("sbx_%d", s.seq), status: "running", startedAt: s.now().UnixMilli(), timeout: sb.Timeout,
-		policy: sb.Policy, stateDir: dir, commands: map[string]*int{},
+		policy: sb.Policy, stateDir: dir, commands: map[string]*int{}, output: map[string]string{},
 	}
 	sb.Status = "running"
 	sb.Sessions++
@@ -688,12 +707,23 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, id string,
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"command": map[string]any{"id": rest[1], "exitCode": code}})
+	case r.Method == http.MethodGet && rest[0] == "cmd" && len(rest) == 3 && rest[2] == "logs":
+		if _, ok := ss.commands[rest[1]]; !ok {
+			apiErr(w, http.StatusNotFound, "command_not_found_or_exited", "command not found")
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.WriteHeader(http.StatusOK)
+		if out := ss.output[rest[1]]; out != "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"stream": "stdout", "data": out})
+		}
 	default:
 		apiErr(w, http.StatusNotFound, "not_found", "no route")
 	}
 }
 
-// command 执行命令（见包注释）。wait 时以 JSON 行流应答，否则立即返回命令记录（分离运行）。
+// command 执行命令（见包注释）。wait 时以 JSON 行流应答（与真实 Vercel 相同只有命令记录，输出经 /cmd/{id}/logs 读取），
+// 否则立即返回命令记录（分离运行）。
 func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any) {
 	ss := sb.Session
 	cmd, _ := body["command"].(string)
@@ -710,8 +740,12 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 			env[k], _ = v.(string)
 		}
 	}
-	sudo := body["sudo"] == true
 	wait := body["wait"] == true
+	if body["sudo"] == true {
+		// 与真实 Vercel 上的 Runtime 镜像相同：sudo 在镜像中执行 sudo，镜像里没有它。
+		apiErr(w, http.StatusBadRequest, "executable_not_found", "executable file not found in $PATH: sudo")
+		return
+	}
 	s.seq++
 	cid := fmt.Sprintf("cmd_%d", s.seq)
 	exit, stdout := 127, ""
@@ -722,14 +756,14 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 	}
 	marker, _, _ := strings.Cut(script, "\n")
 	switch {
-	case marker == "# opengent:vercel-prepare" && sudo:
+	case marker == "# opengent:vercel-prepare":
 		ss.mounted = true
 		_ = os.MkdirAll(ss.stateDir, 0o700)
 		exit = 0
 		if ss.initRunning {
 			stdout = "og-init-running\n"
 		}
-	case marker == "# opengent:vercel-init" && sudo && !wait:
+	case marker == "# opengent:vercel-init" && !wait:
 		ss.initRunning, ss.initEnv, running = true, env, true
 		if s.OnInit != nil {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -737,7 +771,7 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 			info := Session{Sandbox: sb.Name, ID: ss.id, Env: mapsClone(env), IdentityDir: filepath.Join(ss.stateDir, "identity")}
 			go s.OnInit(ctx, info)
 		}
-	case marker == "# opengent:vercel-token" && sudo:
+	case marker == "# opengent:vercel-token":
 		exit = 3
 		if ss.mounted {
 			dir := filepath.Join(ss.stateDir, "identity")
@@ -746,7 +780,7 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 				exit = 0
 			}
 		}
-	case cmd == "runuser" && len(args) == 6 && args[0] == "-u" && args[1] == "agent" && sudo:
+	case cmd == "runuser" && len(args) == 6 && args[0] == "-u" && args[1] == "agent":
 		switch args[5] {
 		case AgentWriteScript:
 			sb.Files[env["OG_PATH"]] = env["OG_CONTENT"]
@@ -764,6 +798,7 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 	} else {
 		ss.commands[cid] = &exit
 	}
+	ss.output[cid] = stdout
 	rec := map[string]any{"id": cid, "name": cmd, "args": args, "sessionId": ss.id, "exitCode": nil, "startedAt": s.now().UnixMilli()}
 	if !wait {
 		if !running {
@@ -776,9 +811,6 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 	w.WriteHeader(http.StatusOK)
 	enc := json.NewEncoder(w)
 	_ = enc.Encode(map[string]any{"command": rec})
-	if stdout != "" {
-		_ = enc.Encode(map[string]any{"stream": "stdout", "data": stdout})
-	}
 	done := mapsClone(rec)
 	done["exitCode"] = exit
 	_ = enc.Encode(map[string]any{"command": done})
@@ -815,6 +847,20 @@ func (s *Server) response(sb *Sandbox, resumed bool) map[string]any {
 		res["session"] = s.sessionView(sb.Session)
 	}
 	return res
+}
+
+// ipv6CIDR 返回策略 subnets 中第一个 IPv6 网段。
+func ipv6CIDR(pol map[string]any) string {
+	sub, _ := pol["subnets"].(map[string]any)
+	for _, k := range []string{"allow", "deny"} {
+		list, _ := sub[k].([]any)
+		for _, v := range list {
+			if c, _ := v.(string); strings.Contains(c, ":") {
+				return c
+			}
+		}
+	}
+	return ""
 }
 
 // legacyPolicy 把下发的策略（SDK 格式）换成应答中的旧格式。

@@ -12,7 +12,7 @@ x-platform-env: &platform-env
   OPENGENT_AUTH__SIGNING_KEY: ${OPENGENT_AUTH__SIGNING_KEY:?请在 deploy/compose/.env 中设置 OPENGENT_AUTH__SIGNING_KEY}
   OPENGENT_TUNNEL__CA_CERT_FILE: /var/lib/opengent/ca.pem
   OPENGENT_TUNNEL__CA_KEY_FILE: /var/lib/opengent/ca-key.pem
-  OPENGENT_TUNNEL__SERVER_NAME: localhost
+  OPENGENT_TUNNEL__SERVER_NAME: ${OPENGENT_TUNNEL_SERVER_NAME:-localhost}
   # 对象存储（快照、桌面端更新源；控制面与 Gateway 共用）。endpoint 为空表示未启用。
   OPENGENT_OBJECTSTORE__ENDPOINT: ${OPENGENT_OBJECTSTORE__ENDPOINT:-}
   OPENGENT_OBJECTSTORE__SECURE: ${OPENGENT_OBJECTSTORE__SECURE:-true}

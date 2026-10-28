@@ -4,6 +4,7 @@ package test
 
 import (
 	"bufio"
+	"cmp"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -176,13 +177,14 @@ func (h *vercelHarness) runAsAgent(ctx context.Context, inst provider.Instance, 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("run command: HTTP %d", resp.StatusCode)
 	}
-	var out strings.Builder
+	// wait 的应答流只有命令记录（真实 Vercel 不在其中带输出），结束后经 /cmd/{id}/logs 读取标准输出。
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
 		var ev struct {
 			Command *struct {
-				ExitCode *int `json:"exitCode"`
+				ID       string `json:"id"`
+				ExitCode *int   `json:"exitCode"`
 			} `json:"command"`
 			Stream string          `json:"stream"`
 			Data   json.RawMessage `json:"data"`
@@ -190,21 +192,50 @@ func (h *vercelHarness) runAsAgent(ctx context.Context, inst provider.Instance, 
 		if json.Unmarshal(sc.Bytes(), &ev) != nil {
 			continue
 		}
-		switch {
-		case ev.Stream == "stdout":
-			var s string
-			_ = json.Unmarshal(ev.Data, &s)
-			out.WriteString(s)
-		case ev.Stream == "error":
-			return out.String(), fmt.Errorf("command error: %s", ev.Data)
-		case ev.Command != nil && ev.Command.ExitCode != nil:
-			if *ev.Command.ExitCode != 0 {
-				return out.String(), fmt.Errorf("exit code %d", *ev.Command.ExitCode)
-			}
-			return out.String(), nil
+		if ev.Stream == "error" {
+			return "", fmt.Errorf("command error: %s", ev.Data)
 		}
+		if ev.Command == nil || ev.Command.ExitCode == nil {
+			continue
+		}
+		out, err := h.commandStdout(ctx, v.Sandbox.CurrentSessionID, ev.Command.ID)
+		if err != nil {
+			return out, err
+		}
+		if *ev.Command.ExitCode != 0 {
+			return out, fmt.Errorf("exit code %d", *ev.Command.ExitCode)
+		}
+		return out, nil
 	}
-	return out.String(), fmt.Errorf("the command stream ended early: %v", sc.Err())
+	return "", fmt.Errorf("the command stream ended early: %v", sc.Err())
+}
+
+// commandStdout 读取已结束命令的标准输出（JSON 行流 {stream, data}）。
+func (h *vercelHarness) commandStdout(ctx context.Context, sessionID, commandID string) (string, error) {
+	resp, err := h.api(ctx, http.MethodGet, "/v2/sandboxes/sessions/"+sessionID+"/cmd/"+commandID+"/logs", nil, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("command logs: HTTP %d", resp.StatusCode)
+	}
+	var out strings.Builder
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		var ev struct {
+			Stream string          `json:"stream"`
+			Data   json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Stream != "stdout" {
+			continue
+		}
+		var s string
+		_ = json.Unmarshal(ev.Data, &s)
+		out.WriteString(s)
+	}
+	return out.String(), sc.Err()
 }
 
 func (h *vercelHarness) WriteFile(ctx context.Context, inst provider.Instance, path, content string) error {
@@ -438,8 +469,11 @@ func TestVercelConformance(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.EnrollListenAddr = enrollListen })
 	hubListen, hubPublic := listenOn()
 	serveHubOn(t, lp, hubListen)
+	// Vercel 的防火墙核对 SNI 解析到的地址（2026-10-26 实测：SNI localhost 连平台 IP 被重置），实例的 tunnel.server_name
+	// 必须是解析到平台地址的公网主机名。
+	serverName := cmp.Or(os.Getenv("OPENGENT_TEST_TUNNEL_SERVER_NAME"), "localhost")
 	install := service.InstallInfo{
-		EnrollAddr: enrollPublic, HubAddr: hubPublic, ServerName: "localhost",
+		EnrollAddr: enrollPublic, HubAddr: hubPublic, ServerName: serverName,
 		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()),
 	}
 	allowedDomain := os.Getenv("OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN")
@@ -452,10 +486,12 @@ func TestVercelConformance(t *testing.T) {
 		target.Options[vercel.OptionRegion] = region
 	}
 	c := driver.Check(ctx, target)
-	if !c.OK() {
+	// 免费账号验收（OPENGENT_TEST_VERCEL_ALLOW_HOBBY=1）：Hobby 会话最长 45 分钟，一致性测试在此之内完成；只放过套餐这一项。
+	hobby := os.Getenv("OPENGENT_TEST_VERCEL_ALLOW_HOBBY") == "1" && c.Authorized && strings.HasPrefix(c.Error, vercel.CheckPlanHobby)
+	if !c.OK() && !hobby {
 		t.Fatalf("check: %+v", c)
 	}
-	t.Logf("check: warnings %v, limits %+v", c.Warnings, c.Limits)
+	t.Logf("check: hobby %v, error %q, warnings %v, limits %+v", hobby, c.Error, c.Warnings, c.Limits)
 	wrong := target
 	wrong.APIKey = "wrong-token"
 	if c := driver.Check(ctx, wrong); c.OK() || c.Authorized {
