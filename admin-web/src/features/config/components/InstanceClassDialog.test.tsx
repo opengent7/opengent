@@ -74,3 +74,48 @@ it("forces the standard sandbox when SSH is allowed and submits the SSH target t
   );
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 });
+
+it("updates an existing class by its id, not its key", async () => {
+  vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  const update = vi.spyOn(api.instanceClasses, "update").mockImplementation(async ({ body }) => ({
+    id: "icl_small",
+    ...body,
+    sandbox_level: body.sandbox_level ?? "standard",
+    default: false,
+    allowed_target_types: body.allowed_target_types ?? [],
+    allowed_project_ids: [],
+  }));
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const onClose = vi.fn();
+  render(
+    <QueryClientProvider client={client}>
+      <InstanceClassDialog
+        tenant="acme"
+        initial={{
+          id: "icl_small",
+          key: "small-1c2g",
+          name: "Small",
+          cpu_millis: 1000,
+          memory_bytes: 2 * 1024 ** 3,
+          disk_bytes: 10 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker"],
+          allowed_project_ids: [],
+          default: false,
+        }}
+        onClose={onClose}
+      />
+    </QueryClientProvider>,
+  );
+  const user = userEvent.setup();
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ path: { class: "icl_small" } })),
+  );
+});
