@@ -379,7 +379,7 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 
 ## 真实账号验收记录（2026-10-28，免费账号）
 
-平台部署在公网主机，经 Admin Web 与成员 Web 走完整流程（实例同一时刻最多 1 个，测完即删；三家账号验收后均无残留沙箱；Vercel 需要 Pro 套餐，暂不验收）。
+平台部署在公网主机，经 Admin Web 与成员 Web 走完整流程（实例同一时刻最多 1 个，测完即删；三家账号验收后均无残留沙箱；Vercel 需要 Pro 套餐，不作为验收项）。
 
 - **E2B**：接入校验、默认规格模板就绪；成员创建实例并完成 Claude Code 回合；关闭标签页 60 秒后会话仍在；休眠后由访问唤醒，历史保留；删除后 Admin 清除。
 - **Daytona**：接入通过并带 `daytona_network_tier_unknown` 提示（组织读不到分级）。第一轮成员端进入实例时一直停在"正在连接…"（服务端 `node is not connected`），原因未查明；同一账号从沙箱内访问公网正常，不是 Tier 1 / 2 的网络限制。全新部署后重试通过：成员创建实例并完成两个 Claude Code 回合（首回合约 2 分钟，含冷启动）、关闭标签页后会话仍在、休眠与唤醒（唤醒约 22 秒）、删除并清除；编辑预置规格为沙箱可用也成功。
@@ -389,9 +389,10 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 ### 自定义镜像与出站红线、会话上限（2026-10-28，免费账号）
 
 - **自定义镜像（M7-8）**：平台以 Compose 部署在公网主机，仓库经 Caddy 发布有效的 HTTPS 证书（`OPENGENT_PUBLIC_URL` 与 `OPENGENT_REGISTRY_HOST` 都是公网域名，令牌接口 realm 与仓库同主机），同一主机的 Docker 机器兼作租户构建机。一个只写 profile 脚本的自定义镜像（r2，新增层 190 B）构建 5 分 33 秒，扫描通过，发布并设为项目默认镜像。**E2B** 与 **Daytona** 都从平台私有仓库真实拉取成功：E2B 按"构建 × 规格"建出模板、Daytona 登记组织镜像仓库（`opengent-t-<租户>`）并建出 snapshot，状态都为就绪；两个平台上的实例里 `bash -lc 'printenv OG_IMAGE_MARK'` 都输出 `m7-custom`；Daytona 另验证了关页恢复与休眠唤醒。Vercel（VCR 推送与清单删除）未验收。
-- **镜像规范的限制**：`OG_IMAGE_MARK` 这类平台保留的变量名不能放在 `env` 中（`variable is reserved by the platform`），改用 `RUN` 写 `/etc/profile.d/*.sh`，只在登录 shell 可见；同一规范里加上 apt 安装 `jq` 的 r1 构建在构建机上以 `BUILD_FAILED`（`internal error on the build machine`）失败，原因未查明（构建日志在 gVisor 构建机上，未保留），装包构建仍待复测。
+- **镜像规范的限制**：`OG_IMAGE_MARK` 这类平台保留的变量名不能放在 `env` 中（`variable is reserved by the platform`），改用 `RUN` 写 `/etc/profile.d/*.sh`，只在登录 shell 可见。基础镜像（Debian trixie）已带 `jq`，所以规范里加 apt 包 `jq` 实际是空操作。
+- **构建机上的"internal error on the build machine"**：首次真实验收的 r1 构建 1 分 44 秒后以 `BUILD_FAILED` / `internal error on the build machine` 失败，构建机 Node Agent 日志是 `image build failed … pull registry.cn-hangzhou.aliyuncs.com/opengent/egress:latest: Error …`——全新构建机第一次构建要从阿里云拉出站代理镜像，拉取出错（网络），错误没有被归类，界面只显示通用文案；镜像拉到本机后同一规范重试成功（5 次构建全部成功，含只装 `jq` 的受控对比）。排查这类"internal error"时看构建机的 Node Agent 日志（`journalctl -u opengent-node`）；构建机可以先 `docker pull` 出站代理与 BuildKit 镜像。另：不放行系统软件源时 apt 只报 `Could not resolve 'deb.debian.org'` 的警告，包已在基础镜像里时构建仍成功；要装新包必须启用"系统软件源"预设，否则 `apt-get install` 失败，界面文案同样不会指出是出站被拒（改进项，见构建日志）。
 - **成员 Web 与实例入口域名**：实例入口是 `ins_<id>.env.<域名>`（默认 `env.localhost`），公网 HTTPS 部署需要通配符证书与解析；用 nip.io 这类公共域名无法签发通配符证书，也无法解析带下划线的主机名，因此这次验收的成员 Web 走本机 SSH 隧道（`OPENGENT_ENV_PORT` 设为隧道端口、`OPENGENT_ALLOWED_ORIGINS` 加入 `http://localhost:<端口>`），仓库与沙箱回连走公网。成员端首次进入沙箱实例可能要 1 分钟以上才渲染出工作区，期间主区空白。
-- **会话上限轮换（M7-5）**：把 `OPENGENT_SANDBOX__E2B_SESSION_CAP` 缩短到 `15m`（窗口 `10m`、强制余量 `2m`、空闲 `1m`、错开 `1m`），E2B 云实例在窗口起点加错开后做了 5 次空闲时的计划内重启（暂停加恢复），每次约 40 秒完成、审计 `restartInstance` 成功，实例回到运行并把 `session_deadline` 重置为 15 分钟后。**强制重启**（实例一直不空闲）没有在真实平台上触发：保持唤醒（`:keep-awake`）与对环境入口的无凭据请求都不算访问，空闲重启照常发生。
+- **会话上限轮换（M7-5）**：把 `OPENGENT_SANDBOX__E2B_SESSION_CAP` 缩短后在真实 E2B 云上验证两条路径。空闲：上限 `15m`（窗口 `10m`、强制余量 `2m`、空闲 `1m`、错开 `1m`），实例在窗口起点加错开后做了 5 次计划内重启（暂停加恢复），每次约 40 秒完成、审计 `restartInstance` 成功，实例回到运行并把 `session_deadline` 重置为一个上限之后。强制：上限 `10m`（窗口 `7m`、余量 `1m`），成员 Web 里让 Claude Code 连续执行 `sleep 100`（有进行中的回合），窗口内没有空闲重启，到上限前 1 分钟才重启，日志 `restarting instance before the sandbox session limit` 的 `mode` 为 `forced`，排空 22 秒后暂停恢复，约 55 秒回到运行。判定为"忙"的是进行中的回合、终端前台进程、IDE 连接、待确认的权限与最近的 Gateway 访问；`:keep-awake` 与没有凭据的环境入口请求都不算。
 - **出站红线（M7-7，E2B 云）**：默认（tunnel）策略下，未放行的公网地址、私有地址、未放行域名、直连 DNS 与 DoH 都被拦住，但 **`169.254.169.254:80` 可达（HTTP 401）**——这是 E2B 沙箱（Firecracker）自带的 MMDS，`denyOut` 不作用于它。`egress=platform` 的红线测试里，放行域名解析到 `169.254.169.254`（测试域名 `169-254-169-254.nip.io`）时同样可达，放行域名解析到私有地址（`10-0-0-1.nip.io`）时不可达，规则删除后 60 秒内不可达。因此 E2B 云**不满足红线 2**：保持 `OPENGENT_SANDBOX_E2B_PLATFORM_EGRESS` 关闭（默认），不要对 E2B 云目标启用 `egress=platform`；一致性测试在 E2B 云上以 `OPENGENT_TEST_EGRESS_REPORT_ONLY="cloud metadata"` 只报告该项。MMDS 里的内容（沙箱自身的元数据）是否含可利用的信息、是否需要在 Runtime 内用 iptables 封堵，待产品负责人决定。
 - **清理**：平台删除目标时不会删除 E2B 模板与 Daytona 的镜像仓库条目 / snapshot；验收后手动删除了 4 个 E2B 模板、4 个 Daytona snapshot 与 `opengent-t-<租户>` 仓库条目。
 

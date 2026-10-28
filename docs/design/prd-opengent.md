@@ -1181,6 +1181,8 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 
 平台能力变化快，每个驱动开发前按门槛复核，并更新评估文档的平台表。
 
+实施状态（2026-10-29，M7）：`vercel`、`daytona` 驱动与 Perplexity SPACE（经 `e2b` 驱动）已实现并通过一致性测试；E2B 云与 Daytona 已在真实免费账号上验收（成员全流程、自定义镜像、会话上限轮换），Vercel 需要 Pro 套餐，不作为验收项；`egress=platform` 对 E2B 云不启用（D-088）。详见 `docs/runtime/ops-sandbox-target.md`。
+
 #### 8.8.3 架构适配点
 
 1. **目标分类**：`execution_targets.type` 增加 `sandbox`，配置中记录驱动（`opensandbox` / `e2b` / …）、托管方式（`self-hosted` / `saas`）、Endpoint 与地域。平台凭据信封加密、只写不读。沙箱目标没有节点，容量以平台账号的并发限额表示；配额与计量（6.6、6.9）仍按 OpenGent 的口径统计。

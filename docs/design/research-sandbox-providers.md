@@ -1,7 +1,7 @@
 # 沙箱平台接入评估：统一 Provider 接口与首批驱动
 
-> 状态：草稿（评审中）
-> 最后核对：2026-10-24（M7-2 实测 SPACE 一行：ECW 方言、模板镜像来源与网络策略；基线提交 d7954b22；M7 复核 Vercel Sandbox、Daytona、E2B、Perplexity SPACE 四行与第六节，其余行仍为 2026-10-17 的资料）。此前 2026-10-17（基线提交 356d02c）
+> 状态：有效
+> 最后核对：2026-10-29（状态改为有效：M7 的 E2B 云与 Daytona 已在真实账号验收，Vercel 未做真实验收，平台能力以 `ops-sandbox-target.md` 为准）。此前 2026-10-24（M7-2 实测 SPACE 一行：ECW 方言、模板镜像来源与网络策略；基线提交 d7954b22；M7 复核 Vercel Sandbox、Daytona、E2B、Perplexity SPACE 四行与第六节，其余行仍为 2026-10-17 的资料）。此前 2026-10-17（基线提交 356d02c）
 > 关联代码：server/internal/lifecycle/、server/internal/tunnel/、server/internal/provider/
 
 本文评估"保留自研 K8s / K3s 沙箱能力，同时接入 OpenSandbox、E2B、CubeSandbox、Perplexity SPACE、Vercel Sandbox、微软沙箱（Azure Container Apps 动态会话）等第三方沙箱平台，并抽象统一接口"的提议，给出结论、接入门槛、首批范围与架构改动。需求口径以 PRD §8.1、§8.8 为准，决策见 `decisions.md` D-046，任务拆分见 `archive/plan-m2-k8s-reliability.md` U 线。
