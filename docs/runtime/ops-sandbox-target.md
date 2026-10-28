@@ -31,7 +31,7 @@
   - `on_rebuild`（默认）：保持上述行为，由成员或管理员 `:rebuild`。
   - `auto_rebuild`：有待生效变更的沙箱实例在下一次启动、唤醒或重启时（含运行中实例的 `:upgrade`，返回的操作类型为 `rebuild`）改为受保护的重建——先做重建前快照，再删除沙箱、以新镜像新建并从快照恢复（与 `platform_entry_migration=rebuild_on_next_wake` 同一条路径，D-079 的数据保护与 `rebuild_snapshot_fallback` 同样适用），审计 `rebuildInstance`（`reason=sandbox_image_changed`）。不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。自定义镜像在目标版本上还没有可用构建时不重建（启动保留当前镜像）。没有独立数据卷的平台（E2B、Vercel、Daytona）上重建依赖快照恢复，打开前确认快照存储可用。
 - **回收**：构建被回收（`pruned`，见 `ops-image-build.md`）后，回收任务删除它在沙箱目标上的副本：Vercel 删除 VCR 中的清单（VCR 是否支持 OCI 删除未在真实账号上核实，失败时记录在模板列表中，24 小时后重试，可在 Vercel 控制台手动删除）；Daytona 与 E2B 只在没有沙箱由该 snapshot / 模板创建时删除，否则记为"仍被使用"并在 24 小时后重试。Daytona 组织中的镜像仓库条目不随构建或目标删除，删除目标后请在 Daytona 控制台删除 `opengent-t-<租户>` 条目（其中的凭据会在 60 天内过期）。
-- **验证状态**：以上只在替身上验证（`TestSandboxCustomImageOnVercel`、`TestSandboxCustomImageOnDaytona` 与各驱动的单元测试）；真实 Vercel / Daytona / E2B 云 / CubeSandbox / OpenSandbox 上的私有仓库拉取待有账号或测试环境时验证。
+- **验证状态**：E2B 云与 Daytona 已在真实账号上验证（见文末"自定义镜像与出站红线、会话上限"）；其余只在替身上验证（`TestSandboxCustomImageOnVercel`、`TestSandboxCustomImageOnDaytona` 与各驱动的单元测试）；真实 Vercel / Daytona / E2B 云 / CubeSandbox / OpenSandbox 上的私有仓库拉取待有账号或测试环境时验证。
 
 ## OpenSandbox（自托管）
 
@@ -385,4 +385,13 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 - **Daytona**：接入通过并带 `daytona_network_tier_unknown` 提示（组织读不到分级）。第一轮成员端进入实例时一直停在"正在连接…"（服务端 `node is not connected`），原因未查明；同一账号从沙箱内访问公网正常，不是 Tier 1 / 2 的网络限制。全新部署后重试通过：成员创建实例并完成两个 Claude Code 回合（首回合约 2 分钟，含冷启动）、关闭标签页后会话仍在、休眠与唤醒（唤醒约 22 秒）、删除并清除；编辑预置规格为沙箱可用也成功。
 - **Vercel**：Hobby 套餐校验不通过，界面显示 `vercel_plan_hobby` 与原因，符合预期；Pro 或 Enterprise 的创建、休眠、唤醒未验收。
 - 验收中发现并修复：邀请链接 `/admin/invite` 在 Admin Web 没有路由（404）；Vercel 的命令输出、`env: null`、停止请求体与公网隧道 SNI；Admin Web 编辑、设默认与删除实例规格误用 key 作为路径参数。
+
+### 自定义镜像与出站红线、会话上限（2026-10-28，免费账号）
+
+- **自定义镜像（M7-8）**：平台以 Compose 部署在公网主机，仓库经 Caddy 发布有效的 HTTPS 证书（`OPENGENT_PUBLIC_URL` 与 `OPENGENT_REGISTRY_HOST` 都是公网域名，令牌接口 realm 与仓库同主机），同一主机的 Docker 机器兼作租户构建机。一个只写 profile 脚本的自定义镜像（r2，新增层 190 B）构建 5 分 33 秒，扫描通过，发布并设为项目默认镜像。**E2B** 与 **Daytona** 都从平台私有仓库真实拉取成功：E2B 按"构建 × 规格"建出模板、Daytona 登记组织镜像仓库（`opengent-t-<租户>`）并建出 snapshot，状态都为就绪；两个平台上的实例里 `bash -lc 'printenv OG_IMAGE_MARK'` 都输出 `m7-custom`；Daytona 另验证了关页恢复与休眠唤醒。Vercel（VCR 推送与清单删除）未验收。
+- **镜像规范的限制**：`OG_IMAGE_MARK` 这类平台保留的变量名不能放在 `env` 中（`variable is reserved by the platform`），改用 `RUN` 写 `/etc/profile.d/*.sh`，只在登录 shell 可见；同一规范里加上 apt 安装 `jq` 的 r1 构建在构建机上以 `BUILD_FAILED`（`internal error on the build machine`）失败，原因未查明（构建日志在 gVisor 构建机上，未保留），装包构建仍待复测。
+- **成员 Web 与实例入口域名**：实例入口是 `ins_<id>.env.<域名>`（默认 `env.localhost`），公网 HTTPS 部署需要通配符证书与解析；用 nip.io 这类公共域名无法签发通配符证书，也无法解析带下划线的主机名，因此这次验收的成员 Web 走本机 SSH 隧道（`OPENGENT_ENV_PORT` 设为隧道端口、`OPENGENT_ALLOWED_ORIGINS` 加入 `http://localhost:<端口>`），仓库与沙箱回连走公网。成员端首次进入沙箱实例可能要 1 分钟以上才渲染出工作区，期间主区空白。
+- **会话上限轮换（M7-5）**：把 `OPENGENT_SANDBOX__E2B_SESSION_CAP` 缩短到 `15m`（窗口 `10m`、强制余量 `2m`、空闲 `1m`、错开 `1m`），E2B 云实例在窗口起点加错开后做了 5 次空闲时的计划内重启（暂停加恢复），每次约 40 秒完成、审计 `restartInstance` 成功，实例回到运行并把 `session_deadline` 重置为 15 分钟后。**强制重启**（实例一直不空闲）没有在真实平台上触发：保持唤醒（`:keep-awake`）与对环境入口的无凭据请求都不算访问，空闲重启照常发生。
+- **出站红线（M7-7，E2B 云）**：默认（tunnel）策略下，未放行的公网地址、私有地址、未放行域名、直连 DNS 与 DoH 都被拦住，但 **`169.254.169.254:80` 可达（HTTP 401）**——这是 E2B 沙箱（Firecracker）自带的 MMDS，`denyOut` 不作用于它。`egress=platform` 的红线测试里，放行域名解析到 `169.254.169.254`（测试域名 `169-254-169-254.nip.io`）时同样可达，放行域名解析到私有地址（`10-0-0-1.nip.io`）时不可达，规则删除后 60 秒内不可达。因此 E2B 云**不满足红线 2**：保持 `OPENGENT_SANDBOX_E2B_PLATFORM_EGRESS` 关闭（默认），不要对 E2B 云目标启用 `egress=platform`；一致性测试在 E2B 云上以 `OPENGENT_TEST_EGRESS_REPORT_ONLY="cloud metadata"` 只报告该项。MMDS 里的内容（沙箱自身的元数据）是否含可利用的信息、是否需要在 Runtime 内用 iptables 封堵，待产品负责人决定。
+- **清理**：平台删除目标时不会删除 E2B 模板与 Daytona 的镜像仓库条目 / snapshot；验收后手动删除了 4 个 E2B 模板、4 个 Daytona snapshot 与 `opengent-t-<租户>` 仓库条目。
 
