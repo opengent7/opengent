@@ -103,8 +103,9 @@ func TestExpandACPAgents(t *testing.T) {
 					cfg["commandPath"] != "/opt/opengent/bin/qwen" || cfg["authMethodId"] != "openai" {
 					t.Fatalf("qwen instance: %+v", q)
 				}
-				if models := cfg["customModels"].([]any); len(models) != 2 || models[0] != "qwen3-coder-plus" {
-					t.Fatalf("customModels must be the provider's model slugs: %v", models)
+				// Qwen Code 只能用经 OPENAI_MODEL 指定的第一个模型，customModels 是它在 ACP 中的模型 ID。
+				if models := cfg["customModels"].([]any); len(models) != 1 || models[0] != "$runtime|openai|qwen3-coder-plus(openai)" {
+					t.Fatalf("customModels must be Qwen Code's ACP id of the first model: %v", models)
 				}
 				if ex.Env["OPENGENT_QWEN_API_KEY"] != "og-ph-1" || ex.Env["OPENGENT_QWEN_BASE_URL"] != "http://127.0.0.1:7447/p/mp_o" {
 					t.Fatalf("qwen env: %v", ex.Env)

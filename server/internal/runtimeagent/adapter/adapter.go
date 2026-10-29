@@ -126,6 +126,8 @@ type ACPOutput struct {
 	// InstanceID 是 T3 settings.json 中 providerInstances 的键；Instance 是该项的内容。
 	InstanceID string
 	Instance   map[string]any
+	// Models 是写入 Instance 的 customModels（Agent 自己的模型 ID），也是 og-init 校正默认 / 辅助模型选择时用的列表。
+	Models []string
 }
 
 // ModelSlugs 返回模型 slug 列表（acpRegistry 驱动的 customModels 是字符串数组）。

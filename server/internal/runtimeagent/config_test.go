@@ -309,7 +309,7 @@ func TestExpandModelGatewayEntries(t *testing.T) {
 					t.Fatalf("qwen env: %v", ex.Env)
 				}
 				cfg := s.ProviderInstances["qwen-code"]["config"].(map[string]any)
-				if models := cfg["customModels"].([]any); len(models) != 1 || models[0] != tc.qwen {
+				if models := cfg["customModels"].([]any); len(models) != 1 || models[0] != "$runtime|openai|"+tc.qwen+"(openai)" {
 					t.Fatalf("qwen models: %v", models)
 				}
 			}
