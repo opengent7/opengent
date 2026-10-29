@@ -382,3 +382,44 @@ func TestInstallACPOperation(t *testing.T) {
 		t.Fatal("invalid install requests must be rejected before reaching the agent")
 	}
 }
+
+func TestNPMErrorCode(t *testing.T) {
+	tests := []struct {
+		name, stderr, want string
+	}{
+		{name: "npm 10+", stderr: "npm error code ETIMEDOUT\nnpm error network request to https://registry.npmjs.org/x failed\n", want: "ETIMEDOUT"},
+		{name: "npm 9", stderr: "npm ERR! code E404\nnpm ERR! 404 Not Found - GET https://registry.npmjs.org/x\n", want: "E404"},
+		{name: "last code wins", stderr: "npm error code ECONNRESET\nnpm error code EINTEGRITY\n", want: "EINTEGRITY"},
+		{name: "no code line", stderr: "npm error Exit handler never called!\n", want: ""},
+		{name: "code inside free text is ignored", stderr: "npm error request failed: code ETIMEDOUT at https://u:tok@r.example/\n", want: ""}, //nolint:gosec // 虚构的凭据，验证不会被取出
+		{name: "lowercase is not a code", stderr: "npm error code secret-token\n", want: ""},
+		{name: "empty", stderr: "", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, npmErrorCode([]byte(tt.stderr)))
+		})
+	}
+}
+
+func TestTailBufferKeepsTheEnd(t *testing.T) {
+	b := &tailBuffer{max: 8}
+	for _, s := range []string{"0123", "4567", "89ab"} {
+		n, err := b.Write([]byte(s))
+		require.NoError(t, err)
+		require.Equal(t, len(s), n)
+	}
+	require.Equal(t, "456789ab", string(b.buf))
+}
+
+// 真实执行路径：npm 失败时错误里带上 npm 的错误码，但不带 npm 输出中的任何自由文本（可能含带凭据的 registry 地址）。
+func TestACPInstallRunReportsNPMErrorCodeOnly(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'npm error code ETIMEDOUT' >&2\necho 'npm error request to https://user:s3cret@registry.example/x failed' >&2\nexit 1\n" //nolint:gosec // 虚构的凭据，验证不会出现在错误中
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o700))                                                                  //nolint:gosec // 测试用可执行脚本
+	t.Setenv("PATH", bin)
+	err := (&ACPInstaller{}).run(context.Background(), t.TempDir(), "npm", "pack", testPkg+"@1.0.0")
+	require.Error(t, err)
+	require.Equal(t, "npm pack: exit status 1 (npm error code ETIMEDOUT)", err.Error())
+	require.NotContains(t, err.Error(), "s3cret")
+}

@@ -322,13 +322,48 @@ func (i *ACPInstaller) run(ctx context.Context, dir, name string, args ...string
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // 固定命令，参数已校验
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "npm_config_update_notifier=false", "npm_config_fund=false", "npm_config_audit=false")
-	// npm 的错误输出可能包含代理认证信息或注册表令牌，不能作为安装结果返回。
-	cmd.Stderr = io.Discard
+	// npm 的错误输出可能包含代理认证信息或注册表令牌（例如带凭据的 registry 地址），不能作为安装结果返回；
+	// 只从中取出 npm 自己的错误码（ETIMEDOUT、E404、EINTEGRITY 等），否则安装失败时只有 "exit status 1"，无法排障。
+	stderr := &tailBuffer{max: npmStderrTail}
+	cmd.Stderr = stderr
 	cmd.Stdout = io.Discard
 	if err := cmd.Run(); err != nil {
-		return commandError(name, args, err)
+		err = commandError(name, args, err)
+		if code := npmErrorCode(stderr.buf); code != "" {
+			err = fmt.Errorf("%w (npm error code %s)", err, code)
+		}
+		return err
 	}
 	return nil
+}
+
+// npmStderrTail 是保留的 npm 错误输出末尾长度（字节）：错误码行在输出末尾附近，前面可能有大量重试日志。
+const npmStderrTail = 16 << 10
+
+// npmErrorCodeLine 匹配 npm 的错误码行：npm 10 起为 "npm error code X"，更早的版本为 "npm ERR! code X"。
+var npmErrorCodeLine = regexp.MustCompile(`(?m)^npm (?:error|ERR!) code ([A-Z][A-Z0-9_]{1,39})\s*$`)
+
+// npmErrorCode 返回 npm 错误输出中的错误码（最后一个）；没有时返回空。只取符合格式的错误码，不返回任何自由文本。
+func npmErrorCode(stderr []byte) string {
+	m := npmErrorCodeLine.FindAllSubmatch(stderr, -1)
+	if len(m) == 0 {
+		return ""
+	}
+	return string(m[len(m)-1][1])
+}
+
+// tailBuffer 只保留写入内容的最后 max 字节。
+type tailBuffer struct {
+	max int
+	buf []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.max; over > 0 {
+		t.buf = append(t.buf[:0], t.buf[over:]...)
+	}
+	return len(p), nil
 }
 
 // installNPM 执行 npm pack、校验 integrity，再从校验过的 tarball 安装（--ignore-scripts）。返回入口相对 stage 的路径。
@@ -338,7 +373,7 @@ func (i *ACPInstaller) installNPM(ctx context.Context, tmp, stage string, in ACP
 		return "", err
 	}
 	if err := i.run(ctx, tmp, "npm", "pack", in.NPM, "--registry", in.Registry, "--pack-destination", pack,
-		"--cache", cache, "--ignore-scripts", "--silent"); err != nil {
+		"--cache", cache, "--ignore-scripts", "--loglevel=error"); err != nil {
 		return "", err
 	}
 	tarballs, err := filepath.Glob(filepath.Join(pack, "*.tgz"))
@@ -353,7 +388,7 @@ func (i *ACPInstaller) installNPM(ctx context.Context, tmp, stage string, in ACP
 		return "", fmt.Errorf("integrity mismatch: the registry served %s", integrity)
 	}
 	if err := i.run(ctx, tmp, "npm", "install", "--prefix", stage, "--registry", in.Registry, "--cache", cache,
-		"--ignore-scripts", "--no-audit", "--no-fund", "--no-save", "--omit=dev", tarballs[0]); err != nil {
+		"--ignore-scripts", "--no-audit", "--no-fund", "--no-save", "--omit=dev", "--loglevel=error", tarballs[0]); err != nil {
 		return "", err
 	}
 	name := in.NPM[:strings.LastIndex(in.NPM, "@")]
