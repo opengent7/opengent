@@ -382,7 +382,7 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 平台部署在公网主机，经 Admin Web 与成员 Web 走完整流程（实例同一时刻最多 1 个，测完即删；三家账号验收后均无残留沙箱；Vercel 需要 Pro 套餐，不作为验收项）。
 
 - **E2B**：接入校验、默认规格模板就绪；成员创建实例并完成 Claude Code 回合；关闭标签页 60 秒后会话仍在；休眠后由访问唤醒，历史保留；删除后 Admin 清除。
-- **Daytona**：接入通过并带 `daytona_network_tier_unknown` 提示（组织读不到分级）。第一轮成员端进入实例时一直停在"正在连接…"（服务端 `node is not connected`），原因未查明；同一账号从沙箱内访问公网正常，不是 Tier 1 / 2 的网络限制。全新部署后重试通过：成员创建实例并完成两个 Claude Code 回合（首回合约 2 分钟，含冷启动）、关闭标签页后会话仍在、休眠与唤醒（唤醒约 22 秒）、删除并清除；编辑预置规格为沙箱可用也成功。
+- **Daytona**：接入通过并带 `daytona_network_tier_unknown` 提示（组织读不到分级）。第一轮真实验收中，成员端进入实例时一直停在"正在连接…"（服务端 `node is not connected`），**后来没有复现，原因未查明**。已做的排查：同一账号从沙箱内访问公网正常（不是 Tier 1 / 2 的网络限制）；重试 11 次新建、3 次休眠唤醒、先建 E2B 实例删除后立刻建 Daytona 实例（与首次失败相同的顺序），隧道都在上线后 2 到 5 秒内连上；一个实例的隧道连续 15 分钟没有断开，成员 Web 里 20 分钟每 2 分钟检查一次工作区都可用，关页 60 秒后重开恢复，两次休眠唤醒约 40 秒恢复；沙箱内核对过自定义层、runtime-agent 与 T3 都在运行。读代码确认：实例进入"运行中"之前必须经隧道读到 Runtime 状态（`awaitReady`），所以首次失败时隧道在就绪后曾经连上过，后来断开并且没有及时重连——这是推断，没有当时的现场数据（当时没有保留沙箱内日志）。再次出现时先保留实例，从 Daytona 控制台或 Toolbox 读沙箱内的 `/var/log/opengent-init.log` 与 Runtime Agent 日志，并看 Gateway 日志里该实例的 `instance tunnel disconnected` / `connected` 时间线。其余真实验收结果：成员创建实例并完成两个 Claude Code 回合（首回合约 2 分钟，含冷启动）、关闭标签页后会话仍在、休眠与唤醒（唤醒约 22 到 40 秒）、删除并清除；编辑预置规格为沙箱可用也成功。
 - **Vercel**：Hobby 套餐校验不通过，界面显示 `vercel_plan_hobby` 与原因，符合预期；Pro 或 Enterprise 的创建、休眠、唤醒未验收。
 - 验收中发现并修复：邀请链接 `/admin/invite` 在 Admin Web 没有路由（404）；Vercel 的命令输出、`env: null`、停止请求体与公网隧道 SNI；Admin Web 编辑、设默认与删除实例规格误用 key 作为路径参数。
 
