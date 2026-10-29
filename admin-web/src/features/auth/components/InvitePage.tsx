@@ -140,10 +140,7 @@ function InviteForm({ token, preview, error, onError, onAccepted }: InviteFormPr
   const schema = z
     .object({
       name: z.string().trim().min(1, t("invite.validation.name")).max(100),
-      password: z
-        .string()
-        .min(12, t("validation.passwordLength"))
-        .max(256),
+      password: z.string().min(12, t("validation.passwordLength")).max(256),
       confirm: z.string(),
     })
     .refine((v) => v.password === v.confirm, {
