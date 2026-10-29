@@ -75,6 +75,11 @@ func (f *fakeBuildKit) RunBuild(ctx context.Context, spec docker.BuildSpec, log 
 	switch f.mode {
 	case "fail":
 		return fmt.Errorf("%w: builder exited with status 1", docker.ErrBuildFailed)
+	case "fail-network":
+		_, _ = fmt.Fprintf(log, "#2 0.2 Err:1 http://deb.debian.org/debian trixie InRelease\n#2 0.2   Could not resolve 'deb.debian.org'\n")
+		return fmt.Errorf("%w: builder exited with status 100", docker.ErrBuildFailed)
+	case "runner-error":
+		return errors.New("pull registry.example.com/opengent/egress:latest: Error response from daemon: i/o timeout")
 	case "block":
 		<-ctx.Done()
 		return context.Cause(ctx)
@@ -377,6 +382,33 @@ func TestBuildRunnerFailures(t *testing.T) {
 			}
 			if logs, _ := env.rec.logs(); !strings.Contains(logs, c.code) {
 				t.Fatalf("log should name the failure:\n%s", logs)
+			}
+		})
+	}
+}
+
+// 构建命令因出站被拒失败时，状态消息提示检查出站规则；构建器自己没跑起来（拉取镜像失败等）是准备失败并带上原因，
+// 而不是笼统的内部错误。
+func TestBuildRunnerFailureMessages(t *testing.T) {
+	cases := []struct {
+		name, mode, code, want, notWant string
+	}{
+		{"plain build failure", "fail", domain.BuildErrFailed, "see the build log", "egress"},
+		{"network errors in the build log", "fail-network", domain.BuildErrFailed, "egress rules and presets", "see the build log"},
+		{"the builder could not run", "runner-error", domain.BuildErrPrepareFailed, "pull registry.example.com/opengent/egress:latest", "internal error"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			env := newBuildEnv(t, c.mode)
+			m := buildMsg(t, env, "cib_x", testSpec)
+			env.agent.HandleControl(context.Background(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_RunImageBuild{RunImageBuild: m}})
+			st := env.rec.final(t)
+			env.agent.Wait()
+			if st.GetPhase() != domain.BuildFailed || st.GetErrorCode() != c.code {
+				t.Fatalf("status: %+v", st)
+			}
+			if !strings.Contains(st.GetMessage(), c.want) || strings.Contains(st.GetMessage(), c.notWant) {
+				t.Fatalf("message %q should contain %q and not %q", st.GetMessage(), c.want, c.notWant)
 			}
 		})
 	}

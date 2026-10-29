@@ -1,6 +1,7 @@
 package nodeagent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -194,9 +196,14 @@ func fail(phase, code, format string, args ...any) error {
 	return &buildFailure{phase: phase, code: code, message: fmt.Sprintf(format, args...)}
 }
 
+// buildSecrets 是构建消息中的令牌，日志与状态消息都要对它们掩码。
+func buildSecrets(m *tunnelv1.RunImageBuild) []string {
+	return []string{m.GetPushToken(), m.GetBaseAuth().GetToken(), m.GetRescanAuth().GetToken(), m.GetScan().GetDbAuth().GetToken()}
+}
+
 func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 	r := a.builds
-	secrets := []string{m.GetPushToken(), m.GetBaseAuth().GetToken(), m.GetRescanAuth().GetToken(), m.GetScan().GetDbAuth().GetToken()}
+	secrets := buildSecrets(m)
 	log := newBuildLog(a, m.GetBuildId(), m.GetTenantId(), m.GetLogLimitBytes(), secrets)
 	dir := filepath.Join(r.opts.WorkDir, "builds", m.GetBuildId())
 	defer func() {
@@ -280,11 +287,15 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, dir
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
 	case errors.Is(err, docker.ErrBuildFailed):
+		if log.networkErr.Load() {
+			return nil, fail(domain.BuildFailed, domain.BuildErrFailed, "a build command failed; the build log shows name resolution or connection errors, check the tenant's egress rules and presets for the sources the build needs (system packages, npm, pip)")
+		}
 		return nil, fail(domain.BuildFailed, domain.BuildErrFailed, "a build command failed; see the build log")
 	case errors.Is(err, docker.ErrBuildOutputTooLarge):
 		return nil, fail(domain.BuildRejected, domain.BuildErrImageTooLarge, "the image is larger than the build disk limit")
 	default:
-		return nil, err
+		// 构建器没能跑起来（拉取构建器或出站代理镜像、创建容器、网络），不是构建命令失败：把原因交给管理员。
+		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the build machine could not run the build: %v", redact(err.Error(), buildSecrets(m)...))
 	}
 	// scan（结构检查、规范化、冒烟与漏洞扫描）→ publish
 	phase := func(p string) {
@@ -689,6 +700,8 @@ func mergeBuildEgress(p *tunnelv1.EgressPolicy, builds map[string]buildEgressEnt
 // buildLog 复用受信构建步骤的日志分块与掩码规则，避免节点和 Operator 的凭据保护出现差异。
 type buildLog struct {
 	chunker *imagebuild.LogChunker
+	// networkErr 记录构建输出里出现过名称解析或连接失败：构建命令失败时据此提示检查出站规则。
+	networkErr atomic.Bool
 }
 
 func newBuildLog(a *Agent, buildID, tenantID string, limit int64, secrets []string) *buildLog {
@@ -699,7 +712,28 @@ func newBuildLog(a *Agent, buildID, tenantID string, limit int64, secrets []stri
 }
 
 // Write 缓冲输出；缓冲超过一个分块时立即发送完整的行。
-func (l *buildLog) Write(p []byte) (int, error) { return l.chunker.Write(p) }
+func (l *buildLog) Write(p []byte) (int, error) {
+	if !l.networkErr.Load() && hasNetworkError(p) {
+		l.networkErr.Store(true)
+	}
+	return l.chunker.Write(p)
+}
+
+// networkErrorMarkers 是构建输出中名称解析被拒或连接失败的常见字样（apt、npm、pip、curl、Go 等）。
+var networkErrorMarkers = [][]byte{
+	[]byte("Could not resolve"), []byte("Temporary failure in name resolution"), []byte("Name or service not known"),
+	[]byte("getaddrinfo"), []byte("ENOTFOUND"), []byte("no such host"), []byte("connection refused"),
+	[]byte("Connection timed out"), []byte("i/o timeout"),
+}
+
+func hasNetworkError(p []byte) bool {
+	for _, m := range networkErrorMarkers {
+		if bytes.Contains(p, m) {
+			return true
+		}
+	}
+	return false
+}
 
 // Close 发送剩余的输出并停止。
 func (l *buildLog) Close() { l.chunker.Close() }
