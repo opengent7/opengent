@@ -40,8 +40,12 @@ func Configure(a adapter.ACPAgent, p adapter.ModelProvider) adapter.ACPOutput {
 		baseURL = defaultBaseURL
 	}
 	env := map[string]string{EnvBaseURL: baseURL, EnvAPIKey: p.APIKey}
+	// Qwen Code 只能使用经 OPENAI_MODEL 指定的这一个模型；T3 平台模式只允许选择 customModels 中的模型，并把所选的值原样
+	// 作为 ACP 的 model 选项发给 Qwen Code，所以这里写 Qwen Code 自己的模型 ID，而不是供应商的模型名。
+	models := []string{}
 	if len(p.Models) > 0 && p.Models[0].Slug != "" {
 		env[EnvModel] = p.Models[0].Slug
+		models = append(models, acpModelID(p.Models[0].Slug))
 	}
 	name := a.DisplayName
 	if name == "" {
@@ -58,6 +62,7 @@ func Configure(a adapter.ACPAgent, p adapter.ModelProvider) adapter.ACPOutput {
 	return adapter.ACPOutput{
 		Env:        env,
 		InstanceID: InstanceID,
+		Models:     models,
 		Instance: map[string]any{
 			"driver":      "acpRegistry",
 			"enabled":     true,
@@ -67,8 +72,15 @@ func Configure(a adapter.ACPAgent, p adapter.ModelProvider) adapter.ACPOutput {
 				"commandPath":  CommandPath,
 				"commandArgs":  args,
 				"authMethodId": authMethod,
-				"customModels": adapter.ModelSlugs(p.Models),
+				"customModels": models,
 			},
 		},
 	}
+}
+
+// acpModelID 返回 Qwen Code 在 ACP 中给经 OPENAI_MODEL 指定的模型使用的 ID（2026-10-29 按 0.26.3 核对）：
+// "$runtime|<认证方式>|<模型>(<认证方式>)"。其他写法（例如供应商的模型名）在打开会话时被拒绝（"Invalid value … for session
+// config option model"），线程无法开始。上架新版本时需按验收清单复核这个格式。
+func acpModelID(model string) string {
+	return "$runtime|" + defaultAuthMethodID + "|" + model + "(" + defaultAuthMethodID + ")"
 }

@@ -75,6 +75,9 @@ RUN set -eu; case "$(uname -m)" in \
 COPY --chmod=0755 bin/ /opt/opengent/bin/
 # Qwen Code 的系统级设置（root 所有，成员改不了）：认证方式强制为 openai（API Key，经凭据代换），关闭使用统计与遥测。
 COPY --chmod=0644 etc/qwen-code/settings.json /etc/qwen-code/settings.json
+# COPY --chmod 同样作用于隐式创建的父目录（0644、没有执行位），agent 用户会因 EACCES 读不到目录中的任何文件：系统级设置
+# 不生效，Qwen Code 0.26 起读取 system-defaults.json 失败时直接拒绝启动。
+RUN chmod 0755 /etc/qwen-code
 # og-init 与 runtime-agent 由 make 按目标架构交叉编译到 .build/linux-<arch>/（多架构构建时两种架构都有，见 make runtime-image-multiarch）。
 ARG TARGETARCH
 COPY .build/linux-${TARGETARCH}/og-init .build/linux-${TARGETARCH}/runtime-agent /opt/opengent/runtime/

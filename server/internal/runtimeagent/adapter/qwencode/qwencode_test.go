@@ -30,8 +30,9 @@ func TestConfigureProviderInstanceShape(t *testing.T) {
 				ID: "mp_1", Substitute: true, Type: "openai", BaseURL: "http://127.0.0.1:7447/p/mp_1", APIKey: "og-ph-abc",
 				Models: []adapter.Model{{Slug: "qwen3-coder-plus", Name: "Qwen3 Coder"}, {Slug: "qwen3-max"}},
 			},
-			env:    map[string]string{EnvBaseURL: "http://127.0.0.1:7447/p/mp_1", EnvAPIKey: "og-ph-abc", EnvModel: "qwen3-coder-plus"},
-			models: []string{"qwen3-coder-plus", "qwen3-max"},
+			env: map[string]string{EnvBaseURL: "http://127.0.0.1:7447/p/mp_1", EnvAPIKey: "og-ph-abc", EnvModel: "qwen3-coder-plus"},
+			// 只有经 OPENAI_MODEL 指定的第一个模型可用，并写成 Qwen Code 的 ACP 模型 ID。
+			models: []string{"$runtime|openai|qwen3-coder-plus(openai)"},
 		},
 		{
 			name:     "official endpoint without models",

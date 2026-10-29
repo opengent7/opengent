@@ -116,7 +116,7 @@ func expandACPAgents(req ConfigRequest, sources modelSources, instances map[stri
 		protectModelEnv(protected, p, o.Env, nil)
 		out.Files = append(out.Files, o.Files...)
 		instances[o.InstanceID] = o.Instance
-		modelLists[o.InstanceID] = adapter.ModelSlugs(p.Models)
+		modelLists[o.InstanceID] = o.Models
 		out.ACPAgents = append(out.ACPAgents, a.Key)
 	}
 }
