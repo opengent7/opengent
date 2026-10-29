@@ -14,7 +14,7 @@
 2. **按协议写驱动，不按厂商写。** E2B 的 API 已成事实标准：CubeSandbox（腾讯云）与 Perplexity SPACE 都提供 E2B 兼容接口；OpenSandbox 有自己的开放协议（OpenAPI 规范）。两个驱动即可覆盖提议中的 5 个平台中的 4 个；Vercel Sandbox、Daytona 需要专用驱动；Azure 动态会话与常驻实例模型不匹配，不建议接入。
 3. **统一接口放在控制面的 Provider 层，并且必须现在做。** 当前控制面通过隧道 `tunnel.NodeControl` 向节点下发指令，没有与节点无关的 Provider 接口；M2 的 K8s API 直连模式（模式 B）本来就要求控制面直接驱动一个"没有节点"的执行目标，与沙箱平台的形态相同。在 M2 一次做好接口，比 K8s 写完再抽象成本低。
 4. **平台差异只用 `Capabilities` 表达，平台不变量作为接入门槛。** 成员私有、两层鉴权、出站默认拒绝、快照只存密文这些约束不因平台而改变；做不到的平台通过能力声明降级，并由租户策略限制使用（例如模型 Key 只能代换、禁止直接注入其他密钥，D-057）。
-5. **优先级**：统一接口、实例主动隧道、一致性测试为 **P0（M2）**；OpenSandbox 驱动与 E2B 兼容驱动为 **P1（M2 并行交付，不阻塞首个可用版本）**；Vercel Sandbox、Daytona、SPACE 为 **P2（M7）**；Azure 动态会话为 **P3（暂不接入）**。M7 的实施方案见 `plan-m7-sandbox-drivers.md`；2026-10-24 复核的变化见第六节（Daytona 自托管已不可行，Vercel 只能从 VCR 拉取镜像）。
+5. **优先级**：统一接口、实例主动隧道、一致性测试为 **P0（M2）**；OpenSandbox 驱动与 E2B 兼容驱动为 **P1（M2 并行交付，不阻塞首个可用版本）**；Vercel Sandbox、Daytona、SPACE 为 **P2（M7）**；Azure 动态会话为 **P3（暂不接入）**。M7 的实施方案见 `archive/plan-m7-sandbox-drivers.md`；2026-10-24 复核的变化见第六节（Daytona 自托管已不可行，Vercel 只能从 VCR 拉取镜像）。
 
 ## 二、OpenGent 实例对沙箱平台的接入门槛
 

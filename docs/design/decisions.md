@@ -12,8 +12,8 @@
 - 决策：
   1. Vercel 驱动保留（替身一致性测试与 Hobby 账号上的 API 一致性测试已通过），其接入、休眠唤醒、会话上限轮换（E2B 云已验）与 VCR 镜像同步不做真实验收，文档如实标注"未真实验收"。
   2. M7 的验收范围为：E2B 云与 Daytona 的成员全流程、自定义镜像（私有仓库真实拉取）、会话上限轮换（空闲与强制）、`egress=platform` 红线（结论见 D-088）。
-  3. 计划文件 `plan-m7-sandbox-drivers.md` 标为已完成，保留在 `design/`（代码与生成物的注释引用该路径）。
-- 影响：日后有 Pro 账号时，按 `ops-sandbox-target.md` 的 Vercel 一节补测，并更新该节"验证"。
+  3. 计划文件 `plan-m7-sandbox-drivers.md` 标为已完成并移入 `archive/`（代码与生成物的注释只写文件名，不受影响）。
+- 影响：M7 不再包含 Vercel 的真实验收事项；`ops-sandbox-target.md` 的 Vercel 一节如实标注验证范围。
 
 ## D-088 E2B 云不启用 `egress=platform`，不在 Runtime 内额外封堵 MMDS（2026-10-28，有效）
 
