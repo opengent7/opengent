@@ -276,7 +276,7 @@ Kubernetes 目标（M2 K3）：`E2E_TARGET=k8s E2E_KUBECONTEXT=<一次性集群�
 - 实例域名必须是**另一个可注册域名**（PRD §7.7，如 `env.example.net`），并配置泛域名 `*.env.example.net` 的 DNS 与**泛域名证书**（只能用 DNS-01 签发；nip.io、sslip.io 这类公共解析域名签不了泛域名证书，也不能解析带下划线的主机名，实例 ID 形如 `ins_01…`，会出现在主机名里）。端口预览域名 `OPENGENT_PREVIEW_DOMAIN` 同理（不能与实例域名互相包含）。
 - `.env`：`OPENGENT_PUBLIC_URL=https://opengent.example.com`、`OPENGENT_PUBLIC_SCHEME=https`、`OPENGENT_ENV_DOMAIN=env.example.net`、`OPENGENT_ENV_PORT=0`（反向代理在 443 上）、`OPENGENT_ALLOWED_ORIGINS` 默认就是平台地址与 `t3code://app`；注册、Hub、凭据代换的对外地址 `OPENGENT_ENROLL_PUBLIC_ADDR` / `OPENGENT_HUB_PUBLIC_ADDR` / `OPENGENT_CREDENTIAL_PUBLIC_ADDR` 写成节点与沙箱实际能访问的 `<主机名>:8443` / `:8444` / `:8446`，`OPENGENT_TUNNEL_SERVER_NAME` 是这三个端点证书里的主机名（节点与实例连接时的 SNI，与对外地址的主机名一致）。启用内置镜像仓库时，`OPENGENT_REGISTRY_HOST` 填平台域名（令牌接口 realm 取 `OPENGENT_PUBLIC_URL`，仓库与它必须同主机）。
 - OpenResty 的 HTTP 部分要点：`server_name opengent.example.com *.env.example.net;`（两个域名用同一个 upstream，或分两个 `server` 各配证书）；`proxy_set_header Host $host;`；`proxy_http_version 1.1;` 加 `Upgrade` / `Connection` 头支持 WebSocket；`proxy_read_timeout` 与 `proxy_send_timeout` 设为小时级（隧道、WebSocket 与事件流是长连接）；`proxy_buffering off;`（SSE）；`client_max_body_size 0;`（镜像仓库推送大层、文件上传）。`stream` 部分把 8443 / 8444 / 8446 各监听并 `proxy_pass <平台主机>:<同端口>`。
-- 示例（1Panel 站点的 `proxy/root.conf`，`opengent.example.com` 的 `server` 已由站点生成，`/` 整个转发到平台的 Gateway；已在真实部署上验证登录、API、SSE 与 WebSocket 头）：
+- 示例（1Panel 站点的 `proxy/root.conf`，`opengent.example.com` 的 `server` 已由站点生成，`/` 整个转发到平台的 Gateway；已在真实部署上验证：经 Cloudflare 橙云与 Full（strict）证书到 OpenResty 的公网 HTTPS 下，Admin Web 登录改密、各租户页面、会话保持与退出，API、SSE 事件流（`: connected` 立即送达）都正常；20 MB 的请求体在代理层不被拦截）：
 
   ```nginx
   location ^~ / {
