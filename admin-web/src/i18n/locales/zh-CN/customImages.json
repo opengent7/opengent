@@ -222,7 +222,7 @@
     "generic": "构建失败",
     "BUILD_TIMEOUT": "构建超时",
     "BUILD_FAILED": "构建命令失败，详情见日志",
-    "PREPARE_FAILED": "准备构建上下文或拉取基础镜像失败",
+    "PREPARE_FAILED": "准备构建环境失败（构建上下文、拉取镜像或构建器启动），详情见错误信息",
     "PUBLISH_FAILED": "推送产物失败",
     "BUILDER_LOST": "构建机失联",
     "QUOTA_EXCEEDED": "本月构建分钟已用尽，或推送会超出镜像存储配额",

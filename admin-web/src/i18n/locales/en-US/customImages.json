@@ -222,7 +222,7 @@
     "generic": "Build failed",
     "BUILD_TIMEOUT": "The build timed out",
     "BUILD_FAILED": "A build command failed; see the log",
-    "PREPARE_FAILED": "Preparing the build context or pulling the base image failed",
+    "PREPARE_FAILED": "Preparing the build environment failed (build context, image pull or builder start); see the error message",
     "PUBLISH_FAILED": "Pushing the image failed",
     "BUILDER_LOST": "The builder stopped responding",
     "QUOTA_EXCEEDED": "Build minutes for this month are used up, or the push would exceed the image storage quota",
