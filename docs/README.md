@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-10-29（M7 计划已完成并移入 archive、沙箱平台调研标为有效）。此前 2026-10-26（基线提交 3fe1e41f；更新桌面自签名方案、PRD v1.31 与 D1 / D2 状态；其余索引沿用原核对记录）。此前 2026-10-25（基线提交 a9a48d58；plan-m3-client、plan-model-gateway-plugins、plan-api-and-data-model、plan-execution-runtime 的状态按已合并工作核对，均仍有未完成项，保留在 design/）。此前同日（基线提交 03bd57ec；M4、M5 计划已完成并删除：有效内容并入 runtime/（spec-lifecycle-policy、spec-instance-state-machine、ops-ssh-target、guide-admin-tenant、arch-platform），M5 未做的客户端全量翻译与移动端在 plan-m6-p2.md 第九节"待办"）。此前同日（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
+> 最后核对：2026-10-30（公网中继方案真实环境验收通过并移入 archive）。此前 2026-10-29（M7 计划已完成并移入 archive、沙箱平台调研标为有效）。此前 2026-10-26（基线提交 3fe1e41f；更新桌面自签名方案、PRD v1.31 与 D1 / D2 状态；其余索引沿用原核对记录）。此前 2026-10-25（基线提交 a9a48d58；plan-m3-client、plan-model-gateway-plugins、plan-api-and-data-model、plan-execution-runtime 的状态按已合并工作核对，均仍有未完成项，保留在 design/）。此前同日（基线提交 03bd57ec；M4、M5 计划已完成并删除：有效内容并入 runtime/（spec-lifecycle-policy、spec-instance-state-machine、ops-ssh-target、guide-admin-tenant、arch-platform），M5 未做的客户端全量翻译与移动端在 plan-m6-p2.md 第九节"待办"）。此前同日（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -115,7 +115,6 @@ flowchart LR
 | [plan-custom-images.md](design/plan-custom-images.md) | 进行中 | 自定义镜像（PRD §9.6）：受限规范、平台构建机上的一次性构建、内置仓库与按租户拉取凭据、漏洞扫描与验证、数据模型与接口、各目标支持与 PR 拆分 |
 | [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项；D1 与 D2 当前自签名方案已完成，CI 与各平台执行记录单独跟踪 |
 | [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 进行中 | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
-| [plan-e2b-public-relay.md](design/plan-e2b-public-relay.md) | 进行中（PR1–PR3 已实现，待真实环境验收） | 沙箱目标的公网中继（E2B 兼容回退）：按端口透传 TCP、Gateway 向外连接中继、中继证书与指纹固定、目标级平台入口、故障模式、PR 拆分与真实 E2B 验收 |
 | [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 进行中 | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证结论：T3 Code 改造可行性、gVisor、出站代理、双模式；结论已回写当前 PRD v1.18 |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估：接入门槛、OpenSandbox / E2B / CubeSandbox / SPACE / Vercel / Daytona / Azure 动态会话对比（2026-10-24 M7 复核）、统一 Provider 接口与实例主动隧道（D-046） |
@@ -157,6 +156,7 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
+| [plan-e2b-public-relay.md](archive/plan-e2b-public-relay.md) | 已完成 | 沙箱目标的公网中继（E2B 兼容回退）：按端口透传 TCP、Gateway 向外连接中继、中继证书与指纹固定、目标级平台入口、故障模式与真实 E2B 验收（2026-10-30 通过） |
 | [plan-m7-sandbox-drivers.md](archive/plan-m7-sandbox-drivers.md) | 已完成 | M7 执行计划：Vercel Sandbox 与 Daytona 驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）的能力映射、框架改动、规则翻译与红线、一致性测试与真实验收、PR 拆分 |
 | [plan-m2-k8s-reliability.md](archive/plan-m2-k8s-reliability.md) | 已完成 | M2 执行计划：统一 Provider 接口与沙箱平台驱动、K8s / K3s 目标（Operator 与 API 直连）、出站与 gVisor、快照重建恢复、模型凭据代换、Helm 与多副本 Gateway 的任务清单、进度与验收记录；有效内容已迁移到 `runtime/` |
 | [plan-m1b-governance.md](archive/plan-m1b-governance.md) | 已完成 | M1b 执行计划：治理能力与 Admin Web 的任务清单、进度与验收记录、范围边界；有效内容已迁移到 `runtime/` |
@@ -179,3 +179,4 @@ flowchart LR
 | `docs/design/plan-m1b-governance.md` | [archive/plan-m1b-governance.md](archive/plan-m1b-governance.md) | 2026-10-14 |
 | `docs/design/plan-m2-k8s-reliability.md` | [archive/plan-m2-k8s-reliability.md](archive/plan-m2-k8s-reliability.md) | 2026-10-19 |
 | `docs/design/plan-m7-sandbox-drivers.md` | [archive/plan-m7-sandbox-drivers.md](archive/plan-m7-sandbox-drivers.md) | 2026-10-29 |
+| `docs/design/plan-e2b-public-relay.md` | [archive/plan-e2b-public-relay.md](archive/plan-e2b-public-relay.md) | 2026-10-30 |
