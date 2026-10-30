@@ -17,7 +17,7 @@ import { signOut } from "~/features/auth/session";
 
 type NoAccessPageProps = { me: components["schemas"]["Me"]; tenantSlug?: string };
 
-/** 没有管理功能（项目成员）或不属于该租户：提示使用客户端，可切换到其他租户或退出。 */
+/** 没有管理功能（项目成员）或不属于该租户：显示当前账号与角色，提示使用客户端，可切换到其他租户或退出。 */
 export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
   const { t } = useTranslation(["auth", "common"]);
   const navigate = useNavigate();
@@ -43,21 +43,44 @@ export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
                 : t("auth:noAccess.noTenant")}
             </CardDescription>
           </CardHeader>
-          {others.length > 0 ? (
-            <CardContent className="flex flex-col gap-2">
-              <p className="text-xs text-muted-foreground">{t("auth:noAccess.switch")}</p>
-              {others.map((m) => (
-                <Button
-                  key={m.id}
-                  variant="outline"
-                  className="justify-start"
-                  render={<Link to="/t/$tenantSlug" params={{ tenantSlug: m.slug }} />}
-                >
-                  {m.name}
-                </Button>
-              ))}
-            </CardContent>
-          ) : null}
+          <CardContent className="flex flex-col gap-4">
+            {/* SSO 登录的成员落到这里时，要能看出是以哪个账号登录的（确认事项 379）。 */}
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+              <dt className="text-muted-foreground">{t("auth:noAccess.signedInAs")}</dt>
+              <dd className="truncate" data-testid="no-access-account">
+                {me.user.name && me.user.name !== me.user.email ? (
+                  <>
+                    {me.user.name} <span className="text-muted-foreground">{me.user.email}</span>
+                  </>
+                ) : (
+                  me.user.email
+                )}
+              </dd>
+              {current ? (
+                <>
+                  <dt className="text-muted-foreground">{t("auth:noAccess.role")}</dt>
+                  <dd className="truncate">
+                    {t(`auth:invite.roles.${current.role}`, { defaultValue: current.role })}
+                  </dd>
+                </>
+              ) : null}
+            </dl>
+            {others.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                <p className="text-xs text-muted-foreground">{t("auth:noAccess.switch")}</p>
+                {others.map((m) => (
+                  <Button
+                    key={m.id}
+                    variant="outline"
+                    className="justify-start"
+                    render={<Link to="/t/$tenantSlug" params={{ tenantSlug: m.slug }} />}
+                  >
+                    {m.name}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+          </CardContent>
           <CardFooter className="justify-end">
             <Button variant="ghost" onClick={onSignOut}>
               {t("common:actions.signOut")}
