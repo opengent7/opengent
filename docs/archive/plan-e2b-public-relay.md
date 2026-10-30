@@ -1,7 +1,7 @@
 # 沙箱目标的公网中继（E2B 兼容回退）
 
-> 状态：进行中（PR1、PR2、PR3 已实现，待真实环境验收）
-> 最后核对：2026-10-23（PR3 补充：`deploy/relay/`；PR3：目标级平台入口、控制面 relay_entry、Helm / Compose、Admin Web；同日 PR2：Gateway 连接器、relay sign 与在线续期；PR1：中继本体与协议）
+> 状态：已完成（PR1–PR3 已实现，真实环境验收 2026-10-30 通过，运行时说明见 `docs/runtime/ops-sandbox-target.md`"公网中继"）
+> 最后核对：2026-10-30（真实环境验收通过并移入 archive，结果见下文"真实环境验收"末尾与 ops-sandbox-target.md"公网中继真实环境验收"）。此前 2026-10-23（PR3 补充：`deploy/relay/`；PR3：目标级平台入口、控制面 relay_entry、Helm / Compose、Admin Web；同日 PR2：Gateway 连接器、relay sign 与在线续期；PR1：中继本体与协议）
 > 关联代码：server/internal/tunnel/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/service/instance_tunnel.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/app/server.go、server/internal/pki/、server/internal/config/config.go、server/proto/tunnel/v1/、server/cmd/runtime-agent/main.go、server/proto/relay/v1/、server/internal/relay/、server/internal/tunnel/stream/、server/cmd/relay/、server/internal/config/relay.go、server/internal/relay/connector.go、server/internal/relay/listener.go、server/internal/app/relay_connector.go、server/cmd/server/relay.go
 
 ## 一、背景与目标
@@ -299,6 +299,8 @@ PR3 实现说明（2026-10-23）：
   - 一台公网主机：固定公网 IPv4，开放 TCP 8443 / 8444 / 8446 / 7443；1 vCPU / 1 GiB 起，带宽按预期并发确定；可选一个域名；
   - 一个 E2B 云账号的 API Key（测试额度即可）。
   - 测试机按 CLAUDE.md 的时段规则选择。
+
+验收结果（2026-10-30）：通过，记录见 `docs/runtime/ops-sandbox-target.md`"公网中继真实环境验收"。与上文清单的差异：PyPI 未测（Runtime 镜像没有 pip）；Gateway 只有一个副本，"杀掉一个副本"改为重启 Gateway；抓包按明文标记检查。
 
 ## 十三、待确认
 
