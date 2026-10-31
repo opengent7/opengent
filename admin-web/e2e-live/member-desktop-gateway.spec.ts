@@ -203,7 +203,9 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     } catch (error) {
       // The message would quote the one-time code; report only the exit status.
       const code = (error as { code?: unknown }).code;
-      throw new Error(`${opener.join(" ")} failed (exit ${String(code)}; URL omitted)`);
+      throw new Error(`${opener.join(" ")} failed (exit ${String(code)}; URL omitted)`, {
+        cause: error,
+      });
     }
     return `${opener.join(" ")} → ${entry}`;
   }
