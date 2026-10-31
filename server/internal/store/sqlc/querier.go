@@ -424,6 +424,8 @@ type Querier interface {
 	GetNodeArch(ctx context.Context, arg GetNodeArchParams) (string, error)
 	// 平台作用域内调用（隧道连接只知道节点 ID）。
 	GetNodeByID(ctx context.Context, id string) (TargetNode, error)
+	// 构建 Pod 的拦截记录对应于该节点当前或历史派发的构建；构建没有实例所有者时用空字符串。
+	GetNodeImageBuildForBlock(ctx context.Context, arg GetNodeImageBuildForBlockParams) (GetNodeImageBuildForBlockRow, error)
 	// 拦截记录对应的实例必须在上报的节点上（节点不能伪造其他节点或租户的记录）。
 	GetNodeInstanceForBlock(ctx context.Context, arg GetNodeInstanceForBlockParams) (GetNodeInstanceForBlockRow, error)
 	GetOIDCIdentity(ctx context.Context, arg GetOIDCIdentityParams) (OidcIdentity, error)

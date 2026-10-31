@@ -289,6 +289,38 @@ func (q *Queries) GetInstancePlatformEgress(ctx context.Context, arg GetInstance
 	return i, err
 }
 
+const getNodeImageBuildForBlock = `-- name: GetNodeImageBuildForBlock :one
+SELECT id, tenant_id, coalesce(project_id, '') AS project_id, coalesce(created_by, '') AS owner_id
+FROM custom_image_builds
+WHERE tenant_id = $1 AND id = $2 AND builder_node_id = $3
+`
+
+type GetNodeImageBuildForBlockParams struct {
+	TenantID      string
+	ID            string
+	BuilderNodeID pgtype.Text
+}
+
+type GetNodeImageBuildForBlockRow struct {
+	ID        string
+	TenantID  string
+	ProjectID string
+	OwnerID   string
+}
+
+// 构建 Pod 的拦截记录对应于该节点当前或历史派发的构建；构建没有实例所有者时用空字符串。
+func (q *Queries) GetNodeImageBuildForBlock(ctx context.Context, arg GetNodeImageBuildForBlockParams) (GetNodeImageBuildForBlockRow, error) {
+	row := q.db.QueryRow(ctx, getNodeImageBuildForBlock, arg.TenantID, arg.ID, arg.BuilderNodeID)
+	var i GetNodeImageBuildForBlockRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+	)
+	return i, err
+}
+
 const getNodeInstanceForBlock = `-- name: GetNodeInstanceForBlock :one
 SELECT id, tenant_id, project_id, owner_id FROM agent_instances
 WHERE tenant_id = $1 AND id = $2 AND node_id = $3
