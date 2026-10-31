@@ -120,6 +120,10 @@ type OperatorEntrypoint struct {
 	TrivyImage string
 	// BuildJavaDB 为真时 K8s 构建也下载 Java 索引库（每次构建下载，约数百 MB）；默认不下载，跳过 jar / war。
 	BuildJavaDB bool
+	// BuildBaseCacheClaim 是预置的 PVC 名称，用于跨构建复用基础镜像 OCI layout；为空时每次构建使用 emptyDir。
+	BuildBaseCacheClaim string
+	// BuildTrivyCacheClaim 是预置的 PVC 名称，用于跨构建复用 Trivy 漏洞库；为空时每次构建使用 emptyDir。
+	BuildTrivyCacheClaim string
 	// Builds 决定本集群是否作为自定义镜像构建机（OPENGENT_OPERATOR_BUILDS_ENABLED，Chart 按 builds.enabled 设置）。
 	Builds OperatorBuilds
 }
@@ -153,24 +157,26 @@ func ParseOperatorBuilds(v string) OperatorBuilds {
 // LoadOperatorEnv 读取 Operator 的环境配置。
 func LoadOperatorEnv() OperatorEntrypoint {
 	return OperatorEntrypoint{
-		LogLevel:       envValue("OPENGENT_OPERATOR_LOG_LEVEL", "info"),
-		Namespace:      envValue("OPENGENT_OPERATOR_NAMESPACE", "opengent-system"),
-		IdentitySecret: envValue("OPENGENT_OPERATOR_IDENTITY_SECRET", "opengent-operator-identity"),
-		EnrollAddr:     envValue("OPENGENT_OPERATOR_ENROLL", ""),
-		HubAddr:        envValue("OPENGENT_OPERATOR_HUB", ""),
-		ServerName:     envValue("OPENGENT_OPERATOR_SERVER_NAME", ""),
-		CAFingerprint:  envValue("OPENGENT_OPERATOR_CA_FINGERPRINT", ""),
-		TokenFile:      envValue("OPENGENT_OPERATOR_TOKEN_FILE", "/etc/opengent-operator/registration/token"),
-		ClusterName:    envValue("OPENGENT_OPERATOR_CLUSTER_NAME", "kubernetes"),
-		LeaderElection: envValue("OPENGENT_OPERATOR_LEADER_ELECTION", "1") == "1",
-		HealthAddr:     envValue("OPENGENT_OPERATOR_HEALTH_ADDR", ":8081"),
-		MetricsAddr:    envValue("OPENGENT_OPERATOR_METRICS_ADDR", ":8080"),
-		TunnelOnly:     envValue("OPENGENT_OPERATOR_TUNNEL_ONLY", "") == "1",
-		Image:          envValue("OPENGENT_OPERATOR_IMAGE", ""),
-		BuildKitImage:  envValue("OPENGENT_OPERATOR_BUILDKIT_IMAGE", ""),
-		TrivyImage:     envValue("OPENGENT_OPERATOR_TRIVY_IMAGE", ""),
-		BuildJavaDB:    envValue("OPENGENT_OPERATOR_BUILD_JAVA_DB", "") == "1",
-		Builds:         ParseOperatorBuilds(envValue("OPENGENT_OPERATOR_BUILDS_ENABLED", "")),
+		LogLevel:             envValue("OPENGENT_OPERATOR_LOG_LEVEL", "info"),
+		Namespace:            envValue("OPENGENT_OPERATOR_NAMESPACE", "opengent-system"),
+		IdentitySecret:       envValue("OPENGENT_OPERATOR_IDENTITY_SECRET", "opengent-operator-identity"),
+		EnrollAddr:           envValue("OPENGENT_OPERATOR_ENROLL", ""),
+		HubAddr:              envValue("OPENGENT_OPERATOR_HUB", ""),
+		ServerName:           envValue("OPENGENT_OPERATOR_SERVER_NAME", ""),
+		CAFingerprint:        envValue("OPENGENT_OPERATOR_CA_FINGERPRINT", ""),
+		TokenFile:            envValue("OPENGENT_OPERATOR_TOKEN_FILE", "/etc/opengent-operator/registration/token"),
+		ClusterName:          envValue("OPENGENT_OPERATOR_CLUSTER_NAME", "kubernetes"),
+		LeaderElection:       envValue("OPENGENT_OPERATOR_LEADER_ELECTION", "1") == "1",
+		HealthAddr:           envValue("OPENGENT_OPERATOR_HEALTH_ADDR", ":8081"),
+		MetricsAddr:          envValue("OPENGENT_OPERATOR_METRICS_ADDR", ":8080"),
+		TunnelOnly:           envValue("OPENGENT_OPERATOR_TUNNEL_ONLY", "") == "1",
+		Image:                envValue("OPENGENT_OPERATOR_IMAGE", ""),
+		BuildKitImage:        envValue("OPENGENT_OPERATOR_BUILDKIT_IMAGE", ""),
+		TrivyImage:           envValue("OPENGENT_OPERATOR_TRIVY_IMAGE", ""),
+		BuildJavaDB:          envValue("OPENGENT_OPERATOR_BUILD_JAVA_DB", "") == "1",
+		BuildBaseCacheClaim:  envValue("OPENGENT_OPERATOR_BUILD_BASE_CACHE_CLAIM", ""),
+		BuildTrivyCacheClaim: envValue("OPENGENT_OPERATOR_BUILD_TRIVY_CACHE_CLAIM", ""),
+		Builds:               ParseOperatorBuilds(envValue("OPENGENT_OPERATOR_BUILDS_ENABLED", "")),
 	}
 }
 

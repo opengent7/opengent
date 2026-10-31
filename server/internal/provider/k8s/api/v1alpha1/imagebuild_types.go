@@ -75,6 +75,17 @@ type ImageBuildSpec struct {
 	// InputSecret 是同命名空间中保存规范、令牌、请求与结果随机数的 Secret（由隧道组件写入，属主为本对象）。
 	// +kubebuilder:validation:MinLength=1
 	InputSecret string `json:"inputSecret"`
+	// BaseCacheClaim is an optional PVC used to cache pulled base-image OCI layouts across builds.
+	// The claim is mounted read-write only by prepare and read-only by the other trusted/build steps.
+	// An empty value keeps the per-build emptyDir behavior.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	BaseCacheClaim string `json:"baseCacheClaim,omitempty"`
+	// TrivyCacheClaim is an optional PVC used to cache vulnerability databases across builds.
+	// An empty value keeps the per-build emptyDir behavior.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	TrivyCacheClaim string `json:"trivyCacheClaim,omitempty"`
 }
 
 // ImageBuildStatus 是调和器观察到的状态。Phase 取 preparing / building / scanning / publishing（进行中）或 built / failed /

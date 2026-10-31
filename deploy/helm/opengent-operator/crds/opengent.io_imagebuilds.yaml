@@ -54,6 +54,13 @@ spec:
           spec:
             description: ImageBuildSpec 是构建的参数（不含令牌与规范内容）。
             properties:
+              baseCacheClaim:
+                description: |-
+                  BaseCacheClaim is an optional PVC used to cache pulled base-image OCI layouts across builds.
+                  The claim is mounted read-write only by prepare and read-only by the other trusted/build steps.
+                  An empty value keeps the per-build emptyDir behavior.
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
               baseImage:
                 description: BaseImage 是 Runtime 镜像，必须以 digest 固定。
                 pattern: '@sha256:[0-9a-f]{64}$'
@@ -137,6 +144,12 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              trivyCacheClaim:
+                description: |-
+                  TrivyCacheClaim is an optional PVC used to cache vulnerability databases across builds.
+                  An empty value keeps the per-build emptyDir behavior.
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
               trivyImage:
                 description: TrivyImage 运行漏洞扫描（CI4），必须以 digest 固定。
                 pattern: '@sha256:[0-9a-f]{64}$'

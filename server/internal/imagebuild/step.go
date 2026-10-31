@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -254,6 +255,7 @@ type stepArgs struct {
 	maxOutput                     int64
 	input, work, base, checked    string
 	trivy, scan, scratch          string
+	baseCache, trivyCache         string
 	wait                          time.Duration
 	request                       BuildRequest
 	spec                          []byte
@@ -283,6 +285,8 @@ func RunStep(ctx context.Context, args []string, stdout io.Writer) int {
 	fs.StringVar(&a.trivy, "trivy", TrivyDir, "vulnerability database directory")
 	fs.StringVar(&a.scan, "scan", ScanDir, "scan report directory")
 	fs.StringVar(&a.scratch, "scratch", ScratchDir, "check-only scratch directory")
+	fs.StringVar(&a.baseCache, "base-cache", "", "persistent base-image cache directory (prepare)")
+	fs.StringVar(&a.trivyCache, "trivy-cache", "", "persistent vulnerability database cache directory (prepare)")
 	termination := fs.String("termination-log", "/dev/termination-log", "termination message file")
 	fs.DurationVar(&a.wait, "registry-wait", 3*time.Minute, "how long to retry registry requests while the egress policy loads")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -405,15 +409,32 @@ func prepare(ctx context.Context, a stepArgs, log io.Writer) error {
 		base    Base
 		baseImg v1.Image
 	)
-	err := retry(ctx, a.wait, log, "prepare", func(ctx context.Context) error {
-		var err error
-		baseImg, base, err = baseImage(ctx, a.baseImage, a.platform, a.pull)
-		if err != nil {
-			return err
+	var err error
+	if a.baseCache != "" {
+		base, err = cachedBase(a.baseCache, a.baseImage, a.platform)
+		if err == nil {
+			if err = activateBaseCache(a.base, a.baseCache, a.baseImage, a.platform, base); err == nil {
+				_, _ = fmt.Fprintf(log, "[prepare] reused cached base image %s\n", base.Digest)
+			}
 		}
-		_, err = writeLayout(filepath.Join(a.base, Layout), baseImg)
-		return err
-	})
+	}
+	if err != nil || a.baseCache == "" {
+		err = retry(ctx, a.wait, log, "prepare", func(ctx context.Context) error {
+			var err error
+			baseImg, base, err = baseImage(ctx, a.baseImage, a.platform, a.pull)
+			if err != nil {
+				return err
+			}
+			if a.baseCache == "" {
+				_, err = writeLayout(filepath.Join(a.base, Layout), baseImg)
+				return err
+			}
+			return storeBaseCache(a.baseCache, a.baseImage, a.platform, baseImg, base)
+		})
+		if err == nil && a.baseCache != "" {
+			err = activateBaseCache(a.base, a.baseCache, a.baseImage, a.platform, base)
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -525,6 +546,12 @@ func prepareScanDBs(ctx context.Context, a stepArgs, log io.Writer) {
 			continue
 		}
 		dir := filepath.Join(a.trivy, k.kind.Kind)
+		if a.trivyCache != "" {
+			if meta, ok := ReadScanDBMeta(dir, k.kind); ok && meta.NextUpdate.After(time.Now().UTC()) {
+				_, _ = fmt.Fprintf(log, "[prepare] reusing cached %s vulnerability database (updated %s)\n", k.kind.Kind, meta.UpdatedAt.UTC().Format(time.RFC3339))
+				continue
+			}
+		}
 		for i, repo := range k.repos {
 			_, _ = fmt.Fprintf(log, "[prepare] downloading the %s vulnerability database from %s\n", k.kind.Kind, repo)
 			reg := Registry{Proxy: a.dbReg.Proxy, Transport: a.dbReg.Transport}
@@ -547,6 +574,73 @@ func prepareScanDBs(ctx context.Context, a stepArgs, log io.Writer) {
 			_, _ = io.WriteString(log, ScanDBSourceFailure("prepare", k.kind, repo, next, err, a.dbReg.Token))
 		}
 	}
+}
+
+func cacheKey(ref, platform string) string {
+	sum := sha256.Sum256([]byte(ref + "\x00" + platform))
+	return fmt.Sprintf("%x", sum[:])
+}
+
+func cachedBase(root, ref, platform string) (Base, error) {
+	dir := filepath.Join(root, "base", cacheKey(ref, platform))
+	img, err := openLayoutImage(filepath.Join(dir, Layout), filepath.Join(dir, Digest))
+	if err != nil {
+		return Base{}, err
+	}
+	mf, err := img.Manifest()
+	if err != nil {
+		return Base{}, err
+	}
+	b := Base{}
+	raw, err := os.ReadFile(filepath.Join(dir, Digest)) //nolint:gosec // trusted persistent cache
+	if err != nil {
+		return Base{}, err
+	}
+	b.Digest = strings.TrimSpace(string(raw))
+	if b.Digest == "" {
+		return Base{}, errors.New("cached base image digest is empty")
+	}
+	for _, l := range mf.Layers {
+		b.Layers = append(b.Layers, l.Digest.String())
+	}
+	return b, nil
+}
+
+func activateBaseCache(baseDir, root, ref, platform string, b Base) error {
+	cacheDir := filepath.Join(root, "base", cacheKey(ref, platform))
+	if err := os.MkdirAll(baseDir, 0o755); err != nil { //nolint:gosec // trusted build volume
+		return err
+	}
+	_ = os.Remove(filepath.Join(baseDir, Layout))
+	if err := os.Symlink(filepath.Join(cacheDir, Layout), filepath.Join(baseDir, Layout)); err != nil {
+		return err
+	}
+	return writePublic(filepath.Join(baseDir, Digest), []byte(b.Digest))
+}
+
+func storeBaseCache(root, ref, platform string, img v1.Image, b Base) error {
+	if err := os.MkdirAll(filepath.Join(root, "base"), 0o755); err != nil { //nolint:gosec // trusted build volume
+		return err
+	}
+	tmp, err := os.MkdirTemp(filepath.Join(root, "base"), ".download-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	if _, err := writeLayout(filepath.Join(tmp, Layout), img); err != nil {
+		return err
+	}
+	if err := writePublic(filepath.Join(tmp, Digest), []byte(b.Digest)); err != nil {
+		return err
+	}
+	dst := filepath.Join(root, "base", cacheKey(ref, platform))
+	if err := os.Rename(tmp, dst); err != nil {
+		if _, statErr := os.Stat(filepath.Join(dst, Layout)); statErr == nil {
+			return nil // another build populated the same digest concurrently
+		}
+		return err
+	}
+	return nil
 }
 
 // openUntrusted 打开不可信容器写下的普通文件（目录与文件都不能是链接）。

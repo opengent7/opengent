@@ -202,6 +202,7 @@ func TestRenderBuildPod(t *testing.T) {
 		"no step image":        func(ib *v1alpha1.ImageBuild) { ib.Spec.StepImage = "" },
 		"invalid build id":     func(ib *v1alpha1.ImageBuild) { ib.Spec.BuildID = "cib_X" },
 		"missing input secret": func(ib *v1alpha1.ImageBuild) { ib.Spec.InputSecret = "" },
+		"invalid cache claim":  func(ib *v1alpha1.ImageBuild) { ib.Spec.BaseCacheClaim = "cache/escape" },
 	} {
 		ib := testImageBuild()
 		mutate(ib)
@@ -231,6 +232,70 @@ func TestRenderBuildPod(t *testing.T) {
 		strings.Contains(strings.Join(pod.Spec.Containers[0].Args, " "), "--repository") {
 		t.Fatalf("rescan pod: %v %v %v", names, pod.Annotations, pod.Spec.Containers[0].Args)
 	}
+}
+
+func TestRenderBuildPodPersistentCaches(t *testing.T) {
+	ib := testImageBuild()
+	ib.Spec.BaseCacheClaim = "opengent-base-cache"
+	ib.Spec.TrivyCacheClaim = "opengent-trivy-cache"
+	pod, err := RenderBuildPod(ib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumes := map[string]*corev1.Volume{}
+	for i := range pod.Spec.Volumes {
+		volumes[pod.Spec.Volumes[i].Name] = &pod.Spec.Volumes[i]
+	}
+	for name, claim := range map[string]string{"base-cache": "opengent-base-cache", "trivy-db": "opengent-trivy-cache"} {
+		v := volumes[name]
+		if v == nil || v.PersistentVolumeClaim == nil || v.PersistentVolumeClaim.ClaimName != claim {
+			t.Fatalf("%s is not backed by PVC %q: %+v", name, claim, v)
+		}
+	}
+	byName := map[string]corev1.Container{}
+	for _, c := range append(append([]corev1.Container{}, pod.Spec.InitContainers...), pod.Spec.Containers...) {
+		byName[c.Name] = c
+	}
+	prepare := byName[BuildContainerPrepare]
+	if !containsArg(prepare.Args, "--base-cache=/base-cache") || !containsArg(prepare.Args, "--trivy-cache=/trivy") {
+		t.Fatalf("prepare does not enable persistent caches: %v", prepare.Args)
+	}
+	for _, c := range []string{BuildContainerPrepare, BuildContainerBuild, BuildContainerCheck} {
+		if !hasMount(byName[c], "base-cache") {
+			t.Errorf("%s does not mount base cache", c)
+		}
+	}
+	if hasWritableMount(byName[BuildContainerBuild], "base-cache") || hasWritableMount(byName[BuildContainerCheck], "base-cache") {
+		t.Error("untrusted/build validation steps must mount the base cache read-only")
+	}
+	if !hasWritableMount(prepare, "trivy-db") {
+		t.Error("prepare must write the vulnerability database cache")
+	}
+	if hasWritableMount(byName[BuildContainerScan], "trivy-db") || hasWritableMount(byName[BuildContainerPublish], "trivy-db") {
+		t.Error("scan and publish must mount the vulnerability database cache read-only")
+	}
+}
+
+func containsArg(args []string, want string) bool {
+	return slices.Contains(args, want)
+}
+
+func hasMount(c corev1.Container, name string) bool {
+	for _, m := range c.VolumeMounts {
+		if m.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWritableMount(c corev1.Container, name string) bool {
+	for _, m := range c.VolumeMounts {
+		if m.Name == name {
+			return !m.ReadOnly
+		}
+	}
+	return false
 }
 
 func capNames(cs []corev1.Capability) []string {

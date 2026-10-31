@@ -65,7 +65,9 @@ type BuildOptions struct {
 	// ScanJavaDB 为真时每次构建也下载 Java 索引库（扫描 jar / war；约数百 MB，K8s 构建机不缓存漏洞库，默认不下载，报告中
 	// java_db = false）。
 	ScanJavaDB bool
-	Egress     BuildEgress
+	// BaseCacheClaim / TrivyCacheClaim are pre-provisioned PVCs for cross-build caches. Empty keeps per-build emptyDir volumes.
+	BaseCacheClaim, TrivyCacheClaim string
+	Egress                          BuildEgress
 	// EgressProxy 返回出站代理 Service 的地址；返回空时构建失败（构建 Pod 只能经代理访问网络），除非 AllowNoEgress。
 	EgressProxy func(ctx context.Context) string
 	// AllowNoEgress 允许没有出站代理时构建（只用于测试集群）。
@@ -306,6 +308,7 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, log
 			},
 			TimeoutSeconds:   int32(timeout / time.Second), //nolint:gosec // 平台设置，分钟数有限
 			RuntimeClassName: rc, EgressProxy: proxy, InputSecret: secretName,
+			BaseCacheClaim: o.BaseCacheClaim, TrivyCacheClaim: o.TrivyCacheClaim,
 		},
 	}
 	_, _ = fmt.Fprintf(log, "[opengent] starting the build pod %s/%s (runtime %s)\n", k8s.BuildNamespace, podName, runtimeName(rc))
