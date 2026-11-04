@@ -628,6 +628,68 @@ type responsesDecoder struct {
 	calling bool            // a function call is open
 	args    strings.Builder // the open call's argument deltas
 	full    string          // the open call's arguments as its done events give them
+	waiting []*rCall        // calls added before their argument events arrive
+	giving  *rCall          // the waiting call currently being replayed
+}
+
+// rCall keeps a function-call item's events until its own argument stream can
+// be replayed. Responses providers may add several calls before sending any
+// arguments; retaining the events prevents one call from consuming another's
+// arguments.
+type rCall struct {
+	itemID string
+	index  int
+	lines  []string
+	ended  bool
+}
+
+func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
+	if itemID != "" {
+		for _, c := range d.waiting {
+			if c.itemID == itemID {
+				return c
+			}
+		}
+	}
+	if index != nil {
+		for _, c := range d.waiting {
+			if c.index == *index {
+				return c
+			}
+		}
+	}
+	if itemID == "" && index == nil && !d.calling && len(d.waiting) > 0 {
+		return d.waiting[0]
+	}
+	return nil
+}
+
+func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
+	d.waiting = slices.DeleteFunc(d.waiting, func(w *rCall) bool { return w == c })
+	d.giving = c
+	defer func() { d.giving = nil }()
+	for _, line := range c.lines {
+		if err := d.decode(line, emit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *responsesDecoder) giveWaiting(all bool, emit func(Event)) error {
+	calls := slices.Clone(d.waiting)
+	slices.SortStableFunc(calls, func(a, b *rCall) int { return a.index - b.index })
+	for _, c := range calls {
+		if all || c.ended {
+			if err := d.give(c, emit); err != nil {
+				return err
+			}
+		}
+	}
+	if all {
+		d.endCall(emit)
+	}
+	return nil
 }
 
 // endCall gives the open call's arguments: the deltas, or what its done
@@ -661,9 +723,11 @@ func pickArgs(streamed, done string) string {
 
 func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	var ev struct {
-		Type  string `json:"type"`
-		Delta string `json:"delta"`
-		Item  rItem  `json:"item"`
+		Type        string `json:"type"`
+		Delta       string `json:"delta"`
+		Item        rItem  `json:"item"`
+		ItemID      string `json:"item_id"`
+		OutputIndex *int   `json:"output_index"`
 		// function_call_arguments.done's
 		Arguments string `json:"arguments"`
 		Response  struct {
@@ -690,6 +754,14 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.output_item.added":
 		d.endCall(emit)
 		if ev.Item.Type == "function_call" {
+			if d.giving == nil {
+				c := &rCall{itemID: ev.Item.ID, lines: []string{data}}
+				if ev.OutputIndex != nil {
+					c.index = *ev.OutputIndex
+				}
+				d.waiting = append(d.waiting, c)
+				return nil
+			}
 			d.called, d.calling = true, true
 			emit(Event{Kind: KToolStart, ID: ev.Item.CallID, Name: ev.Item.Name})
 		}
@@ -703,21 +775,51 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		d.endCall(emit)
 		emit(Event{Kind: KThink, Text: ev.Delta})
 	case "response.function_call_arguments.delta":
+		if d.giving == nil {
+			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
+				c.lines = append(c.lines, data)
+				if d.calling {
+					return nil
+				}
+				return d.give(c, emit)
+			}
+		}
 		if d.calling {
 			d.args.WriteString(ev.Delta)
 		} else {
 			emit(Event{Kind: KToolArgs, Text: ev.Delta})
 		}
 	case "response.function_call_arguments.done":
+		if d.giving == nil {
+			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
+				c.lines = append(c.lines, data)
+				return nil
+			}
+		}
 		if d.calling && ev.Arguments != "" {
 			d.full = ev.Arguments
 		}
 	case "response.output_item.done":
 		if ev.Item.Type == "function_call" {
+			if d.giving == nil {
+				if c := d.waitingCall(ev.Item.ID, ev.OutputIndex); c != nil {
+					c.lines = append(c.lines, data)
+					c.ended = true
+					if d.calling {
+						return nil
+					}
+					return d.give(c, emit)
+				}
+			}
 			if ev.Item.Arguments != "" {
 				d.full = string(ev.Item.Arguments)
 			}
 			d.endCall(emit)
+			if d.giving == nil {
+				if err := d.giveWaiting(false, emit); err != nil {
+					return err
+				}
+			}
 		}
 	case "response.completed", "response.incomplete", "response.failed":
 		d.endCall(emit)
@@ -725,6 +827,9 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			// OpenGent: the upstream's error is not read (D-078)
 			emit(Event{Kind: KError})
 			return nil
+		}
+		if err := d.giveWaiting(true, emit); err != nil {
+			return err
 		}
 		stop := "stop"
 		if ev.Response.Status == "incomplete" || ev.Type == "response.incomplete" {
@@ -779,6 +884,7 @@ type responsesEncoder struct {
 	output   []any
 	col      collector
 	named    map[string]nsTool // the request's namespaced tools
+	call     Part              // open function call, even after hidden thinking
 }
 
 // callTo names the tool a function_call item is to as the client knows it:
@@ -885,7 +991,7 @@ func (e *responsesEncoder) closeItem() {
 		if args == "" {
 			args = "{}"
 		}
-		p := e.col.last(ToolCall)
+		p := e.call
 		if q := e.named[p.Name]; !q.Search && !q.Custom {
 			e.send("response.function_call_arguments.done", callTo(map[string]any{"item_id": e.itemID, "output_index": e.item, "call_id": p.ID, "arguments": args}, p.Name, e.named))
 		}
@@ -952,16 +1058,17 @@ func (e *responsesEncoder) event(ev Event) {
 			ev.ID = "call_" + newID()
 		}
 		// Open (and so close the previous item) before recording this call:
-		// closeItem reads the call ID from e.col.last(ToolCall).
+		// closeItem reads the call ID from e.call.
 		item := callTo(map[string]any{"type": "function_call", "call_id": ev.ID, "arguments": ""}, ev.Name, e.named)
 		e.openItem(ToolCall, itemPrefix(item), item)
+		e.call = Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name}
 		e.col.add(ev)
 		return
 	case KToolArgs:
 		if e.open == ToolCall && ev.Text != "" {
 			e.text.WriteString(ev.Text)
 			// a custom tool's input is whole only once its arguments are
-			if !e.named[e.col.last(ToolCall).Name].Custom {
+			if !e.named[e.call.Name].Custom {
 				e.send("response.function_call_arguments.delta", map[string]any{"item_id": e.itemID, "output_index": e.item, "delta": ev.Text})
 			}
 		}

@@ -101,6 +101,11 @@ type aRequest struct {
 	Metadata json.RawMessage `json:"metadata,omitempty"`
 }
 
+type aMessage struct {
+	Role    string   `json:"role"`
+	Content []aBlock `json:"content"`
+}
+
 func parseAnthropic(body []byte) (*Request, error) {
 	var a aRequest
 	if json.Unmarshal(body, &a) != nil {
@@ -240,11 +245,7 @@ func buildAnthropic(r *Request, model string) []byte {
 		// output_config.format takes a schema only: any JSON object is asked for in words
 		r = r.inSystem()
 	}
-	type msg struct {
-		Role    string   `json:"role"`
-		Content []aBlock `json:"content"`
-	}
-	var msgs []msg
+	var msgs []aMessage
 	push := func(role string, blocks []aBlock) {
 		if len(blocks) == 0 {
 			return
@@ -253,7 +254,7 @@ func buildAnthropic(r *Request, model string) []byte {
 			msgs[n-1].Content = append(msgs[n-1].Content, blocks...)
 			return
 		}
-		msgs = append(msgs, msg{Role: role, Content: blocks})
+		msgs = append(msgs, aMessage{Role: role, Content: blocks})
 	}
 	for _, m := range r.Messages {
 		var results, rest []aBlock
@@ -298,6 +299,7 @@ func buildAnthropic(r *Request, model string) []byte {
 		}
 		push(role, append(results, rest...))
 	}
+	msgs = pairToolBlocks(msgs)
 	// Anthropic caches a prompt only up to a block marked for it, which a
 	// request from another API never has: the conversation so far is marked
 	// at its last block, so the next turn, which only adds to it, reads it
@@ -808,6 +810,87 @@ func (e *anthropicEncoder) finish() {
 		"usage": res.Usage.anthropic(),
 	})
 	e.w.Event("message_stop", map[string]any{"type": "message_stop"})
+}
+
+const interruptedToolResult = "[The result of this tool call is unavailable: the turn was interrupted.]"
+
+// pairToolBlocks repairs an interrupted or out-of-order tool exchange before
+// sending it to a strict Messages upstream. The repair stays in memory and
+// preserves orphaned tool output as text without inventing a call id.
+func pairToolBlocks(msgs []aMessage) []aMessage {
+	out := make([]aMessage, 0, len(msgs))
+	var pending []string
+	answered := map[string]bool{}
+	open := map[string]bool{}
+	closePending := func() {
+		var missing []aBlock
+		for _, id := range pending {
+			if !answered[id] {
+				b, _ := json.Marshal(interruptedToolResult)
+				missing = append(missing, aBlock{Type: "tool_result", ToolUseID: id, Content: b, IsError: true})
+			}
+		}
+		if len(missing) > 0 {
+			out = append(out, aMessage{Role: "user", Content: missing})
+		}
+		pending = nil
+		answered = map[string]bool{}
+		open = map[string]bool{}
+	}
+	for _, m := range msgs {
+		if m.Role == "assistant" {
+			closePending()
+			for _, b := range m.Content {
+				if b.Type == "tool_use" && b.ID != "" {
+					pending = append(pending, b.ID)
+					open[b.ID] = true
+				}
+			}
+			out = append(out, m)
+			continue
+		}
+		var kept, rest []aBlock
+		for _, b := range m.Content {
+			if b.Type != "tool_result" {
+				rest = append(rest, b)
+				continue
+			}
+			if !open[b.ToolUseID] {
+				if text := toolResultText(b); text != "" {
+					rest = append(rest, aBlock{Type: "text", Text: text})
+				}
+				continue
+			}
+			if answered[b.ToolUseID] {
+				continue
+			}
+			answered[b.ToolUseID] = true
+			kept = append(kept, b)
+		}
+		for _, id := range pending {
+			if !answered[id] {
+				b, _ := json.Marshal(interruptedToolResult)
+				kept = append(kept, aBlock{Type: "tool_result", ToolUseID: id, Content: b, IsError: true})
+			}
+		}
+		out = append(out, aMessage{Role: "user", Content: append(kept, rest...)})
+		pending = nil
+		answered = map[string]bool{}
+		open = map[string]bool{}
+	}
+	closePending()
+	return out
+}
+
+func toolResultText(b aBlock) string {
+	var text string
+	if len(b.Content) > 0 && json.Unmarshal(b.Content, &text) == nil {
+		if strings.TrimSpace(text) == "" {
+			return "Tool result received."
+		}
+		return text
+	}
+	return "Tool result received."
 }
 
 // renderAnthropic is the non-streaming reply.

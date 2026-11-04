@@ -64,7 +64,7 @@ New API v1.0.0-rc.44 官方镜像（tag 与固定提交 `633b4c5b190d` 一致）
 
 2026-10-21 核对（阶段 0 PR 3）：四个固定提交都仍可从 GitHub 获取（`git fetch --depth 1 origin <sha>`）。
 
-| 来源 | 固定提交对应版本 | 上游当前 HEAD（2026-10-21） | 官方镜像（多架构 index digest，amd64 + arm64） |
+| 来源 | 固定提交对应版本 | 上游当前 HEAD（2026-11-04） | 官方镜像（多架构 index digest，amd64 + arm64） |
 | --- | --- | --- | --- |
 | Magpie | 无 tag；2026-10-12 提交，MIT | `f0b99745ed05`（2026-11-04 核对；以新同步基线为准） | 不使用上游镜像：自有插件随 OpenGent Gateway 镜像构建 |
 | CLIProxyAPI | tag `v8.0.36`（2026-10-20），MIT | 同 `v8.0.36` | `docker.io/eceasy/cli-proxy-api:v8.0.36@sha256:bc25ea627f675e4e3714f48d3b1dd22643e45464dcc1c3c7c5688f51bc6b49fb`（镜像无 OCI revision 标签，以 tag 对应提交为准）。原调研的 `v8.0.27` 不再使用 |
@@ -77,7 +77,7 @@ Magpie 固定提交之后与本方案相关的上游变化（fork 时逐个评�
 
 - `f8214ec9`（2026-10-12）：第三方 Anthropic 兼容端点拒绝同时携带 `x-api-key` 与 `Authorization` 时，改为只发其中一个。这与首批 Anthropic API Key 供应商直接相关，**建议合入**（只取请求头选择逻辑，不取其按 401 正文学习的部分，见 §6.3.2）。
 - `fa44fde4`：代理用户名与密码不出现在日志、错误与状态中。OpenGent 不迁入 `netproxy`，出站走平台出站策略；该修复只作为脱敏测试用例参考。
-- `22512cde`：未知失败后不再让账户 Key 进入休息。属于路由 / 健康状态逻辑，迁入 `route` 时一并合入。
+- `22512cde`：未知失败后不再让账户 Key 进入休息。需要新增可配置 rest-cap 语义；当前 OpenGent 只有固定错误类别与 Host 注入预算，本轮评估后暂不合入，待产品决定。
 - `9916a946`、`d9ca84a2`、`7a949063`、`d182294b`、`c20bb76c`：OTel 导出插件、内置 TLS、IP 白名单、局域网 / `Origin: null` 放行规则。都属于剥离的本机入口与观测路径，不合入。
 - 固定提交之后 `sniff.go` 增加了 `service_tier` 与 Chat 流尾部的读取，`upstream.go` 增加了更多上游字段。`service_tier` 不在 D-076 白名单内，不合入。
 - 没有发现针对拟迁入文件的已披露安全公告（GitHub 无 security advisory；提交说明中检索 security / leak / redact / credential 等关键词）。

@@ -80,6 +80,55 @@ func TestChatTranslationKeepsFirstChoice(t *testing.T) {
 	}
 }
 
+func TestResponsesBatchedToolCallsKeepTheirArguments(t *testing.T) {
+	var d responsesDecoder
+	var got []Event
+	feed := func(s string) {
+		t.Helper()
+		if err := d.decode(s, func(ev Event) { got = append(got, ev) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feed(`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read"}}`)
+	feed(`{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"read"}}`)
+	feed(`{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{\"path\":\"a\"}"}`)
+	feed(`{"type":"response.function_call_arguments.done","item_id":"fc_1","output_index":0,"arguments":"{\"path\":\"a\"}"}`)
+	feed(`{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read","arguments":"{\"path\":\"a\"}"}}`)
+	feed(`{"type":"response.function_call_arguments.delta","item_id":"fc_2","output_index":1,"delta":"{\"path\":\"b\"}"}`)
+	feed(`{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"read","arguments":"{\"path\":\"b\"}"}}`)
+	feed(`{"type":"response.completed","response":{"status":"completed","output":[]}}`)
+
+	var calls []string
+	for _, ev := range got {
+		switch ev.Kind {
+		case KToolStart:
+			calls = append(calls, ev.ID+":"+ev.Name)
+		case KToolArgs:
+			calls[len(calls)-1] += ":" + ev.Text
+		}
+	}
+	if want := []string{"call_1:read:{\"path\":\"a\"}", "call_2:read:{\"path\":\"b\"}"}; !reflect.DeepEqual(calls, want) {
+		t.Fatalf("calls=%v, want %v", calls, want)
+	}
+}
+
+func TestResponsesEncoderKeepsToolCallAfterHiddenThinking(t *testing.T) {
+	rec := httptest.NewRecorder()
+	e := &responsesEncoder{w: wire.NewSSEWriter(rec, nil), model: "m"}
+	e.event(Event{Kind: KStart, MsgID: "resp_1", Model: "m"})
+	e.event(Event{Kind: KToolStart, ID: "call_1", Name: "read"})
+	e.event(Event{Kind: KToolArgs, Text: `{"path":"a"}`})
+	e.event(Event{Kind: KThinkStart, ID: "rs_hidden"})
+	e.event(Event{Kind: KSig, Text: "sealed"})
+	e.event(Event{Kind: KToolStart, ID: "call_2", Name: "read"})
+	e.event(Event{Kind: KToolArgs, Text: `{"path":"b"}`})
+	e.finish()
+
+	if !strings.Contains(rec.Body.String(), `"call_id":"call_1","item_id"`) || !strings.Contains(rec.Body.String(), `"arguments":"{\"path\":\"a\"}"`) {
+		t.Fatalf("first tool call was lost after hidden thinking: %s", rec.Body.String())
+	}
+}
+
 // A relay can number its only choice 1. Translation must keep that reply,
 // including on later chunks, instead of returning a successful empty answer.
 func TestChatTranslationKeepsOnlyChoiceIndexedOne(t *testing.T) {

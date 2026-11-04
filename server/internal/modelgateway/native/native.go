@@ -39,7 +39,7 @@ import (
 const PluginKey = "opengent"
 
 // Version 是自有内核的派生版本（契约 og-model-gateway-plugin-v1）。
-const Version = "1.0.0-magpie.f0b99745ed059c3e7da5e21afcbd3d17b17aed46"
+const Version = "1.0.0-magpie.f0b99745ed05"
 
 // defaultAnthropicVersion 是客户端没有给出 anthropic-version 时发给 Anthropic 上游的版本。
 const defaultAnthropicVersion = "2023-06-01"
