@@ -1,5 +1,5 @@
 // 来源：yetone/magpie internal/gateway/routing.go（restAfter / rateRest / served / clearRest、Ordered 与 Weighted 分支）
-// 与 fallback.go（restLast、restingUntil、restOf、fallbackCooldown）@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// 与 fallback.go（restLast、restingUntil、restOf、fallbackCooldown）@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：冷却状态从包级 routed / restingUntil 移到租户 State；时间来自注入的时钟；失败原因只取插件的错误类别
 // （modelgateway.ErrorClass）与 Retry-After，去掉 creditWords / quotaWords / resetsWhen 等读取错误正文的正则、订阅窗口
 // （allowance）、验证链接与 OpenRouter 共享池判断；认证失败的账户冷却 30 分钟（停用故障凭据而不是反复重试，plan §4.4），
@@ -114,6 +114,13 @@ func (s *State) failedStatus(c Candidate, class modelgateway.ErrorClass, status 
 		}
 	}
 	r.Until = now.Add(d)
+	// Keep the longer existing rest. A later, shorter failure must not make a
+	// credential available before the cooldown already in force expires.
+	if prev, ok := s.rests.m[key]; ok && prev.Until.After(r.Until) {
+		r.Until = prev.Until
+		r.By = prev.By
+		r.Failures = max(r.Failures, prev.Failures)
+	}
 	s.rests.m[key] = r
 	return r
 }

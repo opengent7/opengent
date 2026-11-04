@@ -1,5 +1,5 @@
 // 来源：yetone/magpie internal/gateway/affinity.go（affine 的"会话留在上次回答它的账户"）与 gateway.go 的 sessionHeaders /
-// conversationID@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// conversationID@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动（D-078）：粘连状态从包级 sticks 移到租户 State，只在进程内存中、带过期时间，不写 affinity.json；保存的键是
 // 会话键的 SHA-256（作用域 + 会话请求头或会话前缀的哈希），值只有账户，不保存会话 ID、请求头原文或任何正文；会话前缀的哈希由
 // modelgateway/translate.PrefixHash 计算。去掉按轮次 / 缓存命中 Token 决定是否保持（session / turn / cache 模式）、

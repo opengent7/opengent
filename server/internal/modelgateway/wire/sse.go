@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/sse.go@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/sse.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：导出名称；sseWriter 的 time.Now 改为注入的 pkg/clock；写入错误显式忽略（客户端断开由调用方的 ctx 处理）。
 
 package wire

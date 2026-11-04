@@ -1,5 +1,5 @@
 // 来源：yetone/magpie internal/gateway/fallback.go 的首字节之前切换（forward 循环中"回复还没有发出任何字节时换下一个
-// 候选"）与 concurrency.go 的 laneMate 让位@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// 候选"）与 concurrency.go 的 laneMate 让位@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：重写为独立的 Dispatch：尝试次数由 Host 给出上限（plan §4.4 统一尝试预算）；是否切换只看插件的错误类别
 // （modelgateway.ErrorClass.Retryable）与是否已经写出字节，不用 quotaWords / unservedWords 读错误正文；去掉 fallback 模型、
 // 区域与形状回退、按错误正文改写后重发。
