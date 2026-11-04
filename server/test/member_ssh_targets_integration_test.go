@@ -6,7 +6,8 @@ package test
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
+	"net"
 	"net/http"
 	"testing"
 
@@ -22,16 +23,24 @@ func TestMemberSSHTargets(t *testing.T) {
 	h := tenantHeader(w.slugA)
 	ctx := context.Background()
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	// 实例规格默认只允许 docker：SSH 机器（管理员或成员的）都要规格允许 ssh 才会被调度。
-	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		res, err := tx.Exec(ctx, `UPDATE instance_classes SET allowed_target_types = ARRAY['docker', 'ssh'] WHERE tenant_id = $1 AND key = 'standard-2c4g'`, w.tenantA)
-		if err == nil && res.RowsAffected() != 1 {
-			err = fmt.Errorf("updated %d instance classes, want 1", res.RowsAffected())
+	// 规格开关 allow_member_ssh_targets（第 382 项）：开启的规格可以用成员机器，不受 allowed_target_types 限制。
+	setClassMemberSSH := func(allow bool, level string) response {
+		t.Helper()
+		r := c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h)
+		expect(t, r, http.StatusOK, "")
+		for _, it := range r.body["items"].([]any) {
+			cls := it.(map[string]any)
+			if cls["key"] != "standard-2c4g" {
+				continue
+			}
+			return c.do(http.MethodPut, "/instance-classes/"+cls["id"].(string), map[string]any{
+				"key": cls["key"], "name": cls["name"], "cpu_millis": cls["cpu_millis"], "memory_bytes": cls["memory_bytes"],
+				"disk_bytes": cls["disk_bytes"], "sandbox_level": level, "allowed_target_types": cls["allowed_target_types"],
+				"allow_member_ssh_targets": allow,
+			}, bearer(w.adminA), h)
 		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
+		t.Fatal("standard-2c4g not found")
+		return response{}
 	}
 
 	var memberID string
@@ -100,7 +109,8 @@ func TestMemberSSHTargets(t *testing.T) {
 	}
 	r = createInstance(w.memberA, "auto-before", "")
 	expect(t, r, http.StatusAccepted, "")
-	if got := lp.waitState(t, instOf(r)["id"].(string), "failed"); got.str("status_reason") != "NO_CAPACITY" {
+	unplaced := instOf(r)["id"].(string)
+	if got := lp.waitState(t, unplaced, "failed"); got.str("status_reason") != "NO_CAPACITY" {
 		t.Fatalf("a p1 instance must not be scheduled onto a p2 target: %v", got.body)
 	}
 
@@ -164,6 +174,40 @@ func TestMemberSSHTargets(t *testing.T) {
 		"host": "203.0.113.10", "port": 22, "username": "root", "password": "pw", "keep_credential": true,
 	}, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
+	// SSH 代装（第 380 项）：连接信息只在成员客户端本地，安装记录不保存主机、端口、用户名与凭据；首次连接的指纹写入记录供客户端固定。
+	srv := startFakeSSH(t)
+	sshHost, sshPort, _ := net.SplitHostPort(srv.addr)
+	r = c.do(http.MethodPost, "/targets/"+mine+"/ssh-installs", map[string]any{
+		"host": sshHost, "port": json.Number(sshPort), "username": "ubuntu", "password": "pw",
+	}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	installID := r.str("id")
+	var install response
+	eventually(t, "member ssh install finished", func() bool {
+		install = c.do(http.MethodGet, "/targets/"+mine+"/ssh-installs/"+installID, nil, bearer(w.memberA), h)
+		return install.str("status") == "succeeded" || install.str("status") == "failed"
+	})
+	if install.str("status") != "succeeded" || install.str("host_key_fingerprint") != srv.fingerprint || install.str("host") != "" || install.str("username") != "" {
+		t.Fatalf("member ssh install: %v", install.body)
+	}
+	var stored struct {
+		host, username string
+		port           int
+		credential     bool
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT host, port, username, credential_enc IS NOT NULL FROM target_ssh_installs WHERE id = $1`, installID).
+			Scan(&stored.host, &stored.port, &stored.username, &stored.credential)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stored.host != "" || stored.port != 0 || stored.username != "" || stored.credential {
+		t.Fatalf("the platform must not keep member SSH connection info: %+v", stored)
+	}
+	if n := auditParamsContaining(t, "ubuntu"); n != 0 {
+		t.Fatalf("the SSH username must not be audited (%d entries)", n)
+	}
+
 	// 所有者签发注册令牌接入节点；自动调度把所有者的实例放到这台机器上，其他成员的实例不会被放过来。
 	r = c.do(http.MethodPost, "/targets/"+mine+"/registration-tokens", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusCreated, "")
@@ -174,6 +218,15 @@ func TestMemberSSHTargets(t *testing.T) {
 		items, _ := c.do(http.MethodGet, "/targets/"+mine+"/nodes", nil, bearer(w.memberA), h).body["items"].([]any)
 		return len(items) == 1 && items[0].(map[string]any)["status"] == "ready"
 	})
+	// 规格没有开启开关时不能用成员机器（allowed_target_types 只有 docker）；成员机器只有标准隔离，更高等级的规格不能开启。
+	r = createInstance(w.memberA, "class-off", mine)
+	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, setClassMemberSSH(true, "gvisor"), http.StatusBadRequest, "INVALID_ARGUMENT")
+	r = setClassMemberSSH(true, "standard")
+	expect(t, r, http.StatusOK, "")
+	if r.body["allow_member_ssh_targets"] != true || len(r.body["allowed_target_types"].([]any)) != 1 {
+		t.Fatalf("class: %v", r.body)
+	}
 	r = createInstance(w.memberA, "auto-mine", "")
 	expect(t, r, http.StatusAccepted, "")
 	placed := instOf(r)["id"].(string)
@@ -236,4 +289,39 @@ func TestMemberSSHTargets(t *testing.T) {
 	spare := r.str("id")
 	expect(t, c.do(http.MethodDelete, "/targets/"+spare, nil, bearer(peer), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodDelete, "/targets/"+spare, nil, bearer(w.memberA), h), http.StatusNoContent, "")
+
+	// 停用所有者（第 380 项）：成员的实例按现有逻辑停止，机器冻结——不再接纳新放置（这里由管理员重试一个未放置的实例）；
+	// 恢复后照常使用。
+	expect(t, c.do(http.MethodDelete, "/tenants/"+w.slugA+"/members/"+memberID, nil, bearer(w.adminA)), http.StatusNoContent, "")
+	lp.waitState(t, placed, "stopped")
+	expect(t, c.do(http.MethodPost, "/instances/"+unplaced+":retry", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	if got := lp.waitState(t, unplaced, "failed"); got.str("status_reason") != "NO_CAPACITY" || got.str("node_id") != "" {
+		t.Fatalf("a disabled owner's machine must take no new placements: %v", got.body)
+	}
+	expect(t, c.do(http.MethodPatch, "/tenants/"+w.slugA+"/members/"+memberID, map[string]any{"status": "active"}, bearer(w.adminA)), http.StatusOK, "")
+	r = c.login("member-"+w.slugA+"@example.com", pw)
+	expect(t, r, http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/instances/"+unplaced+":retry", nil, bearer(r.str("access_token")), h), http.StatusAccepted, "")
+	if got := lp.waitState(t, unplaced, "running"); got.str("node_id") != nodeID {
+		t.Fatalf("re-enabling the owner must unfreeze the machine: %v", got.body)
+	}
+
+	// 删除账号即清理其机器与节点记录（第 380 项）。
+	leaverEmail := "leaver-" + w.slugA + "@example.com"
+	leaverID := createUser(t, leaverEmail, pw)
+	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		_, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{TenantID: w.tenantA, UserID: leaverID, Role: "member"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r = c.login(leaverEmail, pw)
+	expect(t, r, http.StatusOK, "")
+	r = c.do(http.MethodPost, "/targets", map[string]any{"name": "leaver-ssh", "type": "ssh"}, bearer(r.str("access_token")), h)
+	expect(t, r, http.StatusCreated, "")
+	leaverTarget := r.str("id")
+	if _, err := db.DB().ExecContext(ctx, `DELETE FROM users WHERE id = $1`, leaverID); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, c.do(http.MethodGet, "/targets/"+leaverTarget, nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 }

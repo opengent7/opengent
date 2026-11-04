@@ -446,7 +446,7 @@ func rebuildTarget(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance
 	if err != nil {
 		return pgtype.Text{}, err
 	}
-	if !domain.TargetTypeAllowed(class.AllowedTargetTypes, targets[0].Type) {
+	if !domain.ClassAllowsTarget(class.AllowedTargetTypes, class.AllowMemberSshTargets, targets[0].Type, targets[0].OwnerID.Valid) {
 		return pgtype.Text{}, invalidArgument("target_id", domain.ErrTargetTypeNotAllowed)
 	}
 	return text(targetID), nil

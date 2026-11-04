@@ -219,8 +219,8 @@ func (s *TargetService) startMemberSSHInstall(ctx context.Context, tenantID, use
 		if err := memberSSHTargetsEnabled(ctx, q, tenantID); err != nil {
 			return err
 		}
-		if s.install.CAFingerprint == "" || s.box == nil {
-			return errs.New(errs.CodeUnavailable, "node enrollment and secrets.master_key must be configured")
+		if s.install.CAFingerprint == "" {
+			return errs.New(errs.CodeUnavailable, "node enrollment is not configured on this platform")
 		}
 		n, err := q.CountRunningSSHInstalls(ctx, sqlc.CountRunningSSHInstallsParams{TenantID: tenantID, TargetID: t.ID})
 		if err != nil {
@@ -229,29 +229,15 @@ func (s *TargetService) startMemberSSHInstall(ctx context.Context, tenantID, use
 		if n > 0 {
 			return errs.New(errs.CodeConflict, "another installation is in progress for this target")
 		}
-		fingerprint := in.HostKeyFingerprint
-		if fingerprint == "" {
-			if fp, err := q.LatestSSHInstallFingerprint(ctx, sqlc.LatestSSHInstallFingerprintParams{
-				TenantID: tenantID, TargetID: t.ID, Host: in.Host, Port: int32(in.Port), //nolint:gosec // 已校验范围
-			}); err == nil {
-				fingerprint = fp
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-		}
+		// 成员机器的连接信息只在成员客户端本地（第 380 项）：安装记录不保存主机、端口、用户名与凭据（凭据只在本次安装的内存中），
+		// 也不复用以前记录的主机指纹；客户端给出的指纹只用于本次校验。首次连接观察到的指纹仍写入记录，供客户端取回后在本地固定。
 		id := ids.New(ids.SSHInstall)
-		method, secret := "private_key", in.PrivateKey
+		method := "private_key"
 		if in.Password != "" {
-			method, secret = "password", in.Password
-		}
-		enc, err := s.box.Seal([]byte(secret), sshCredentialPurpose(tenantID, id))
-		if err != nil {
-			return err
+			method = "password"
 		}
 		rec, err = q.CreateSSHInstall(ctx, sqlc.CreateSSHInstallParams{
-			ID: id, TenantID: tenantID, TargetID: t.ID, Host: in.Host, Port: int32(in.Port), //nolint:gosec // 已校验范围
-			Username: in.Username, AuthMethod: method, CredentialEnc: enc, KeepCredential: false,
-			HostKeyFingerprint: fingerprint, CreatedBy: text(userID),
+			ID: id, TenantID: tenantID, TargetID: t.ID, AuthMethod: method, CreatedBy: text(userID),
 		})
 		if err != nil {
 			return err
@@ -260,11 +246,15 @@ func (s *TargetService) startMemberSSHInstall(ctx context.Context, tenantID, use
 		if err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{Action: "createSSHInstall", ResourceType: "target", ResourceID: t.ID, Params: map[string]any{"install_id": id, "host": in.Host, "port": in.Port, "username": in.Username, "auth_method": method, "keep_credential": false, "host_key_fingerprint": fingerprint}})
+		// 审计保留平台连接过的地址（控制面代为拨号的安全记录，plan §五），不记录用户名与指纹。
+		return s.audit.Record(ctx, q, audit.Entry{Action: "createSSHInstall", ResourceType: "target", ResourceID: t.ID, Params: map[string]any{
+			"install_id": id, "host": in.Host, "port": in.Port, "auth_method": method, "keep_credential": false, "self_served": true,
+		}})
 	})
 	if err != nil {
 		return sqlc.TargetSshInstall{}, err
 	}
+	rec.HostKeyFingerprint = in.HostKeyFingerprint
 	go s.runSSHInstall(context.WithoutCancel(ctx), rec, in, token.Token, t.Type)
 	return rec, nil
 }

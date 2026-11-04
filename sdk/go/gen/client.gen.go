@@ -10625,6 +10625,9 @@ type InstanceCapabilityList struct {
 
 // InstanceClass defines model for InstanceClass.
 type InstanceClass struct {
+	// AllowMemberSshTargets 本规格的实例可以放到所有者自托管的 SSH 机器上，不受 `allowed_target_types` 限制；默认 false
+	AllowMemberSshTargets bool `json:"allow_member_ssh_targets"`
+
 	// AllowedProjectIds 可用项目；空数组表示全部项目
 	AllowedProjectIds  []string                  `json:"allowed_project_ids"`
 	AllowedTargetTypes []string                  `json:"allowed_target_types"`
@@ -10643,9 +10646,12 @@ type InstanceClassSandboxLevel string
 
 // InstanceClassInput defines model for InstanceClassInput.
 type InstanceClassInput struct {
-	AllowedProjectIds  *[]string                               `json:"allowed_project_ids,omitempty"`
-	AllowedTargetTypes *[]InstanceClassInputAllowedTargetTypes `json:"allowed_target_types,omitempty"`
-	CpuMillis          int64                                   `json:"cpu_millis"`
+	// AllowMemberSshTargets 允许本规格的实例放到所有者自托管的 SSH 机器上（租户开关 `allow_member_ssh_targets` 也要开启），不受 `allowed_target_types`
+	// 限制；成员机器只提供标准隔离，`sandbox_level` 不是 `standard` 时开启返回 `INVALID_ARGUMENT`。省略时为 false（修改时同样按 false 处理）。
+	AllowMemberSshTargets *bool                                   `json:"allow_member_ssh_targets,omitempty"`
+	AllowedProjectIds     *[]string                               `json:"allowed_project_ids,omitempty"`
+	AllowedTargetTypes    *[]InstanceClassInputAllowedTargetTypes `json:"allowed_target_types,omitempty"`
+	CpuMillis             int64                                   `json:"cpu_millis"`
 
 	// Default 省略时为 `false`。
 	Default *bool `json:"default,omitempty"`
@@ -23959,7 +23965,9 @@ type ClientInterface interface {
 	// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-	// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
+	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。成员自助路径不能保留凭据，
+	// 并且不保存连接信息（D-092）：主机、端口、用户名与凭据只在本次安装的内存中使用，安装记录中 `host` / `username` 为空、`port` 为 0，
+	// 不复用以前记录的指纹（`host_key_fingerprint` 由客户端从本地给出；省略时首次连接观察到的指纹写入记录供客户端取回）。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -23974,7 +23982,9 @@ type ClientInterface interface {
 	// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-	// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
+	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。成员自助路径不能保留凭据，
+	// 并且不保存连接信息（D-092）：主机、端口、用户名与凭据只在本次安装的内存中使用，安装记录中 `host` / `username` 为空、`port` 为 0，
+	// 不复用以前记录的指纹（`host_key_fingerprint` 由客户端从本地给出；省略时首次连接观察到的指纹写入记录供客户端取回）。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -33580,7 +33590,9 @@ func (c *Client) VerifyTargetSandboxCredential(ctx context.Context, target strin
 // 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
+// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。成员自助路径不能保留凭据，
+// 并且不保存连接信息（D-092）：主机、端口、用户名与凭据只在本次安装的内存中使用，安装记录中 `host` / `username` 为空、`port` 为 0，
+// 不复用以前记录的指纹（`host_key_fingerprint` 由客户端从本地给出；省略时首次连接观察到的指纹写入记录供客户端取回）。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -33605,7 +33617,9 @@ func (c *Client) CreateSSHInstallWithBody(ctx context.Context, target string, pa
 // 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
+// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。成员自助路径不能保留凭据，
+// 并且不保存连接信息（D-092）：主机、端口、用户名与凭据只在本次安装的内存中使用，安装记录中 `host` / `username` 为空、`port` 为 0，
+// 不复用以前记录的指纹（`host_key_fingerprint` 由客户端从本地给出；省略时首次连接观察到的指纹写入记录供客户端取回）。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -62850,7 +62864,9 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-	// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
+	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。成员自助路径不能保留凭据，
+	// 并且不保存连接信息（D-092）：主机、端口、用户名与凭据只在本次安装的内存中使用，安装记录中 `host` / `username` 为空、`port` 为 0，
+	// 不复用以前记录的指纹（`host_key_fingerprint` 由客户端从本地给出；省略时首次连接观察到的指纹写入记录供客户端取回）。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -62865,7 +62881,9 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-	// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
+	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。成员自助路径不能保留凭据，
+	// 并且不保存连接信息（D-092）：主机、端口、用户名与凭据只在本次安装的内存中使用，安装记录中 `host` / `username` 为空、`port` 为 0，
+	// 不复用以前记录的指纹（`host_key_fingerprint` 由客户端从本地给出；省略时首次连接观察到的指纹写入记录供客户端取回）。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -96437,7 +96455,9 @@ func (c *ClientWithResponses) VerifyTargetSandboxCredentialWithResponse(ctx cont
 // 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
+// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。成员自助路径不能保留凭据，
+// 并且不保存连接信息（D-092）：主机、端口、用户名与凭据只在本次安装的内存中使用，安装记录中 `host` / `username` 为空、`port` 为 0，
+// 不复用以前记录的指纹（`host_key_fingerprint` 由客户端从本地给出；省略时首次连接观察到的指纹写入记录供客户端取回）。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -96458,7 +96478,9 @@ func (c *ClientWithResponses) CreateSSHInstallWithBodyWithResponse(ctx context.C
 // 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
+// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。成员自助路径不能保留凭据，
+// 并且不保存连接信息（D-092）：主机、端口、用户名与凭据只在本次安装的内存中使用，安装记录中 `host` / `username` 为空、`port` 为 0，
+// 不复用以前记录的指纹（`host_key_fingerprint` 由客户端从本地给出；省略时首次连接观察到的指纹写入记录供客户端取回）。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。

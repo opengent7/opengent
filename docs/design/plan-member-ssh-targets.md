@@ -1,7 +1,7 @@
 # 成员自助接入 SSH 机器：实施方案
 
 > 状态：进行中（P1–P4、P6 核心实现已落地；SSH 安装通知与 P5 成员客户端待后续）
-> 最后核对：2026-11-04（可见范围查询的所有者分支改用独立参数 `owner_id`，补上 `server/test/member_ssh_targets_integration_test.go`；SSH 安装通知、P5 成员客户端向导与真实 Runtime 验收仍未完成）
+> 最后核对：2026-11-04（第 380–382 项确认并实施（D-092）：连接信息只在成员客户端本地、停用冻结与删除即清理、规格开关 `allow_member_ssh_targets`；此前同日所有者分支改用独立参数 `owner_id`。SSH 安装通知、P5 成员客户端向导与真实 Runtime 验收仍未完成）
 > 关联代码：server/api/openapi.yaml、server/internal/domain/settings.go、server/internal/domain/visibility_switches.go、server/internal/authz/authz.go、server/internal/service/target.go、server/internal/service/target_ssh_install.go、server/internal/service/instance.go、server/internal/lifecycle/controller.go、server/internal/store/queries/targets.sql、server/internal/store/queries/instances.sql、server/internal/store/migrations/、admin-web/src/features/settings/、admin-web/src/features/machines/、t3code/（成员客户端）
 
 租户管理员增加一个开关：开启时本租户成员可以自己接入**只限 SSH** 的远程机器（`type=ssh` 的执行目标），用自己提供的 SSH 凭据让平台代为安装 Node Agent，之后在自己的项目里把实例放到这台机器上。本文说明为什么现在不能直接放开、需要补哪些模型与判定、开关的冻结语义、残余风险，以及 PR 拆分与验收。需求口径以 PRD 为准（§3.2 角色、§6.8.7 机器的共享与分配、§8.5 SSH Host 目标），工程约定以 `AGENTS.md` 为准。
@@ -32,6 +32,10 @@
 | 1 | 开关默认**不限制**（`allow_member_ssh_targets=true`） | `DefaultSecurityPolicy()` 与 `lenient()` 的缺省都是 true；旧版本保存的策略没有这个键时按开启处理。这是本项目少见的"默认放宽"项，PR 描述与 `decisions.md` 要写明理由 |
 | 2 | 开关关闭时：停止新建与接纳新实例，运行中的实例不动，管理员也**不能转交或停用**成员机器 | 关闭只影响"新接入 + 新放置"，不回收已有资源；对成员机器（`owner_id` 非空）管理员全程只读。管理员的治理杠杆是实例生命周期（`authz.CanInstance` 允许租户管理员管理项目内任意实例），而不是机器本身 |
 | 3 | SSH 目标不限地域、不限私网 | 保留现有的 `egress.ForbiddenHost`（云元数据、链路本地）作为唯一地址红线，不新增私网拒绝与 CIDR 白名单；平台代为连接任意地址的残余风险在第五节如实记录 |
+| 4 | （2026-11-04，第 380 项）平台不托管成员 SSH 机器的连接信息：主机、端口、用户名、主机指纹与凭据只保存在成员客户端本地 | 成员发起的代装只在本次请求与安装过程的内存中使用连接信息与凭据，安装记录的 `host` / `username` 为空、`port` 为 0、不保存凭据密文，也不复用以前记录的指纹；首次连接观察到的指纹仍写入记录，供客户端取回后在本地固定。审计保留平台拨号的 `host` / `port`（安全记录），不记用户名与指纹 |
+| 5 | （同上）成员停用时机器冻结，账号删除时平台清理其机器与节点记录；用户本地配置都不受影响 | 停用：可见范围查询的所有者分支要求所有者在本租户为 `active`，机器不接纳新放置（实例按 `disableTenantMember` 现有逻辑停止）；恢复后照常使用。删除：`execution_targets.owner_id` 改为 `ON DELETE CASCADE`（`agent_instances.owner_id` 不级联，账号删除前实例已不存在） |
+| 6 | （第 381 项）开关关闭时成员仍可删除自己的机器 | 与 4.6 一致，冻结只针对新建与新放置 |
+| 7 | （第 382 项）规格开关 `instance_classes.allow_member_ssh_targets`（默认关）：开启的规格可以用所有者自己的 SSH 机器，不受 `allowed_target_types` 限制 | 判定集中在 `domain.ClassAllowsTarget`，调度、建实例与重建共用；成员机器只有标准隔离，开关只能用于 `sandbox_level=standard` 的规格 |
 
 ## 三、现状核对（决定改动点的事实）
 
@@ -76,7 +80,7 @@ CREATE INDEX execution_targets_tenant_owner ON execution_targets (tenant_id, own
 ```
 
 - `owner_id IS NOT NULL` 一律表示成员机器，且 `visibility='owner'`（由服务层保证，不写触发器）；成员机器不写 `target_project_assignments`。
-- `owner_id` 用 `ON DELETE SET NULL` 与 `created_by` 一致：用户被删除后机器不会级联消失（节点还在主机上跑），但会失去所有者——这时按"孤儿机器"处理（第八节）。
+- `owner_id` 初版用 `ON DELETE SET NULL`；按决策 5 由迁移 `20261104120000_member_ssh_targets_local_config.sql` 改为 `ON DELETE CASCADE`：删除账号即清理其机器与节点记录，不留孤儿机器。同一迁移增加 `instance_classes.allow_member_ssh_targets`，并允许成员安装记录的 `port` 为 0（不保存连接信息）。
 - 不新增表、不改 RLS：`execution_targets_scope` 已按 `tenant_id` 隔离，所有者只是租户内的细分。
 - 向前兼容：只加列 + 放宽 CHECK。旧版本 SQL 的 `ListVisibleTargets` 匹配不到 `visibility='owner'`（成员看不到，无害），`ListTargets` 会把它们以 `visibility='owner'` 返回给管理员——旧版 Admin Web 的枚举里没有该值，只影响显示。因此**部署顺序**是：迁移 → 全量升级控制面与 Admin Web → 再让成员接入（见第六节 P1–P4 与第五节的滚动升级一行）。
 
@@ -136,10 +140,10 @@ OR (t.tenant_id = :tenant_id AND t.visibility = 'owner' AND t.owner_id = :owner_
 
 1. `POST /targets`，`type=ssh`；服务层强制：`visibility='owner'`、`owner_id=调用者`、`access_mode='agent'`、`min_sandbox_level='standard'`、`sandbox` 必须为空。
 2. 二选一：
-   - **平台代为安装**（推荐，成员最省事）：`POST /targets/{t}/ssh-installs`，host/port/username/私钥或密码（可带主机密钥指纹）。自助路径**强制 `keep_credential=false`**，传入 true 则 `INVALID_ARGUMENT`。
+   - **平台代为安装**（推荐，成员最省事）：`POST /targets/{t}/ssh-installs`，host/port/username/私钥或密码（可带客户端本地保存的主机密钥指纹）。自助路径**强制 `keep_credential=false`**，传入 true 则 `INVALID_ARGUMENT`；连接信息与凭据不落库（决策 4）。
    - **成员自行执行安装命令**：`POST /targets/{t}/registration-tokens` 拿到一次性令牌与安装命令，在主机上以 root 执行。
 3. 预检（发行版、systemd、cgroup v2、磁盘、架构）与安装复用现有 Node Agent 安装链路，`--mode ssh`。
-4. 安装完成、节点 Ready 后，成员在创建实例时选到这台机器（`target_id`）或留空由平台自动调度。
+4. 安装完成、节点 Ready 后，成员在创建实例时选到这台机器（`target_id`）或留空由平台自动调度；实例规格要开启 `allow_member_ssh_targets`（决策 7）。
 
 复用与不变量：`SSHInstallInput.validate()` 的地址红线（`egress.ForbiddenHost`：云元数据、链路本地）、主机密钥指纹格式、私钥解析、15 分钟安装超时、凭据只写不读，全部不动。
 
@@ -168,11 +172,10 @@ OR (t.tenant_id = :tenant_id AND t.visibility = 'owner' AND t.owner_id = :owner_
 
 成员机器上只有所有者自己的实例（可见范围决定），所以"停实例"不涉及别人的数据。
 
-### 4.8 成员停用 / 离职
+### 4.8 成员停用 / 离职（决策 5）
 
-- `disableTenantMember` 已有行为：异步停止该成员在本租户的实例。随后其机器处于"开关判定之外"的状态——机器记录还在，但所有者无法登录、无人能新建实例。
-- 本方案不新增自动动作（决策 2：管理员不处置成员机器），建议按"自动冻结"理解：节点继续上报直到主机上的 agent 停止，实例停止后机器自然空闲。
-- 孤儿机器（所有者被删除，`owner_id` 置空）的处置见第八节待确认 380。
+- 停用：`disableTenantMember` 异步停止该成员在本租户的实例；机器冻结——可见范围查询的所有者分支要求所有者为 `active`，调度与建实例都选不到它。已放置实例被管理员显式启动时仍回原节点（与 4.6 相同，管理员的治理杠杆是实例生命周期）。恢复成员后立即可用，不改存储状态。
+- 删除账号：`owner_id` 级联删除其机器，节点记录随之删除；主机上的 Node Agent 连不上隧道后由用户自行卸载。用户本地的连接配置不受影响，可以重新接入。
 
 ### 4.9 审计与通知
 
@@ -242,10 +245,7 @@ OR (t.tenant_id = :tenant_id AND t.visibility = 'owner' AND t.owner_id = :owner_
 
 ## 八、待确认
 
-1. **（第 380 项）成员被停用或删除后的机器处置。** 建议：与开关关闭同一语义——自动视为冻结（无人能新建实例），记录保留，成员可自助删除；所有者账号被删除导致 `owner_id` 置空时，机器变为"孤儿"（只读可见、不可用），是否允许超级管理员在平台层清理？
-2. **（第 381 项）开关关闭时成员能否删除自己的机器。** 建议：可以（必须先停自己的实例），因为"冻结"只针对新建与纳新，删除是成员对自己资源的收尾；否则机器记录会永久残留。
-
-3. **（第 382 项）实例规格的目标类型。** `instance_classes.allowed_target_types` 默认只有 `docker`，SSH 机器（成员或管理员的）只有在规格允许 `ssh` 时才会被调度；默认配置下成员接入后实例不会落到这台机器上。建议：不绕过规格，由管理员在规格中允许 `ssh`，开关说明与成员向导给出提示。
+第 380–382 项已于 2026-11-04 确认，见第二节决策 4–7 与 D-092。暂无待确认事项。
 
 ## 九、与既有设计的一致性
 

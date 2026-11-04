@@ -830,7 +830,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if memberTargetsFrozen && t.OwnerID.Valid {
 				continue
 			}
-			if !classDeleted && !domain.TargetTypeAllowed(class.AllowedTargetTypes, t.Type) {
+			if !classDeleted && !domain.ClassAllowsTarget(class.AllowedTargetTypes, class.AllowMemberSshTargets, t.Type, t.OwnerID.Valid) {
 				continue
 			}
 			// 使用自定义镜像的实例只调度到能以平台凭据拉取租户镜像的目标（Capabilities.CustomImage，CI2）；沙箱目标按驱动的

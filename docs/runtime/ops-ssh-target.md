@@ -1,7 +1,7 @@
 # SSH 主机目标运维
 
 > 状态：有效
-> 最后核对：2026-11-02（成员自助 SSH 目标：所有者隔离、开关冻结与成员凭据强制删除）。此前 2026-10-26（SSH 安装输出在运行期间即限制为脱敏后的末尾 16 KiB，跨块令牌不会因滚动截断泄漏）。此前 2026-10-25（Agent 制品：镜像结构不合规时可让启动失败（平台开关，确认事项 262），节点缓存复用时可重新校验（`--agent-package-reverify`，确认事项 266）；同日 Agent 制品的节点缓存与只读挂载，挂载点经 os.Root 创建；同日基线提交 03bd57ec；M4 计划收尾：展平 rootfs 的回收记录、卸载与 `--purge`；Rocky 9 在 2026-10-24 回归通过）。此前 2026-10-20（SELinux 主机：Runtime 目录标为 bin_t；Rocky 9 验收）
+> 最后核对：2026-11-04（成员机器的连接信息不落库、所有者停用时冻结、删除账号即清理、规格开关 `allow_member_ssh_targets`，D-092）。此前 2026-11-02（成员自助 SSH 目标：所有者隔离、开关冻结与成员凭据强制删除）。此前 2026-10-26（SSH 安装输出在运行期间即限制为脱敏后的末尾 16 KiB，跨块令牌不会因滚动截断泄漏）。此前 2026-10-25（Agent 制品：镜像结构不合规时可让启动失败（平台开关，确认事项 262），节点缓存复用时可重新校验（`--agent-package-reverify`，确认事项 266）；同日 Agent 制品的节点缓存与只读挂载，挂载点经 os.Root 创建；同日基线提交 03bd57ec；M4 计划收尾：展平 rootfs 的回收记录、卸载与 `--purge`；Rocky 9 在 2026-10-24 回归通过）。此前 2026-10-20（SELinux 主机：Runtime 目录标为 bin_t；Rocky 9 验收）
 > 关联代码：server/internal/provider/systemd/、server/internal/service/target_ssh_install.go、server/internal/pkg/netns/、server/internal/app/node.go、server/cmd/node/、server/cmd/og-init/main.go、deploy/scripts/install-node.sh、deploy/scripts/uninstall-node.sh
 
 SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机（包括装不了 Docker 的 VPS）。实例与 Docker 目标运行同一个 Runtime 镜像、og-init 与 Runtime Agent，快照、重建、凭据代换与 Skill / MCP 同步的行为相同。实现决策见 D-065。
@@ -40,7 +40,7 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 
 ### 平台经 SSH 代为安装
 
-`POST /targets/{id}/ssh-installs` 由租户管理员或目标所有者发起，需要提供主机、端口、用户以及私钥或密码中的一个；登录用户须是 root 或有免密 sudo。成员只能为自己的 SSH 目标发起安装，`keep_credential` 会被拒绝并始终按 `false` 处理。安装异步执行，`GET /targets/{id}/ssh-installs/{install}` 查看状态与输出：
+`POST /targets/{id}/ssh-installs` 由租户管理员或目标所有者发起，需要提供主机、端口、用户以及私钥或密码中的一个；登录用户须是 root 或有免密 sudo。成员只能为自己的 SSH 目标发起安装，`keep_credential` 会被拒绝；成员机器的连接信息只保存在成员客户端本地（D-092）：主机、端口、用户名与凭据只在本次安装的内存中使用，安装记录中这些字段为空、`port` 为 0，也不复用以前记录的主机指纹（客户端给出的指纹只用于本次校验，首次连接观察到的指纹写入记录供客户端取回）；审计保留平台连接的主机与端口。安装异步执行，`GET /targets/{id}/ssh-installs/{install}` 查看状态与输出：
 
 - **凭据：** 以主密钥信封加密，只在安装期间保存，结束后删除；`keep_credential=true` 时保留，供重装与升级使用。
 - **主机密钥：** 给出 `host_key_fingerprint`（`SHA256:...`）时必须一致；省略时信任首次连接的主机密钥并记录，之后对同一主机的安装必须一致。
@@ -52,6 +52,8 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 成员机器的移除顺序是先停止或删除自己的实例，再删除节点，最后删除目标；目标仍有节点或节点仍有实例时接口会拒绝。租户管理员可以查看成员机器、节点状态与审计记录，但不能修改、封锁、排空、签发令牌、安装或删除成员机器。
 
 关闭 `allow_member_ssh_targets` 只冻结成员新建目标、注册令牌、SSH 安装和新实例放置；已有节点与已经放置的实例继续连接、休眠、唤醒和重启。所有者仍可以在关闭期间清理自己的机器。
+
+成员机器只用于实例规格开启了 `allow_member_ssh_targets` 的实例（只放所有者自己的实例），不受规格 `allowed_target_types` 限制。所有者在租户中被停用时机器冻结、不接纳新放置，恢复后照常；所有者账号被删除时平台删除其机器与节点记录，主机上的 Node Agent 需要自行卸载。
 
 ## 运行时布局
 
