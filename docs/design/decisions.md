@@ -6,6 +6,12 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-092 T3 Code 基线更新到上游 main 2026-11-04（有效）
+
+- 背景：镜像同步脚本已将 `pingdotgg/t3code` 的 `main` 推到 `bb4afa5425c52104a9261fa2d022cb8ba2fcc099`。最新 nightly `v0.1.7-nightly.20261104.4151`（`322f6544dfad0a3c8a0c8cbecf2c7f7874b14268`）落后 25 个提交，不能代表上游当前代码。
+- 决策：本轮以 `bb4afa5425c52104a9261fa2d022cb8ba2fcc099` 为源码基线，在 `origin/main`（OpenGent 补丁）上合并并保留 `packages/opengent-*` 与 §11.7 扩展点；Runtime Dockerfile 的 npm 回退版本改为 `0.1.7`，平台 Runtime 以源码归档制品为准。
+- 影响：后续主仓库 gitlink 锁定镜像合并提交；镜像合并分支 PR 为 [#67](https://github.com/opengent7/t3code/pull/67)。本轮类型检查、lint/knip、制品构建、Runtime 镜像与集成冒烟的实际状态分别记录在 `/tmp/codex-sync/t3code-report.md`，未通过的门不得视为发布验收通过。
+
 ## D-091 成员自助 SSH 机器按账号归属，开关关闭只冻结新增能力（2026-11-02，有效）
 
 - 背景：成员需要在自己的项目中接入可信 SSH 主机。直接把成员创建的目标设为租户共享会让其他成员获得主机与实例使用权；关闭租户开关时回收已有节点又会中断正在运行的实例。

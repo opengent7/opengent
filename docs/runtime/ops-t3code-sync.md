@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-10-24（t3code#55 固定 node-pty 后，e94b3e9e4 起按已提交的构建 Dockerfile 直接构建，不再需要临时固定；同日制品构建：运行时外部依赖不经锁文件安装导致的 `ERR_PNPM_UNUSED_PATCH`；此前 2026-10-14，M3 R-B）
+> 最后核对：2026-11-04（上游同步到 `bb4afa5425c52104a9261fa2d022cb8ba2fcc099`；最新 nightly `v0.1.7-nightly.20261104.4151` 落后 25 个提交，选择上游 main；镜像合并分支 PR #67；本轮本地验证与制品门状态见报告）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、t3code/、.gitmodules、runtime/Dockerfile
 
 ## 仓库布局
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-本地升级目标为 `v0.0.46-nightly.20261013.3042`（`5d6e4192bfcf9eca09741605e12c72b5970025e4`），`runtime/Dockerfile` 安装同版本的 npm 包 `t3@0.0.46-nightly.20261013.3042`。正式版仍为 v0.0.45，缺少 PRD 要求的能力；选用已发布 npm 制品的 nightly，不直接使用未发布制品的上游 main。目标标签已在私有镜像中可取，镜像 `main` 已于 2026-10-14 快进到该提交（`main` 上没有 OpenGent 补丁）；Runtime 冒烟检查已在测试主机通过，PRD §11.6 的客户端回归本次按决定跳过。M0 的旧基线与历史验证证据保持不变。
+当前升级目标为上游 `main` 的 `bb4afa5425c52104a9261fa2d022cb8ba2fcc099`（上游镜像 `upstream/main`）；最新 nightly `v0.1.7-nightly.20261104.4151`（`322f6544dfad0a3c8a0c8cbecf2c7f7874b14268`）虽已发布，但比 main 少 25 个提交，因此不作为源码基线。Runtime Dockerfile 的 npm 回退版本更新为 `t3@0.1.7`；正常平台 Runtime 仍从私有镜像源码构建并使用 `make t3-publish` 的制品。此次合并保留 OpenGent 平台扩展，镜像分支 `chore/merge-upstream-main` 的 PR 为 https://github.com/opengent7/t3code/pull/67。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 

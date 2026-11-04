@@ -24,6 +24,7 @@
 | v1.26 | 2026-10-17 | 沙箱平台接入提前：保留自研 K8s / K3s 为主线，统一 Provider 接口、实例主动隧道与一致性测试提到 P0（M2），OpenSandbox 与 E2B 兼容驱动（覆盖 E2B、CubeSandbox）为 P1 随 M2 交付，Vercel Sandbox、Daytona、Perplexity SPACE 为 P2（M7），Azure 动态会话暂不接入（8.1、8.8、17.1、18.2 第 13、24 项；D-046，评估见 `research-sandbox-providers.md`）。 |
 | v1.25 | 2026-10-15 | 回写 Docker 每实例路由网络、nftables 主隔离边界、禁用地址伪装及 IPv6、故障告警与停止保护、持续对账恢复（D-041、D-042）；排空保留停止意图，安装令牌改用临时文件。 |
 | v1.24 | 2026-10-15 | 明确 MCP 共用配置文件保持个人配置可编辑，来源标记与同步恢复平台条目；补齐 OpenCode / Cursor 插件调研结论，首批适配范围不变（D-040）。 |
+| v1.24 | 2026-11-04 | T3 源码基线更新为上游 `main` `bb4afa5425c52104a9261fa2d022cb8ba2fcc099`（D-092、11.6）；最新 nightly 落后 25 个提交，未采用。镜像 PR #67 与本轮验证状态见同步手册。 |
 | v1.23 | 2026-10-13 | T3 升级目标定为 `v0.0.46-nightly.20261013.3042`（`5d6e4192bf`），源码与 Runtime npm 版本同步（D-035、11.6）；M0 历史验证基线保留，版本与合入步骤统一见上游同步手册，目标选择不代表完整升级验收通过。修正配对 CLI 参数为可重复的 `--scope`。 |
 | v1.22 | 2026-10-13 | 新增 Agent 插件管理（9.8）：租户管理员维护租户公用插件，项目可调整下发方式或停用，成员按实例选择是否使用（新插件默认"可选"）；插件内的钩子、MCP、密钥与远程域名按 Skill / MCP 的规则管控；与模型网关插件区分（2 节术语）。同步角色、功能清单、安全策略、Admin Web（10.2.17）、客户端（C18）、Runtime（R13）、风险与推进计划；18.2 增加已决问题 21–23（P0 不开放项目自用插件；首批支持 Claude Code 与 Codex 插件）。 |
 | v1.21 | 2026-10-12 | 存活时间默认值改为 120 分钟，租户管理员可设 10 分钟 – 30 天的任意时长；成员可以调整自己实例的存活时间，最高不超过租户管理员（及项目）设置的生效值（5.3.1、5.3.6、10.2.7、18 节第 18 项）。"保持唤醒"上限仍为 49 小时。 |
@@ -1213,7 +1214,7 @@ Agent Definition（claude-code）
         └── 兼容 Runtime 版本范围（>= rt-1.3.0）
 
 Runtime Version（rt-1.3.0）
-  ├── T3 Code 私有镜像版本（基于上游 main 固定提交或正式标签，如 `v0.0.46-nightly.20261013.3042` / v0.0.46 + OpenGent 补丁）、Runtime Agent 版本、基础镜像 digest
+  ├── T3 Code 私有镜像版本（基于上游 main 固定提交或正式标签，如 `v0.1.7` / 上游 main + OpenGent 补丁）、Runtime Agent 版本、基础镜像 digest
   ├── 能力声明摘要（来自环境描述符，供兼容判断）
   ├── 最低客户端版本（用户 Web / Electron / 移动端）
   └── 状态：testing → published → deprecated → blocked
@@ -1661,7 +1662,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 ### 11.6 上游同步策略
 
-1. T3 Code 私有镜像是独立的**私有**仓库（`opengent7/t3code`，上游镜像加 OpenGent 改动；GitHub Fork 不能设为私有，因此不使用 Fork 功能），以 submodule 引入主仓库，保留上游历史；上游同步方式见 `docs/runtime/ops-t3code-sync.md`。基线锁定上游 main 的固定提交，优先选择带 npm 制品的 nightly 标签（本次升级目标 `v0.0.46-nightly.20261013.3042`，`5d6e4192bf`；见 D-035 与同步手册），源码子模块与 `runtime/Dockerfile` 的 npm 版本必须同步，上游发布包含所需能力的正式标签后改为锁定标签；此后每月合并一次上游，合并目标优先选择正式标签。注意 v0.0.45 不包含环境内浏览器标签页、细分权限范围与 `t3 auth pairing create --scope <scope>`（可重复），不能作为基线。
+1. T3 Code 私有镜像是独立的**私有**仓库（`opengent7/t3code`，上游镜像加 OpenGent 改动；GitHub Fork 不能设为私有，因此不使用 Fork 功能），以 submodule 引入主仓库，保留上游历史；上游同步方式见 `docs/runtime/ops-t3code-sync.md`。基线锁定上游 main 的固定提交，优先选择与 main 接近的正式或 nightly 标签；当前基线为上游 main `bb4afa5425c52104a9261fa2d022cb8ba2fcc099`（见 D-092 与同步手册），源码子模块与 `runtime/Dockerfile` 的 npm 回退版本保持可追溯；此后每月合并一次上游，合并目标优先选择正式标签。注意 v0.0.45 不包含环境内浏览器标签页、细分权限范围与 `t3 auth pairing create --scope <scope>`（可重复），不能作为基线。
 2. 改动优先放在新增包（`packages/opengent-*`）和少数扩展点（见 11.7），避免散落修改业务组件。
 3. 客户端的 OpenGent 改动用构建期开关（例如 `OPENGENT_REMOTE=1`）控制，便于与上游行为对比回归。
 4. 为改造点建立 E2E 回归用例（Playwright 覆盖 Web 与桌面端），每次合并上游后在真实实例上运行。
