@@ -65,7 +65,7 @@
 | `translate/responses.go` | `internal/gateway/responses.go` | 36 | `f0b99745ed05` | 合入：`fa427216` 按 `item_id`/`output_index` 缓存并配对批量 function call，本地补批量调用测试；`2a63414a` 保存 open tool call，避免隐藏 thinking 后丢失 call id，本地补编码器测试；已有 `f348025c` 中断结果与 stop/usage 映射。未合入：`320af985` 错误正文重试、网页搜索/加密正文/供应商专用分支。 |
 | `translate/schema.go` | `internal/provider/grok.go` | 5 | `f0b99745ed05` | 仅保留通用 object schema 与安全随机 ID；`ca183561`/Grok 专用 `allowed_tools`、订阅登录与模型内置分支不迁入。 |
 | `translate/upstream_test.go` | gateway translation tests | — | `f0b99745ed05` | 保留 Chat/Responses/Anthropic 的工具配对、流式事件、schema、thinking、stop 与 allowed-tools 测试；去掉 Cursor/Devin/Code Assist/网页搜索。新增批量 Responses 与隐藏 thinking 回归。 |
-| `meter/usage.go` | `internal/gateway/ir.go`、`anthropic.go`、`chat.go`、`responses.go`、`upstream.go` | 组合核对 | `f0b99745ed05` | 仅保留 D-076 的 token、response id/model、stop/finish 字段；`RequestID`、`ErrType`、上游状态正文与协议编码 helper 不迁入。 |
+| `meter/usage.go` | `internal/gateway/ir.go`、`anthropic.go`、`chat.go`、`responses.go`、`upstream.go` | 45 / 36 / 31 / 36 / 3 | `f0b99745ed05` | 仅保留 D-076 的 token、response id/model、stop/finish 字段；`RequestID`、`ErrType`、上游状态正文与协议编码 helper 不迁入。 |
 | `meter/sniff.go` / `sniff_test.go` | `internal/gateway/sniff.go` / tests | 4 | `f0b99745ed05` | usage 提取、stream 终止与错误标志已保留；`e68327b2` 200 错误正文、`a6f908ba` Gemini finish_reason、`30869e35` service tier、`5787d758` web search 均不合入。 |
 | `wire/protocol.go` | `internal/provider/provider.go`（Protocol） | 87（源文件） | `f0b99745ed05` | 只核对并保留三种开放协议；Gemini/provider UI、订阅及本机配置提交不迁入。 |
 | `wire/sse.go` | `internal/gateway/sse.go` | 1 | `f0b99745ed05` | `68ab4c06` 是 handover HTTP 生命周期，不属于模型网关 SSE 契约，未合入；本地 clock 注入保持。 |
@@ -77,5 +77,6 @@
 | `route/route.go`、`routing.go`、`fallback.go`、`affinity.go` | `internal/gateway/routing.go`、`fallback.go`、`affinity.go`、`gateway.go` | 78 / 90 / 32 | `f0b99745ed05` | 保留错误类别、Retry-After、首字节切换、哈希会话粘连与较长 cooldown（`18387b93`）；正文正则、验证链接、订阅窗口、模型/区域回退不合入。 |
 | `route/group.go` | `internal/provider/group.go` | 43 | `f0b99745ed05` | 成员仍来自已发布版本与 `model_gateway_accounts`；`7e3cfa34`/`61b536d7` 的上游全局缓存、`85e37162` held accounts、`4f2d5fc7` 价格排序、`9162277b` 账户消耗策略、`df937659` provider reasoning levels 等依赖本机 provider/group 配置，未合入。 |
 | `route/weighted.go`、`sink.go`、`concurrency.go`、`rpm.go` | 对应 gateway weighted/sink/concurrency/rpm | 4 / 3 / 7 / 4 | `f0b99745ed05` | 路由组版本轮转、成员权重、同成员沉底、Host 注入上限及时钟已覆盖；本机 `/concurrency`、rpmTransport、账户名称文案与订阅策略不合入。 |
+| 新写的 `meter/request.go`、`native/errors.go`、各包契约/集成测试 | — | — | — | 无上游文件可核对；仅按 D-076、固定错误文案、租户 Host 接口与本地测试契约维护。 |
 
 本轮实际代码合入的上游兼容修复为 `e21b1dbc`、`fa427216`、`2a63414a`，均有本地回归测试；`18387b93` 的路由冷却修复来自上一轮并继续保留。其余上游变化按上表分类为已有实现、剥离能力、违反 D-076，或依赖 Magpie 本机 provider 配置，未作整包覆盖。
