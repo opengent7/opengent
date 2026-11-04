@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/rpm.go（rpms / reserve / giveBack / wait / free / errRPM）@48e59c5b8908（MIT，见
+// 来源：yetone/magpie internal/gateway/rpm.go（rpms / reserve / giveBack / wait / free / errRPM）@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见
 // ../LICENSE.magpie）。
 // OpenGent 改动：rpms 从 Server 字段移到租户 State；time.Now 改为注入的时钟（等待本身仍用计时器）；上限来自 Host 注入的
 // Limits；去掉 rpmTicket / rpmTransport（上游给同一次尝试的每个附带请求计数，这里每次尝试只发一个上游请求，在尝试前计数）

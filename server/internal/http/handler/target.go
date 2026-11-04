@@ -286,6 +286,13 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 		Status: gen.TargetStatus(v.Status), NodesTotal: len(v.Nodes), NodesReady: ready, Pool: v.Pool, CreatedAt: v.CreatedAt.Time,
 		Role: &role, BuildEnabled: &v.BuildEnabled,
 	}
+	if v.OwnerID.Valid {
+		ownerID := v.OwnerID.String
+		out.OwnerId = &ownerID
+	}
+	if v.OwnerName != "" {
+		out.OwnerName = &v.OwnerName
+	}
 	if sb := v.Sandbox; sb != nil {
 		cfg := &gen.SandboxTargetConfig{
 			Driver: gen.SandboxTargetConfigDriver(sb.Driver), Hosting: gen.SandboxTargetConfigHosting(sb.Hosting), Endpoint: sb.Endpoint,

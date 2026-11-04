@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/chat.go@48e59c5b8908（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），以及
+// 来源：yetone/magpie internal/gateway/chat.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），以及
 // chattidy.go 的 partsText 与 noReasoning。
 // OpenGent 改动（D-078）：只保留跨协议编解码——parseChat、buildChat、pairToolMessages、chatDecoder、chatEncoder、
 // renderChat；去掉 Gemini（thought signature、thinking_config、extra_content）、MiniMax 的 <think> 回写、Cursor /

@@ -96,7 +96,7 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, ListTargetsResponse200]]:
     """ 机器列表
 
-     租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
+     租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
     指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
     成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 
@@ -134,7 +134,7 @@ def sync(
 ) -> Optional[Union[ErrorBody, ListTargetsResponse200]]:
     """ 机器列表
 
-     租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
+     租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
     指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
     成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 
@@ -167,7 +167,7 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, ListTargetsResponse200]]:
     """ 机器列表
 
-     租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
+     租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
     指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
     成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 
@@ -205,7 +205,7 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, ListTargetsResponse200]]:
     """ 机器列表
 
-     租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
+     租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
     指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
     成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 

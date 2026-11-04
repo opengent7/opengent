@@ -113,7 +113,8 @@ func (in *SSHInstallInput) validate() error {
 }
 
 // StartSSHInstall 用管理员提供的 SSH 凭据登录 SSH 主机，预检后执行安装（异步）。凭据以主密钥加密保存到安装结束；
-// 一次性注册令牌只在内存中，经 SSH 会话的标准输入交给远端 shell。
+// 一次性注册令牌只在内存中，经 SSH 会话的标准输入交给远端 shell。只限租户管理员：平台不为成员代为连接 SSH 主机，
+// 成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令（D-093）。
 func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in SSHInstallInput) (sqlc.TargetSshInstall, error) {
 	if err := in.validate(); err != nil {
 		return sqlc.TargetSshInstall{}, err
@@ -134,6 +135,9 @@ func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in
 		}
 		if err != nil {
 			return err
+		}
+		if t.OwnerID.Valid {
+			return errs.New(errs.CodePermissionDenied, "member-owned targets are read-only to administrators")
 		}
 		if t.Type != "ssh" {
 			return errs.New(errs.CodeInvalidState, "only SSH targets can be installed over SSH").WithDetails(map[string]any{"type": t.Type})

@@ -489,6 +489,7 @@ type ExecutionTarget struct {
 	AccessMode      string
 	Role            string
 	BuildEnabled    bool
+	OwnerID         pgtype.Text
 }
 
 type GatewayTicket struct {
@@ -527,19 +528,20 @@ type InstanceCapability struct {
 }
 
 type InstanceClass struct {
-	ID                 string
-	TenantID           string
-	Key                string
-	Name               string
-	CpuMillis          int64
-	MemoryBytes        int64
-	DiskBytes          int64
-	SandboxLevel       string
-	AllowedTargetTypes []string
-	AllowedProjectIds  []string
-	IsDefault          bool
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
+	ID                    string
+	TenantID              string
+	Key                   string
+	Name                  string
+	CpuMillis             int64
+	MemoryBytes           int64
+	DiskBytes             int64
+	SandboxLevel          string
+	AllowedTargetTypes    []string
+	AllowedProjectIds     []string
+	IsDefault             bool
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	AllowMemberSshTargets bool
 }
 
 type InstanceEvent struct {

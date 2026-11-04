@@ -165,6 +165,7 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 		SecurityPolicy: withBackendCostSwitches(withVisibilitySwitches(withRestartSwitches(withContinuationSwitches(withModelKeySwitches(withRuntimeSwitches(gen.TenantSecurityPolicy{
 			MinSandboxLevel:           gen.TenantSecurityPolicyMinSandboxLevel(v.SecurityPolicy.MinSandboxLevel),
 			AllowMemberCapabilities:   v.SecurityPolicy.AllowMemberCapabilities,
+			AllowMemberSshTargets:     &v.SecurityPolicy.AllowMemberSSHTargets,
 			AllowDirectModelKeys:      &v.SecurityPolicy.AllowDirectModelKeys,
 			BreakGlassApproval:        (*gen.TenantSecurityPolicyBreakGlassApproval)(&v.SecurityPolicy.BreakGlassApproval),
 			AllowMcpEndpoint:          &v.SecurityPolicy.AllowMCPEndpoint,

@@ -1,6 +1,6 @@
 // 来源：yetone/magpie internal/gateway 的 translate_stream_test.go、chat_tool_pairing_test.go、split_calls_test.go、
 // anthropic_schema_test.go、stop_context_test.go、tool_strict_test.go、anthropic_ids_test.go、thinking_block_test.go、
-// responses_allowed_tools_test.go@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// responses_allowed_tools_test.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：合并为一个文件并改包名；SSE 写入器换为 wire.SSEWriter，render* 增加时钟参数；去掉 Cursor / Devin /
 // Code Assist 与网页搜索相关的用例与断言（这些路径未迁入）。
 
@@ -77,6 +77,55 @@ func TestChatTranslationKeepsFirstChoice(t *testing.T) {
 	}
 	if text != "Alpha done!" || think != "First thought" || toolID != "first" || toolName != "right" || args != `{"ok":true} more` || stop != "tool" {
 		t.Fatalf("mixed choices: text=%q think=%q tool=%q/%q args=%q stop=%q", text, think, toolID, toolName, args, stop)
+	}
+}
+
+func TestResponsesBatchedToolCallsKeepTheirArguments(t *testing.T) {
+	var d responsesDecoder
+	var got []Event
+	feed := func(s string) {
+		t.Helper()
+		if err := d.decode(s, func(ev Event) { got = append(got, ev) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feed(`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read"}}`)
+	feed(`{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"read"}}`)
+	feed(`{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{\"path\":\"a\"}"}`)
+	feed(`{"type":"response.function_call_arguments.done","item_id":"fc_1","output_index":0,"arguments":"{\"path\":\"a\"}"}`)
+	feed(`{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read","arguments":"{\"path\":\"a\"}"}}`)
+	feed(`{"type":"response.function_call_arguments.delta","item_id":"fc_2","output_index":1,"delta":"{\"path\":\"b\"}"}`)
+	feed(`{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"read","arguments":"{\"path\":\"b\"}"}}`)
+	feed(`{"type":"response.completed","response":{"status":"completed","output":[]}}`)
+
+	var calls []string
+	for _, ev := range got {
+		switch ev.Kind {
+		case KToolStart:
+			calls = append(calls, ev.ID+":"+ev.Name)
+		case KToolArgs:
+			calls[len(calls)-1] += ":" + ev.Text
+		}
+	}
+	if want := []string{"call_1:read:{\"path\":\"a\"}", "call_2:read:{\"path\":\"b\"}"}; !reflect.DeepEqual(calls, want) {
+		t.Fatalf("calls=%v, want %v", calls, want)
+	}
+}
+
+func TestResponsesEncoderKeepsToolCallAfterHiddenThinking(t *testing.T) {
+	rec := httptest.NewRecorder()
+	e := &responsesEncoder{w: wire.NewSSEWriter(rec, nil), model: "m"}
+	e.event(Event{Kind: KStart, MsgID: "resp_1", Model: "m"})
+	e.event(Event{Kind: KToolStart, ID: "call_1", Name: "read"})
+	e.event(Event{Kind: KToolArgs, Text: `{"path":"a"}`})
+	e.event(Event{Kind: KThinkStart, ID: "rs_hidden"})
+	e.event(Event{Kind: KSig, Text: "sealed"})
+	e.event(Event{Kind: KToolStart, ID: "call_2", Name: "read"})
+	e.event(Event{Kind: KToolArgs, Text: `{"path":"b"}`})
+	e.finish()
+
+	if !strings.Contains(rec.Body.String(), `"call_id":"call_1","item_id"`) || !strings.Contains(rec.Body.String(), `"arguments":"{\"path\":\"a\"}"`) {
+		t.Fatalf("first tool call was lost after hidden thinking: %s", rec.Body.String())
 	}
 }
 

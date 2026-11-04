@@ -806,15 +806,31 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			return err
 		}
 		targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-			TenantID: inst.TenantID, ProjectIds: []string{inst.ProjectID}, TargetID: inst.TargetID,
+			TenantID: inst.TenantID, ProjectIds: []string{inst.ProjectID}, TargetID: inst.TargetID, OwnerID: text(inst.OwnerID),
 		})
 		if err != nil {
 			return err
 		}
+		// 租户关闭 allow_member_ssh_targets 后，成员机器不再接纳新放置；已放置的实例仍回原节点（D-091 冻结语义）。
+		memberTargetsFrozen := false
+		if !inst.NodeID.Valid && slices.ContainsFunc(targets, func(t sqlc.ExecutionTarget) bool { return t.OwnerID.Valid }) {
+			raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
+			if err != nil {
+				return err
+			}
+			policy, err := domain.ParseSecurityPolicy(raw)
+			if err != nil {
+				return err
+			}
+			memberTargetsFrozen = !policy.MemberSSHTargetsAllowed()
+		}
 		runtimes := map[string]string{}
 		var targetIDs, poolIDs, sandboxIDs []string
 		for _, t := range targets {
-			if !classDeleted && !domain.TargetTypeAllowed(class.AllowedTargetTypes, t.Type) {
+			if memberTargetsFrozen && t.OwnerID.Valid {
+				continue
+			}
+			if !classDeleted && !domain.ClassAllowsTarget(class.AllowedTargetTypes, class.AllowMemberSshTargets, t.Type, t.OwnerID.Valid) {
 				continue
 			}
 			// 使用自定义镜像的实例只调度到能以平台凭据拉取租户镜像的目标（Capabilities.CustomImage，CI2）；沙箱目标按驱动的

@@ -412,7 +412,7 @@ func (s *LifecyclePolicyService) Effective(ctx context.Context, instanceID, proj
 			if targetID != "" {
 				// 机器必须对项目可见（与调度器、机器列表同一个可见范围查询，第 334 项），否则与不存在相同：知道机器 ID 不能读到它的策略。
 				targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-					TenantID: sc.tenantID, ProjectIds: []string{projectID}, TargetID: text(targetID),
+					TenantID: sc.tenantID, ProjectIds: []string{projectID}, TargetID: text(targetID), OwnerID: text(sc.p.UserID),
 				})
 				if err != nil {
 					return err

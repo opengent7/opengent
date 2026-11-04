@@ -47,10 +47,16 @@
     "description": "Which projects can create instances on this machine. Existing instances keep running when access is withdrawn, but no new ones can be created.",
     "tenant": "Shared with the tenant",
     "projects": "Selected projects",
+    "owner": "Member machine",
     "tenantHelp": "All projects in this tenant can use it.",
     "projectsHelp": "Only the selected projects can use it.",
     "noProjects": "No projects yet.",
     "saved": "Visibility saved"
+  },
+  "owner": "Owner: {name}",
+  "readOnly": {
+    "title": "Member machine",
+    "description": "This machine is owned by a tenant member. Administrators can inspect its status but cannot change, drain, or remove it."
   },
   "wizard": {
     "title": "Connect machine",

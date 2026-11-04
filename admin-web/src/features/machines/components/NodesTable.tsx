@@ -34,6 +34,8 @@ type NodesTableProps = {
   /** 显示所属机器列（节点页）。 */
   showTarget?: boolean;
   targetId?: string;
+  /** 成员机器对租户管理员只读：保留状态信息，隐藏节点运维操作。 */
+  readOnly?: boolean;
   empty: { title: string; description?: string; action?: React.ReactNode };
 };
 
@@ -46,6 +48,7 @@ export function NodesTable({
   onRetry,
   showTarget,
   targetId,
+  readOnly = false,
   empty,
 }: NodesTableProps) {
   const { t } = useTranslation(["machines", "common"]);
@@ -194,53 +197,59 @@ export function NodesTable({
         </span>
       ),
     },
-    {
-      id: "actions",
-      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
-      meta: { className: "w-10" },
-      cell: ({ row }) => {
-        const n = row.original;
-        return (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("machines:node.actionsFor", { name: n.hostname || n.id })}
-                />
-              }
-            >
-              <MoreHorizontalIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuGroup>
-                {n.cordoned ? (
-                  <DropdownMenuItem onClick={() => op.mutate({ node: n, action: "uncordon" })}>
-                    {t("machines:nodeActions.uncordon")}
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem onClick={() => op.mutate({ node: n, action: "cordon" })}>
-                    {t("machines:nodeActions.cordon")}
-                  </DropdownMenuItem>
-                )}
-                {n.draining ? null : (
-                  <DropdownMenuItem onClick={() => op.mutate({ node: n, action: "drain" })}>
-                    {t("machines:nodeActions.drain")}
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuItem variant="destructive" onClick={() => setRemoving(n)}>
-                  {t("machines:nodeActions.remove")}
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        );
-      },
-    },
+    ...(!readOnly
+      ? [
+          {
+            id: "actions",
+            header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+            meta: { className: "w-10" },
+            cell: ({ row }) => {
+              const n = row.original;
+              return (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("machines:node.actionsFor", { name: n.hostname || n.id })}
+                      />
+                    }
+                  >
+                    <MoreHorizontalIcon />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuGroup>
+                      {n.cordoned ? (
+                        <DropdownMenuItem
+                          onClick={() => op.mutate({ node: n, action: "uncordon" })}
+                        >
+                          {t("machines:nodeActions.uncordon")}
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem onClick={() => op.mutate({ node: n, action: "cordon" })}>
+                          {t("machines:nodeActions.cordon")}
+                        </DropdownMenuItem>
+                      )}
+                      {n.draining ? null : (
+                        <DropdownMenuItem onClick={() => op.mutate({ node: n, action: "drain" })}>
+                          {t("machines:nodeActions.drain")}
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuGroup>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem variant="destructive" onClick={() => setRemoving(n)}>
+                        {t("machines:nodeActions.remove")}
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              );
+            },
+          } satisfies ColumnDef<Node>,
+        ]
+      : []),
   ];
 
   return (

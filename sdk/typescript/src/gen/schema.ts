@@ -2626,7 +2626,7 @@ export interface paths {
     };
     /**
      * 机器列表
-     * @description 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
+     * @description 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
      *     指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
      *     成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
      */
@@ -2634,8 +2634,10 @@ export interface paths {
     put?: never;
     /**
      * 接入机器
-     * @description 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-     *     安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+     * @description 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
+     *     成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
+     *     支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+     *     安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
      *     按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
      *     （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
      *     `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -2959,7 +2961,7 @@ export interface paths {
     /**
      * 生成注册令牌与安装命令
      * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-     *     租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
+     *     租户管理员可为管理员机器签发；成员在开关开启时只能为自己的 SSH 机器签发，开关关闭时拒绝新令牌。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
      *     节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
      */
     post: operations["createRegistrationToken"];
@@ -2987,7 +2989,7 @@ export interface paths {
     put?: never;
     /**
      * 经 SSH 代为安装 Node Agent
-     * @description 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+     * @description 只限租户管理员，且只能为管理员机器安装；平台不为成员代为连接 SSH 主机（D-093），成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
      *     注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
      *     `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
      *     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
@@ -8278,6 +8280,11 @@ export interface components {
       /** @description 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8） */
       allow_member_capabilities: boolean;
       /**
+       * @description 是否允许成员自助接入只限 SSH 的执行目标，默认 true。关闭只冻结成员机器的新建、注册令牌、SSH 安装与新实例放置；
+       *     已有机器、节点和运行中实例继续工作，租户管理员不能转交或停用成员机器。省略时保持当前值。
+       */
+      allow_member_ssh_targets?: boolean;
+      /**
        * @description 是否允许模型供应商以"直接注入"方式使用 Key（需求文档 §6.5，D-057）；省略时为 true。关闭时本租户不能存在直接注入的
        *     供应商（否则 `INVALID_STATE`，`details.model_provider_ids` 列出它们），实例只经凭据代换使用模型。
        */
@@ -9441,8 +9448,15 @@ export interface components {
        * @enum {string}
        */
       access_mode: "agent" | "api";
-      /** @enum {string} */
-      visibility: "tenant" | "projects";
+      /**
+       * @description `owner` 表示成员自助接入的 SSH 机器，由服务端赋值，不能通过接口设置
+       * @enum {string}
+       */
+      visibility: "tenant" | "projects" | "owner";
+      /** @description 成员自助接入机器的所有者；管理员可见，其他成员不可见 */
+      owner_id?: string | null;
+      /** @description 所有者显示名；所有者被删除后为空 */
+      owner_name?: string | null;
       /** @description `visibility` 为 `projects` 时可用的项目；不能查看全部机器的调用者只看到其中自己所属的项目 */
       project_ids: string[];
       /** @enum {string} */
@@ -10007,6 +10021,8 @@ export interface components {
       /** @description 可用项目；空数组表示全部项目 */
       allowed_project_ids: string[];
       default: boolean;
+      /** @description 本规格的实例可以放到所有者自托管的 SSH 机器上，不受 `allowed_target_types` 限制；默认 false */
+      allow_member_ssh_targets: boolean;
     };
     InstanceClassInput: {
       /** @description 小写字母、数字与连字符，租户内唯一；修改时忽略 */
@@ -10030,6 +10046,11 @@ export interface components {
        */
       sandbox_level?: "standard" | "gvisor" | "kata";
       allowed_target_types?: ("docker" | "kubernetes" | "ssh" | "sandbox")[];
+      /**
+       * @description 允许本规格的实例放到所有者自托管的 SSH 机器上（租户开关 `allow_member_ssh_targets` 也要开启），不受 `allowed_target_types`
+       *     限制；成员机器只提供标准隔离，`sandbox_level` 不是 `standard` 时开启返回 `INVALID_ARGUMENT`。省略时为 false（修改时同样按 false 处理）。
+       */
+      allow_member_ssh_targets?: boolean;
       allowed_project_ids?: string[];
       /** @description 省略时为 `false`。 */
       default?: boolean;
@@ -19011,7 +19032,8 @@ export interface operations {
            *       },
            *       "security_policy": {
            *         "min_sandbox_level": "standard",
-           *         "allow_member_capabilities": true
+           *         "allow_member_capabilities": true,
+           *         "allow_member_ssh_targets": true
            *       },
            *       "created_at": "2026-10-10T08:00:00Z"
            *     }
@@ -19044,7 +19066,8 @@ export interface operations {
         /**
          * @example {
          *       "min_sandbox_level": "standard",
-         *       "allow_member_capabilities": false
+         *       "allow_member_capabilities": false,
+         *       "allow_member_ssh_targets": true
          *     }
          */
         "application/json": components["schemas"]["TenantSecurityPolicy"];
@@ -19078,7 +19101,8 @@ export interface operations {
            *       },
            *       "security_policy": {
            *         "min_sandbox_level": "standard",
-           *         "allow_member_capabilities": true
+           *         "allow_member_capabilities": true,
+           *         "allow_member_ssh_targets": true
            *       },
            *       "created_at": "2026-10-10T08:00:00Z"
            *     }
