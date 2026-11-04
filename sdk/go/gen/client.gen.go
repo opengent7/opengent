@@ -6524,6 +6524,7 @@ func (e TargetType) Valid() bool {
 
 // Defines values for TargetVisibility.
 const (
+	TargetVisibilityOwner    TargetVisibility = "owner"
 	TargetVisibilityProjects TargetVisibility = "projects"
 	TargetVisibilityTenant   TargetVisibility = "tenant"
 )
@@ -6531,6 +6532,8 @@ const (
 // Valid indicates whether the value is a known member of the TargetVisibility enum.
 func (e TargetVisibility) Valid() bool {
 	switch e {
+	case TargetVisibilityOwner:
+		return true
 	case TargetVisibilityProjects:
 		return true
 	case TargetVisibilityTenant:
@@ -14895,6 +14898,12 @@ type Target struct {
 	NodesReady      int                   `json:"nodes_ready"`
 	NodesTotal      int                   `json:"nodes_total"`
 
+	// OwnerId 成员自助接入机器的所有者；管理员可见，其他成员不可见
+	OwnerId *string `json:"owner_id,omitempty"`
+
+	// OwnerName 所有者显示名；所有者被删除后为空
+	OwnerName *string `json:"owner_name,omitempty"`
+
 	// Pool 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换）
 	Pool bool `json:"pool"`
 
@@ -14906,8 +14915,10 @@ type Target struct {
 	Sandbox *SandboxTargetConfig `json:"sandbox,omitempty"`
 
 	// Status pending 表示还没有节点；ready 表示至少一个 Ready 且未封锁的节点
-	Status     TargetStatus     `json:"status"`
-	Type       TargetType       `json:"type"`
+	Status TargetStatus `json:"status"`
+	Type   TargetType   `json:"type"`
+
+	// Visibility `owner` 表示成员自助接入的 SSH 机器，由服务端赋值，不能通过接口设置
 	Visibility TargetVisibility `json:"visibility"`
 }
 
@@ -14926,7 +14937,7 @@ type TargetStatus string
 // TargetType defines model for Target.Type.
 type TargetType string
 
-// TargetVisibility defines model for Target.Visibility.
+// TargetVisibility `owner` 表示成员自助接入的 SSH 机器，由服务端赋值，不能通过接口设置
 type TargetVisibility string
 
 // Tenant defines model for Tenant.
@@ -15255,6 +15266,10 @@ type TenantSecurityPolicy struct {
 
 	// AllowMemberCapabilities 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
 	AllowMemberCapabilities bool `json:"allow_member_capabilities"`
+
+	// AllowMemberSshTargets 是否允许成员自助接入只限 SSH 的执行目标，默认 true。关闭只冻结成员机器的新建、注册令牌、SSH 安装与新实例放置；
+	// 已有机器、节点和运行中实例继续工作，租户管理员不能转交或停用成员机器。省略时保持当前值。
+	AllowMemberSshTargets *bool `json:"allow_member_ssh_targets,omitempty"`
 
 	// AllowModelVirtualKeys 是否允许成员与服务账号签发模型网关虚拟 Key（P1，实例外调用方），默认 false；省略时保持当前值。关闭时不能签发与轮换，
 	// 已签发的 Key 在网关被拒绝（保留，重新开启后恢复，过期与吊销的除外）。
@@ -23714,7 +23729,7 @@ type ClientInterface interface {
 
 	// ListTargets 机器列表
 	//
-	// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
+	// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
 	// 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
 	// 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 	//
@@ -23723,8 +23738,10 @@ type ClientInterface interface {
 
 	// CreateTargetWithBody 接入机器
 	//
-	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+	// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
+	// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
+	// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+	// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -23739,8 +23756,10 @@ type ClientInterface interface {
 
 	// CreateTarget 接入机器
 	//
-	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+	// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
+	// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
+	// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+	// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -23893,7 +23912,7 @@ type ClientInterface interface {
 	// CreateRegistrationToken 生成注册令牌与安装命令
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-	// 租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
+	// 租户管理员可为管理员机器签发；成员在开关开启时只能为自己的 SSH 机器签发，开关关闭时拒绝新令牌。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
 	// 节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
 	//
 	// Corresponds with POST /targets/{target}/registration-tokens (the `CreateRegistrationToken` operationId).
@@ -23937,10 +23956,10 @@ type ClientInterface interface {
 
 	// CreateSSHInstallWithBody 经 SSH 代为安装 Node Agent
 	//
-	// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+	// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
+	// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -23952,10 +23971,10 @@ type ClientInterface interface {
 
 	// CreateSSHInstall 经 SSH 代为安装 Node Agent
 	//
-	// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+	// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
+	// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -33101,7 +33120,7 @@ func (c *Client) CreateSkillVersion(ctx context.Context, skill string, params *C
 
 // ListTargets 机器列表
 //
-// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
+// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
 // 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
 // 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 //
@@ -33120,8 +33139,10 @@ func (c *Client) ListTargets(ctx context.Context, params *ListTargetsParams, req
 
 // CreateTargetWithBody 接入机器
 //
-// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
+// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
+// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -33146,8 +33167,10 @@ func (c *Client) CreateTargetWithBody(ctx context.Context, params *CreateTargetP
 
 // CreateTarget 接入机器
 //
-// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
+// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
+// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -33460,7 +33483,7 @@ func (c *Client) UncordonNode(ctx context.Context, target string, node string, p
 // CreateRegistrationToken 生成注册令牌与安装命令
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-// 租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
+// 租户管理员可为管理员机器签发；成员在开关开启时只能为自己的 SSH 机器签发，开关关闭时拒绝新令牌。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
 // 节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
 //
 // Corresponds with POST /targets/{target}/registration-tokens (the `CreateRegistrationToken` operationId).
@@ -33554,10 +33577,10 @@ func (c *Client) VerifyTargetSandboxCredential(ctx context.Context, target strin
 
 // CreateSSHInstallWithBody 经 SSH 代为安装 Node Agent
 //
-// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
+// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -33579,10 +33602,10 @@ func (c *Client) CreateSSHInstallWithBody(ctx context.Context, target string, pa
 
 // CreateSSHInstall 经 SSH 代为安装 Node Agent
 //
-// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
+// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -62567,7 +62590,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListTargetsWithResponse 机器列表
 	//
-	// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
+	// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
 	// 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
 	// 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 	//
@@ -62578,8 +62601,10 @@ type ClientWithResponsesInterface interface {
 
 	// CreateTargetWithBodyWithResponse 接入机器
 	//
-	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+	// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
+	// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
+	// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+	// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -62594,8 +62619,10 @@ type ClientWithResponsesInterface interface {
 
 	// CreateTargetWithResponse 接入机器
 	//
-	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+	// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
+	// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
+	// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+	// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -62770,7 +62797,7 @@ type ClientWithResponsesInterface interface {
 	// CreateRegistrationTokenWithResponse 生成注册令牌与安装命令
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-	// 租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
+	// 租户管理员可为管理员机器签发；成员在开关开启时只能为自己的 SSH 机器签发，开关关闭时拒绝新令牌。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
 	// 节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -62820,10 +62847,10 @@ type ClientWithResponsesInterface interface {
 
 	// CreateSSHInstallWithBodyWithResponse 经 SSH 代为安装 Node Agent
 	//
-	// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+	// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
+	// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -62835,10 +62862,10 @@ type ClientWithResponsesInterface interface {
 
 	// CreateSSHInstallWithResponse 经 SSH 代为安装 Node Agent
 	//
-	// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+	// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
+	// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
 	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -96012,7 +96039,7 @@ func (c *ClientWithResponses) CreateSkillVersionWithResponse(ctx context.Context
 
 // ListTargetsWithResponse 机器列表
 //
-// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
+// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
 // 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
 // 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 //
@@ -96029,8 +96056,10 @@ func (c *ClientWithResponses) ListTargetsWithResponse(ctx context.Context, param
 
 // CreateTargetWithBodyWithResponse 接入机器
 //
-// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
+// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
+// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -96051,8 +96080,10 @@ func (c *ClientWithResponses) CreateTargetWithBodyWithResponse(ctx context.Conte
 
 // CreateTargetWithResponse 接入机器
 //
-// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
+// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
+// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -96323,7 +96354,7 @@ func (c *ClientWithResponses) UncordonNodeWithResponse(ctx context.Context, targ
 // CreateRegistrationTokenWithResponse 生成注册令牌与安装命令
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-// 租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
+// 租户管理员可为管理员机器签发；成员在开关开启时只能为自己的 SSH 机器签发，开关关闭时拒绝新令牌。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
 // 节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -96403,10 +96434,10 @@ func (c *ClientWithResponses) VerifyTargetSandboxCredentialWithResponse(ctx cont
 
 // CreateSSHInstallWithBodyWithResponse 经 SSH 代为安装 Node Agent
 //
-// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
+// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -96424,10 +96455,10 @@ func (c *ClientWithResponses) CreateSSHInstallWithBodyWithResponse(ctx context.C
 
 // CreateSSHInstallWithResponse 经 SSH 代为安装 Node Agent
 //
-// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+// 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
+// 凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
 // `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
 // 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。

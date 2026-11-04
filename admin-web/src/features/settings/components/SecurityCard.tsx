@@ -57,6 +57,7 @@ import {
   visibilitySwitchesFrom,
   VisibilitySwitchesFields,
 } from "~/features/settings/components/VisibilitySwitchesFields";
+import { MemberTargetSwitch } from "~/features/settings/components/MemberTargetSwitch";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -75,6 +76,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
   const { t: tSwitch } = useTranslation("gatewaySwitches");
   const [p, setP] = useState<Policy>({
     ...tenant.security_policy,
+    allow_member_ssh_targets: tenant.security_policy.allow_member_ssh_targets ?? true,
     allow_direct_model_keys: tenant.security_policy.allow_direct_model_keys ?? true,
     break_glass_approval: tenant.security_policy.break_glass_approval ?? "notify",
     allow_mcp_endpoint: tenant.security_policy.allow_mcp_endpoint ?? false,
@@ -100,6 +102,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     visibilitySwitchesDirty(visibility, tenant.security_policy) ||
     p.min_sandbox_level !== tenant.security_policy.min_sandbox_level ||
     p.allow_member_capabilities !== tenant.security_policy.allow_member_capabilities ||
+    p.allow_member_ssh_targets !== (tenant.security_policy.allow_member_ssh_targets ?? true) ||
     p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true) ||
     p.break_glass_approval !== (tenant.security_policy.break_glass_approval ?? "notify") ||
     p.allow_mcp_endpoint !== (tenant.security_policy.allow_mcp_endpoint ?? false) ||
@@ -194,6 +197,11 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               <FieldDescription>{t("settings:security.memberCapabilitiesHelp")}</FieldDescription>
             </FieldContent>
           </Field>
+          <MemberTargetSwitch
+            checked={p.allow_member_ssh_targets ?? true}
+            onCheckedChange={(allow_member_ssh_targets) => setP({ ...p, allow_member_ssh_targets })}
+            minSandboxLevel={p.min_sandbox_level}
+          />
           <Field orientation="horizontal">
             <Switch
               id="allow-direct-model-keys"

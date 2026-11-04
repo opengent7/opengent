@@ -43,12 +43,19 @@ func TestSecurityPolicy(t *testing.T) {
 			MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
 			AllowModelVirtualKeys: true, ModelVirtualKeyMaxTTLDays: 30,
 		},
+		`{"allow_member_ssh_targets":false}`: {
+			MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
+			MemberTargetSwitches: MemberTargetSwitches{AllowMemberSSHTargets: false}, ModelVirtualKeyMaxTTLDays: 90,
+		},
 	} {
 		want.RuntimeSwitches = DefaultRuntimeSwitches()   // 缺少的开关取默认值（policy_switches_test.go）
 		want.SandboxSwitches = DefaultSandboxSwitches()   // sandbox_switches_test.go
 		want.ModelKeySwitches = DefaultModelKeySwitches() // model_gateway_switches_test.go
 		want.ModelContinuationSwitches = DefaultModelContinuationSwitches()
 		want.ModelRestartSwitches = DefaultModelRestartSwitches() // model_gateway_restart_test.go
+		if !strings.Contains(raw, "allow_member_ssh_targets") {
+			want.MemberTargetSwitches = MemberTargetSwitches{AllowMemberSSHTargets: true}
+		}
 		got, err := ParseSecurityPolicy([]byte(raw))
 		if err != nil || got != want {
 			t.Errorf("ParseSecurityPolicy(%q) = %+v, %v", raw, got, err)
