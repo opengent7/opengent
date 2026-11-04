@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/provider/test.go 的 AuthHeaders@f8214ec9（opengent7/magpie fork；固定提交 48e59c5b8908
+// 来源：yetone/magpie internal/provider/test.go 的 AuthHeaders@f8214ec9（opengent7/magpie fork；固定提交 f0b99745ed059c3e7da5e21afcbd3d17b17aed46
 // 之后的上游提交 "a third-party Anthropic API that refuses x-api-key and Authorization together is sent one"，MIT，
 // 见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
 // OpenGent 改动：只发一个认证头——由管理员在供应商配置里选择（Credential.Header），不再默认两个都发，也不按 401

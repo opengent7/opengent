@@ -66,7 +66,7 @@ New API v1.0.0-rc.44 官方镜像（tag 与固定提交 `633b4c5b190d` 一致）
 
 | 来源 | 固定提交对应版本 | 上游当前 HEAD（2026-10-21） | 官方镜像（多架构 index digest，amd64 + arm64） |
 | --- | --- | --- | --- |
-| Magpie | 无 tag；2026-10-12 提交，MIT | `5fadf6acebd8`（领先固定提交 1243 个提交，2700 个文件变化） | 不使用上游镜像：自有插件随 OpenGent Gateway 镜像构建 |
+| Magpie | 无 tag；2026-10-12 提交，MIT | `f0b99745ed05`（2026-11-04 核对；以新同步基线为准） | 不使用上游镜像：自有插件随 OpenGent Gateway 镜像构建 |
 | CLIProxyAPI | tag `v8.0.36`（2026-10-20），MIT | 同 `v8.0.36` | `docker.io/eceasy/cli-proxy-api:v8.0.36@sha256:bc25ea627f675e4e3714f48d3b1dd22643e45464dcc1c3c7c5688f51bc6b49fb`（镜像无 OCI revision 标签，以 tag 对应提交为准）。原调研的 `v8.0.27` 不再使用 |
 | New API | tag `v1.0.0-rc.44`，AGPL-3.0 | `206e0fa5c600`（最新 tag `v1.0.0-rc.45`） | `docker.io/calciumion/new-api:v1.0.0-rc.44@sha256:67bf271602177ff31bbb4b34f20d5f33003d3108514bd23412cff66498c05a84`（`org.opencontainers.image.revision` 与固定提交一致） |
 | Sub2API | tag `0.2.16`（原固定提交没有对应发布，已改锁），LGPL-3.0 | `8f2cbb53d9d1`（最新 tag `v0.2.17`） | 固定提交没有官方镜像。最近的发布：`docker.io/weishaw/sub2api:0.2.15@sha256:da0fd94daebf890419e21e956821fd6c2008fc666f9617f2eb917f4492245da3`（revision `f2669c8cf625`）、`0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c`（revision `01842576b3d5`，在固定提交之后 43 个提交）。采用 `0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c`；阶段 2 联调前按 §2.4 重新核对正文日志路径 |

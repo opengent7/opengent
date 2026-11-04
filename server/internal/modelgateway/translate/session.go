@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/gateway.go 的 conversationID@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/gateway.go 的 conversationID@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动（D-078 第 2 条）：只返回会话前缀（第一条用户消息）的 SHA-256 摘要，供 route 做会话粘连；会话请求头由
 // route.SessionKey 处理；解析失败时返回空串（不粘连），不像上游那样对整个正文求哈希；去掉 Gemini contents。摘要之外的任何
 // 内容都不返回、不保存。

@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/responses.go@48e59c5b8908（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），
+// 来源：yetone/magpie internal/gateway/responses.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），
 // 以及 codex_backend.go 的 openaiItemPrefix。
 // OpenGent 改动（D-078）：只保留跨协议编解码——parseResponses、buildResponses、responsesDecoder、responsesEncoder、
 // renderResponses 与 Codex 的命名空间 / custom / tool_search 工具映射；去掉 Responses Lite 的 additional_tools、

@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/anthropic.go@48e59c5b8908（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
+// 来源：yetone/magpie internal/gateway/anthropic.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
 // OpenGent 改动（D-078）：只保留跨协议编解码——parseAnthropic、buildAnthropic（anthropicBody）、anthropicDecoder /
 // decodeAnthropic、anthropicEncoder、renderAnthropic 与工具调用 ID 编码；去掉直通路径上的正文改写（thinking 关闭、
 // 自适应 thinking、采样参数、按上游错误正文学习等）、redacted_thinking、网页搜索、auto mode 安全审查与 fast 模式；

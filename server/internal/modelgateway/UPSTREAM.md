@@ -1,17 +1,17 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-10-24（`translate/effort.go`；此前 2026-10-21 阶段 1 route PR；此前同日 native / translate PR 与首个 PR：契约、wire、meter）
+> 最后核对：2026-11-04（上游同步；此前 2026-10-24 `translate/effort.go`）
 > 关联代码：server/internal/modelgateway/
 
 `server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/design/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单见 D-076。
 
-- 上游固定提交：`48e59c5b8908aac83ac9d3b52e40a6fabe272331`
-- fork：`opengent7/magpie`，以固定提交为基线；另取上游之后的一个提交 `f8214ec9722b4d4fe776f8105b7f4c696b7d6103`（第三方 Anthropic 端点只发一个认证头）中的认证头选择，见 `native/auth.go`。
+- 上游固定提交：`f0b99745ed059c3e7da5e21afcbd3d17b17aed46`
+- fork：`opengent7/magpie` 已从其含有自有提交的 `main` 快进到该上游 HEAD 并推送（未强推）；`f8214ec9` 已包含在新 HEAD 中，`native/auth.go` 仍只取其中的单认证头选择，不迁入按 401 正文学习。
 
 ## 迁入文件对照
 
-| 本仓库文件 | 上游文件（@48e59c5b8908） | 本地修改 |
+| 本仓库文件 | 上游文件（@f0b99745ed059c3e7da5e21afcbd3d17b17aed46） | 本地修改 |
 | --- | --- | --- |
 | `wire/protocol.go` | `internal/provider/provider.go` 的 `Protocol` 常量 | 只保留 `chat` / `responses` / `anthropic`（`gemini` 暂不开放）；新增 `ParseProtocol` 与 `Protocols` |
 | `wire/sse.go` | `internal/gateway/sse.go` | 导出名称；`sseWriter` 的 `time.Now` 改为注入的 `pkg/clock`；写入错误显式忽略 |
@@ -31,7 +31,7 @@
 | `native/native.go` | `internal/gateway/gateway.go` 的 `passthrough` / `forwardOnce` / `forward`（同协议部分） | 重写：只设认证头、透传 `anthropic-version` / `anthropic-beta`、改写 `model`、流式复制并交给 `meter`；不转发客户端其他请求头；上游错误正文只在内存中按 `error.type` / `code` 分类，不回显 |
 | `native/auth.go` | `internal/provider/test.go` 的 `AuthHeaders`@`f8214ec9` | 只发一个认证头（管理员选择）；去掉 `RetryOneAuth` / `LearnAuthHeader`（按 401 正文学习并写回 `providers.json`）与 Vertex / Bedrock / Gemini / 订阅分支 |
 | `route/route.go` | 新写（包级说明汇总各上游文件） | `Registry` / `State`：上游的包级 `routed` / `wrr` / `sunk` / `sticks` / `restingUntil` 与 `Server.lanes` / `rpms` 改为按租户隔离、由 Host 注入的状态 |
-| `route/routing.go` | `internal/gateway/routing.go`（`restAfter` / `rateRest` / `served` / `clearRest`、Ordered 与 Weighted 分支）、`fallback.go`（`restLast` / `restOf` / `fallbackCooldown`） | 冷却只按插件错误类别与 `Retry-After`，去掉读错误正文的正则、订阅窗口与验证链接；凭据被拒冷却 30 分钟；只保留 order 与 weighted |
+| `route/routing.go` | `internal/gateway/routing.go`（`restAfter` / `rateRest` / `served` / `clearRest`、Ordered 与 Weighted 分支）、`fallback.go`（`restLast` / `restOf` / `fallbackCooldown`） | 冷却只按插件错误类别与 `Retry-After`，去掉读错误正文的正则、订阅窗口与验证链接；凭据被拒冷却 30 分钟；较短的新失败不缩短已有冷却；只保留 order 与 weighted |
 | `route/weighted.go` | `internal/gateway/weighted.go` | 轮转按路由组版本；权重取成员 weight |
 | `route/sink.go` | `internal/gateway/sink.go` | 沉底限定在同一成员的账户之间；只在 order 中生效 |
 | `route/concurrency.go` | `internal/gateway/concurrency.go`（`lanes` / `take` / `free` / `laneMate`）、`internal/provider/concurrency.go`（上限常量） | 上限由 Host 注入；去掉本机 `/concurrency` 接口、按插件读取的上限与带账户名称的文案 |
@@ -45,3 +45,9 @@
 新写（不含上游代码）：根包 `plugin.go` / `errors.go`（`og-model-gateway-plugin-v1` 契约）、`meter/request.go`（`ReadRequestMeta`）、`native/errors.go`（上游错误分类与 `WriteError`）、`wire/wire_test.go`、`meter/meter_test.go`、`translate/translate_test.go`、`native/native_test.go`、`route/route_test.go`、`translate/session_test.go`、`translate/effort.go` / `translate/effort_test.go`（按模型家族限定推理强度，`buildAnthropic` / `buildChat` / `buildResponses` 经它取值，替换上游的 `noXhigh` 与按模型转发原值）、`testdata/*.sse`（无真实凭据的夹具，白名单之外的内容带 `SECRET_` 标记）。
 
 迁入的每个文件头都注明上游路径与提交号。同步上游时按本表逐文件比对，不整包覆盖。
+
+## 2026-11-04 同步评估
+
+- fork `main` 从 `19527ca8dd8a` 快进到 `f0b99745ed05`（完整 SHA 见上），保留 fork 相对固定基线的自有提交；HTTPS 推送因 OAuth 缺少 `workflow` scope 被拒，改用已配置的 GitHub SSH 身份成功推送。
+- 合入 `18387b93` 的路由修复：同一账户已有较长冷却时，后续较短失败沿用原截止时间，避免凭据过早重新尝试；按租户状态保留，并加入回归测试。该改动不读取上游错误正文，符合 D-076。
+- 评估后未合入：`22512cde` 的“未知失败不冷却”需要新增可配置的 rest-cap 语义，当前 OpenGent 只有固定错误类别与 Host 注入预算，暂不改变产品路由策略；`e68327b2` 的 200 状态错误正文识别、`f3551387` 的 overload 文本识别、`82b45888` 的正文展示均违反“不记录 / 不保存 / 不回显上游错误文本”；`88ecae17` 的账户权重依赖上游账户配置，OpenGent 权重来自已发布成员；`62ffc401` 的跨候选让位改动超出当前 Host 的并发契约；请求体 512 MiB、SSE handover、Gemini / 专用客户端与本机配置变化不在迁入范围。

@@ -1,5 +1,5 @@
 // 来源：yetone/magpie internal/gateway/concurrency.go（lanes / take / free / laneMate / grant / drop）与
-// internal/provider/concurrency.go（MaxLimit 等上限）@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// internal/provider/concurrency.go（MaxLimit 等上限）@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：lanes 从 Server 字段移到租户 State；上限来自 Host 注入的 Limits（上游读 providers.json 的
 // MaxConcurrency / AccountConcurrency / QueueLimit / QueueWait）；去掉本机 /concurrency 管理接口与按插件读取的上限；
 // 被拒绝的错误不带账户名称与数量（不进入写给客户端的文案）。

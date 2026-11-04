@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/sniff.go@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/sniff.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动（D-076）：导出为 Sniffer；删掉 upstreamOf（OpenRouter 的 provider 字段）与 provider.APIError /
 // ErrorType（上游错误事件的 error.message / error.type），错误事件只记失败标志；error 字段只判断是否存在
 // （json.RawMessage，不解码其内容）；去掉 gemini 分支（首批不开放）；非流式正文超过上限后释放已累积的部分。
