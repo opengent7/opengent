@@ -15,7 +15,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/opengent7/opengent/server/internal/audit"
-	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -114,21 +113,11 @@ func (in *SSHInstallInput) validate() error {
 }
 
 // StartSSHInstall 用管理员提供的 SSH 凭据登录 SSH 主机，预检后执行安装（异步）。凭据以主密钥加密保存到安装结束；
-// 一次性注册令牌只在内存中，经 SSH 会话的标准输入交给远端 shell。
+// 一次性注册令牌只在内存中，经 SSH 会话的标准输入交给远端 shell。只限租户管理员：平台不为成员代为连接 SSH 主机，
+// 成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令（D-093）。
 func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in SSHInstallInput) (sqlc.TargetSshInstall, error) {
 	if err := in.validate(); err != nil {
 		return sqlc.TargetSshInstall{}, err
-	}
-	if sc, p, err := scopeAndPrincipal(ctx); err != nil {
-		return sqlc.TargetSshInstall{}, err
-	} else if authz.CanTenant(p, authz.TargetManage) != nil {
-		if err := authz.CanTenant(p, authz.TargetSelfServe); err != nil {
-			return sqlc.TargetSshInstall{}, err
-		}
-		if in.KeepCredential {
-			return sqlc.TargetSshInstall{}, invalidArgument("keep_credential", errors.New("member SSH installs cannot retain credentials"))
-		}
-		return s.startMemberSSHInstall(ctx, sc.TenantID, p.UserID, targetID, in)
 	}
 	if s.install.CAFingerprint == "" || s.box == nil {
 		return sqlc.TargetSshInstall{}, errs.New(errs.CodeUnavailable, "node enrollment and secrets.master_key must be configured")
@@ -206,92 +195,15 @@ func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in
 	return rec, nil
 }
 
-func (s *TargetService) startMemberSSHInstall(ctx context.Context, tenantID, userID, targetID string, in SSHInstallInput) (sqlc.TargetSshInstall, error) {
-	var rec sqlc.TargetSshInstall
-	var token *RegistrationToken
-	var t sqlc.ExecutionTarget
-	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		var err error
-		t, err = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
-		if err := memberOwnedTarget(t, err, userID); err != nil {
-			return err
-		}
-		if err := memberSSHTargetsEnabled(ctx, q, tenantID); err != nil {
-			return err
-		}
-		if s.install.CAFingerprint == "" {
-			return errs.New(errs.CodeUnavailable, "node enrollment is not configured on this platform")
-		}
-		n, err := q.CountRunningSSHInstalls(ctx, sqlc.CountRunningSSHInstallsParams{TenantID: tenantID, TargetID: t.ID})
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return errs.New(errs.CodeConflict, "another installation is in progress for this target")
-		}
-		// 成员机器的连接信息只在成员客户端本地（第 380 项）：安装记录不保存主机、端口、用户名与凭据（凭据只在本次安装的内存中），
-		// 也不复用以前记录的主机指纹；客户端给出的指纹只用于本次校验。首次连接观察到的指纹仍写入记录，供客户端取回后在本地固定。
-		id := ids.New(ids.SSHInstall)
-		method := "private_key"
-		if in.Password != "" {
-			method = "password"
-		}
-		rec, err = q.CreateSSHInstall(ctx, sqlc.CreateSSHInstallParams{
-			ID: id, TenantID: tenantID, TargetID: t.ID, AuthMethod: method, CreatedBy: text(userID),
-		})
-		if err != nil {
-			return err
-		}
-		token, err = s.issueRegistrationToken(ctx, q, tenantScope{tenantID: tenantID, userID: userID}, t)
-		if err != nil {
-			return err
-		}
-		// 审计保留平台连接过的地址（控制面代为拨号的安全记录，plan §五），不记录用户名与指纹。
-		return s.audit.Record(ctx, q, audit.Entry{Action: "createSSHInstall", ResourceType: "target", ResourceID: t.ID, Params: map[string]any{
-			"install_id": id, "host": in.Host, "port": in.Port, "auth_method": method, "keep_credential": false, "self_served": true,
-		}})
-	})
-	if err != nil {
-		return sqlc.TargetSshInstall{}, err
-	}
-	rec.HostKeyFingerprint = in.HostKeyFingerprint
-	go s.runSSHInstall(context.WithoutCancel(ctx), rec, in, token.Token, t.Type)
-	return rec, nil
-}
-
 // GetSSHInstall 返回安装记录（超过时限仍未结束的先标记为失败）。
 func (s *TargetService) GetSSHInstall(ctx context.Context, targetID, installID string) (sqlc.TargetSshInstall, error) {
 	_ = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		return q.FailStaleSSHInstalls(ctx, ts(s.clock.Now().Add(-sshInstallStale)))
 	})
 	var out sqlc.TargetSshInstall
-	if sc, p, err := scopeAndPrincipal(ctx); err != nil {
-		return out, err
-	} else if authz.CanTenant(p, authz.TargetManage) != nil {
-		if err := authz.CanTenant(p, authz.TargetSelfServe); err != nil {
-			return out, err
-		}
-		return s.getMemberSSHInstall(ctx, sc.TenantID, p.UserID, targetID, installID)
-	}
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		var err error
 		out, err = q.GetSSHInstall(ctx, sqlc.GetSSHInstallParams{TenantID: sc.tenantID, TargetID: targetID, ID: installID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("ssh install")
-		}
-		return err
-	})
-	return out, err
-}
-
-func (s *TargetService) getMemberSSHInstall(ctx context.Context, tenantID, userID, targetID, installID string) (sqlc.TargetSshInstall, error) {
-	var out sqlc.TargetSshInstall
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries) error {
-		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
-		if err := memberOwnedTarget(t, err, userID); err != nil {
-			return err
-		}
-		out, err = q.GetSSHInstall(ctx, sqlc.GetSSHInstallParams{TenantID: tenantID, TargetID: targetID, ID: installID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("ssh install")
 		}

@@ -11,9 +11,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
-	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -170,42 +167,15 @@ func TestMemberSSHTargets(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPatch, "/targets/"+mine, map[string]any{"min_sandbox_level": "gvisor"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPut, "/targets/"+mine+"/visibility", map[string]any{"mode": "tenant"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
-	expect(t, c.do(http.MethodPost, "/targets/"+mine+"/ssh-installs", map[string]any{
-		"host": "203.0.113.10", "port": 22, "username": "root", "password": "pw", "keep_credential": true,
-	}, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
-
-	// SSH 代装（第 380 项）：连接信息只在成员客户端本地，安装记录不保存主机、端口、用户名与凭据；首次连接的指纹写入记录供客户端固定。
+	// 平台不为成员代为连接 SSH 主机（D-093）：成员机器由桌面端经成员本机的 SSH 安装，或成员自行执行安装命令；
+	// 成员对自己机器的代装请求同样得到管理员路径的 403，平台不发起任何连接。
 	srv := startFakeSSH(t)
 	sshHost, sshPort, _ := net.SplitHostPort(srv.addr)
-	r = c.do(http.MethodPost, "/targets/"+mine+"/ssh-installs", map[string]any{
+	expect(t, c.do(http.MethodPost, "/targets/"+mine+"/ssh-installs", map[string]any{
 		"host": sshHost, "port": json.Number(sshPort), "username": "ubuntu", "password": "pw",
-	}, bearer(w.memberA), h)
-	expect(t, r, http.StatusAccepted, "")
-	installID := r.str("id")
-	var install response
-	eventually(t, "member ssh install finished", func() bool {
-		install = c.do(http.MethodGet, "/targets/"+mine+"/ssh-installs/"+installID, nil, bearer(w.memberA), h)
-		return install.str("status") == "succeeded" || install.str("status") == "failed"
-	})
-	if install.str("status") != "succeeded" || install.str("host_key_fingerprint") != srv.fingerprint || install.str("host") != "" || install.str("username") != "" {
-		t.Fatalf("member ssh install: %v", install.body)
-	}
-	var stored struct {
-		host, username string
-		port           int
-		credential     bool
-	}
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT host, port, username, credential_enc IS NOT NULL FROM target_ssh_installs WHERE id = $1`, installID).
-			Scan(&stored.host, &stored.port, &stored.username, &stored.credential)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if stored.host != "" || stored.port != 0 || stored.username != "" || stored.credential {
-		t.Fatalf("the platform must not keep member SSH connection info: %+v", stored)
-	}
-	if n := auditParamsContaining(t, "ubuntu"); n != 0 {
-		t.Fatalf("the SSH username must not be audited (%d entries)", n)
+	}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	if got := srv.recorded(); len(got) != 0 {
+		t.Fatalf("the platform must not connect to a member's host: %v", got)
 	}
 
 	// 所有者签发注册令牌接入节点；自动调度把所有者的实例放到这台机器上，其他成员的实例不会被放过来。
