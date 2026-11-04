@@ -31,23 +31,24 @@ func (q *Queries) CountInstanceClasses(ctx context.Context, tenantID string) (in
 
 const createInstanceClass = `-- name: CreateInstanceClass :one
 INSERT INTO instance_classes (id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level,
-                              allowed_target_types, allowed_project_ids, is_default)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-RETURNING id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at
+                              allowed_target_types, allowed_project_ids, is_default, allow_member_ssh_targets)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+RETURNING id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at, allow_member_ssh_targets
 `
 
 type CreateInstanceClassParams struct {
-	ID                 string
-	TenantID           string
-	Key                string
-	Name               string
-	CpuMillis          int64
-	MemoryBytes        int64
-	DiskBytes          int64
-	SandboxLevel       string
-	AllowedTargetTypes []string
-	AllowedProjectIds  []string
-	IsDefault          bool
+	ID                    string
+	TenantID              string
+	Key                   string
+	Name                  string
+	CpuMillis             int64
+	MemoryBytes           int64
+	DiskBytes             int64
+	SandboxLevel          string
+	AllowedTargetTypes    []string
+	AllowedProjectIds     []string
+	IsDefault             bool
+	AllowMemberSshTargets bool
 }
 
 func (q *Queries) CreateInstanceClass(ctx context.Context, arg CreateInstanceClassParams) (InstanceClass, error) {
@@ -63,6 +64,7 @@ func (q *Queries) CreateInstanceClass(ctx context.Context, arg CreateInstanceCla
 		arg.AllowedTargetTypes,
 		arg.AllowedProjectIds,
 		arg.IsDefault,
+		arg.AllowMemberSshTargets,
 	)
 	var i InstanceClass
 	err := row.Scan(
@@ -79,6 +81,7 @@ func (q *Queries) CreateInstanceClass(ctx context.Context, arg CreateInstanceCla
 		&i.IsDefault,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowMemberSshTargets,
 	)
 	return i, err
 }
@@ -101,7 +104,7 @@ func (q *Queries) DeleteInstanceClass(ctx context.Context, arg DeleteInstanceCla
 }
 
 const getDefaultInstanceClass = `-- name: GetDefaultInstanceClass :one
-SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at FROM instance_classes WHERE tenant_id = $1 AND is_default
+SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at, allow_member_ssh_targets FROM instance_classes WHERE tenant_id = $1 AND is_default
 `
 
 func (q *Queries) GetDefaultInstanceClass(ctx context.Context, tenantID string) (InstanceClass, error) {
@@ -121,12 +124,13 @@ func (q *Queries) GetDefaultInstanceClass(ctx context.Context, tenantID string) 
 		&i.IsDefault,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowMemberSshTargets,
 	)
 	return i, err
 }
 
 const getInstanceClass = `-- name: GetInstanceClass :one
-SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at FROM instance_classes WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at, allow_member_ssh_targets FROM instance_classes WHERE tenant_id = $1 AND id = $2
 `
 
 type GetInstanceClassParams struct {
@@ -151,12 +155,13 @@ func (q *Queries) GetInstanceClass(ctx context.Context, arg GetInstanceClassPara
 		&i.IsDefault,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowMemberSshTargets,
 	)
 	return i, err
 }
 
 const getInstanceClassByKey = `-- name: GetInstanceClassByKey :one
-SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at FROM instance_classes WHERE tenant_id = $1 AND key = $2
+SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at, allow_member_ssh_targets FROM instance_classes WHERE tenant_id = $1 AND key = $2
 `
 
 type GetInstanceClassByKeyParams struct {
@@ -181,13 +186,14 @@ func (q *Queries) GetInstanceClassByKey(ctx context.Context, arg GetInstanceClas
 		&i.IsDefault,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowMemberSshTargets,
 	)
 	return i, err
 }
 
 const listInstanceClasses = `-- name: ListInstanceClasses :many
 
-SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at FROM instance_classes WHERE tenant_id = $1 ORDER BY cpu_millis, memory_bytes, key
+SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at, allow_member_ssh_targets FROM instance_classes WHERE tenant_id = $1 ORDER BY cpu_millis, memory_bytes, key
 `
 
 // 实例规格（M1b 任务 G1）。
@@ -214,6 +220,7 @@ func (q *Queries) ListInstanceClasses(ctx context.Context, tenantID string) ([]I
 			&i.IsDefault,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AllowMemberSshTargets,
 		); err != nil {
 			return nil, err
 		}
@@ -226,7 +233,7 @@ func (q *Queries) ListInstanceClasses(ctx context.Context, tenantID string) ([]I
 }
 
 const listInstanceClassesForProject = `-- name: ListInstanceClassesForProject :many
-SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at FROM instance_classes
+SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at, allow_member_ssh_targets FROM instance_classes
 WHERE tenant_id = $1
   AND (cardinality(allowed_project_ids) = 0 OR $2::text = ANY(allowed_project_ids))
 ORDER BY cpu_millis, memory_bytes, key
@@ -261,6 +268,7 @@ func (q *Queries) ListInstanceClassesForProject(ctx context.Context, arg ListIns
 			&i.IsDefault,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AllowMemberSshTargets,
 		); err != nil {
 			return nil, err
 		}
@@ -326,21 +334,22 @@ UPDATE instance_classes
 SET name = $1, cpu_millis = $2, memory_bytes = $3,
     disk_bytes = $4, sandbox_level = $5,
     allowed_target_types = $6, allowed_project_ids = $7,
-    updated_at = now()
-WHERE tenant_id = $8 AND id = $9
-RETURNING id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at
+    allow_member_ssh_targets = $8, updated_at = now()
+WHERE tenant_id = $9 AND id = $10
+RETURNING id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at, allow_member_ssh_targets
 `
 
 type UpdateInstanceClassParams struct {
-	Name               string
-	CpuMillis          int64
-	MemoryBytes        int64
-	DiskBytes          int64
-	SandboxLevel       string
-	AllowedTargetTypes []string
-	AllowedProjectIds  []string
-	TenantID           string
-	ID                 string
+	Name                  string
+	CpuMillis             int64
+	MemoryBytes           int64
+	DiskBytes             int64
+	SandboxLevel          string
+	AllowedTargetTypes    []string
+	AllowedProjectIds     []string
+	AllowMemberSshTargets bool
+	TenantID              string
+	ID                    string
 }
 
 func (q *Queries) UpdateInstanceClass(ctx context.Context, arg UpdateInstanceClassParams) (InstanceClass, error) {
@@ -352,6 +361,7 @@ func (q *Queries) UpdateInstanceClass(ctx context.Context, arg UpdateInstanceCla
 		arg.SandboxLevel,
 		arg.AllowedTargetTypes,
 		arg.AllowedProjectIds,
+		arg.AllowMemberSshTargets,
 		arg.TenantID,
 		arg.ID,
 	)
@@ -370,6 +380,7 @@ func (q *Queries) UpdateInstanceClass(ctx context.Context, arg UpdateInstanceCla
 		&i.IsDefault,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowMemberSshTargets,
 	)
 	return i, err
 }

@@ -2989,10 +2989,10 @@ export interface paths {
     put?: never;
     /**
      * 经 SSH 代为安装 Node Agent
-     * @description 租户管理员可为管理员机器安装；成员在开关开启时只能为自己的 SSH 机器安装。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+     * @description 只限租户管理员，且只能为管理员机器安装；平台不为成员代为连接 SSH 主机（D-093），成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
      *     注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
      *     `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
-     *     凭据以主密钥加密，只在安装期间保存，完成后删除；成员自助路径强制删除凭据，不能保留。
+     *     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
      *     `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
      *     必须一致。同一目标同时只能有一个进行中的安装（`409`）。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
@@ -10021,6 +10021,8 @@ export interface components {
       /** @description 可用项目；空数组表示全部项目 */
       allowed_project_ids: string[];
       default: boolean;
+      /** @description 本规格的实例可以放到所有者自托管的 SSH 机器上，不受 `allowed_target_types` 限制；默认 false */
+      allow_member_ssh_targets: boolean;
     };
     InstanceClassInput: {
       /** @description 小写字母、数字与连字符，租户内唯一；修改时忽略 */
@@ -10044,6 +10046,11 @@ export interface components {
        */
       sandbox_level?: "standard" | "gvisor" | "kata";
       allowed_target_types?: ("docker" | "kubernetes" | "ssh" | "sandbox")[];
+      /**
+       * @description 允许本规格的实例放到所有者自托管的 SSH 机器上（租户开关 `allow_member_ssh_targets` 也要开启），不受 `allowed_target_types`
+       *     限制；成员机器只提供标准隔离，`sandbox_level` 不是 `standard` 时开启返回 `INVALID_ARGUMENT`。省略时为 false（修改时同样按 false 处理）。
+       */
+      allow_member_ssh_targets?: boolean;
       allowed_project_ids?: string[];
       /** @description 省略时为 `false`。 */
       default?: boolean;
