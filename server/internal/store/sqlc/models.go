@@ -489,6 +489,7 @@ type ExecutionTarget struct {
 	AccessMode      string
 	Role            string
 	BuildEnabled    bool
+	OwnerID         pgtype.Text
 }
 
 type GatewayTicket struct {

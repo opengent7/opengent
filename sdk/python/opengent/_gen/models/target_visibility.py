@@ -2,6 +2,7 @@ from enum import Enum
 
 
 class TargetVisibility(str, Enum):
+    OWNER = "owner"
     PROJECTS = "projects"
     TENANT = "tenant"
 

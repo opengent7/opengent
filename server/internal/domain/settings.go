@@ -111,6 +111,8 @@ type SecurityPolicy struct {
 	SandboxSwitches
 	// VisibilitySwitches 是出站规则与机器的可见范围（第 197、198 项），见 visibility_switches.go。
 	VisibilitySwitches
+	// MemberTargetSwitches 控制成员自助接入 SSH 目标，默认开启。
+	MemberTargetSwitches
 }
 
 // InstanceModelSource 是实例启动配置的模型来源（M6 L）。
@@ -147,6 +149,7 @@ func (p SecurityPolicy) CapabilitiesManagedOnly() bool { return !p.AllowMemberCa
 func DefaultSecurityPolicy() SecurityPolicy {
 	return SecurityPolicy{
 		MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
+		MemberTargetSwitches:      MemberTargetSwitches{AllowMemberSSHTargets: true},
 		ModelVirtualKeyMaxTTLDays: VirtualKeyDefaultMaxTTLDays, RuntimeSwitches: DefaultRuntimeSwitches(),
 		SandboxSwitches:           DefaultSandboxSwitches(),
 		ModelKeySwitches:          DefaultModelKeySwitches(),
