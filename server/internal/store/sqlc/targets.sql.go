@@ -1493,7 +1493,8 @@ WHERE ($1::text IS NULL OR t.id = $1)
            JOIN tenants tn ON tn.id = $2
            WHERE g.target_id = t.id AND (g.tenant_id = tn.id OR g.plan_id = tn.plan_id)))
        OR (t.tenant_id = $2 AND (t.visibility = 'tenant'
-       OR (t.visibility = 'owner' AND t.owner_id = $3)
+       OR (t.visibility = 'owner' AND t.owner_id = $3 AND EXISTS (
+           SELECT 1 FROM memberships m WHERE m.tenant_id = t.tenant_id AND m.user_id = t.owner_id AND m.status = 'active'))
        OR EXISTS (
            SELECT 1
            FROM target_project_assignments a
@@ -1521,7 +1522,7 @@ type ListVisibleTargetsParams struct {
 // 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
 // 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目；再加上分配给该租户（或其套餐）的平台资源池机器（M6 R）。
 // owner_id 只匹配该成员自助接入的机器（visibility = owner），与 user_id（"调用者所属项目"）分开：调度与建实例只传实例所有者，
-// 不能因为所有者同时属于其他项目就看到分配给那些项目的机器。
+// 不能因为所有者同时属于其他项目就看到分配给那些项目的机器。所有者在本租户被停用时机器冻结（不可见、不可用，第 380 项）。
 func (q *Queries) ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error) {
 	rows, err := q.db.Query(ctx, listVisibleTargets,
 		arg.TargetID,

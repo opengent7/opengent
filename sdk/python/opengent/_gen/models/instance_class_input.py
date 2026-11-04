@@ -35,6 +35,9 @@ class InstanceClassInput:
             disk_bytes (int): 1 GiB – 2 TiB
             sandbox_level (Union[Unset, InstanceClassInputSandboxLevel]): 省略时为 `standard`。
             allowed_target_types (Union[Unset, list[InstanceClassInputAllowedTargetTypesItem]]):
+            allow_member_ssh_targets (Union[Unset, bool]): 允许本规格的实例放到所有者自托管的 SSH 机器上（租户开关 `allow_member_ssh_targets`
+                也要开启），不受 `allowed_target_types`
+                限制；成员机器只提供标准隔离，`sandbox_level` 不是 `standard` 时开启返回 `INVALID_ARGUMENT`。省略时为 false（修改时同样按 false 处理）。
             allowed_project_ids (Union[Unset, list[str]]):
             default (Union[Unset, bool]): 省略时为 `false`。
      """
@@ -46,6 +49,7 @@ class InstanceClassInput:
     disk_bytes: int
     sandbox_level: Union[Unset, InstanceClassInputSandboxLevel] = UNSET
     allowed_target_types: Union[Unset, list[InstanceClassInputAllowedTargetTypesItem]] = UNSET
+    allow_member_ssh_targets: Union[Unset, bool] = UNSET
     allowed_project_ids: Union[Unset, list[str]] = UNSET
     default: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -79,6 +83,8 @@ class InstanceClassInput:
 
 
 
+        allow_member_ssh_targets = self.allow_member_ssh_targets
+
         allowed_project_ids: Union[Unset, list[str]] = UNSET
         if not isinstance(self.allowed_project_ids, Unset):
             allowed_project_ids = self.allowed_project_ids
@@ -101,6 +107,8 @@ class InstanceClassInput:
             field_dict["sandbox_level"] = sandbox_level
         if allowed_target_types is not UNSET:
             field_dict["allowed_target_types"] = allowed_target_types
+        if allow_member_ssh_targets is not UNSET:
+            field_dict["allow_member_ssh_targets"] = allow_member_ssh_targets
         if allowed_project_ids is not UNSET:
             field_dict["allowed_project_ids"] = allowed_project_ids
         if default is not UNSET:
@@ -143,6 +151,8 @@ class InstanceClassInput:
             allowed_target_types.append(allowed_target_types_item)
 
 
+        allow_member_ssh_targets = d.pop("allow_member_ssh_targets", UNSET)
+
         allowed_project_ids = cast(list[str], d.pop("allowed_project_ids", UNSET))
 
 
@@ -156,6 +166,7 @@ class InstanceClassInput:
             disk_bytes=disk_bytes,
             sandbox_level=sandbox_level,
             allowed_target_types=allowed_target_types,
+            allow_member_ssh_targets=allow_member_ssh_targets,
             allowed_project_ids=allowed_project_ids,
             default=default,
         )

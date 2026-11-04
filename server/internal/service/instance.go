@@ -1070,7 +1070,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 				return errs.New(errs.CodeInvalidState, "member SSH targets are disabled").WithDetails(map[string]any{"reason": "member_ssh_targets_disabled"})
 			}
 		}
-		if !domain.TargetTypeAllowed(cls.AllowedTargetTypes, targets[0].Type) {
+		if !domain.ClassAllowsTarget(cls.AllowedTargetTypes, cls.AllowMemberSshTargets, targets[0].Type, targets[0].OwnerID.Valid) {
 			return invalidArgument("target_id", domain.ErrTargetTypeNotAllowed)
 		}
 		targetID, targetType = text(in.TargetID), targets[0].Type
