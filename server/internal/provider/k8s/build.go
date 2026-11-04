@@ -167,6 +167,7 @@ func RenderBuildSecret(ib *v1alpha1.ImageBuild, in BuildInputs) (*corev1.Secret,
 var (
 	platformPattern = regexp.MustCompile(`^linux/(amd64|arm64)$`)
 	digestRef       = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
+	claimName       = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 )
 
 // 冒烟与扫描步骤的上限（与 Docker 构建机相同）。
@@ -233,6 +234,9 @@ func RenderBuildPod(ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 	}
 	if s.StepImage == "" || s.InputSecret == "" || s.TimeoutSeconds <= 0 {
 		return nil, fmt.Errorf("step image, input secret and timeout are required")
+	}
+	if (s.BaseCacheClaim != "" && !claimName.MatchString(s.BaseCacheClaim)) || (s.TrivyCacheClaim != "" && !claimName.MatchString(s.TrivyCacheClaim)) {
+		return nil, fmt.Errorf("cache PVC names must be DNS labels")
 	}
 	if ib.Namespace != "" && ib.Namespace != BuildNamespace {
 		return nil, fmt.Errorf("image build %s is in namespace %s, want %s", s.BuildID, ib.Namespace, BuildNamespace)
@@ -315,9 +319,16 @@ func RenderBuildPod(ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 	stepArgs := func(step string, extra ...string) []string {
 		return append([]string{"build-step", step, "--platform=" + s.Platform}, extra...)
 	}
+	prepareArgs := stepArgs("prepare", "--base-image="+s.BaseImage, "--dockerfile-sha256="+s.DockerfileSHA256)
+	if s.BaseCacheClaim != "" {
+		prepareArgs = append(prepareArgs, "--base-cache=/base-cache")
+	}
+	if s.TrivyCacheClaim != "" {
+		prepareArgs = append(prepareArgs, "--trivy-cache="+imagebuild.TrivyDir)
+	}
 	prepare := corev1.Container{
 		Name: BuildContainerPrepare, Image: s.StepImage, Command: []string{stepEntrypoint},
-		Args: stepArgs("prepare", "--base-image="+s.BaseImage, "--dockerfile-sha256="+s.DockerfileSHA256),
+		Args: prepareArgs,
 		Env:  env, Resources: limits(1000, 1<<30), SecurityContext: stepSecurity,
 		VolumeMounts: []corev1.VolumeMount{
 			mount("work", imagebuild.WorkDir, false), mount("base", imagebuild.BaseDir, false), mount("trivy-db", imagebuild.TrivyDir, false),
@@ -343,6 +354,11 @@ func RenderBuildPod(ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 			mount("work", imagebuild.WorkDir, true), mount("base", imagebuild.BaseDir, true), mount("checked", imagebuild.CheckedDir, false),
 			mount("scratch", imagebuild.ScratchDir, false), mount("check-input", imagebuild.InputDir, true),
 		},
+	}
+	if s.BaseCacheClaim != "" {
+		prepare.VolumeMounts = append(prepare.VolumeMounts, mount("base-cache", "/base-cache", false))
+		build.VolumeMounts = append(build.VolumeMounts, mount("base-cache", "/base-cache", true))
+		checkC.VolumeMounts = append(checkC.VolumeMounts, mount("base-cache", "/base-cache", true))
 	}
 	smoke := corev1.Container{
 		Name: BuildContainerSmoke, Image: s.BuilderImage, Command: []string{"/bin/sh", "-c", smokeArgs}, Env: buildkitEnv,
@@ -382,12 +398,34 @@ func RenderBuildPod(ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 		secretItems("check-input", imagebuild.InputSpec, imagebuild.InputRequest),
 		secretItems("publish-input", imagebuild.InputPushToken, imagebuild.InputNonce, imagebuild.InputRequest),
 	}
+	if s.BaseCacheClaim != "" {
+		volumes = append(volumes, corev1.Volume{Name: "base-cache", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: s.BaseCacheClaim}}})
+	}
+	if s.TrivyCacheClaim != "" {
+		for i := range volumes {
+			if volumes[i].Name == "trivy-db" {
+				volumes[i].VolumeSource = corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: s.TrivyCacheClaim}}
+				break
+			}
+		}
+	}
 	if rescan {
 		inits = []corev1.Container{prepare, scan}
 		volumes = []corev1.Volume{
 			emptyDir("work"), emptyDir("base"), emptyDir("checked"), emptyDir("trivy-db"), emptyDir("trivy-cache"), emptyDir("scan-tmp"), emptyDir("scan"),
 			secretItems("prepare-input", imagebuild.InputSpec, imagebuild.InputPullToken, imagebuild.InputDBToken, imagebuild.InputRescanToken, imagebuild.InputRequest),
 			secretItems("publish-input", imagebuild.InputPushToken, imagebuild.InputNonce, imagebuild.InputRequest),
+		}
+		if s.BaseCacheClaim != "" {
+			volumes = append(volumes, corev1.Volume{Name: "base-cache", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: s.BaseCacheClaim}}})
+		}
+		if s.TrivyCacheClaim != "" {
+			for i := range volumes {
+				if volumes[i].Name == "trivy-db" {
+					volumes[i].VolumeSource = corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: s.TrivyCacheClaim}}
+					break
+				}
+			}
 		}
 	}
 	_, arch, _ := strings.Cut(s.Platform, "/")

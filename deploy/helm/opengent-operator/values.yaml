@@ -32,6 +32,9 @@ builds:
   trivyImage: ""
   # 每次构建也下载 Java 索引库以扫描 jar / war（约数百 MB，K8s 构建机不缓存漏洞库）；默认关闭，报告中注明未扫描 Java 归档。
   javaDB: false
+  # 可选的预置 PVC（必须先在 opengent-builds 中创建）。挂载到构建 Pod 后跨构建复用基础镜像与漏洞库；为空时使用每次构建的 emptyDir。
+  baseCacheClaim: ""
+  trivyCacheClaim: ""
 
 # 两个副本以 Lease 选主，只有主副本调和实例并连接 Tunnel Hub。
 replicaCount: 2

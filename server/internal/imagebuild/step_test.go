@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,47 @@ func fakeBuild(t *testing.T, e *stepEnv, mode string) {
 	_ = tw.Close()
 	if err := os.WriteFile(filepath.Join(e.work, WorkOut, OutputFile), buf.Bytes(), 0o644); err != nil { //nolint:gosec // 测试文件
 		t.Fatal(err)
+	}
+}
+
+func TestBaseCacheStoreAndReuse(t *testing.T) {
+	root := t.TempDir()
+	ref, platform := "registry.example/runtime@sha256:"+strings.Repeat("a", 64), "linux/amd64"
+	img, err := mutate.AppendLayers(empty.Image, tarLayer(t, tar.Header{Name: "opt/runtime/base"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := img.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf, err := img.Manifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Base{Digest: d.String()}
+	for _, l := range mf.Layers {
+		b.Layers = append(b.Layers, l.Digest.String())
+	}
+	if err := storeBaseCache(root, ref, platform, img, b); err != nil {
+		t.Fatal(err)
+	}
+	got, err := cachedBase(root, ref, platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Digest != b.Digest || !slices.Equal(got.Layers, b.Layers) {
+		t.Fatalf("cached base mismatch: got=%+v want=%+v", got, b)
+	}
+	active := t.TempDir()
+	if err := activateBaseCache(active, root, ref, platform, got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openLayoutImage(filepath.Join(active, Layout), filepath.Join(active, Digest)); err != nil {
+		t.Fatalf("activated cache is not a readable OCI layout: %v", err)
+	}
+	if target, err := os.Readlink(filepath.Join(active, Layout)); err != nil || !strings.Contains(target, filepath.Join("base", cacheKey(ref, platform), Layout)) {
+		t.Fatalf("unexpected activated cache link %q: %v", target, err)
 	}
 }
 
