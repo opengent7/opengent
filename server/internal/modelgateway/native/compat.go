@@ -1,5 +1,5 @@
 // 来源：yetone/magpie internal/gateway/gateway.go 的 withFields（同协议直通按路由改写 model，rewriteModel）
-// @48e59c5b8908（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
+// @f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
 // OpenGent 改动（D-078，只在内存中）：只迁 §6.3.2 对照表列出的同协议改写——按路由改写 `model`；新写 Chat 流式请求补
 // `stream_options.include_usage`（否则上游不报告用量，计量不完整）。其余按供应商的正文改写（thinking、metadata、
 // 计费行、工具 schema 等）与按错误正文学习后重发不迁入。

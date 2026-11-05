@@ -192,6 +192,29 @@ func TestRestDurations(t *testing.T) {
 	}
 }
 
+func TestShorterFailureDoesNotShortenExistingRest(t *testing.T) {
+	reg, clk := newTestRegistry()
+	s := reg.Tenant("tnt_a")
+	c := Candidates(testMembers(), nil)[0]
+
+	long := s.Failed(c, modelgateway.ErrorRateLimited, 10*time.Minute)
+	if got := long.Until.Sub(clk.Now()); got != 10*time.Minute {
+		t.Fatalf("initial rest %v, want 10m", got)
+	}
+	short := s.Failed(c, modelgateway.ErrorUpstreamHTTP, 0)
+	if got := short.Until.Sub(clk.Now()); got != 10*time.Minute {
+		t.Fatalf("short failure shortened rest to %v", got)
+	}
+	if short.By != long.By {
+		t.Fatalf("rest reason changed from %q to %q", long.By, short.By)
+	}
+
+	clk.advance(10 * time.Minute)
+	if _, ok := s.RestOf(c); ok {
+		t.Fatal("rest must end at the original deadline")
+	}
+}
+
 func TestSinkWithinMember(t *testing.T) {
 	reg, clk := newTestRegistry()
 	s := reg.Tenant("tnt_a")

@@ -8,7 +8,7 @@
 // 租户，也不在请求之外持有任何凭据或正文。会话粘连只保存会话键的哈希（D-078），带过期时间，不落盘、不进日志。失败分类只看
 // 插件给出的错误类别、HTTP 状态码与 Retry-After，不读错误正文。
 //
-// 来源：yetone/magpie@48e59c5b8908（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）的 internal/gateway/routing.go、
+// 来源：yetone/magpie@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）的 internal/gateway/routing.go、
 // weighted.go、sink.go、rpm.go、concurrency.go、fallback.go（首字节之前的切换）、affinity.go 与 internal/provider/
 // concurrency.go、group.go；逐文件的改动见各文件头。
 package route

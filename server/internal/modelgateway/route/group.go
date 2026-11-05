@@ -1,5 +1,5 @@
 // 来源：yetone/magpie internal/provider/group.go 的成员展开（一个路由组的成员按顺序展开为"供应商 × Key / 账户"候选，
-// fallback.go 的 candidate 列表）@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// fallback.go 的 candidate 列表）@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：路由组 slug → 成员来自 OpenGent 已发布的不可变版本（members_snapshot，由 Host 经 service 读取），不维护
 // 第二套 group/* 配置，也不迁 groupmatch.go / grouprule.go 的模式匹配与规则（成员在发布时已经是确定的连接与后端模型）；
 // 账户来自 model_gateway_accounts（启用的、按创建顺序），不读 providers.json / logins.json。

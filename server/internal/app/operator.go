@@ -169,6 +169,7 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 		agent.SetBuilds(operator.BuildOptions{
 			Cluster:   &k8s.BuildClient{Client: t.mgr.GetClient(), Reader: t.mgr.GetAPIReader(), Clientset: t.clientset},
 			StepImage: t.opts.Image, BuildKitImage: t.opts.BuildKitImage, TrivyImage: t.opts.TrivyImage, ScanJavaDB: t.opts.BuildJavaDB,
+			BaseCacheClaim: t.opts.BuildBaseCacheClaim, TrivyCacheClaim: t.opts.BuildTrivyCacheClaim,
 			Egress: t.egress, EgressProxy: proxyIP,
 		})
 		agent.CleanupOrphanBuilds(ctx)

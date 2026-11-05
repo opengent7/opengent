@@ -3,7 +3,7 @@
 // 响应（含流式事件）的 `id`、`model`、`usage` 中的各 Token 计数、`stop_reason` / `finish_reason`——只用于路由与用量
 // 统计。其余请求与响应内容不进入任何返回值、日志或错误；白名单的增减需要追加决策。
 //
-// 来源：yetone/magpie@48e59c5b8908（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。本文件的 Usage / add 取自
+// 来源：yetone/magpie@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。本文件的 Usage / add 取自
 // internal/gateway/ir.go，aUsage / aCacheCreation 取自 anthropic.go，cUsage 取自 chat.go，rUsage 取自 responses.go，
 // upstreamStop 取自 upstream.go。OpenGent 改动：Usage 删掉 Upstream（OpenRouter 的 provider 字段）、RequestID
 // （Host 从响应头取）与 ErrType（上游 error.type）；upstreamStop 不再读取 Responses 的 status / incomplete_details。

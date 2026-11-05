@@ -168,6 +168,29 @@ func TestValidateInstanceClass(t *testing.T) {
 	}
 }
 
+func TestClassAllowsTarget(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		allowed        []string
+		allowMemberSSH bool
+		target         string
+		memberOwned    bool
+		want           bool
+	}{
+		{"admin target by type", []string{"docker"}, false, "docker", false, true},
+		{"admin target not in types", []string{"docker"}, true, "ssh", false, false},
+		{"admin ssh target in types", []string{"docker", "ssh"}, false, "ssh", false, true},
+		{"member target with switch", []string{"docker"}, true, "ssh", true, true},
+		{"member target without switch even if ssh allowed", []string{"docker", "ssh"}, false, "ssh", true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ClassAllowsTarget(tt.allowed, tt.allowMemberSSH, tt.target, tt.memberOwned); got != tt.want {
+				t.Fatalf("ClassAllowsTarget = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestTargetTypeAllowed(t *testing.T) {
 	tests := []struct {
 		name    string

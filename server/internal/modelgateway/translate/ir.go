@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/ir.go 与 format.go@48e59c5b8908（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
+// 来源：yetone/magpie internal/gateway/ir.go 与 format.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
 // OpenGent 改动（D-078）：去掉 Gemini、网页搜索、图片输出、密封推理（redacted_thinking / encrypted_content，只在同协议
 // 直通时有意义，由 native 原样转发）、auto mode 安全审查、Grok、续写（Resume）与客户端仿冒相关字段；Usage 只保留
 // Token 计数与 Served（不含 Upstream / RequestID / ErrType）；错误事件不携带上游错误文本与错误码；decodeJSON 换回

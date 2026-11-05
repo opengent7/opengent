@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/request_bounds.go@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/request_bounds.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：从 Server 方法改为独立函数，上限由调用方按 config（model_gateway.max_request_bytes /
 // model_gateway.request_read_timeout）传入；错误文案不回显客户端发来的 Content-Encoding 取值与解码器错误。zstd 解码器的
 // 内存上限与上游相同（DefaultBodyLimit，限制窗口大小），解码后的字节数仍受本次上限约束。读取截止时间是套接字的墙钟

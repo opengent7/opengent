@@ -10,7 +10,7 @@
 // 分类，不回显给客户端（由 Host 用 WriteError 写 OpenGent 的固定文案）。
 //
 // 来源：同协议直通重写自 yetone/magpie internal/gateway/gateway.go 的 passthrough / forwardOnce / forward
-// @48e59c5b8908（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），只保留设认证头、anthropic-version / anthropic-beta
+// @f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），只保留设认证头、anthropic-version / anthropic-beta
 // 透传、按路由改写 model 与流式复制；认证头选择来自上游 f8214ec9（auth.go）。
 package native
 
@@ -39,7 +39,7 @@ import (
 const PluginKey = "opengent"
 
 // Version 是自有内核的派生版本（契约 og-model-gateway-plugin-v1）。
-const Version = "1.0.0-magpie.48e59c5b8908"
+const Version = "1.0.0-magpie.f0b99745ed05"
 
 // defaultAnthropicVersion 是客户端没有给出 anthropic-version 时发给 Anthropic 上游的版本。
 const defaultAnthropicVersion = "2023-06-01"

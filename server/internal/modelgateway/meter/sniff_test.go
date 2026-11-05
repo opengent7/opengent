@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/sniff_test.go@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/sniff_test.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：改包名与协议常量（wire），write / usage 改为导出的 Write / Usage；去掉 gemini 用例（首批不开放）。
 
 package meter

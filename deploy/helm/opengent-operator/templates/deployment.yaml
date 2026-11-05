@@ -71,6 +71,14 @@ spec:
             - name: OPENGENT_OPERATOR_BUILD_JAVA_DB
               value: "1"
             {{- end }}
+            {{- with .Values.builds.baseCacheClaim }}
+            - name: OPENGENT_OPERATOR_BUILD_BASE_CACHE_CLAIM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.builds.trivyCacheClaim }}
+            - name: OPENGENT_OPERATOR_BUILD_TRIVY_CACHE_CLAIM
+              value: {{ . | quote }}
+            {{- end }}
           ports:
             - name: metrics
               containerPort: 8080

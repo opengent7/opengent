@@ -19,6 +19,7 @@ import {
 } from "~/components/ui/dialog";
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldError,
   FieldGroup,
@@ -77,6 +78,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
         .min(1, t("config:classes.validation.targetTypes")),
       allowed_project_ids: z.array(z.string()),
       default: z.boolean(),
+      allow_member_ssh_targets: z.boolean(),
     })
     .refine((v) => !(v.allowed_target_types.includes("docker") && v.sandbox_level === "kata"), {
       path: ["sandbox_level"],
@@ -85,6 +87,10 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
     .refine((v) => !(v.allowed_target_types.includes("ssh") && v.sandbox_level !== "standard"), {
       path: ["sandbox_level"],
       message: t("config:classes.validation.sshStandard"),
+    })
+    .refine((v) => !(v.allow_member_ssh_targets && v.sandbox_level !== "standard"), {
+      path: ["allow_member_ssh_targets"],
+      message: t("config:classes.validation.memberSSHStandard"),
     })
     .refine((v) => !v.default || v.allowed_project_ids.length === 0, {
       path: ["default"],
@@ -104,6 +110,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
           allowed_target_types: initial.allowed_target_types as Values["allowed_target_types"],
           allowed_project_ids: initial.allowed_project_ids,
           default: initial.default,
+          allow_member_ssh_targets: initial.allow_member_ssh_targets,
         }
       : {
           key: "",
@@ -115,6 +122,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
           allowed_target_types: ["docker"],
           allowed_project_ids: [],
           default: false,
+          allow_member_ssh_targets: false,
         },
   });
   const save = useApiMutation({
@@ -129,6 +137,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
         allowed_target_types: v.allowed_target_types,
         allowed_project_ids: v.allowed_project_ids,
         default: v.default,
+        allow_member_ssh_targets: v.allow_member_ssh_targets,
       };
       return initial
         ? api.instanceClasses.update({ path: { class: initial.id }, body })
@@ -141,7 +150,8 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
 
   const level = useWatch({ control: form.control, name: "sandbox_level" });
   const allowedTargetTypes = useWatch({ control: form.control, name: "allowed_target_types" });
-  const sshAllowed = allowedTargetTypes.includes("ssh");
+  const memberSSH = useWatch({ control: form.control, name: "allow_member_ssh_targets" });
+  const sshAllowed = allowedTargetTypes.includes("ssh") || memberSSH;
   // 能运行 gvisor 的是就绪的 Kubernetes 与 Docker 目标（节点需安装 runsc），kata 只有 Kubernetes；SSH 只支持 standard。
   const capable = (targets.data?.items ?? []).filter(
     (x) =>
@@ -254,6 +264,31 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
               />
               <FieldError errors={[errors.allowed_target_types]} />
             </FieldSet>
+            <Field orientation="horizontal" data-invalid={Boolean(errors.allow_member_ssh_targets)}>
+              <Controller
+                control={form.control}
+                name="allow_member_ssh_targets"
+                render={({ field }) => (
+                  <Switch
+                    id="class-member-ssh"
+                    checked={field.value}
+                    onCheckedChange={(checked) => {
+                      field.onChange(checked);
+                      if (checked) {
+                        form.setValue("sandbox_level", "standard", { shouldValidate: true });
+                      }
+                    }}
+                  />
+                )}
+              />
+              <FieldContent>
+                <FieldLabel htmlFor="class-member-ssh">
+                  {t("config:classes.fields.memberSSH")}
+                </FieldLabel>
+                <FieldDescription>{t("config:classes.memberSSHHelp")}</FieldDescription>
+                <FieldError errors={[errors.allow_member_ssh_targets]} />
+              </FieldContent>
+            </Field>
             <Field data-invalid={Boolean(errors.sandbox_level)}>
               <FieldLabel>{t("config:classes.fields.sandbox")}</FieldLabel>
               <Controller

@@ -242,6 +242,10 @@ const maxBlocksPerReport = 500
 // egressBlocks 保存节点上报的出站拦截记录（N5）：只接受该节点上的实例的记录，节点不能写入其他租户或节点的记录。
 func (s *NodeService) egressBlocks(ctx context.Context, nodeID string, m *tunnelv1.EgressBlocks) error {
 	return storeEgressBlocks(ctx, s.store, m, func(q *sqlc.Queries, tenantID, instanceID string) (blockInstance, error) {
+		if ids.Valid(ids.CustomImageBuild, instanceID) {
+			r, err := q.GetNodeImageBuildForBlock(ctx, sqlc.GetNodeImageBuildForBlockParams{TenantID: tenantID, ID: instanceID, BuilderNodeID: text(nodeID)})
+			return blockInstance{ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID, OwnerID: r.OwnerID}, err
+		}
 		r, err := q.GetNodeInstanceForBlock(ctx, sqlc.GetNodeInstanceForBlockParams{TenantID: tenantID, ID: instanceID, NodeID: text(nodeID)})
 		return blockInstance(r), err
 	})
@@ -260,7 +264,7 @@ func storeEgressBlocks(ctx context.Context, st Store, m *tunnelv1.EgressBlocks, 
 		blocks = blocks[:maxBlocksPerReport]
 	}
 	for _, b := range blocks {
-		if !ids.Valid(ids.Tenant, b.GetTenantId()) || !ids.Valid(ids.Instance, b.GetInstanceId()) {
+		if !ids.Valid(ids.Tenant, b.GetTenantId()) || (!ids.Valid(ids.Instance, b.GetInstanceId()) && !ids.Valid(ids.CustomImageBuild, b.GetInstanceId())) {
 			continue
 		}
 		err := st.WithScope(ctx, store.Scope{TenantID: b.GetTenantId()}, func(q *sqlc.Queries) error {
