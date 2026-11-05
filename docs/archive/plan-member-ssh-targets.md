@@ -1,7 +1,7 @@
 # 成员自助接入 SSH 机器：实施方案
 
-> 状态：进行中（P1–P4、P6 核心实现已落地；SSH 安装通知与 P5 成员客户端待后续）
-> 最后核对：2026-11-04（D-093：平台不为成员代为连接 SSH 主机，P5 改为桌面端经成员本机 SSH 安装；同日第 380–382 项确认并实施（D-092）：连接信息只在成员客户端本地、停用冻结与删除即清理、规格开关 `allow_member_ssh_targets`；此前同日所有者分支改用独立参数 `owner_id`。SSH 安装通知、P5 成员客户端向导与真实 Runtime 验收仍未完成）
+> 状态：已完成
+> 最后核对：2026-11-05（P1–P6 全部完成：成员机器接入新节点时通知租户管理员；成员客户端"我的机器"（t3code#68）；真实 Runtime 验收通过，见第十节。有效内容已在 `runtime/`：`ops-ssh-target.md`、`guide-member-client.md`、`guide-admin-tenant.md`、`spec-instance-state-machine.md`）。此前 2026-11-04（D-093：平台不为成员代为连接 SSH 主机，P5 改为桌面端经成员本机 SSH 安装；同日第 380–382 项确认并实施（D-092）：连接信息只在成员客户端本地、停用冻结与删除即清理、规格开关 `allow_member_ssh_targets`；此前同日所有者分支改用独立参数 `owner_id`。SSH 安装通知、P5 成员客户端向导与真实 Runtime 验收仍未完成）
 > 关联代码：server/api/openapi.yaml、server/internal/domain/settings.go、server/internal/domain/visibility_switches.go、server/internal/authz/authz.go、server/internal/service/target.go、server/internal/service/target_ssh_install.go、server/internal/service/instance.go、server/internal/lifecycle/controller.go、server/internal/store/queries/targets.sql、server/internal/store/queries/instances.sql、server/internal/store/migrations/、admin-web/src/features/settings/、admin-web/src/features/machines/、t3code/（成员客户端）
 
 租户管理员增加一个开关：开启时本租户成员可以自己接入**只限 SSH** 的远程机器（`type=ssh` 的执行目标），在桌面端经自己本机的 SSH 安装 Node Agent（或在主机上自行执行安装命令），之后在自己的项目里把实例放到这台机器上。本文说明为什么现在不能直接放开、需要补哪些模型与判定、开关的冻结语义、残余风险，以及 PR 拆分与验收。需求口径以 PRD 为准（§3.2 角色、§6.8.7 机器的共享与分配、§8.5 SSH Host 目标），工程约定以 `AGENTS.md` 为准。
@@ -248,7 +248,7 @@ OR (t.tenant_id = :tenant_id AND t.visibility = 'owner' AND t.owner_id = :owner_
 
 ## 八、待确认
 
-第 380–382 项已于 2026-11-04 确认，见第二节决策 4–7 与 D-092。暂无待确认事项。
+第 380–382 项已于 2026-11-04 确认，见第二节决策 4–7 与 D-092。验收中新发现的第 392 项（成员能否立即清除自己机器上的实例，删除宽限期内的实例会挡住移除机器）记在 `用户待确认下.md`，默认不改，客户端已说明原因。
 
 ## 九、与既有设计的一致性
 
@@ -256,3 +256,10 @@ OR (t.tenant_id = :tenant_id AND t.visibility = 'owner' AND t.owner_id = :owner_
 - 开关沿用 `tenants.security_policy` + `lenient()` 范式，不新增表与接口（`domain/visibility_switches.go` 的同构做法）。
 - 可见范围仍只有 `ListVisibleTargets` 一处查询，调度、列表、实例创建共用，避免出现第二套口径（`AGENTS.md` §3.5）。
 - SSH 目标的隔离等级约束、凭据处理、安装链路全部复用，不引入新的 Provider 分支。
+
+## 十、实施与验收记录
+
+- P1–P4、P6：#363、#364、#366（服务端、Admin Web、SDK、决策 D-091–D-093）。
+- 通知（4.9）：节点注册是成员自行安装时平台唯一能看到的事件，`NodeService.Redeem` 在同一事务中给本租户的租户管理员写站内信 `member_target.node_registered`；平台看不到成员侧的安装失败。集成测试 `TestMemberSSHTargets` 覆盖通知只发给管理员。
+- P5（t3code#68）：个人设置"我的机器"。桌面端主进程自己向平台领取注册令牌（渲染进程不能让主进程执行任意命令），先用无害命令探测认证（密码重试不会重复执行安装），预检与安装经 SSH 标准输入执行，输出隐去令牌；`user@host[:port]` 在主进程解析。Web 端给一次性安装命令。移除时依次删除节点与机器，之后给出卸载命令（`pipefail`、root 无 sudo 也能执行），桌面端可经 SSH 卸载。服务端生成的安装命令同样改为 root 无 sudo 也能执行。
+- 真实验收（2026-11-05，开发机）：Compose 平台（开发模式，`http://localhost` 平台地址）+ 真实 Runtime 镜像 + OrbStack Debian 12 arm64 机器作为成员的 SSH 主机，桌面端为 `OPENGENT_REMOTE=1` 开发构建，用例 `admin-web/e2e-live/member-ssh-machines.spec.ts`（`E2E_MEMBER_SSH_HOST`）3/3 通过：经本机 SSH 安装、节点就绪、管理员收到通知且对机器只读、实例在成员机器上运行、关闭开关后新建机器与新放置被拒而运行中实例重启回到原节点、重新开启恢复、仍有实例时移除被拒并说明原因、清除后移除、经 SSH 卸载后主机上不再有 Node Agent。验收中发现并修复：主机串 `user@host` 被重复拼接用户名、冻结原因未传到桌面端、卸载缺 `pipefail`、root 无 sudo、安装输出带颜色控制符。

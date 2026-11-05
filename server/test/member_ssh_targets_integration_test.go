@@ -188,6 +188,14 @@ func TestMemberSSHTargets(t *testing.T) {
 		items, _ := c.do(http.MethodGet, "/targets/"+mine+"/nodes", nil, bearer(w.memberA), h).body["items"].([]any)
 		return len(items) == 1 && items[0].(map[string]any)["status"] == "ready"
 	})
+	// 新节点接入成员机器时，租户管理员收到站内信（4.9）；成员自己不收。
+	admins := countRows(t, `SELECT count(*) FROM memberships WHERE tenant_id = $1 AND role = 'tenant_admin' AND status = 'active'`, w.tenantA)
+	if admins == 0 {
+		t.Fatal("tenant A has no active admin")
+	}
+	assertCount(t, `SELECT count(*) FROM notifications n JOIN memberships m ON m.user_id = n.user_id AND m.tenant_id = n.tenant_id
+		WHERE n.type = 'member_target.node_registered' AND n.data->>'node_id' = $1 AND m.role = 'tenant_admin'`, nodeID, admins)
+	assertCount(t, `SELECT count(*) FROM notifications WHERE type = 'member_target.node_registered' AND user_id = $1`, memberID, 0)
 	// 规格没有开启开关时不能用成员机器（allowed_target_types 只有 docker）；成员机器只有标准隔离，更高等级的规格不能开启。
 	r = createInstance(w.memberA, "class-off", mine)
 	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
