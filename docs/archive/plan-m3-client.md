@@ -1,7 +1,7 @@
 # M3 执行计划：用户前端（T3 Code 改造版 Web 与桌面端）
 
-> 状态：进行中
-> 最后核对：2026-10-26（D1、D2 当前自签名方案与 D-087：主仓库 main `3fe1e41f`；镜像 main `bc33db4c05`；其余项保留原核对记录）
+> 状态：已完成
+> 最后核对：2026-11-05（全部任务完成，移入 archive；有效内容在 `runtime/guide-member-client.md`、`runtime/arch-client.md`、`runtime/ops-desktop-release.md`）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087：主仓库 main `3fe1e41f`；镜像 main `bc33db4c05`；其余项保留原核对记录）
 > 关联代码：t3code/、server/api/openapi.yaml、server/internal/gateway/、server/internal/auth/、server/internal/oginit/、server/internal/runtimeagent/、runtime/Dockerfile、admin-web/
 
 本文把需求文档（`prd-opengent.md` v1.31）§17.1 中的 M3 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§11 用户前端、§7.3 / §7.4 平台身份与唤醒、§6.2 / §6.5 凭据），工程约定以 `AGENTS.md` 为准；T3 Code 子模块内的修改同时遵循 `t3code/AGENTS.md` 与上游工具链（Effect 4、`vp`、pnpm）。M0 的源码调研与实测结论见 `research-t3code-poc.md`（第 3、4.7、4.8 节），M1a / M1b 的平台现状见 `docs/runtime/`。
