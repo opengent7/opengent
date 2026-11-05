@@ -9,7 +9,7 @@
 ## D-094 T3 Code 基线更新到上游 main `bb4afa5425`（v0.1.7 之后 25 个提交，2026-11-05，有效）
 
 - 背景：上游 main 已到 `bb4afa5425c52104a9261fa2d022cb8ba2fcc099`（`v0.1.7` 之后 25 个提交；最新 nightly `v0.1.7-nightly.20261104.4151` 同样落后 25 个提交）。核对时还发现，上一轮 v0.1.5 合并（t3code#66）在上游重构过的文件里丢失了部分 OpenGent 改动：桌面平台模式的首次启动判断、实例最近会话记录、跨模式通知、平台实例的版本不一致提示豁免、平台模型缺失的发送说明。
-- 决策：以 `bb4afa5425` 为源码基线，在镜像 `main` 上做真实合并（保留双方历史），并按合并前 OpenGent 树逐文件核对 OpenGent 引用，在上游新结构上补回上述改动（t3code#67）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.7`；平台 Runtime 仍以源码归档制品为准。上游 `engines.node` 改为 26.12.1，CLI 归档构建（`runtime/t3/build.Dockerfile`）随之整体改用 `node:26.12.1-bookworm`，从 npm 安装 corepack（Node 25 起不再自带），并安装归档步骤需要的 `patchelf`。
+- 决策：以 `bb4afa5425` 为源码基线，在镜像 `main` 上做真实合并（保留双方历史），并按合并前 OpenGent 树逐文件核对 OpenGent 引用，在上游新结构上补回上述改动（t3code#67）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.7`；平台 Runtime 仍以源码归档制品为准。上游 `engines.node` 改为 26.12.1，CLI 归档构建（`runtime/t3/build.Dockerfile`）随之整体改用 `node:26.12.1-bookworm`，从 npm 安装 corepack（Node 25 起不再自带），并安装归档步骤需要的 `patchelf`。上游 T3 现在先监听端口、在处理器就绪前对请求回 503；Runtime Agent 的就绪判断随之改为不把 503 当作就绪，否则控制面会在 T3 能处理请求前把实例视为就绪（Runtime 冒烟检查 `TestRealRuntimeMCPEndpoint` 发现）。
 - 影响：之后每次合并上游，除"OpenGent 引用数不减少"的检查外，还要和合并前的 OpenGent 树比较，不能只和镜像 `main` 比较——后者可能已经带着上一轮的丢失。上游删除的测试（欢迎向导隐藏使用说明、平台 Provider 设置只读）以及 OpenGent 组件测试迁移到 `*.browser.test.tsx` 作为后续工作，不阻塞本次基线。
 
 ## D-093 平台不为成员代为连接 SSH 主机，成员机器由桌面端经本机 SSH 安装（2026-11-04，有效）

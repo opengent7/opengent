@@ -2,22 +2,21 @@
 # JS bundle → Node 单可执行文件（build-exe）→ resource-monitor（Rust）→ build-cli-archive.ts。
 # node-pty 在 Linux 上没有预编译包，需要在目标架构上编译，因此按目标平台构建（不交叉编译）。
 # 构建上下文是 t3code 的 git archive（只含已提交的文件，不含 .repos），见 scripts/build-t3-runtime.sh。
-# build-exe 用 Node 的单可执行文件（SEA）构建，需要 Node ≥ 25.7；上游 CI 由全局 vp 按 VP_NODE_VERSION 下载。
-# 这里从官方镜像取同版本的 node，只在 build-exe 步骤中使用；其余步骤按上游 engines 使用 Node 24。
-FROM node:26.8.2-bookworm-slim AS sea-node
-
-FROM node:24-bookworm AS build
+# 上游 engines 固定 Node 版本，build-exe 的单可执行文件（SEA）也要求与它完全一致；
+# 整个构建都用这一版本的官方镜像，升级上游时随 t3code/package.json 的 engines.node 一起改。
+FROM node:26.12.1-bookworm AS build
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
 # pnpm 11 不读 NPM_CONFIG_REGISTRY（只认 pnpm_config_* 与 .npmrc），三处都写上，换源时 npm / corepack / pnpm 一致。
 ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} pnpm_config_registry=${NPM_CONFIG_REGISTRY} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY}
 RUN printf 'registry=%s\n' "${NPM_CONFIG_REGISTRY}" > /root/.npmrc
 RUN apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update \
- && apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 install -y --no-install-recommends build-essential python3 pkg-config libsecret-1-dev curl ca-certificates git \
+ && apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 install -y --no-install-recommends build-essential python3 pkg-config libsecret-1-dev curl ca-certificates git patchelf \
  && rm -rf /var/lib/apt/lists/*
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
 # 上游 CI 全局安装 vp；这里用工作区依赖中的 vp（build-exe 会直接调用它）。
 ENV PATH=/src/node_modules/.bin:/root/.cargo/bin:${PATH}
-RUN corepack enable
+# Node 25 起官方镜像不再自带 corepack，先从 npm 安装。
+RUN npm install -g corepack && corepack enable
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
@@ -25,16 +24,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 # 与上游 release.yml 一致：构建前把各包版本对齐到发布版本（t3 --version 与归档名使用它）。
 ARG T3_VERSION
 RUN node scripts/update-release-package-versions.ts "${T3_VERSION}"
-# 与上游 apps/server/vite.config.ts 的 SEA_NODE_VERSION 保持一致。
-ENV VP_NODE_VERSION=26.8.2
+# 与上游 engines.node 保持一致。
+ENV VP_NODE_VERSION=26.12.1
 # T3_BUILD_PROXY 只用于两处外部下载：Web 构建插件 third-party-licenses 从 raw.githubusercontent.com 下载 SPDX 许可证数据
 #（Node 的 fetch 需要 NODE_USE_ENV_PROXY=1 才读代理变量），以及 cargo 从 crates.io 下载依赖。apt、npm 不经过它。
 ARG T3_BUILD_PROXY=
 RUN if [ -n "${T3_BUILD_PROXY}" ]; then export HTTPS_PROXY="${T3_BUILD_PROXY}" HTTP_PROXY="${T3_BUILD_PROXY}" NODE_USE_ENV_PROXY=1; fi; \
     # 版本对齐后 vp run 会重新执行 pnpm install；默认约 2 GB 的堆在小内存主机上不够。
     NODE_OPTIONS=--max-old-space-size=3584 pnpm exec vp run --filter t3 build
-COPY --from=sea-node /usr/local/bin/node /opt/sea-node/bin/node
-RUN PATH=/opt/sea-node/bin:$PATH node apps/server/scripts/cli.ts build-exe --verbose
+RUN node apps/server/scripts/cli.ts build-exe --verbose
 RUN --mount=type=cache,target=/root/.cargo/registry \
     if [ -n "${T3_BUILD_PROXY}" ]; then export CARGO_HTTP_PROXY="${T3_BUILD_PROXY}"; fi; \
     cargo build --release --manifest-path native/resource-monitor/Cargo.toml

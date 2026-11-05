@@ -460,6 +460,29 @@ func TestReadinessRequiresAResponse(t *testing.T) {
 	}
 }
 
+func TestReadinessWaitsForT3ToServe(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		ready  bool
+	}{
+		{"serving", http.StatusOK, true},
+		{"redirect", http.StatusFound, true},
+		{"listening before handlers attach", http.StatusServiceUnavailable, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer t3.Close()
+			a := &Agent{cfg: Config{RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"), Logger: quiet}}
+			if got := a.runtimeAnswers(); got != tc.ready {
+				t.Fatalf("ready = %v, want %v", got, tc.ready)
+			}
+		})
+	}
+}
+
 func TestManagedOnlyCapabilityResultsReachControlPlane(t *testing.T) {
 	removed := []string{"claude-code skill personal", "codex mcp notes", "claude-code plugin demo@example"}
 	for _, operation := range []string{"start", "sync", "partial failure"} {
