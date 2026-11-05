@@ -36,7 +36,9 @@ RUN apt-get update \
 RUN groupadd -g 10001 agent && useradd -m -u 10001 -g agent -s /bin/bash agent && chmod 0700 /home/agent \
  && groupadd -g 10002 og-runtime && useradd -M -d /nonexistent -u 10002 -g og-runtime -s /usr/sbin/nologin og-runtime \
  && mkdir -p /workspace && chown agent:agent /workspace
+# npm 下载可选依赖（Codex 的平台二进制）失败时只告警，镜像照样构建成功而 Codex 无法启动：安装后实际运行一次，失败即构建失败。
 RUN npm install -g "@openai/codex@${CODEX_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+ && codex --version && claude --version \
  && npm cache clean --force
 # T3 Runtime（M3 R-B）：优先安装从私有镜像源码构建的 CLI 归档（make t3-runtime → .build/t3-archive/*.tar.gz，含平台模式改动）；
 # 没有归档时退回 npm 上同版本的上游包（只用于本地开发，平台模式改动不生效）。安装来源记录在 /opt/t3/SOURCE。

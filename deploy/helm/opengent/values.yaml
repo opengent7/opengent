@@ -124,10 +124,11 @@ tunnel:
     credentialAddr: ""
 
 # 模型网关插件（M6 L，D-077；docs/runtime/arch-model-gateway.md）：挂在 Gateway 的模型凭据代换端点（8446）上，随 Gateway
-# 镜像发布，不新增进程。默认关闭：关闭时 `/m/` 一律 404，实例只用模型供应商。打开时要求 tunnel.credentialPublicAddr
-# （Chart 只在它非空时监听 8446）。enabled 同时下发给控制面（决定实例配置是否带网关条目）与 Gateway，其余只给 Gateway。
+# 镜像发布，不新增进程。默认开启（D-095）：只让 `/m/` 可用，实例是否经模型网关由租户策略 instance_model_gateway 决定（默认关闭）；
+# 设为 false 时 `/m/` 一律 404，实例只用模型供应商。开启时要求 tunnel.credentialPublicAddr（Chart 只在它非空时监听 8446）。
+# enabled 同时下发给控制面（决定实例配置是否带网关条目）与 Gateway，其余只给 Gateway。
 modelGateway:
-  enabled: false
+  enabled: true
   # 控制面把超过该时长仍未结束的模型网关尝试标为 unknown（Go duration，最短 5 分钟）。
   attemptUnknownAfter: 1h
   # 外部后端实际费用的周期同步间隔（第 202 项，Go duration）：0s（默认）不做周期同步，租户管理员手动同步；1h–24h 时对租户安全策略开启了

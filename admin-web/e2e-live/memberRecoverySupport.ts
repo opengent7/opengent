@@ -513,6 +513,8 @@ export async function pickModel(
   // when this very instance already has the model selected.
   if ((await option.getAttribute("data-selected")) === null) {
     await option.click();
+    // T3 v0.1.7 keeps the picker open after choosing a model of another provider instance.
+    if (await picker.isVisible()) await page.keyboard.press("Escape");
     await expect(picker).toBeHidden();
     option = await openOnInstance();
   }

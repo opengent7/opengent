@@ -21,8 +21,8 @@ x-platform-env: &platform-env
   OPENGENT_OBJECTSTORE__ACCESS_KEY: ${OPENGENT_OBJECTSTORE__ACCESS_KEY:-}
   OPENGENT_OBJECTSTORE__SECRET_KEY: ${OPENGENT_OBJECTSTORE__SECRET_KEY:-}
   OPENGENT_OBJECTSTORE__ADDRESSING_STYLE: ${OPENGENT_OBJECTSTORE__ADDRESSING_STYLE:-auto}
-  # 模型网关插件（Gateway 代换端点上的 `/m/`，M6 L）：控制面与 Gateway 读取同一个开关，默认关闭。
-  OPENGENT_MODEL_GATEWAY__ENABLED: ${OPENGENT_MODEL_GATEWAY__ENABLED:-false}
+  # 模型网关（Gateway 代换端点上的 `/m/`，M6 L）：控制面与 Gateway 读取同一个开关，默认开启（D-095）；实例是否经网关由租户策略决定。
+  OPENGENT_MODEL_GATEWAY__ENABLED: ${OPENGENT_MODEL_GATEWAY__ENABLED:-true}
   # 控制面把超过该时长仍未结束的模型网关尝目标记为 unknown（默认 1 小时，最短 5 分钟）。
   OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER: ${OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER:-1h}
   # 外部后端实际费用的周期同步间隔（第 202 项）：0s（默认）不做周期同步，只能由租户管理员手动同步；1h–24h 时对开启了“记录后端实际费用”
