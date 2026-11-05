@@ -1,7 +1,7 @@
 # OpenGent 远程 Coding Agent 控制平台：需求设计文档
 
 > 状态：有效
-> 最后核对：2026-10-26（基线提交 3fe1e41f；更新桌面自签名要求与 D2 状态：D-087；其余内容保留原核对记录）。此前 2026-10-23（自定义镜像的规范形式：D-081）
+> 最后核对：2026-11-05（T3 Code 基线：D-094）。此前 2026-10-26（基线提交 3fe1e41f；更新桌面自签名要求与 D2 状态：D-087；其余内容保留原核对记录）。此前 2026-10-23（自定义镜像的规范形式：D-081）
 > 关联代码：server/、t3code/、deploy/
 
 | 项目 | 内容 |
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 摘要 |
 | --- | --- | --- |
+| v1.32 | 2026-11-05 | T3 源码基线更新为上游 main `bb4afa5425`（`v0.1.7` 之后 25 个提交），Runtime npm 回退版本 `t3@0.1.7`（D-094、11.6）。 |
 | v1.31 | 2026-10-26 | 当前桌面交付采用自签名，D2 当前自签名方案已完成，CI 执行证据单独跟踪；公共可信证书与公证改为未来可选扩展，保留安装与自动更新的要求及实际验收记录，明确本地与 CI 的签名材料保护及系统信任边界（11.9、17、18；D-087）。 |
 | v1.30 | 2026-10-23 | 自定义镜像改为结构化规范（apt / npm / pip 包、环境变量、文件、构建命令），平台渲染 Dockerfile，不开放自由 Dockerfile 片段；项目自用镜像需租户管理员审批（9.6；D-081）。 |
 | v1.29 | 2026-10-19 | 明确 M5 V3 首轮仅实现平台运行的 Runtime 环境自检，完整门禁 B 的 T3 RPC 用例后续扩展（9.4；D-070）。 |
@@ -1213,7 +1214,7 @@ Agent Definition（claude-code）
         └── 兼容 Runtime 版本范围（>= rt-1.3.0）
 
 Runtime Version（rt-1.3.0）
-  ├── T3 Code 私有镜像版本（基于上游 main 固定提交或正式标签，如 `v0.0.46-nightly.20261013.3042` / v0.0.46 + OpenGent 补丁）、Runtime Agent 版本、基础镜像 digest
+  ├── T3 Code 私有镜像版本（基于上游 main 固定提交或正式标签，如 `v0.1.7` / 上游 main + OpenGent 补丁）、Runtime Agent 版本、基础镜像 digest
   ├── 能力声明摘要（来自环境描述符，供兼容判断）
   ├── 最低客户端版本（用户 Web / Electron / 移动端）
   └── 状态：testing → published → deprecated → blocked
@@ -1661,7 +1662,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 ### 11.6 上游同步策略
 
-1. T3 Code 私有镜像是独立的**私有**仓库（`opengent7/t3code`，上游镜像加 OpenGent 改动；GitHub Fork 不能设为私有，因此不使用 Fork 功能），以 submodule 引入主仓库，保留上游历史；上游同步方式见 `docs/runtime/ops-t3code-sync.md`。基线锁定上游 main 的固定提交，优先选择带 npm 制品的 nightly 标签（本次升级目标 `v0.0.46-nightly.20261013.3042`，`5d6e4192bf`；见 D-035 与同步手册），源码子模块与 `runtime/Dockerfile` 的 npm 版本必须同步，上游发布包含所需能力的正式标签后改为锁定标签；此后每月合并一次上游，合并目标优先选择正式标签。注意 v0.0.45 不包含环境内浏览器标签页、细分权限范围与 `t3 auth pairing create --scope <scope>`（可重复），不能作为基线。
+1. T3 Code 私有镜像是独立的**私有**仓库（`opengent7/t3code`，上游镜像加 OpenGent 改动；GitHub Fork 不能设为私有，因此不使用 Fork 功能），以 submodule 引入主仓库，保留上游历史；上游同步方式见 `docs/runtime/ops-t3code-sync.md`。基线锁定上游 main 的固定提交，优先选择与 main 接近的正式或 nightly 标签；当前基线为上游 main `bb4afa5425c52104a9261fa2d022cb8ba2fcc099`（见 D-094 与同步手册），源码子模块与 `runtime/Dockerfile` 的 npm 回退版本保持可追溯；此后每月合并一次上游，合并目标优先选择正式标签。注意 v0.0.45 不包含环境内浏览器标签页、细分权限范围与 `t3 auth pairing create --scope <scope>`（可重复），不能作为基线。
 2. 改动优先放在新增包（`packages/opengent-*`）和少数扩展点（见 11.7），避免散落修改业务组件。
 3. 客户端的 OpenGent 改动用构建期开关（例如 `OPENGENT_REMOTE=1`）控制，便于与上游行为对比回归。
 4. 为改造点建立 E2E 回归用例（Playwright 覆盖 Web 与桌面端），每次合并上游后在真实实例上运行。

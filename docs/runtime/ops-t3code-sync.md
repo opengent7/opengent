@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-10-24（t3code#55 固定 node-pty 后，e94b3e9e4 起按已提交的构建 Dockerfile 直接构建，不再需要临时固定；同日制品构建：运行时外部依赖不经锁文件安装导致的 `ERR_PNPM_UNUSED_PATCH`；此前 2026-10-14，M3 R-B）
+> 最后核对：2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、t3code/、.gitmodules、runtime/Dockerfile
 
 ## 仓库布局
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-本地升级目标为 `v0.0.46-nightly.20261013.3042`（`5d6e4192bfcf9eca09741605e12c72b5970025e4`），`runtime/Dockerfile` 安装同版本的 npm 包 `t3@0.0.46-nightly.20261013.3042`。正式版仍为 v0.0.45，缺少 PRD 要求的能力；选用已发布 npm 制品的 nightly，不直接使用未发布制品的上游 main。目标标签已在私有镜像中可取，镜像 `main` 已于 2026-10-14 快进到该提交（`main` 上没有 OpenGent 补丁）；Runtime 冒烟检查已在测试主机通过，PRD §11.6 的客户端回归本次按决定跳过。M0 的旧基线与历史验证证据保持不变。
+当前基线为上游 `main` 的 `bb4afa5425c52104a9261fa2d022cb8ba2fcc099`（`v0.1.7` 之后 25 个提交；同期 nightly 同样落后，因此直接选 main），经 t3code#67 合并进镜像 `main`（D-094）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.7`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
@@ -50,6 +50,8 @@ scripts/sync-t3code-upstream.sh
    # 解决冲突；OpenGent 改动应集中在 packages/opengent-* 与 PRD §11.7 的扩展点中
    ```
 
+   解决冲突后逐文件核对 OpenGent 改动没有丢失：对合并前后都存在、且 OpenGent 改过的上游文件，比较 `grep -ci opengent` 的计数，减少的逐个说明（上游删除了该文件、逻辑移到了别处）或补回。比较对象是**上一轮正确合并之前**的 OpenGent 树，而不只是镜像 `main`：v0.1.5 合并（t3code#66）在上游重构过的文件里丢失过 OpenGent 改动，只和 `main` 比较发现不了（D-094）。随后运行 `pnpm typecheck`、`pnpm lint`、`pnpm knip:check`、各包测试以及 Web 的默认构建与 `OPENGENT_REMOTE=1` 构建；失败的测试在纯上游工作树上复跑，区分环境问题和合并回归。
+
    若当前基线没有 OpenGent 补丁，并且 `git merge-base --is-ancestor <基点> <标签>` 对当前 HEAD、本地 `main` 和 `origin/main` 均成功，可直接 `git switch --detach <标签>`，不需要创建合并提交。任一检查失败时，先审查独有提交并合并，不能跳过本地改动。镜像中必须已有目标标签，确保其他开发者能够获取该 gitlink。
 
 3. 同步修改 `runtime/Dockerfile` 的 `T3_VERSION`，避免源码和实例 Runtime 版本分离。检查 og-init 的启动、配对与会话 CLI，Runtime Agent 的编排协议、活跃度读取和 Provider 设置是否兼容。构建新镜像后运行 `OPENGENT_TEST_RUNTIME_IMAGE=<镜像> go test -tags=integration -run '^TestRealRuntimeImage$' -count=1 ./test/`（在 `server/` 中）。这是 Runtime 冒烟检查；PRD §11.6 的真实实例 Web / Electron 回归仍需单独执行。
@@ -65,6 +67,7 @@ Runtime 镜像安装从私有镜像源码构建的 `t3`（含平台模式等改�
    make t3-runtime T3_PLATFORM=linux/arm64                              # 本机（Apple Silicon）
    DOCKER_HOST=ssh://<amd64 主机> make t3-runtime T3_PLATFORM=linux/amd64  # 或任意 amd64 Docker
    ```
+   构建镜像的 Node 版本跟随上游 `package.json` 的 `engines.node`（当前 26.12.1，单可执行文件构建要求完全一致）；升级上游时同步修改 `runtime/t3/build.Dockerfile` 的基础镜像与 `VP_NODE_VERSION`。本机构建 amd64 可以直接用 OrbStack / Docker Desktop 的 x86 模拟，较慢但不需要另一台主机。
    归档写到 `runtime/.build/t3-archive/t3-<上游标签>.og-<提交>-linux-{x64,arm64}.tar.gz`；同时生成用户 Web（`OPENGENT_REMOTE=1` 构建的 Web 客户端，带 OpenGent 图标、不含 source map）`t3-web-opengent-<版本>.tar.gz`，与架构无关。构建容器需要访问 npm、Debian、crates.io 与 raw.githubusercontent.com；本机网络需要代理时设置 `T3_BUILD_PROXY`（构建容器能访问的地址，只用于许可证数据与 crates.io 的下载）。
    CLI 归档的运行时外部依赖（node-pty 等）在归档阶段按 `apps/server/package.json` 的版本范围重新安装，不使用锁文件。node-pty 发布新的预发布版本后，`^1.2.0-beta.15` 会解析到新版本，pnpm 因 `node-pty@1.2.0-beta.15` 补丁未被使用而失败（`ERR_PNPM_UNUSED_PATCH`，2026-10-24 遇到）。t3code#55（2026-10-24 合并，提交 `cd43ca2ea`）已在 `apps/server/package.json` 中把 node-pty 固定为锁文件与补丁使用的 `1.2.0-beta.15`，此后的提交（e94b3e9e4 起）按已提交的构建 Dockerfile 直接构建即可。只有构建早于该修复的提交（例如 92e397cef）时，才需要在临时的构建 Dockerfile 副本中、归档步骤之前把版本范围改为精确版本（不修改已提交的 Dockerfile）。以后升级 node-pty 时，补丁（`patches/node-pty@*.patch` 与 `pnpm-workspace.yaml` 的 `patchedDependencies`）、锁文件与 `apps/server/package.json` 的精确版本要一起改。
 

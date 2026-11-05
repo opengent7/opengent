@@ -11,6 +11,7 @@
 package runtimeagent
 
 import (
+	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -619,9 +620,11 @@ func (a *Agent) runtimeAnswers() bool {
 	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
 		return false
 	}
-	var b [1]byte
-	n, _ := c.Read(b[:])
-	return n == 1
+	// T3 listens before its handlers attach and answers 503 until then (upstream
+	// rejectRequestsUntilServing); that is not ready yet.
+	line, _ := bufio.NewReader(c).ReadString('\n')
+	status := strings.Fields(line)
+	return line != "" && (len(status) < 2 || status[1] != "503")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
