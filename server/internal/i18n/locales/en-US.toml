@@ -221,6 +221,11 @@ other = "Node egress firewall restored"
 [notification.node_firewall_recovered.body]
 other = "The egress firewall on node {{.Node}} is healthy again. Unexpectedly stopped instances will be recovered according to their existing desired state."
 
+[notification.member_target_node_registered.title]
+other = "A member connected an SSH machine"
+[notification.member_target_node_registered.body]
+other = "{{.Owner}} connected node {{.Node}} to their SSH machine {{.Target}}. Member machines only serve their owner's instances and are read-only for admins. To stop members from connecting machines, turn off 'Allow members to connect SSH machines' in the tenant security policy."
+
 [notification.instance_reclaim_notice.title]
 other = "Instance will be reclaimed: {{.Instance}}"
 [notification.instance_reclaim_notice.body]
