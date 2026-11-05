@@ -305,9 +305,6 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 		return
 	}
 	cmd := s.installCommand(targetType, token)
-	if in.Username == "root" {
-		cmd = strings.Replace(cmd, "| sudo bash -s --", "| bash -s --", 1)
-	}
 	out.WriteString("== install\n")
 	if err := run(cmd + "\n"); err != nil {
 		finish(fmt.Errorf("install: %w", err))
