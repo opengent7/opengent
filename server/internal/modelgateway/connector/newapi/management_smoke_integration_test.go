@@ -23,7 +23,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// TestRealNewAPIManagementSmoke 是管理读取对真实 New API v1.0.0-rc.44 的冒烟（默认跳过，启动方式同 TestRealNewAPISmoke，
+// TestRealNewAPIManagementSmoke 是管理读取对真实 New API v1.0.0-rc.44 的冒烟（inference、self 与 dedicated 三个级别）（默认跳过，启动方式同 TestRealNewAPISmoke，
 // OPENGENT_NEWAPI_SMOKE_URL；self 级别另用 OPENGENT_NEWAPI_SMOKE_UPSTREAM / _UPSTREAM_URL 的假渠道上游）。
 //
 // inference 级别：测试经控制台接口建两个推理令牌——额度 5000 点、名称带 SECRET_ 标记的有限令牌与无限令牌——再由 connector 只用推理令牌读
@@ -279,6 +279,70 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 
 	out, _ := json.Marshal(results)
 	for _, leak := range []string{"SECRET_", username, tokenName, selfPAT, rootPAT, `"content"`, `"other"`, `"ip"`, `"username"`} {
+		if strings.Contains(string(out), leak) {
+			t.Fatalf("%q reached the results: %s", leak, out)
+		}
+	}
+	t.Run("dedicated tier", func(t *testing.T) {
+		newAPIDedicatedTierSmoke(ctx, t, base, admin, selfPAT, res.BackendTraceID, model, []string{"SECRET_", username, tokenName, selfPAT, suffix})
+	})
+}
+
+// newAPIDedicatedTierSmoke is the dedicated-tier part of TestRealNewAPIManagementSmoke (PR E.5 against the real
+// backend): root's PAT with the administrator scopes the connector needs reads every channel (masked), every group
+// and enabled model, every user's usage and logs, and the reconciliation records, where the self-tier call shows up;
+// the common user's PAT is refused on the admin endpoints. Nothing identifying (user names, token names, PATs, the
+// channel name) reaches the results.
+func newAPIDedicatedTierSmoke(ctx context.Context, t *testing.T, base *url.URL, admin *newAPIConsole, userPAT, trace, model string, leaks []string) {
+	conn := newapi.New(connector.Options{})
+	pat := admin.createPAT(ctx, t, newAPIAdminPassword(), "og-dedicated-pat", []string{"profile:read", "channel:read", "group:read", "log:read"})
+	ded := modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierDedicated, Credential: modelgateway.Credential{Value: pat}}
+	var results []any
+
+	id, err := conn.ProbeScope(ctx, ded)
+	if err != nil || id.ID == "" || !id.Privileged {
+		t.Fatalf("probe with root's PAT: %+v %v", id, err)
+	}
+	t.Logf("scope probe: user %s privileged=%v backend address %q", id.ID, id.Privileged, id.BackendAddress)
+
+	accts, err := conn.ListAccounts(ctx, ded)
+	if err != nil || len(accts.Accounts) == 0 || len(accts.Warnings) != 0 ||
+		!slices.ContainsFunc(accts.Accounts, func(a modelgateway.BackendAccount) bool {
+			return a.Provider == "openai" && a.Status == modelgateway.AccountStatusActive && slices.Contains(a.Groups, "default")
+		}) {
+		t.Fatalf("accounts: %+v %v", accts, err)
+	}
+	t.Logf("accounts: %d channels, first %+v", len(accts.Accounts), accts.Accounts[0])
+	results = append(results, accts)
+
+	routes, err := conn.ReadRoutes(ctx, ded)
+	if err != nil || !slices.ContainsFunc(routes.Groups, func(g modelgateway.RouteGroup) bool { return g.Name == "default" }) ||
+		!slices.Contains(routes.Models, model) {
+		t.Fatalf("routes: %+v %v", routes, err)
+	}
+	t.Logf("routes: groups %+v, %d models", routes.Groups, len(routes.Models))
+	results = append(results, routes)
+
+	today := time.Now().UTC()
+	u, err := conn.ReadUsage(ctx, ded, modelgateway.UsageRange{From: today.AddDate(0, 0, -1), To: today})
+	if err != nil || !slices.ContainsFunc(u.Requests, func(r modelgateway.UsageRequest) bool { return r.RequestID == trace }) {
+		t.Fatalf("every user's usage does not show the call %s: %d requests, %v", trace, len(u.Requests), err)
+	}
+	t.Logf("usage: totals %+v, %d requests", u.Totals, len(u.Requests))
+	results = append(results, u)
+	smokeReconcile(t, func(rr modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
+		return conn.ReadReconciliation(ctx, ded, rr)
+	}, trace, false)
+
+	// the common user's PAT on the admin endpoints
+	common := ded
+	common.Credential.Value = userPAT
+	if _, err := conn.ListAccounts(ctx, common); modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden {
+		t.Fatalf("channels with a common user's PAT: %v", err)
+	}
+
+	out, _ := json.Marshal(results)
+	for _, leak := range append(leaks, pat) {
 		if strings.Contains(string(out), leak) {
 			t.Fatalf("%q reached the results: %s", leak, out)
 		}
