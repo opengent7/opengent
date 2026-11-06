@@ -32,6 +32,8 @@ type e2eState struct {
 	MemberPass    string `json:"member_password"`
 	Project       string `json:"project"`
 	Target        string `json:"target"`
+	// Builder 是资源池中的构建机（E2E_IMAGE_BUILDS=pool，超级管理员在资源池租户中接入并设为 role=builder）。
+	Builder       string `json:"builder,omitempty"`
 	OtherTenant   string `json:"other_tenant"`
 	OtherEmail    string `json:"other_email"`
 	OtherPassword string `json:"other_password"`
@@ -114,7 +116,7 @@ func e2e(c *client, args []string) error {
 			return err
 		}
 		return prepare(c, *stateFile, *image, splitList(*features), *mailpit, *superEmail, *targetType, *sandboxLevel, *pool, *tenantBuilder, initial)
-	case "verify", "bench", "accept", "m2", "m5", "k8s-api-target", "k8s-api-credential", "target-ready", "k8s-api-revoke", "k8s-tunnel-outage", "ssh-target":
+	case "verify", "bench", "accept", "m2", "m5", "k8s-api-target", "k8s-api-credential", "target-ready", "k8s-api-revoke", "k8s-tunnel-outage", "ssh-target", "pool-builder", "builder-ready":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
 		if err != nil {
@@ -138,6 +140,12 @@ func e2e(c *client, args []string) error {
 		}
 		if args[0] == "ssh-target" {
 			return createSSHTarget(c, &s, *stateFile, *name)
+		}
+		if args[0] == "pool-builder" {
+			return createPoolBuilder(c, &s, *stateFile)
+		}
+		if args[0] == "builder-ready" {
+			return poolBuilderReady(c, &s, *within)
 		}
 		if args[0] == "k8s-api-credential" {
 			return setK8sAPICredential(c, &s, *onTarget, *apiServer, *tokenFile, *caFile)
@@ -356,6 +364,63 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 // 同一主机只能运行一套 Node Agent，e2e 用它在接入的 Docker 机器上构建自定义镜像）。
 func enableTenantBuilder(c *client, super opt, target string) error {
 	return expect("enable tenant builder", c.call(http.MethodPatch, "/targets/"+target, map[string]any{"build_enabled": true}, super), http.StatusOK, "")
+}
+
+// createPoolBuilder 由超级管理员在资源池租户中接入一台 Docker 机器作为独立构建机（E2E_IMAGE_BUILDS=pool）：令牌写到
+// <state>.builder-token（0600），标准输出只有 opengent-node register 的参数；接入后由 builder-ready 设为 role=builder。
+func createPoolBuilder(c *client, s *e2eState, stateFile string) error {
+	super, err := c.login(s.SuperEmail, s.SuperPassword)
+	if err != nil {
+		return err
+	}
+	step("super admin connects a docker machine in the platform pool as the image builder")
+	owner := as(super, poolTenant)
+	r := c.call(http.MethodPost, "/targets", map[string]any{"name": "pool-builder", "type": "docker"}, owner)
+	if err := expect("create builder target", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	s.Builder = r.str("id")
+	r = c.call(http.MethodPost, "/targets/"+s.Builder+"/registration-tokens", nil, owner)
+	if err := expect("builder registration token", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	args, err := registerArgs(r.str("install_command"))
+	if err != nil {
+		return err
+	}
+	if err := writeNodeToken(stateFile+".builder-token", r.str("token")); err != nil {
+		return err
+	}
+	b, _ := json.Marshal(s)
+	if err := os.WriteFile(stateFile, b, 0o600); err != nil {
+		return err
+	}
+	fmt.Println(args)
+	return nil
+}
+
+// poolBuilderReady 等资源池构建机就绪后设为 role=builder（之后不参与实例调度）。
+func poolBuilderReady(c *client, s *e2eState, within time.Duration) error {
+	super, err := c.login(s.SuperEmail, s.SuperPassword)
+	if err != nil {
+		return err
+	}
+	owner := as(super, poolTenant)
+	if err := wait("builder "+s.Builder+" ready", within, func() (bool, string) {
+		st := c.call(http.MethodGet, "/targets/"+s.Builder, nil, owner).str("status")
+		return st == "ready", st
+	}); err != nil {
+		return err
+	}
+	step("super admin marks the pool machine as the image builder (role=builder)")
+	r := c.call(http.MethodPatch, "/targets/"+s.Builder, map[string]any{"role": "builder"}, owner)
+	if err := expect("set builder role", r, http.StatusOK, ""); err != nil {
+		return err
+	}
+	if r.str("role") != "builder" {
+		return fmt.Errorf("builder role not set: %v", r.body)
+	}
+	return nil
 }
 
 // poolTenant 是平台资源池的系统租户（M6 R）。
