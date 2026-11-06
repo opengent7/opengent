@@ -93,7 +93,7 @@ jobs:
           working-directory: sdk/go
           args: --config ../../server/.golangci.yml --timeout=15m
 
-  # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），分到 5 台 runner（server/test 约 25 分钟）。
+  # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），按实测耗时均衡分到 6 台 runner（server/test 约 25 分钟）。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -101,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -110,8 +110,8 @@ jobs:
           cache-dependency-path: |
             server/go.sum
             sdk/go/go.sum
-      - name: tests (shard ${{ matrix.shard }} of 5)
-        run: scripts/ci/go-test-shard.sh 5 ${{ matrix.shard }}
+      - name: tests (shard ${{ matrix.shard }} of 6)
+        run: scripts/ci/go-test-shard.sh 6 ${{ matrix.shard }}
 
   # Admin Web 构建一次（同时检查路由树），产物交给 Playwright 分片，不在每个分片重复构建。
   web-build:
@@ -290,6 +290,10 @@ jobs:
           pnpm -C admin-web exec playwright install chromium
           make image-binaries IMAGE_ARCHS=amd64
           make e2e-m1b
+      # 平台、Runtime 与测试镜像占满 runner 磁盘时，setup-go 在结束后保存 Go 缓存会失败（No space left on device）。
+      - name: free disk for the cache save
+        if: always()
+        run: docker system prune -af --volumes >/dev/null && df -h / | tail -1
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
