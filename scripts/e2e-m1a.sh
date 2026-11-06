@@ -588,7 +588,7 @@ if [ "$TARGET" = k8s ]; then
   # 上一次运行的清理不等待命名空间删除完成；仍在终止时 helm --create-namespace 会失败。
   kube wait --for=delete ns/opengent-system --timeout=300s >/dev/null 2>&1 || true
   for c in operator egress; do
-    [ -n "${E2E_NO_BUILD:-}" ] || docker build -q -f deploy/docker/Dockerfile --target $c --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
+    [ -n "${E2E_NO_BUILD:-}" ] || docker build -q -f deploy/docker/Dockerfile --target $c --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" --build-arg GO_BINARIES="${GO_BINARIES:-go-build}" \
       -t "opengent-e2e/$c:$IMAGE_TAG" . >/dev/null
     if [ -n "${E2E_K8S_IMPORT:-}" ]; then
       docker save "opengent-e2e/$c:$IMAGE_TAG" | sh -c "$E2E_K8S_IMPORT" >/dev/null

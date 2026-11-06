@@ -253,3 +253,6 @@ go.work.sum
 /server/server
 /admin-web/test-results/
 /admin-web/playwright-report/
+
+# make image-binaries 的产物（平台镜像以 GO_BINARIES=go-prebuilt 打包）
+/.build/

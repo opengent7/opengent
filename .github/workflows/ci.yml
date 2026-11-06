@@ -2,36 +2,222 @@ name: ci
 on:
   push:
     branches: [main]
+    # main 上只改文档的提交不运行 CI。拉取请求不在工作流层过滤：被跳过的工作流不上报检查，设为必需的检查会一直等待；
+    # 改由 changes 任务按改动范围跳过任务（跳过的任务算通过），ci-ok 汇总结果，必需检查只设 ci-ok。
+    paths-ignore: ["docs/**", "**/*.md", "LICENSE"]
   pull_request:
+# 同一个拉取请求只跑最新一次推送，旧的直接取消；main 上每个提交单独成组、不取消，保证发版前每个提交都完整跑过。
+concurrency:
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
 # 测试自行清理容器；关闭 testcontainers 的 Ryuk 清理容器，避免其在 CI 中启动超时（2026-10 出现过两次）。
 env:
   TESTCONTAINERS_RYUK_DISABLED: "true"
 jobs:
-  server:
+  # 拉取请求按改动范围决定运行哪些任务；main 上的提交全部运行。
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      go: ${{ github.event_name != 'pull_request' || steps.filter.outputs.go == 'true' }}
+      web: ${{ github.event_name != 'pull_request' || steps.filter.outputs.web == 'true' }}
+      sdk-ts: ${{ github.event_name != 'pull_request' || steps.filter.outputs.sdk-ts == 'true' }}
+      sdk-py: ${{ github.event_name != 'pull_request' || steps.filter.outputs.sdk-py == 'true' }}
+      t3: ${{ github.event_name != 'pull_request' || steps.filter.outputs.t3 == 'true' }}
+      e2e: ${{ github.event_name != 'pull_request' || steps.filter.outputs.e2e == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@v4
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            ci: &ci [".github/workflows/ci.yml", "scripts/ci/**", "Makefile"]
+            js: &js ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/**"]
+            go: [*ci, "server/**", "sdk/go/**"]
+            web: [*ci, *js, "admin-web/**", "sdk/typescript/**"]
+            sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
+            sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
+            t3: [*ci, "t3code", "scripts/fetch-t3-runtime.sh"]
+            e2e: [*ci, *js, "server/**", "admin-web/**", "sdk/**", "deploy/**", "scripts/**"]
+
+  # 生成代码一致性（make gen 后工作区无 diff）。TypeScript / Python SDK 的生成由各自的任务检查。
+  gen:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
+          cache-dependency-path: |
+            server/go.sum
+            server/sqlc.yaml
+      - name: prebuilt sqlc, buf and controller-gen (versions from server/go.mod)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/install-go-tools.sh "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: generated code is up to date
-        run: make gen && git diff --exit-code && test -z "$(git ls-files --others --exclude-standard -- server sdk)"
-      - name: lint
-        run: make lint
-      - name: build
-        run: make build
-      - name: test
-        run: make test
-      - name: integration test
-        run: make test-int
+        run: |
+          make gen SQLC=sqlc BUF=buf CONTROLLER_GEN=controller-gen
+          git diff --exit-code && test -z "$(git ls-files --others --exclude-standard -- server sdk deploy)"
+
+  # golangci-lint 用发布的预编译二进制，版本取自 server/go.mod；server 与 Go SDK 共用一份配置。
+  go-lint:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            sdk/go/go.sum
+            server/.golangci.yml
+      - id: version
+        run: echo "golangci=$(awk '$1 == "github.com/golangci/golangci-lint/v2" { print $2 }' server/go.mod)" >> "$GITHUB_OUTPUT"
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ steps.version.outputs.golangci }}
+          working-directory: server
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ steps.version.outputs.golangci }}
+          working-directory: sdk/go
+          args: --config ../../server/.golangci.yml
+
+  # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），分到 4 台 runner。
+  go-test:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            sdk/go/go.sum
+      - name: tests (shard ${{ matrix.shard }} of 4)
+        run: scripts/ci/go-test-shard.sh 4 ${{ matrix.shard }}
+
+  # Admin Web 构建一次（同时检查路由树），产物交给 Playwright 分片，不在每个分片重复构建。
+  web-build:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: build (route tree is up to date)
+        run: pnpm -C admin-web build && git diff --exit-code -- admin-web/src/routeTree.gen.ts && test -z "$(git ls-files --others --exclude-standard -- admin-web/src/routeTree.gen.ts)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: admin-web-dist
+          path: admin-web/dist
+          retention-days: 1
+
+  web-check:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: typecheck
+        run: pnpm -C admin-web typecheck
+      - name: lint, format and i18n keys
+        run: pnpm -C admin-web lint && pnpm -C admin-web fmt:check
+      - name: unit tests and dependency security
+        run: pnpm -C admin-web test && pnpm test:dependency-security
+
+  web-e2e:
+    needs: web-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
+      - uses: actions/download-artifact@v8
+        with:
+          name: admin-web-dist
+          path: admin-web/dist
+      - name: playwright (shard ${{ matrix.shard }} of 2)
+        env:
+          E2E_PREBUILT: "1"
+        run: pnpm -C admin-web exec playwright install --with-deps chromium && pnpm -C admin-web e2e --shard=${{ matrix.shard }}/2
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: admin-web-playwright-report-${{ matrix.shard }}
+          path: admin-web/playwright-report
+
+  sdk-typescript:
+    needs: changes
+    if: needs.changes.outputs.sdk-ts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@opengent/sdk..."
+      - name: generated code is up to date
+        run: pnpm -C sdk/typescript gen && git diff --exit-code -- sdk/ && test -z "$(git ls-files --others --exclude-standard -- sdk/)"
+      - name: typecheck, lint, test and build
+        run: pnpm -C sdk/typescript typecheck && pnpm -C sdk/typescript lint && pnpm -C sdk/typescript test && pnpm -C sdk/typescript build
+
+  sdk-python:
+    needs: changes
+    if: needs.changes.outputs.sdk-py == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: generated code is up to date
+        run: cd sdk/python && uv run --frozen --python 3.10 python scripts/generate.py && git diff --exit-code -- . && test -z "$(git ls-files --others --exclude-standard -- .)"
+      - name: lint, typecheck and test
+        run: make sdk-python
+
   # t3code 子模块（私有镜像）每次更新指针都必须已发布对应的 t3 制品（M3 R-B，ops-t3code-sync.md）。
   # CI 不检出私有子模块，按 gitlink 从私有镜像仓库拉取，检查两种架构的归档都在且内容完整。
   t3-artifacts:
+    needs: changes
+    if: needs.changes.outputs.t3 == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
         with:
           registry: registry.cn-hangzhou.aliyuncs.com
           username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
@@ -53,88 +239,46 @@ jobs:
           [ -n "$web" ] || { echo "missing user web bundle for t3code $rev" >&2; exit 1; }
           tar -tzf "$web" | grep -qxE '(\./)?index\.html' || { echo "incomplete user web: $web" >&2; exit 1; }
           echo "ok: $(basename "$web")"
+
+  # 与其他任务并行（不依赖它们的产物）。平台镜像打包 runner 上编译的可执行文件（Go 构建缓存持久），不在镜像内冷编译。
   e2e-m1b:
-    runs-on: ubuntu-latest
-    needs: server
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: pnpm
-        run: corepack enable && pnpm install --frozen-lockfile
-      - name: M1b end-to-end flow (M1a flow, SDK contract tests, Admin Web against the live platform)
-        run: pnpm -C admin-web exec playwright install --with-deps chromium && make e2e-m1b
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: e2e-live-playwright-report
-          path: admin-web/test-results
-  admin-web:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: pnpm
-        run: corepack enable && pnpm install --frozen-lockfile
-      - name: build (route tree is up to date)
-        run: pnpm -C admin-web build && git diff --exit-code -- admin-web/src/routeTree.gen.ts && test -z "$(git ls-files --others --exclude-standard -- admin-web/src/routeTree.gen.ts)"
-      - name: typecheck
-        run: pnpm -C admin-web typecheck
-      - name: lint, format and i18n keys
-        run: pnpm -C admin-web lint && pnpm -C admin-web fmt:check
-      - name: test
-        run: pnpm -C admin-web test && pnpm test:dependency-security
-      - name: playwright
-        run: pnpm -C admin-web exec playwright install --with-deps chromium && pnpm -C admin-web e2e
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: admin-web-playwright-report
-          path: admin-web/playwright-report
-  sdk-go:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
           cache-dependency-path: |
             server/go.sum
-            sdk/go/go.sum
-      - name: vet, lint and test
-        run: make sdk-go
-  sdk-python:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - name: generated code is up to date
-        run: cd sdk/python && uv run --frozen --python 3.10 python scripts/generate.py && git diff --exit-code -- . && test -z "$(git ls-files --others --exclude-standard -- .)"
-      - name: lint, typecheck and test
-        run: make sdk-python
-  sdk-typescript:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+            scripts/build-image-binaries.sh
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: pnpm
-        run: corepack enable && pnpm install --frozen-lockfile
-      - name: generated code is up to date
-        run: pnpm -C sdk/typescript gen && git diff --exit-code -- sdk/ && test -z "$(git ls-files --others --exclude-standard -- sdk/)"
-      - name: typecheck
-        run: pnpm -C sdk/typescript typecheck
-      - name: lint
-        run: pnpm -C sdk/typescript lint
-      - name: test
-        run: pnpm -C sdk/typescript test
-      - name: build
-        run: pnpm -C sdk/typescript build
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: M1b end-to-end flow (M1a flow, SDK contract tests, Admin Web against the live platform)
+        env:
+          GO_BINARIES: go-prebuilt
+        run: |
+          pnpm -C admin-web exec playwright install --with-deps chromium
+          make image-binaries IMAGE_ARCHS=amd64
+          make e2e-m1b
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-live-playwright-report
+          path: admin-web/test-results
+
+  # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
+  ci-ok:
+    if: always()
+    needs: [changes, gen, go-lint, go-test, web-build, web-check, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b]
+    runs-on: ubuntu-latest
+    steps:
+      - name: all required jobs passed or were skipped
+        run: |
+          echo '${{ toJSON(needs) }}' | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          ! echo '${{ toJSON(needs) }}' | jq -e 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled")' >/dev/null

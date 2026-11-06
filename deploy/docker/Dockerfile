@@ -2,11 +2,17 @@
 #   docker build -f deploy/docker/Dockerfile --target server -t opengent/server .
 # Compose 部署见 deploy/compose。
 
+# 多架构构建（docker buildx --platform linux/amd64,linux/arm64）时，与目标架构无关的阶段在构建机架构（BUILDPLATFORM）上
+# 运行，Go 交叉编译，只有最终镜像中的 RUN 需要模拟器。
+
 # 用户 Web 的来源（见下方 user-web 阶段）；FROM 中使用的参数必须在第一个 FROM 之前声明。
 ARG T3_ARTIFACT=no-t3-artifact
+# Go 可执行文件的来源：go-build 在镜像内编译（默认）；go-prebuilt 取构建上下文中 make image-binaries 的产物
+# （.build/images/，CI 用 runner 上持久的 Go 构建缓存编译，比镜像内冷编译快得多）。
+ARG GO_BINARIES=go-build
 
 # Admin Web 构建产物，由 Gateway 在 /admin/ 下提供。NPM_CONFIG_REGISTRY 可按网络环境覆盖。
-FROM node:24-bookworm-slim AS web
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS web
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
 ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY}
 RUN corepack enable
@@ -28,32 +34,54 @@ RUN pnpm -C admin-web build && find admin-web/dist -name "*.map" -delete
 FROM scratch AS no-t3-artifact
 COPY deploy/docker/.keep /t3-archive/.keep
 FROM ${T3_ARTIFACT} AS t3-artifact
-FROM busybox:1.37 AS user-web
+FROM --platform=$BUILDPLATFORM busybox:1.37 AS user-web
 COPY --from=t3-artifact /t3-archive/ /tmp/t3-archive/
 RUN mkdir -p /opt/opengent/web \
  && for f in /tmp/t3-archive/t3-web-opengent-*.tar.gz; do if [ -f "$f" ]; then tar -xzf "$f" -C /opt/opengent/web; fi; done
 
-FROM golang:1.27-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS go-src
 # GOPROXY 可按网络环境覆盖（例如 --build-arg GOPROXY=https://goproxy.cn,direct）。
 ARG GOPROXY=https://proxy.golang.org,direct
 ENV CGO_ENABLED=0 GOTOOLCHAIN=auto GOPROXY=${GOPROXY}
 WORKDIR /src/server
+# 先只复制依赖清单下载模块：源码变化不会让这一层失效。
+COPY server/go.mod server/go.sum ./
+RUN --mount=type=cache,target=/root/go/pkg/mod go mod download
 COPY server/ ./
 ARG VERSION=dev
 ARG COMMIT=none
+ENV LDFLAGS="-s -w -X github.com/opengent7/opengent/server/internal/version.Version=${VERSION} -X github.com/opengent7/opengent/server/internal/version.Commit=${COMMIT}"
+
+FROM go-src AS go-build
+ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     for c in server gateway node egress operator relay; do \
-      go build -trimpath -ldflags "-s -w -X github.com/opengent7/opengent/server/internal/version.Version=${VERSION} -X github.com/opengent7/opengent/server/internal/version.Commit=${COMMIT}" \
-        -o /out/$c ./cmd/$c || exit 1; \
+      GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "$LDFLAGS" -o /out/$c ./cmd/$c || exit 1; \
     done
-# 出站代理需要在非 root 下绑定 53/80/443；只给该可执行文件授予低端口能力，不给容器增加其他特权。
-# K8s 中代理监听非特权端口（Service 做端口映射），而 drop ALL + 禁止提权的容器不能执行带文件能力的程序，因此另留一份
-# 不带能力的副本（M2 N1）。
-RUN cp /out/egress /out/egress-unprivileged \
-    && apt-get update \
+
+# 仅 Gateway 需要两种架构的 Node Agent 下载物；与目标架构无关，多架构构建时只编译一次。
+FROM go-src AS go-build-install
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    mkdir -p /out/install \
+    && for arch in amd64 arm64; do \
+      GOOS=linux GOARCH=$arch go build -trimpath -ldflags "$LDFLAGS" -o /out/install/opengent-node-linux-$arch ./cmd/node \
+        && (cd /out/install && sha256sum opengent-node-linux-$arch > opengent-node-linux-$arch.sha256) || exit 1; \
+    done
+
+FROM scratch AS go-prebuilt
+ARG TARGETARCH
+COPY .build/images/linux-${TARGETARCH}/ /out/
+
+FROM scratch AS go-prebuilt-install
+COPY .build/images/install/ /out/install/
+
+FROM ${GO_BINARIES} AS go-binaries
+FROM ${GO_BINARIES}-install AS node-install
+
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS build
+# 先装 setcap 并建好目录：这些层不依赖可执行文件，源码变化时保持缓存。setcap 只在本阶段使用，不进入最终镜像。
+RUN apt-get update \
     && apt-get install -y --no-install-recommends libcap2-bin \
-    && setcap cap_net_bind_service=+ep /out/egress \
-    && apt-get purge -y --auto-remove libcap2-bin \
     && rm -rf /var/lib/apt/lists/*
 # 数据目录：命名卷首次挂载时继承这里的属主，非 root 进程可以写入 CA 与初始密码文件。
 RUN mkdir -p /out/data && chown 65532:65532 /out/data && chmod 0700 /out/data
@@ -64,10 +92,15 @@ RUN mkdir -p /out/relay-data && chown 65532:65532 /out/relay-data && chmod 0700 
 RUN mkdir -p /out/downloads && chown 65532:65532 /out/downloads
 # 平台镜像仓库的令牌签名材料（自定义镜像 CI2）：控制面首次启动时生成，仓库容器只读挂载其中的证书，因此目录 0755。
 RUN mkdir -p /out/registry-auth && chown 65532:65532 /out/registry-auth && chmod 0755 /out/registry-auth
+COPY --from=go-binaries /out/ /out/
+# 出站代理需要在非 root 下绑定 53/80/443；只给该可执行文件授予低端口能力，不给容器增加其他特权。
+# K8s 中代理监听非特权端口（Service 做端口映射），而 drop ALL + 禁止提权的容器不能执行带文件能力的程序，因此另留一份
+# 不带能力的副本（M2 N1）。
+RUN cp /out/egress /out/egress-unprivileged && setcap cap_net_bind_service=+ep /out/egress
 
 # Operator Chart（M2 H3）：随 Gateway 在 /install/opengent-operator.tgz 提供，版本与平台相同（K8s 目标的安装命令下载它）。
 # Chart 版本规则同 version.ChartVersion：v0.2.0 → 0.2.0；提交号 → 0.0.0-g{提交号}；开发构建 → 0.0.0-dev（镜像 latest）。
-FROM busybox:1.37 AS operator-chart
+FROM --platform=$BUILDPLATFORM busybox:1.37 AS operator-chart
 ARG VERSION=dev
 COPY deploy/helm/opengent-operator /chart/opengent-operator
 RUN case "$VERSION" in \
@@ -77,18 +110,6 @@ RUN case "$VERSION" in \
     esac \
  && sed -i -e "s/^version: .*/version: $cv/" -e "s/^appVersion: .*/appVersion: \"$av\"/" /chart/opengent-operator/Chart.yaml \
  && mkdir -p /out && tar -czf /out/opengent-operator.tgz -C /chart opengent-operator
-
-# 仅 Gateway 需要两种架构的 Node Agent 下载物，不增加其他镜像目标的交叉编译开销。
-FROM build AS node-install
-RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    mkdir -p /out/install \
-    && for arch in amd64 arm64; do \
-      GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X github.com/opengent7/opengent/server/internal/version.Version=${VERSION} -X github.com/opengent7/opengent/server/internal/version.Commit=${COMMIT}" \
-        -o /out/install/opengent-node-linux-$arch ./cmd/node \
-        && cd /out/install \
-        && sha256sum opengent-node-linux-$arch > opengent-node-linux-$arch.sha256 \
-        && cd /src/server || exit 1; \
-    done
 
 FROM gcr.io/distroless/static-debian12:nonroot AS server
 COPY --from=build /out/server /usr/local/bin/opengent-server
