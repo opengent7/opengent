@@ -176,6 +176,9 @@ WORK=$(mktemp -d)
 ENV_FILE=$WORK/e2e.env
 STATE=${E2E_STATE_FILE:-$WORK/state.json}
 case "$STATE" in /*) ;; *) STATE="$PWD/$STATE" ;; esac
+# SSH 目标的控制连接（含反向转发）：保留环境时放在状态文件旁边，脚本退出后仍可用。
+SSH_CTL=$WORK/ssh-ctl
+if [ "${E2E_KEEP:-}" = 1 ]; then SSH_CTL="${STATE}.ssh-ctl"; fi
 COMPOSE_FILES=(-f deploy/compose/docker-compose.yml)
 if [ "$REGISTRY_PULL_HOST" != 127.0.0.1 ]; then
   # 叠加的 Compose 文件只增加一个端口发布（Compose 合并 ports 列表），不改主文件的默认值。
@@ -336,11 +339,15 @@ cleanup() {
     [ ! -f "$WORK/rbac.yaml" ] || kube delete -f "$WORK/rbac.yaml" --wait=false >/dev/null 2>&1 || true
     kube delete ns opengent-system --wait=false >/dev/null 2>&1 || true
   fi
-  if [ "$TARGET" = ssh ] && [ -S "$WORK/ssh-ctl" ]; then
+  if [ "$TARGET" = ssh ] && [ -S "$SSH_CTL" ]; then
     if [ "${E2E_KEEP:-}" != 1 ]; then
-      ssh -S "$WORK/ssh-ctl" "$E2E_SSH_HOST" "sudo bash /tmp/og-uninstall-node.sh --purge" >/dev/null 2>&1 || true
+      ssh -S "$SSH_CTL" "$E2E_SSH_HOST" "sudo bash /tmp/og-uninstall-node.sh --purge" >/dev/null 2>&1 || true
     fi
-    ssh -S "$WORK/ssh-ctl" -O exit "$E2E_SSH_HOST" >/dev/null 2>&1 || true
+    if [ "${E2E_KEEP:-}" = 1 ]; then
+      echo "==> the ssh forwards to $E2E_SSH_HOST stay up for the kept environment; close them with: ssh -S $SSH_CTL -O exit $E2E_SSH_HOST" >&2
+    else
+      ssh -S "$SSH_CTL" -O exit "$E2E_SSH_HOST" >/dev/null 2>&1 || true
+    fi
   fi
   if [ "${E2E_KEEP:-}" != 1 ]; then
     if [ "$TARGET" = opensandbox ]; then
@@ -615,18 +622,18 @@ elif [ "$TARGET" = ssh ]; then
   # 控制连接：之后的命令复用它；同时把本地镜像仓库反向转发给主机（Runtime 镜像按 127.0.0.1 上的仓库地址登记）。
   # 主机就是运行平台的这台机器时仓库已经可以访问，不再转发。
   if ssh "$E2E_SSH_HOST" "curl -fsS -m 5 http://127.0.0.1:${E2E_REGISTRY_PORT:-5000}/v2/ >/dev/null" 2>/dev/null; then
-    ssh -M -S "$WORK/ssh-ctl" -fN "$E2E_SSH_HOST"
+    ssh -M -S "$SSH_CTL" -fN "$E2E_SSH_HOST"
   else
     # 自定义镜像在平台仓库（Gateway 的 /v2/，镜像引用为 localhost:<Gateway 端口>），同样转发给主机。
-    ssh -M -S "$WORK/ssh-ctl" -fN -o ExitOnForwardFailure=yes -R "${E2E_REGISTRY_PORT:-5000}:127.0.0.1:${E2E_REGISTRY_PORT:-5000}" \
+    ssh -M -S "$SSH_CTL" -fN -o ExitOnForwardFailure=yes -R "${E2E_REGISTRY_PORT:-5000}:127.0.0.1:${E2E_REGISTRY_PORT:-5000}" \
       ${IMAGE_BUILDS:+-R "${E2E_HTTP_PORT:-8080}:127.0.0.1:${E2E_HTTP_PORT:-8080}"} "$E2E_SSH_HOST"
   fi
-  scp -q -o ControlPath="$WORK/ssh-ctl" "$WORK/opengent-node" deploy/scripts/install-node.sh "$E2E_SSH_HOST":/tmp/
-  scp -q -o ControlPath="$WORK/ssh-ctl" deploy/scripts/uninstall-node.sh "$E2E_SSH_HOST":/tmp/og-uninstall-node.sh
-  scp -q -o ControlPath="$WORK/ssh-ctl" "${STATE}.node-token" "$E2E_SSH_HOST":/tmp/og-node-token
+  scp -q -o ControlPath="$SSH_CTL" "$WORK/opengent-node" deploy/scripts/install-node.sh "$E2E_SSH_HOST":/tmp/
+  scp -q -o ControlPath="$SSH_CTL" deploy/scripts/uninstall-node.sh "$E2E_SSH_HOST":/tmp/og-uninstall-node.sh
+  scp -q -o ControlPath="$SSH_CTL" "${STATE}.node-token" "$E2E_SSH_HOST":/tmp/og-node-token
   rm -f "${STATE}.node-token"
   # shellcheck disable=SC2086 # ARGS 是多个参数
-  ssh -S "$WORK/ssh-ctl" "$E2E_SSH_HOST" "chmod 600 /tmp/og-node-token && sudo bash /tmp/install-node.sh --mode ssh --binary /tmp/opengent-node ${ARGS% --token-stdin} --token-file /tmp/og-node-token; rc=\$?; rm -f /tmp/og-node-token; exit \$rc"
+  ssh -S "$SSH_CTL" "$E2E_SSH_HOST" "chmod 600 /tmp/og-node-token && sudo bash /tmp/install-node.sh --mode ssh --binary /tmp/opengent-node ${ARGS% --token-stdin} --token-file /tmp/og-node-token; rc=\$?; rm -f /tmp/og-node-token; exit \$rc"
   "$WORK/ogctl" e2e-m1a target-ready --state "$STATE" --within 3m
   if [ "$IMAGE_BUILDS" = pool ]; then
     # 独立构建机：本机 Docker 以普通 Node Agent 接入平台资源池，超级管理员设为 role=builder（不参与实例调度）。
