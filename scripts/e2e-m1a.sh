@@ -502,7 +502,14 @@ if [ -n "${E2E_RUNTIME_IMAGE:-}" ]; then
   docker tag "$E2E_RUNTIME_IMAGE" $REGISTRY/opengent/runtime-e2e:latest
 else
   echo "==> building the e2e Runtime image and pushing it to the local registry"
-  docker build -q -f deploy/e2e/runtime-test.Dockerfile --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" -t opengent/runtime-e2e:local . >/dev/null
+  if [ "${GO_BINARIES:-}" = go-prebuilt ]; then
+    # 与平台镜像相同：在本机按 Docker 的架构编译后打包，复用本机 Go 构建缓存（deploy/e2e/runtime-test.Dockerfile）。
+    rt_arch=$(docker version -f '{{.Server.Arch}}')
+    (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/ ./cmd/og-init ./cmd/runtime-agent \
+      && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/t3 ./test/testdata/faket3)
+  fi
+  docker build -q -f deploy/e2e/runtime-test.Dockerfile --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
+    --build-arg GO_BINARIES="${GO_BINARIES:-go-build}" -t opengent/runtime-e2e:local . >/dev/null
   docker tag opengent/runtime-e2e:local $REGISTRY/opengent/runtime-e2e:latest
 fi
 docker push -q $REGISTRY/opengent/runtime-e2e:latest >/dev/null

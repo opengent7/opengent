@@ -46,7 +46,7 @@ jobs:
           cache-dependency-path: |
             server/go.sum
             scripts/build-image-binaries.sh
-            .github/workflows/images.yml
+            deploy/docker/docker-bake.hcl
       - name: Go binaries (amd64, arm64)
         run: VERSION=${{ steps.version.outputs.version }} COMMIT=$GITHUB_SHA scripts/build-image-binaries.sh amd64 arm64
       # 只有最终镜像中 node 目标的 apk add 需要在 arm64 上执行。
