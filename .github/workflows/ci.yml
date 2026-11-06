@@ -85,13 +85,15 @@ jobs:
         with:
           version: ${{ steps.version.outputs.golangci }}
           working-directory: server
+          # 冷缓存（go.sum 变化后第一次）需要编译全部依赖的类型信息，2 vCPU 上超过默认的 5 分钟。
+          args: --timeout=15m
       - uses: golangci/golangci-lint-action@v9
         with:
           version: ${{ steps.version.outputs.golangci }}
           working-directory: sdk/go
-          args: --config ../../server/.golangci.yml
+          args: --config ../../server/.golangci.yml --timeout=15m
 
-  # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），分到 4 台 runner。
+  # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），分到 5 台 runner（server/test 约 25 分钟）。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -99,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -108,8 +110,8 @@ jobs:
           cache-dependency-path: |
             server/go.sum
             sdk/go/go.sum
-      - name: tests (shard ${{ matrix.shard }} of 4)
-        run: scripts/ci/go-test-shard.sh 4 ${{ matrix.shard }}
+      - name: tests (shard ${{ matrix.shard }} of 5)
+        run: scripts/ci/go-test-shard.sh 5 ${{ matrix.shard }}
 
   # Admin Web 构建一次（同时检查路由树），产物交给 Playwright 分片，不在每个分片重复构建。
   web-build:
@@ -148,8 +150,28 @@ jobs:
         run: pnpm -C admin-web typecheck
       - name: lint, format and i18n keys
         run: pnpm -C admin-web lint && pnpm -C admin-web fmt:check
-      - name: unit tests and dependency security
-        run: pnpm -C admin-web test && pnpm test:dependency-security
+      - name: dependency security
+        run: pnpm test:dependency-security
+
+  # Vitest 默认 worker 数为 CPU 核数 - 1，2 vCPU 的 runner 上只有 1 个，124 个 jsdom 测试文件串行约 4 分钟；分 3 片、每片 2 个 worker。
+  web-test:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
+      - name: unit tests (shard ${{ matrix.shard }} of 3)
+        run: pnpm -C admin-web test --shard=${{ matrix.shard }}/3 --maxWorkers=2
 
   web-e2e:
     needs: web-build
@@ -170,10 +192,11 @@ jobs:
         with:
           name: admin-web-dist
           path: admin-web/dist
+      # 不加 --with-deps：runner 镜像预装了 Google Chrome 及其系统库；apt 镜像源实测多次以约 20 kB/s 卡住十分钟以上。
       - name: playwright (shard ${{ matrix.shard }} of 2)
         env:
           E2E_PREBUILT: "1"
-        run: pnpm -C admin-web exec playwright install --with-deps chromium && pnpm -C admin-web e2e --shard=${{ matrix.shard }}/2
+        run: pnpm -C admin-web exec playwright install chromium && pnpm -C admin-web e2e --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -203,7 +226,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.3.3
       - name: generated code is up to date
         run: cd sdk/python && uv run --frozen --python 3.10 python scripts/generate.py && git diff --exit-code -- . && test -z "$(git ls-files --others --exclude-standard -- .)"
       - name: lint, typecheck and test
@@ -258,12 +281,13 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: astral-sh/setup-uv@v10.3.3
       - run: pnpm install --frozen-lockfile
       - name: M1b end-to-end flow (M1a flow, SDK contract tests, Admin Web against the live platform)
         env:
           GO_BINARIES: go-prebuilt
         run: |
-          pnpm -C admin-web exec playwright install --with-deps chromium
+          pnpm -C admin-web exec playwright install chromium
           make image-binaries IMAGE_ARCHS=amd64
           make e2e-m1b
       - uses: actions/upload-artifact@v7
@@ -275,7 +299,7 @@ jobs:
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:
     if: always()
-    needs: [changes, gen, go-lint, go-test, web-build, web-check, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b]
+    needs: [changes, gen, go-lint, go-test, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b]
     runs-on: ubuntu-latest
     steps:
       - name: all required jobs passed or were skipped

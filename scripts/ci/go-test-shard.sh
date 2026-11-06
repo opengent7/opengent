@@ -17,10 +17,10 @@ declare -A weight=(
   [github.com/opengent7/opengent/server/internal/gateway]=9
   [github.com/opengent7/opengent/server/internal/http]=8
 )
-# server/test 的测试先按名字轮流分配；每个分片因此先承担 1/分片数 的 server/test 时间（约 12 分钟 / 分片数）。
+# server/test 的测试先按名字轮流分配；每个分片因此先承担 1/分片数 的 server/test 时间（CI 实测约 25 分钟 / 分片数）。
 mapfile -t tests < <(go test -tags=integration -list '.*' ./test | grep -E '^Test' | sort)
 declare -a load
-for ((i = 0; i < total; i++)); do load[i]=$((720 / total)); done
+for ((i = 0; i < total; i++)); do load[i]=$((1500 / total)); done
 mine=()
 mapfile -t pkgs < <(go list -tags=integration ./... | grep -vxF "$long" \
   | while read -r p; do echo "${weight[$p]:-1} $p"; done | sort -k1,1nr -k2)
@@ -48,5 +48,5 @@ set +e
 status=${PIPESTATUS[0]}
 set -e
 echo "slowest tests in this shard:"
-grep -E '^\s*--- (PASS|FAIL): ' "$log" | sed -E 's/.*--- (PASS|FAIL): (\S+) \(([0-9.]+)s\)/\3 \1 \2/' | sort -rn | head -15 || true
+grep -E '^\s*--- (PASS|FAIL): ' "$log" | sed -E 's/.*--- (PASS|FAIL): (\S+) \(([0-9.]+)s\)/\3 \1 \2/' | sort -rn 2>/dev/null | head -15 || true
 exit "$status"

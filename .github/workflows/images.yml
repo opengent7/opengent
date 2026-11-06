@@ -59,16 +59,12 @@ jobs:
           registry: registry.cn-hangzhou.aliyuncs.com
           username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
           password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      # 一次 bake 构建全部组件：只加载一次构建上下文，公共阶段（Admin Web、setcap、Chart）共享，各镜像并行构建与推送。
       - name: Build and push
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          # 同一个 builder 中依次构建：共享阶段（Admin Web、setcap、Chart）只构建一次，后续目标命中缓存。
-          for c in server gateway node egress operator relay; do
-            docker buildx build --platform linux/amd64,linux/arm64 -f deploy/docker/Dockerfile --target "$c" \
-              --provenance=false --sbom=false --build-arg GO_BINARIES=go-prebuilt \
-              --build-arg VERSION="$VERSION" --build-arg COMMIT="$GITHUB_SHA" -t "${NAMESPACE}/${c}:${VERSION}" --push .
-          done
+          COMMIT: ${{ github.sha }}
+        run: docker buildx bake -f deploy/docker/docker-bake.hcl --push
       # 每个提交的构建可能并行完成；只在本提交仍是 main 最新提交时移动 latest，避免旧提交覆盖新提交。
       - name: Tag latest
         if: github.ref == 'refs/heads/main'
