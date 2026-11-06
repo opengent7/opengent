@@ -1551,7 +1551,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     }
     const cls = /^(PUT|DELETE) \/instance-classes\/([^/:]+)$/.exec(key);
     if (cls) {
-      const c = state.classes.find((x) => x.key === cls[2]);
+      // 接口按规格 ID 寻址（#343）。
+      const c = state.classes.find((x) => x.id === cls[2]);
       if (!c) return error(route, 404, "NOT_FOUND");
       if (cls[1] === "DELETE") {
         state.classes = state.classes.filter((x) => x !== c);

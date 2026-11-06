@@ -75,6 +75,11 @@ func TestLifecyclePausesStartupUntilHostFirewallRecovers(t *testing.T) {
 		defer f.mu.Unlock()
 		return f.state[id] == "stopped"
 	})
+	// 等控制器把操作推进到启动阶段（负载高时轮询会晚于固定的等待时间），再确认启动在防火墙恢复前一直暂停。
+	eventually(t, "restart reaches its paused startup phase", func() bool {
+		phase, attempts, status = operationProgress(t, w.tenantA, opID)
+		return phase == "ensure" && attempts == 0 && status == "running"
+	})
 	time.Sleep(2 * time.Second)
 	if got := f.count(f.ensures, id); got != baseline {
 		t.Fatalf("restart bypassed unhealthy firewall with %d Ensure calls, want %d", got, baseline)

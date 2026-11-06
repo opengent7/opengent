@@ -40,19 +40,7 @@ RUN groupadd -g 10001 agent && useradd -m -u 10001 -g agent -s /bin/bash agent &
 RUN npm install -g "@openai/codex@${CODEX_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && codex --version && claude --version \
  && npm cache clean --force
-# T3 Runtime（M3 R-B）：优先安装从私有镜像源码构建的 CLI 归档（make t3-runtime → .build/t3-archive/*.tar.gz，含平台模式改动）；
-# 没有归档时退回 npm 上同版本的上游包（只用于本地开发，平台模式改动不生效）。安装来源记录在 /opt/t3/SOURCE。
-COPY .build/t3-archive/ /tmp/t3-archive/
-RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
-    archive="$(find /tmp/t3-archive -maxdepth 1 -name "*-$key.tar.gz" | sort | tail -n 1)"; \
-    if [ -n "$archive" ]; then \
-      mkdir -p /opt/t3 && tar -xzf "$archive" -C /opt/t3 --strip-components=1 \
-      && ln -sf /opt/t3/t3 /usr/local/bin/t3 && echo "archive $(basename "$archive")" > /opt/t3/SOURCE; \
-    else \
-      npm install -g "t3@${T3_VERSION}" && npm cache clean --force \
-      && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
-    fi; rm -rf /tmp/t3-archive; t3 --version
-# code-server（M6 C17，IDE 联动）：官方发布包，固定版本并校验 sha256（两种架构）；不在构建时联网安装扩展。登记 Runtime 版本时
+# code-server（M6 C17，IDE 联动；放在 T3 归档之前：T3 随子模块频繁更新，固定版本的 code-server 层保持缓存）：官方发布包，固定版本并校验 sha256（两种架构）；不在构建时联网安装扩展。登记 Runtime 版本时
 # 声明 features 含 ide:code-server，所有者才能经 :open-ide 打开。og-init 按需以 agent 身份启动它（只监听 127.0.0.1:13337，
 # --auth none 只因为外部访问一律经 Gateway 端口预览的所有者校验），关闭遥测、更新检查与内置端口代理，空闲 30 分钟后退出。
 # 升级时版本与两个 sha256 一起改（发布页的 .tar.gz 摘要：gh api repos/coder/code-server/releases/tags/v<版本> --jq '.assets[].digest'）。
@@ -69,6 +57,18 @@ RUN set -eu; case "$(uname -m)" in \
     echo "${sum}  /tmp/code-server.tar.gz" | sha256sum -c -; \
     mkdir -p /opt/code-server && tar -xzf /tmp/code-server.tar.gz -C /opt/code-server --strip-components=1 --no-same-owner; \
     rm -f /tmp/code-server.tar.gz; /opt/code-server/bin/code-server --version >/dev/null; rm -rf /root/.config /root/.local
+# T3 Runtime（M3 R-B）：优先安装从私有镜像源码构建的 CLI 归档（make t3-runtime → .build/t3-archive/*.tar.gz，含平台模式改动）；
+# 没有归档时退回 npm 上同版本的上游包（只用于本地开发，平台模式改动不生效）。安装来源记录在 /opt/t3/SOURCE。
+COPY .build/t3-archive/ /tmp/t3-archive/
+RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
+    archive="$(find /tmp/t3-archive -maxdepth 1 -name "*-$key.tar.gz" | sort | tail -n 1)"; \
+    if [ -n "$archive" ]; then \
+      mkdir -p /opt/t3 && tar -xzf "$archive" -C /opt/t3 --strip-components=1 \
+      && ln -sf /opt/t3/t3 /usr/local/bin/t3 && echo "archive $(basename "$archive")" > /opt/t3/SOURCE; \
+    else \
+      npm install -g "t3@${T3_VERSION}" && npm cache clean --force \
+      && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
+    fi; rm -rf /tmp/t3-archive; t3 --version
 # Agent 包装脚本（R8）：拒绝订阅登录子命令；og-init 让 agent 的 PATH 以 /opt/opengent/bin 开头。
 # claude、codex 在 OPENGENT_AGENT_HOME_<KEY> 指向的制品可用时执行制品中的 CLI（PRD §9.7），否则执行上面预装的版本；登记 Runtime 版本
 # 时声明 features 含 agent-packages，平台开关为 package 时控制面才为实例挂载制品（plan-execution-runtime.md 6.1）。

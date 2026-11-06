@@ -1,6 +1,6 @@
-# 平台组件镜像（server、gateway、node、egress、operator）发布到阿里云镜像仓库，每个组件一个仓库 {命名空间}/{组件}：
+# 平台组件镜像（server、gateway、node、egress、operator、relay）发布到阿里云镜像仓库，每个组件一个仓库 {命名空间}/{组件}：
 # Operator Chart 打包在 Gateway 镜像中（/install/opengent-operator.tgz）；阿里云个人版仓库不接受 Helm 的 OCI 制品。
-#   main 上的提交：{短提交号} 与 latest；标签 v*：{标签}。
+#   main 上的提交：{短提交号}，仍是 main 最新提交时同时更新 latest；标签 v*：{标签}。
 # 版本号同时注入二进制（version.Version），Node Agent 默认拉取同版本的出站代理镜像 egress:{版本}。
 # 阿里云仓库不接受 BuildKit 的证明清单（application/vnd.oci.empty.v1+json），构建时关闭 provenance / SBOM。
 # 发布凭据只保存在仓库 Secrets：ALIYUN_REGISTRY_USERNAME、ALIYUN_REGISTRY_PASSWORD。
@@ -10,13 +10,16 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    # 只改文档的提交不重新构建镜像。
+    paths-ignore: ["docs/**", "**/*.md", "LICENSE"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# 每个提交单独成组、不取消：main 上的每个提交都完整构建发布（同一组只保留一个等待中的运行，按引用分组会丢掉中间的提交）。
 concurrency:
-  group: images-${{ github.ref }}
+  group: images-${{ github.sha }}
   cancel-in-progress: false
 
 env:
@@ -25,36 +28,52 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Version
         id: version
         run: |
           if [ "${GITHUB_REF_TYPE}" = tag ]; then
             echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-            echo "latest=false" >> "$GITHUB_OUTPUT"
           else
             echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-            echo "latest=$([ "${GITHUB_REF_NAME}" = main ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           fi
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      # Go 可执行文件在 runner 上交叉编译（Go 构建缓存由 setup-go 持久），镜像只打包；不在 QEMU 模拟的 arm64 中编译。
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            scripts/build-image-binaries.sh
+            deploy/docker/docker-bake.hcl
+      - name: Go binaries (amd64, arm64)
+        run: VERSION=${{ steps.version.outputs.version }} COMMIT=$GITHUB_SHA scripts/build-image-binaries.sh amd64 arm64
+      # 只有最终镜像中 node 目标的 apk add 需要在 arm64 上执行。
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: registry.cn-hangzhou.aliyuncs.com
           username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
           password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      # 一次 bake 构建全部组件：只加载一次构建上下文，公共阶段（Admin Web、setcap、Chart）共享，各镜像并行构建与推送。
       - name: Build and push
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          LATEST: ${{ steps.version.outputs.latest }}
+          COMMIT: ${{ github.sha }}
+        run: docker buildx bake -f deploy/docker/docker-bake.hcl --push
+      # 每个提交的构建可能并行完成；只在本提交仍是 main 最新提交时移动 latest，避免旧提交覆盖新提交。
+      - name: Tag latest
+        if: github.ref == 'refs/heads/main'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main has moved to $head; latest left alone"; exit 0; fi
           for c in server gateway node egress operator relay; do
-            tags="-t ${NAMESPACE}/${c}:${VERSION}"
-            [ "$LATEST" = true ] && tags="$tags -t ${NAMESPACE}/${c}:latest"
-            # shellcheck disable=SC2086 # tags 是多个参数
-            docker buildx build --platform linux/amd64,linux/arm64 -f deploy/docker/Dockerfile --target "$c" \
-              --provenance=false --sbom=false \
-              --build-arg VERSION="$VERSION" --build-arg COMMIT="$GITHUB_SHA" $tags --push .
+            docker buildx imagetools create -t "${NAMESPACE}/${c}:latest" "${NAMESPACE}/${c}:${VERSION}"
           done

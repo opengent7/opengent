@@ -7,9 +7,14 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: dev deps down admin-password node-up build image-binaries gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
 
 # 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
+# 生成工具默认按 server/go.mod 的 tool 段固定版本运行；CI 换成同版本的预编译二进制（scripts/ci/install-go-tools.sh），不现场编译。
+SQLC ?= go tool sqlc
+BUF ?= go tool buf
+CONTROLLER_GEN ?= go tool controller-gen
+
 T3_ARTIFACT ?= registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(shell git ls-tree HEAD t3code | awk '{print substr($$3, 1, 10)}')
 
 dev: ## 构建并启动单机部署：PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway（http://localhost:8080）
@@ -38,15 +43,18 @@ build: ## 构建全部 Go 组件到 bin/
 	@mkdir -p bin
 	@for c in $(COMPONENTS); do (cd $(SERVER_DIR) && go build -ldflags "$(LDFLAGS)" -o ../bin/$$c ./cmd/$$c) || exit 1; done
 
+image-binaries: ## 交叉编译平台镜像的 Go 可执行文件到 .build/images（IMAGE_ARCHS，默认 amd64 arm64），再以 GO_BINARIES=go-prebuilt 构建镜像
+	VERSION=$(VERSION) ./scripts/build-image-binaries.sh $(IMAGE_ARCHS)
+
 gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插件摘要生成；有 pnpm 时同时生成 TypeScript SDK（CI 的 sdk-typescript 任务检查一致性）
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool oapi-codegen -config api/oapi-codegen.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool oapi-codegen -config ../sdk/go/oapi-codegen.yaml api/openapi.yaml
 	cd $(SERVER_DIR) && go run ./internal/tools/gensdk api/openapi.yaml ../sdk/go
-	cd $(SERVER_DIR) && go tool sqlc generate
+	cd $(SERVER_DIR) && $(SQLC) generate
 	cd $(SERVER_DIR) && go run ./internal/tools/mgdigest internal/modelgateway/catalog/digests_gen.go
-	cd $(SERVER_DIR)/proto && go tool buf lint && go tool buf generate
-	cd $(SERVER_DIR) && go tool controller-gen object paths=./internal/provider/k8s/api/... crd paths=./internal/provider/k8s/api/... output:crd:dir=./internal/provider/k8s/crd
+	cd $(SERVER_DIR)/proto && $(BUF) lint && $(BUF) generate
+	cd $(SERVER_DIR) && $(CONTROLLER_GEN) object paths=./internal/provider/k8s/api/... crd paths=./internal/provider/k8s/api/... output:crd:dir=./internal/provider/k8s/crd
 	cp $(SERVER_DIR)/internal/provider/k8s/crd/*.yaml deploy/helm/opengent-operator/crds/
 	@if command -v pnpm >/dev/null 2>&1; then pnpm -C sdk/typescript gen; else echo "pnpm 不可用，跳过 TypeScript SDK 生成"; fi
 	@if command -v uv >/dev/null 2>&1; then cd sdk/python && uv run --frozen python scripts/generate.py; else echo "uv 不可用，跳过 Python SDK 生成"; fi

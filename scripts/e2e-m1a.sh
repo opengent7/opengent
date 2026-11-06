@@ -502,7 +502,14 @@ if [ -n "${E2E_RUNTIME_IMAGE:-}" ]; then
   docker tag "$E2E_RUNTIME_IMAGE" $REGISTRY/opengent/runtime-e2e:latest
 else
   echo "==> building the e2e Runtime image and pushing it to the local registry"
-  docker build -q -f deploy/e2e/runtime-test.Dockerfile --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" -t opengent/runtime-e2e:local . >/dev/null
+  if [ "${GO_BINARIES:-}" = go-prebuilt ]; then
+    # 与平台镜像相同：在本机按 Docker 的架构编译后打包，复用本机 Go 构建缓存（deploy/e2e/runtime-test.Dockerfile）。
+    rt_arch=$(docker version -f '{{.Server.Arch}}')
+    (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/ ./cmd/og-init ./cmd/runtime-agent \
+      && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/t3 ./test/testdata/faket3)
+  fi
+  docker build -q -f deploy/e2e/runtime-test.Dockerfile --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
+    --build-arg GO_BINARIES="${GO_BINARIES:-go-build}" -t opengent/runtime-e2e:local . >/dev/null
   docker tag opengent/runtime-e2e:local $REGISTRY/opengent/runtime-e2e:latest
 fi
 docker push -q $REGISTRY/opengent/runtime-e2e:latest >/dev/null
@@ -588,7 +595,7 @@ if [ "$TARGET" = k8s ]; then
   # 上一次运行的清理不等待命名空间删除完成；仍在终止时 helm --create-namespace 会失败。
   kube wait --for=delete ns/opengent-system --timeout=300s >/dev/null 2>&1 || true
   for c in operator egress; do
-    [ -n "${E2E_NO_BUILD:-}" ] || docker build -q -f deploy/docker/Dockerfile --target $c --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
+    [ -n "${E2E_NO_BUILD:-}" ] || docker build -q -f deploy/docker/Dockerfile --target $c --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" --build-arg GO_BINARIES="${GO_BINARIES:-go-build}" \
       -t "opengent-e2e/$c:$IMAGE_TAG" . >/dev/null
     if [ -n "${E2E_K8S_IMPORT:-}" ]; then
       docker save "opengent-e2e/$c:$IMAGE_TAG" | sh -c "$E2E_K8S_IMPORT" >/dev/null

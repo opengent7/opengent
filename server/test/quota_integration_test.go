@@ -13,6 +13,9 @@ func TestQuotaManagement(t *testing.T) {
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	// 实例要运行在一台机器上并保持"运行中"计数：没有机器时实例会异步以 NO_CAPACITY 失败、不再占用运行配额，
+	// 负载高的 CI 上可能早于后续的创建请求发生，配额断言因此不确定。
+	lp.setupFakeNode(t)
 	memberID := mustUserID(t, c, w.memberA)
 
 	// 租户概览：套餐默认的成员配额 3 / 2；只有租户管理员可以查看与修改。
