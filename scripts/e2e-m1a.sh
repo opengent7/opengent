@@ -55,6 +55,8 @@
 #                                 自定义镜像构建服务；接入后超级管理员把机器设为 build_enabled，本机 Node Agent 兼作本租户的构建机
 #                                 （allow_tenant_builders，同一主机只能运行一套 Node Agent）。构建容器默认要求 gVisor（主机 Docker
 #                                 注册了 runsc）；E2E_IMAGE_BUILDS=runc 关闭 require_sandboxed_builders，构建以 runc 运行
+#                                 E2E_IMAGE_BUILDS=pool 与 E2E_TARGET=ssh 一起使用：本机 Docker 接入平台资源池并设为构建机（role=builder，
+#                                 不参与实例调度），实例在 SSH 主机上，平台仓库经 ssh 反向转发给主机（独立构建机的验收）
 #   E2E_K8S_API_SERVER=URL        与 E2E_M2 一起使用：控制面（Compose 容器中）访问集群 API Server 的 https 地址，默认取 kubeconfig
 #   E2E_POOL=1                    机器接入平台资源池（超级管理员）并分配给 e2e 租户；实例强制 gVisor，Docker 需要主机上的 runsc（M6 R）
 #   E2E_SANDBOX_LEVEL=gvisor      实例规格的沙箱等级：K8s 需要 handler 为 runsc 的 RuntimeClass（M2 N2）；Docker 需要主机上的 runsc（M5 G）
@@ -118,10 +120,14 @@ case "$TARGET" in
 esac
 IMAGE_BUILDS=${E2E_IMAGE_BUILDS:-}
 case "$IMAGE_BUILDS" in
-  ''|1|runc) ;;
-  *) echo "E2E_IMAGE_BUILDS must be 1 (gVisor builders) or runc" >&2; exit 1 ;;
+  ''|1|runc|pool) ;;
+  *) echo "E2E_IMAGE_BUILDS must be 1 (gVisor builders), runc or pool" >&2; exit 1 ;;
 esac
-if [ -n "$IMAGE_BUILDS" ] && { [ "$TARGET" != docker ] || [ "${E2E_NODE_EXTERNAL:-}" = 1 ] || [ -n "${E2E_POOL:-}" ]; }; then
+if [ "$IMAGE_BUILDS" = pool ] && [ "$TARGET" != ssh ]; then
+  echo "E2E_IMAGE_BUILDS=pool needs E2E_TARGET=ssh (this host's Docker becomes the pool builder, instances run on the SSH host)." >&2
+  exit 1
+fi
+if [ -n "$IMAGE_BUILDS" ] && [ "$IMAGE_BUILDS" != pool ] && { [ "$TARGET" != docker ] || [ "${E2E_NODE_EXTERNAL:-}" = 1 ] || [ -n "${E2E_POOL:-}" ]; }; then
   echo "E2E_IMAGE_BUILDS needs the local Docker machine (E2E_TARGET=docker, no E2E_NODE_EXTERNAL or E2E_POOL)." >&2
   exit 1
 fi
@@ -170,6 +176,9 @@ WORK=$(mktemp -d)
 ENV_FILE=$WORK/e2e.env
 STATE=${E2E_STATE_FILE:-$WORK/state.json}
 case "$STATE" in /*) ;; *) STATE="$PWD/$STATE" ;; esac
+# SSH 目标的控制连接（含反向转发）：保留环境时放在状态文件旁边，脚本退出后仍可用。
+SSH_CTL=$WORK/ssh-ctl
+if [ "${E2E_KEEP:-}" = 1 ]; then SSH_CTL="${STATE}.ssh-ctl"; fi
 COMPOSE_FILES=(-f deploy/compose/docker-compose.yml)
 if [ "$REGISTRY_PULL_HOST" != 127.0.0.1 ]; then
   # 叠加的 Compose 文件只增加一个端口发布（Compose 合并 ports 列表），不改主文件的默认值。
@@ -179,8 +188,9 @@ fi
 PROFILES=(--profile node --profile objectstore)
 if [ -n "$IMAGE_BUILDS" ]; then
   # 构建服务的部署开关不在 Compose 文件的环境变量中（单租户部署才需要），叠加文件只给控制面加上这两项。
-  printf 'services:\n  server:\n    environment:\n      OPENGENT_IMAGE_BUILD__ALLOW_TENANT_BUILDERS: "true"\n      OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS: "%s"\n' \
-    "$([ "$IMAGE_BUILDS" = runc ] && echo false || echo true)" > "$WORK/image-builds.yml"
+  # 资源池构建机（pool）不需要 allow_tenant_builders。
+  printf 'services:\n  server:\n    environment:\n      OPENGENT_IMAGE_BUILD__ALLOW_TENANT_BUILDERS: "%s"\n      OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS: "%s"\n' \
+    "$([ "$IMAGE_BUILDS" = pool ] && echo false || echo true)" "$([ "$IMAGE_BUILDS" = runc ] && echo false || echo true)" > "$WORK/image-builds.yml"
   COMPOSE_FILES+=(-f "$WORK/image-builds.yml")
   PROFILES+=(--profile images)
 fi
@@ -329,24 +339,28 @@ cleanup() {
     [ ! -f "$WORK/rbac.yaml" ] || kube delete -f "$WORK/rbac.yaml" --wait=false >/dev/null 2>&1 || true
     kube delete ns opengent-system --wait=false >/dev/null 2>&1 || true
   fi
-  if [ "$TARGET" = ssh ] && [ -S "$WORK/ssh-ctl" ]; then
+  if [ "$TARGET" = ssh ] && [ -S "$SSH_CTL" ]; then
     if [ "${E2E_KEEP:-}" != 1 ]; then
-      ssh -S "$WORK/ssh-ctl" "$E2E_SSH_HOST" "sudo bash /tmp/og-uninstall-node.sh --purge" >/dev/null 2>&1 || true
+      ssh -S "$SSH_CTL" "$E2E_SSH_HOST" "sudo bash /tmp/og-uninstall-node.sh --purge" >/dev/null 2>&1 || true
     fi
-    ssh -S "$WORK/ssh-ctl" -O exit "$E2E_SSH_HOST" >/dev/null 2>&1 || true
+    if [ "${E2E_KEEP:-}" = 1 ]; then
+      echo "==> the ssh forwards to $E2E_SSH_HOST stay up for the kept environment; close them with: ssh -S $SSH_CTL -O exit $E2E_SSH_HOST" >&2
+    else
+      ssh -S "$SSH_CTL" -O exit "$E2E_SSH_HOST" >/dev/null 2>&1 || true
+    fi
   fi
   if [ "${E2E_KEEP:-}" != 1 ]; then
     if [ "$TARGET" = opensandbox ]; then
       # 平台删除实例时已删除沙箱；残留的沙箱容器由 OpenSandbox 创建，名称以 sandbox- 开头。
       docker rm -f "${PROJECT}-opensandbox" >/dev/null 2>&1 || true
     fi
-    if [ "$TARGET" = docker ] && [ "${E2E_KEEP_INSTANCES:-}" != 1 ]; then
+    if { [ "$TARGET" = docker ] || [ "$IMAGE_BUILDS" = pool ]; } && [ "${E2E_KEEP_INSTANCES:-}" != 1 ]; then
       # 先停 Node Agent，避免它在清理过程中重建代理或实例。
       compose --profile node stop node >/dev/null 2>&1 || true
       clean_scoped_docker
     fi
     compose "${PROFILES[@]}" down -v >/dev/null 2>&1 || true
-    if [ "$TARGET" = docker ] && [ "${E2E_KEEP_INSTANCES:-}" != 1 ]; then
+    if { [ "$TARGET" = docker ] || [ "$IMAGE_BUILDS" = pool ]; } && [ "${E2E_KEEP_INSTANCES:-}" != 1 ]; then
       # 策略卷在代理删除之后才能删除（compose down -v 时可能仍被占用）。
       clean_egress_volume
       clean_host_firewall
@@ -551,7 +565,7 @@ echo "==> prepare: tenants, project, member invitation, Runtime version, model p
 ARGS=$(docker cp "$(compose ps -q server)":/var/lib/opengent/initial-admin-password - 2>/dev/null | tar -xO | \
   "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" ${E2E_RUNTIME_FEATURES:+--runtime-features "$E2E_RUNTIME_FEATURES"} --mailpit "http://localhost:${E2E_MAILPIT_PORT:-8025}" \
     --target-type "$(case "$TARGET" in (k8s) echo kubernetes ;; (opensandbox) echo sandbox ;; (ssh) echo ssh ;; (*) echo docker ;; esac)" \
-    --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}" ${E2E_POOL:+--pool} ${IMAGE_BUILDS:+--tenant-builder})
+    --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}" ${E2E_POOL:+--pool} $([ -n "$IMAGE_BUILDS" ] && [ "$IMAGE_BUILDS" != pool ] && echo --tenant-builder))
 
 # 三种 SDK 的契约测试（M5 K4）：同一份用例、同一个环境。
 sdk_contracts() {
@@ -608,17 +622,30 @@ elif [ "$TARGET" = ssh ]; then
   # 控制连接：之后的命令复用它；同时把本地镜像仓库反向转发给主机（Runtime 镜像按 127.0.0.1 上的仓库地址登记）。
   # 主机就是运行平台的这台机器时仓库已经可以访问，不再转发。
   if ssh "$E2E_SSH_HOST" "curl -fsS -m 5 http://127.0.0.1:${E2E_REGISTRY_PORT:-5000}/v2/ >/dev/null" 2>/dev/null; then
-    ssh -M -S "$WORK/ssh-ctl" -fN "$E2E_SSH_HOST"
+    ssh -M -S "$SSH_CTL" -fN "$E2E_SSH_HOST"
   else
-    ssh -M -S "$WORK/ssh-ctl" -fN -o ExitOnForwardFailure=yes -R "${E2E_REGISTRY_PORT:-5000}:127.0.0.1:${E2E_REGISTRY_PORT:-5000}" "$E2E_SSH_HOST"
+    # 自定义镜像在平台仓库（Gateway 的 /v2/，镜像引用为 localhost:<Gateway 端口>），同样转发给主机。
+    ssh -M -S "$SSH_CTL" -fN -o ExitOnForwardFailure=yes -R "${E2E_REGISTRY_PORT:-5000}:127.0.0.1:${E2E_REGISTRY_PORT:-5000}" \
+      ${IMAGE_BUILDS:+-R "${E2E_HTTP_PORT:-8080}:127.0.0.1:${E2E_HTTP_PORT:-8080}"} "$E2E_SSH_HOST"
   fi
-  scp -q -o ControlPath="$WORK/ssh-ctl" "$WORK/opengent-node" deploy/scripts/install-node.sh "$E2E_SSH_HOST":/tmp/
-  scp -q -o ControlPath="$WORK/ssh-ctl" deploy/scripts/uninstall-node.sh "$E2E_SSH_HOST":/tmp/og-uninstall-node.sh
-  scp -q -o ControlPath="$WORK/ssh-ctl" "${STATE}.node-token" "$E2E_SSH_HOST":/tmp/og-node-token
+  scp -q -o ControlPath="$SSH_CTL" "$WORK/opengent-node" deploy/scripts/install-node.sh "$E2E_SSH_HOST":/tmp/
+  scp -q -o ControlPath="$SSH_CTL" deploy/scripts/uninstall-node.sh "$E2E_SSH_HOST":/tmp/og-uninstall-node.sh
+  scp -q -o ControlPath="$SSH_CTL" "${STATE}.node-token" "$E2E_SSH_HOST":/tmp/og-node-token
   rm -f "${STATE}.node-token"
   # shellcheck disable=SC2086 # ARGS 是多个参数
-  ssh -S "$WORK/ssh-ctl" "$E2E_SSH_HOST" "chmod 600 /tmp/og-node-token && sudo bash /tmp/install-node.sh --mode ssh --binary /tmp/opengent-node ${ARGS% --token-stdin} --token-file /tmp/og-node-token; rc=\$?; rm -f /tmp/og-node-token; exit \$rc"
+  ssh -S "$SSH_CTL" "$E2E_SSH_HOST" "chmod 600 /tmp/og-node-token && sudo bash /tmp/install-node.sh --mode ssh --binary /tmp/opengent-node ${ARGS% --token-stdin} --token-file /tmp/og-node-token; rc=\$?; rm -f /tmp/og-node-token; exit \$rc"
   "$WORK/ogctl" e2e-m1a target-ready --state "$STATE" --within 3m
+  if [ "$IMAGE_BUILDS" = pool ]; then
+    # 独立构建机：本机 Docker 以普通 Node Agent 接入平台资源池，超级管理员设为 role=builder（不参与实例调度）。
+    echo "==> connecting this host's Docker as the platform pool builder"
+    BUILDER_ARGS=$("$WORK/ogctl" e2e-m1a pool-builder --state "$STATE")
+    [ -n "${E2E_NO_BUILD:-}" ] || compose --profile node build -q node egress
+    # shellcheck disable=SC2086 # BUILDER_ARGS 是多个参数
+    cat "${STATE}.builder-token" | compose --profile node run -T --rm --no-deps node register --state-dir /var/lib/opengent-node $BUILDER_ARGS
+    rm -f "${STATE}.builder-token"
+    compose --profile node up -d node
+    "$WORK/ogctl" e2e-m1a builder-ready --state "$STATE" --within 3m
+  fi
 elif [ "$TARGET" = docker ] && [ "${E2E_NODE_EXTERNAL:-}" = 1 ]; then
   # 节点在别处注册（例如虚拟机中的 ssh 模式 Node Agent，M4 S2）：保留一次性令牌与注册参数（0600）。
   (umask 077; echo "$ARGS" > "${STATE}.node-args")
