@@ -1,10 +1,16 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-11-06（D-098：取消成员自助 SSH 机器，本地模式经模型 API Key 使用平台模型；同日 D-097：CI 提速；同日 D-096：模型网关的第一个订阅供应商是 ChatGPT）。此前 2026-11-05（D-095：模型网关首版只支持 API Key 供应商，验收后默认开启）。此前 2026-11-05（D-094：T3 Code 基线更新到上游 main `bb4afa5425`）。此前 2026-11-04（D-093：平台不为成员代为连接 SSH 主机；同日 D-092：成员 SSH 机器的连接信息只在客户端本地、停用冻结与删除即清理、规格开关）。此前 2026-11-02（D-091：成员自助 SSH 机器的所有权与冻结语义）。此前 2026-10-30（D-090：Perplexity SPACE 的 Runtime 镜像发布到 Docker Hub 公开仓库）。此前 2026-10-29（D-089：Vercel 不作为 M7 验收项）。此前 2026-10-28（D-088：E2B 云不启用 egress=platform）。此前 2026-10-26（基线提交 3fe1e41f；D-087：桌面自签名方案完成；其余决策保留原核对记录）。此前 2026-10-26（D-086：隔离 domain 的 HTTP 传递依赖）。此前 2026-10-25（D-085：有状态 continuation 的绑定与 D-076 白名单的扩展）。此前 2026-10-24（D-084：第 90–155 项按 D-083 实施；同日 D-083：有替代做法的行为做成管理员开关；同日 D-082：模型网关插件目录）。此前 2026-10-23（D-081：自定义镜像的构建方案、仓库与规范形式）
+> 最后核对：2026-11-06（D-099：ChatGPT 订阅账户暂缓；同日 D-098：取消成员自助 SSH 机器，本地模式经模型 API Key 使用平台模型；同日 D-097：CI 提速；同日 D-096：模型网关的第一个订阅供应商是 ChatGPT）。此前 2026-11-05（D-095：模型网关首版只支持 API Key 供应商，验收后默认开启）。此前 2026-11-05（D-094：T3 Code 基线更新到上游 main `bb4afa5425`）。此前 2026-11-04（D-093：平台不为成员代为连接 SSH 主机；同日 D-092：成员 SSH 机器的连接信息只在客户端本地、停用冻结与删除即清理、规格开关）。此前 2026-11-02（D-091：成员自助 SSH 机器的所有权与冻结语义）。此前 2026-10-30（D-090：Perplexity SPACE 的 Runtime 镜像发布到 Docker Hub 公开仓库）。此前 2026-10-29（D-089：Vercel 不作为 M7 验收项）。此前 2026-10-28（D-088：E2B 云不启用 egress=platform）。此前 2026-10-26（基线提交 3fe1e41f；D-087：桌面自签名方案完成；其余决策保留原核对记录）。此前 2026-10-26（D-086：隔离 domain 的 HTTP 传递依赖）。此前 2026-10-25（D-085：有状态 continuation 的绑定与 D-076 白名单的扩展）。此前 2026-10-24（D-084：第 90–155 项按 D-083 实施；同日 D-083：有替代做法的行为做成管理员开关；同日 D-082：模型网关插件目录）。此前 2026-10-23（D-081：自定义镜像的构建方案、仓库与规范形式）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-099 模型网关的 ChatGPT 订阅账户暂缓实施（2026-11-06，有效）
+
+- 背景：D-096 计划让租户管理员把 ChatGPT 订阅登记到模型网关，经路由组分给成员使用。D-098 之后成员自己的机器走本地模式，T3 Code 原生支持个人 ChatGPT 登录（Codex CLI 的 ChatGPT 登录与 T3 的 managed Codex 账户），平台不需要参与；D-096 只剩"组织共享订阅给平台实例使用"这一个场景，且有订阅条款风险（个人订阅不得多人共用，Business / Enterprise 按席位）。
+- 决策（产品负责人 2026-11-06）：D-096 暂缓，不实施。平台实例的模型仍只来自 API Key 供应商（D-095）；成员要用自己的 ChatGPT 订阅，在本地模式中登录。方案 `plan-model-gateway-chatgpt.md` 保留为草稿，需要时重新评估后再推进。
+- 影响：已开始的 G1 / G2 代码未合并，已删除；第 393 项与 ChatGPT 测试账户需求撤回。
 
 ## D-098 取消成员自助 SSH 机器；成员自己的机器走本地模式，只经模型 API Key 使用平台模型（2026-11-06，有效）
 
@@ -19,7 +25,7 @@
 - 决策：`ci` 由 `changes` 任务按改动范围跳过任务（拉取请求；main 全部运行），`ci-ok` 汇总结果，必需检查只设 `ci-ok`——拉取请求不用工作流层的路径过滤，避免被跳过的必需检查一直等待；main 上只改文档的提交不触发。拉取请求只跑最新一次推送（`cancel-in-progress`），main 每个提交单独成组不取消。Go 测试以 `-tags=integration` 一次跑完（单元测试的超集），按实测耗时（`scripts/ci/go-test-durations.txt`）均衡分到 6 台 runner；Vitest 分 3 片，Playwright 用构建任务的产物分 2 片（私有仓库的 runner 只有 2 个 vCPU，两者默认都只开 1 个 worker）。Playwright 不装 apt 依赖（runner 镜像自带 Chrome 的系统库，apt 源多次以约 20 kB/s 卡住十分钟以上）。sqlc、buf、controller-gen、golangci-lint 下载与 `server/go.mod` 同版本的发布二进制（校验 GitHub 记录的 SHA-256），不现场编译。平台镜像与 E2E 的测试 Runtime 镜像的 Go 可执行文件在 runner 上编译后打包（`GO_BINARIES=go-prebuilt`），Dockerfile 中与目标架构无关的阶段在构建机架构上运行，`images` 用一次 `docker buildx bake` 并行构建推送全部组件。新增的 Action：`dorny/paths-filter`、`golangci/golangci-lint-action`、`pnpm/action-setup`。
 - 取舍：拉取请求只改文档时仍会运行 `changes` 与 `ci-ok` 两个十几秒的任务，换取必需检查不卡住。缓存只用 setup 类 Action 自带的（Go 按任务区分 key，pnpm、uv），不缓存 Playwright 浏览器与 Docker 层。
 
-## D-096 模型网关的第一个订阅供应商是 ChatGPT，经 Codex 后端、设备码登录（2026-11-06，有效）
+## D-096 模型网关的第一个订阅供应商是 ChatGPT，经 Codex 后端、设备码登录（2026-11-06，暂缓，见 D-099）
 
 - 背景：D-095 让模型网关首版只支持 API Key 供应商，订阅 / OAuth 账户按供应商逐个开放。参考实现 Magpie 已有 ChatGPT（Codex 后端）的设备码登录、令牌刷新与额度窗口，迁入自有内核时按当时的范围剥离了。
 - 决策（产品负责人 2026-11-06）：第一个开放的订阅供应商是 ChatGPT。租户管理员以设备码登录把 ChatGPT 账户登记到自有连接下（上游 `chatgpt`，`auth_kind = device_code`），令牌信封加密保存、只在 Gateway 内存中使用；推理走 Codex 后端（`chatgpt.com/backend-api/codex/responses`），额度按 5 小时与每周窗口冷却与轮转。方案见 `plan-model-gateway-chatgpt.md`。

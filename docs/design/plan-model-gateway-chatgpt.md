@@ -1,7 +1,7 @@
 # 模型网关的 ChatGPT 订阅账户：实施方案
 
-> 状态：草稿（评审中）
-> 最后核对：2026-11-06（产品负责人选定 ChatGPT 为第一个订阅供应商，D-096；参考实现为 Magpie fork `f0b99745ed05` 的 `internal/provider`）
+> 状态：草稿（暂缓，D-099）
+> 最后核对：2026-11-06（D-099：产品负责人决定暂缓——D-098 之后成员可在本地模式用 T3 原生的个人 ChatGPT 登录，本方案只剩组织共享订阅给平台实例这一场景；未实施，第九节待确认撤回）。此前 2026-11-06（产品负责人选定 ChatGPT 为第一个订阅供应商，D-096；参考实现为 Magpie fork `f0b99745ed05` 的 `internal/provider`）
 > 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/service/、server/internal/store/migrations/20261021180000_model_gateway.sql、admin-web/src/features/model-gateway/
 
 D-095 让模型网关首版只支持 API Key 供应商，订阅 / OAuth 账户按供应商逐个开放。本文是第一个：租户管理员把 ChatGPT 订阅（Plus / Pro / Business / Enterprise）登记为自有连接下的账户，成员的 Agent 经路由组使用它，上游是 ChatGPT 的 Codex 后端（与 Codex CLI 用 ChatGPT 登录时相同）。需求口径以 PRD §6.5（模型凭据）与已归档的 `plan-model-gateway-plugins.md`（§5.1 账户与 `auth_kind`、§11 第 4 项）为准，工程约定以 `AGENTS.md` 为准。
