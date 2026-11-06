@@ -114,13 +114,6 @@ export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
       cell: ({ row }) =>
         isReadOnlyPool(row.original, tenant) ? (
           <span className="text-muted-foreground">{t("pool.visibility")}</span>
-        ) : row.original.owner_id ? (
-          <div className="flex flex-col gap-0.5">
-            <span className="text-muted-foreground">{t("visibility.owner")}</span>
-            <span className="text-xs text-muted-foreground">
-              {t("owner", { name: row.original.owner_name ?? row.original.owner_id })}
-            </span>
-          </div>
         ) : row.original.visibility === "tenant" ? (
           <span className="text-muted-foreground">{t("visibility.tenant")}</span>
         ) : (

@@ -166,6 +166,45 @@ func (s *ModelVirtualKeyService) ListMine(ctx context.Context, pageSize int, pag
 	return s.list(ctx, tenantID, userID, ModelVirtualKeyFilter{UserID: userID}, pageSize, pageToken)
 }
 
+// ModelKeyModel 是经虚拟 Key 能使用的一个模型：客户端协议与路由组的对外模型名。
+type ModelKeyModel struct {
+	Protocol string
+	Slug     string
+	Name     string
+}
+
+// ListMineModels 返回调用者在项目中经虚拟 Key 能使用的模型（与实例经模型网关得到的列表相同规则，D-098）。调用者必须是项目成员。
+func (s *ModelVirtualKeyService) ListMineModels(ctx context.Context, projectID string) ([]ModelKeyModel, error) {
+	tenantID, userID, err := s.caller(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	if projectID == "" {
+		return nil, invalidArgument("project_id", errors.New("project_id is required"))
+	}
+	var out []ModelKeyModel
+	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		role, err := projectRole(ctx, q, tenantID, projectID, userID)
+		if err != nil {
+			return err
+		}
+		if role == "" {
+			return errs.NotFound("project")
+		}
+		routes, err := listProjectGatewayRoutes(ctx, q, tenantID, projectID)
+		if err != nil {
+			return err
+		}
+		for _, proto := range instanceGatewayProtocols {
+			for _, m := range routes.Models[proto] {
+				out = append(out, ModelKeyModel{Protocol: proto, Slug: m.Slug, Name: m.Name})
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 // ListTenant 返回本租户的全部虚拟 Key（租户管理员）。
 func (s *ModelVirtualKeyService) ListTenant(ctx context.Context, f ModelVirtualKeyFilter, pageSize int, pageToken string) (*ModelVirtualKeyPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)

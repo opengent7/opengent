@@ -78,14 +78,11 @@ func (s *NodeService) Redeem(ctx context.Context, token string, node *tunnelv1.N
 			return err
 		}
 		targetID = rt.TargetID
-		if err := s.audit.Record(ctx, q, audit.Entry{
+		return s.audit.Record(ctx, q, audit.Entry{
 			TenantID: rt.TenantID, ActorType: audit.ActorSystem, ActorID: "node-enrollment",
 			Action: "registerNode", ResourceType: "node", ResourceID: nodeID,
 			Params: map[string]any{"target_id": rt.TargetID, "token_id": rt.ID, "hostname": node.GetHostname()},
-		}); err != nil {
-			return err
-		}
-		return s.notifyMemberTargetNode(ctx, q, rt.TenantID, rt.TargetID, nodeID, node.GetHostname())
+		})
 	})
 	if err != nil {
 		if errors.Is(err, tunnel.ErrInvalidToken) {
@@ -94,52 +91,6 @@ func (s *NodeService) Redeem(ctx context.Context, token string, node *tunnelv1.N
 		return "", "", fmt.Errorf("redeem registration token: %w", err)
 	}
 	return nodeID, targetID, nil
-}
-
-// notifyMemberTargetNode 在成员机器（plan-member-ssh-targets.md 4.9）接入新节点时给租户管理员写站内信，与注册同一事务。
-// 成员经桌面端或自行在主机上安装（D-093），平台看不到安装失败，只有节点注册这一个可观察的事件。
-func (s *NodeService) notifyMemberTargetNode(ctx context.Context, q *sqlc.Queries, tenantID, targetID, nodeID, hostname string) error {
-	target, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
-	if err != nil {
-		return err
-	}
-	if !target.OwnerID.Valid {
-		return nil
-	}
-	owner, err := q.GetUser(ctx, target.OwnerID.String)
-	if err != nil {
-		return err
-	}
-	tenant, err := q.GetTenant(ctx, tenantID)
-	if err != nil {
-		return err
-	}
-	admins, err := q.ListActiveTenantAdmins(ctx, tenantID)
-	if err != nil {
-		return err
-	}
-	data := map[string]any{"Owner": owner.Name, "Target": target.Name, "Node": truncate(hostname, 255)}
-	ref, err := json.Marshal(map[string]string{"target_id": targetID, "node_id": nodeID, "owner_id": owner.ID})
-	if err != nil {
-		return err
-	}
-	for _, admin := range admins {
-		title, ok := s.tr.T("notification.member_target_node_registered.title", data, admin.Locale, tenant.DefaultLocale)
-		if !ok {
-			return errors.New("render member_target_node_registered title")
-		}
-		body, ok := s.tr.T("notification.member_target_node_registered.body", data, admin.Locale, tenant.DefaultLocale)
-		if !ok {
-			return errors.New("render member_target_node_registered body")
-		}
-		if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
-			ID: ids.New(ids.Notification), UserID: admin.ID, TenantID: text(tenantID),
-			Type: "member_target.node_registered", Title: title, Body: body, Data: ref, CreatedAt: ts(s.clock.Now()),
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // NodeConnected 在节点连上隧道时调用：节点必须仍然存在（被移除的节点即使证书有效也被拒绝），

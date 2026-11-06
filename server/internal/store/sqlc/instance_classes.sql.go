@@ -31,24 +31,23 @@ func (q *Queries) CountInstanceClasses(ctx context.Context, tenantID string) (in
 
 const createInstanceClass = `-- name: CreateInstanceClass :one
 INSERT INTO instance_classes (id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level,
-                              allowed_target_types, allowed_project_ids, is_default, allow_member_ssh_targets)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                              allowed_target_types, allowed_project_ids, is_default)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at, allow_member_ssh_targets
 `
 
 type CreateInstanceClassParams struct {
-	ID                    string
-	TenantID              string
-	Key                   string
-	Name                  string
-	CpuMillis             int64
-	MemoryBytes           int64
-	DiskBytes             int64
-	SandboxLevel          string
-	AllowedTargetTypes    []string
-	AllowedProjectIds     []string
-	IsDefault             bool
-	AllowMemberSshTargets bool
+	ID                 string
+	TenantID           string
+	Key                string
+	Name               string
+	CpuMillis          int64
+	MemoryBytes        int64
+	DiskBytes          int64
+	SandboxLevel       string
+	AllowedTargetTypes []string
+	AllowedProjectIds  []string
+	IsDefault          bool
 }
 
 func (q *Queries) CreateInstanceClass(ctx context.Context, arg CreateInstanceClassParams) (InstanceClass, error) {
@@ -64,7 +63,6 @@ func (q *Queries) CreateInstanceClass(ctx context.Context, arg CreateInstanceCla
 		arg.AllowedTargetTypes,
 		arg.AllowedProjectIds,
 		arg.IsDefault,
-		arg.AllowMemberSshTargets,
 	)
 	var i InstanceClass
 	err := row.Scan(
@@ -334,22 +332,21 @@ UPDATE instance_classes
 SET name = $1, cpu_millis = $2, memory_bytes = $3,
     disk_bytes = $4, sandbox_level = $5,
     allowed_target_types = $6, allowed_project_ids = $7,
-    allow_member_ssh_targets = $8, updated_at = now()
-WHERE tenant_id = $9 AND id = $10
+    updated_at = now()
+WHERE tenant_id = $8 AND id = $9
 RETURNING id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at, allow_member_ssh_targets
 `
 
 type UpdateInstanceClassParams struct {
-	Name                  string
-	CpuMillis             int64
-	MemoryBytes           int64
-	DiskBytes             int64
-	SandboxLevel          string
-	AllowedTargetTypes    []string
-	AllowedProjectIds     []string
-	AllowMemberSshTargets bool
-	TenantID              string
-	ID                    string
+	Name               string
+	CpuMillis          int64
+	MemoryBytes        int64
+	DiskBytes          int64
+	SandboxLevel       string
+	AllowedTargetTypes []string
+	AllowedProjectIds  []string
+	TenantID           string
+	ID                 string
 }
 
 func (q *Queries) UpdateInstanceClass(ctx context.Context, arg UpdateInstanceClassParams) (InstanceClass, error) {
@@ -361,7 +358,6 @@ func (q *Queries) UpdateInstanceClass(ctx context.Context, arg UpdateInstanceCla
 		arg.SandboxLevel,
 		arg.AllowedTargetTypes,
 		arg.AllowedProjectIds,
-		arg.AllowMemberSshTargets,
 		arg.TenantID,
 		arg.ID,
 	)

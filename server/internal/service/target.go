@@ -101,8 +101,6 @@ type TargetView struct {
 	ProjectIDs []string
 	Nodes      []NodeInfo
 	Status     string
-	// OwnerName 是成员自助目标所有者的当前显示名；目标失去所有者时为空。
-	OwnerName string
 	// Sandbox 是沙箱平台目标的配置摘要（其他类型为 nil）。
 	Sandbox *SandboxTargetView
 	// Pool 表示平台资源池的机器（M6 R）。
@@ -111,15 +109,6 @@ type TargetView struct {
 
 func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget) (*TargetView, error) {
 	v := &TargetView{ExecutionTarget: t, ProjectIDs: []string{}, Pool: t.TenantID == ids.PoolTenant}
-	if t.OwnerID.Valid {
-		owner, err := q.GetUser(ctx, t.OwnerID.String)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
-		}
-		if err == nil {
-			v.OwnerName = owner.Name
-		}
-	}
 	nodes, err := q.ListTargetNodes(ctx, sqlc.ListTargetNodesParams{TenantID: t.TenantID, TargetID: t.ID})
 	if err != nil {
 		return nil, err
@@ -183,7 +172,7 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 				return err
 			}
 			targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-				TenantID: sc.TenantID, ProjectIds: []string{projectID}, OwnerID: text(p.UserID),
+				TenantID: sc.TenantID, ProjectIds: []string{projectID},
 			})
 		case authz.CanTenant(p, authz.TargetListAll) == nil:
 			if targets, err = q.ListTargets(ctx, sc.TenantID); err != nil {
@@ -198,7 +187,7 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 				return err
 			}
 			targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-				TenantID: sc.TenantID, UserID: text(p.UserID), OwnerID: text(p.UserID),
+				TenantID: sc.TenantID, UserID: text(p.UserID),
 			})
 		}
 		if err != nil {
@@ -300,7 +289,7 @@ func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, 
 			var hidden bool
 			if hidden, err = targetsHiddenFrom(ctx, q, sc.TenantID, p.UserID); err == nil && !hidden {
 				targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-					TenantID: sc.TenantID, TargetID: text(targetID), UserID: text(p.UserID), OwnerID: text(p.UserID),
+					TenantID: sc.TenantID, TargetID: text(targetID), UserID: text(p.UserID),
 				})
 			}
 			if err == nil && len(targets) == 0 {
@@ -387,44 +376,6 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 	if err != nil {
 		return nil, err
 	}
-	// 成员自助路径只允许创建自己的 SSH 目标，并由服务端固定 owner 可见范围。
-	if sc, p, scopeErr := scopeAndPrincipal(ctx); scopeErr == nil && authz.CanTenant(p, authz.TargetManage) != nil {
-		if err := authz.CanTenant(p, authz.TargetSelfServe); err != nil {
-			return nil, err
-		}
-		// 服务账号不能拥有机器：它的实例归属成员，自己的机器不会被使用，管理员又只读、无法清理。
-		if in.Type != "ssh" || in.AccessMode != AccessModeAgent || in.Sandbox != nil || ids.IsServiceAccount(p.UserID) {
-			return nil, errs.New(errs.CodePermissionDenied, "members may self-serve SSH targets only").WithDetails(map[string]any{"reason": "member_ssh_target_owner_only"})
-		}
-		var out *TargetView
-		err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-			if err := memberSSHTargetsEnabled(ctx, q, sc.TenantID); err != nil {
-				return err
-			}
-			t, err := q.CreateTarget(ctx, sqlc.CreateTargetParams{
-				ID: ids.New(ids.Target), TenantID: sc.TenantID, Name: name, Type: in.Type,
-				MinSandboxLevel: "standard", Labels: labels, CreatedBy: text(p.UserID), AccessMode: AccessModeAgent,
-				Visibility: "owner", OwnerID: text(p.UserID),
-			})
-			if isUniqueViolation(err) {
-				return errs.New(errs.CodeConflict, "a target with this name already exists").WithDetails(map[string]any{"field": "name"})
-			}
-			if err != nil {
-				return err
-			}
-			if err := s.audit.Record(ctx, q, audit.Entry{
-				Action: "createTarget", ResourceType: "target", ResourceID: t.ID,
-				Params: map[string]any{"name": name, "type": in.Type, "access_mode": in.AccessMode, "visibility": "owner", "owner_id": p.UserID, "self_served": true},
-			}); err != nil {
-				return err
-			}
-			out, err = s.view(ctx, q, t)
-			return err
-		})
-		return out, err
-	} else if scopeErr != nil {
-		return nil, scopeErr
-	}
 	var out *TargetView
 	err = s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		t, err := q.CreateTarget(ctx, sqlc.CreateTargetParams{
@@ -480,17 +431,6 @@ type TargetUpdate struct {
 
 // Update 修改机器（租户管理员；构建机设置只限超级管理员）。
 func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUpdate) (*TargetView, error) {
-	if sc, p, err := scopeAndPrincipal(ctx); err != nil {
-		return nil, err
-	} else if authz.CanTenant(p, authz.TargetManage) != nil {
-		if err := authz.CanTenant(p, authz.TargetSelfServe); err != nil {
-			return nil, err
-		}
-		if in.MinSandboxLevel != nil || in.PlatformEntry != nil || in.PlatformEntryMigration != nil || in.EgressMode != nil || in.SandboxSettings != nil || in.Role != nil || in.BuildEnabled != nil {
-			return nil, errs.New(errs.CodePermissionDenied, "members may only rename or relabel their SSH targets").WithDetails(map[string]any{"reason": "member_ssh_target_owner_only"})
-		}
-		return s.updateMemberTarget(ctx, sc.TenantID, p.UserID, targetID, in)
-	}
 	arg := sqlc.UpdateTargetParams{ID: targetID}
 	changed := map[string]any{}
 	if in.Name != nil {
@@ -544,16 +484,6 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 	var out *TargetView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		arg.TenantID = sc.tenantID
-		current, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.tenantID, ID: targetID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("target")
-		}
-		if err != nil {
-			return err
-		}
-		if current.OwnerID.Valid {
-			return errs.New(errs.CodePermissionDenied, "member-owned targets are read-only to administrators")
-		}
 		t, err := q.UpdateTarget(ctx, arg)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("target")
@@ -601,49 +531,6 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 			s.log().WarnContext(ctx, "enqueue egress sync after an egress mode change", "target_id", targetID, "error", qerr)
 		}
 	}
-	return out, err
-}
-
-func (s *TargetService) updateMemberTarget(ctx context.Context, tenantID, userID, targetID string, in TargetUpdate) (*TargetView, error) {
-	arg := sqlc.UpdateTargetParams{TenantID: tenantID, ID: targetID}
-	changed := map[string]any{}
-	if in.Name != nil {
-		name, err := domain.NormalizeName(*in.Name)
-		if err != nil {
-			return nil, invalidArgument("name", err)
-		}
-		arg.Name, changed["name"] = text(name), name
-	}
-	if in.Labels != nil {
-		labels, err := labelsJSON(in.Labels)
-		if err != nil {
-			return nil, err
-		}
-		arg.Labels, changed["labels"] = labels, in.Labels
-	}
-	var out *TargetView
-	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
-		if err := memberOwnedTarget(t, err, userID); err != nil {
-			return err
-		}
-		if !arg.Name.Valid && arg.Labels == nil {
-			out, err = s.view(ctx, q, t)
-			return err
-		}
-		t, err = q.UpdateTarget(ctx, arg)
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "a target with this name already exists").WithDetails(map[string]any{"field": "name"})
-		}
-		if err != nil {
-			return err
-		}
-		if err := s.audit.Record(ctx, q, audit.Entry{Action: "updateTarget", ResourceType: "target", ResourceID: t.ID, Params: changed}); err != nil {
-			return err
-		}
-		out, err = s.view(ctx, q, t)
-		return err
-	})
 	return out, err
 }
 
@@ -704,9 +591,6 @@ func (s *TargetService) SetVisibility(ctx context.Context, targetID, mode string
 		if err != nil {
 			return err
 		}
-		if t.OwnerID.Valid {
-			return errs.New(errs.CodePermissionDenied, "member-owned targets cannot change visibility")
-		}
 		if mode == "projects" {
 			n, err := q.CountProjectsByIDs(ctx, sqlc.CountProjectsByIDsParams{TenantID: sc.tenantID, Ids: projectIDs})
 			if err != nil {
@@ -744,23 +628,11 @@ func (s *TargetService) SetVisibility(ctx context.Context, targetID, mode string
 
 // Delete 删除机器（租户管理员）；仍有节点时拒绝，先移除节点。
 func (s *TargetService) Delete(ctx context.Context, targetID string) error {
-	if sc, p, err := scopeAndPrincipal(ctx); err != nil {
-		return err
-	} else if authz.CanTenant(p, authz.TargetManage) != nil {
-		if err := authz.CanTenant(p, authz.TargetSelfServe); err != nil {
-			return err
-		}
-		return s.deleteMemberTarget(ctx, sc.TenantID, p.UserID, targetID)
-	}
 	return s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
-		t, err := q.LockTarget(ctx, sqlc.LockTargetParams{TenantID: sc.tenantID, ID: targetID})
-		if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.LockTarget(ctx, sqlc.LockTargetParams{TenantID: sc.tenantID, ID: targetID}); errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("target")
 		} else if err != nil {
 			return err
-		}
-		if t.OwnerID.Valid {
-			return errs.New(errs.CodePermissionDenied, "member-owned targets are read-only to administrators")
 		}
 		n, err := q.CountTargetNodes(ctx, sqlc.CountTargetNodesParams{TenantID: sc.tenantID, TargetID: targetID})
 		if err != nil {
@@ -780,26 +652,6 @@ func (s *TargetService) Delete(ctx context.Context, targetID string) error {
 	})
 }
 
-func (s *TargetService) deleteMemberTarget(ctx context.Context, tenantID, userID, targetID string) error {
-	return s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		t, err := q.LockTarget(ctx, sqlc.LockTargetParams{TenantID: tenantID, ID: targetID})
-		if err := memberOwnedTarget(t, err, userID); err != nil {
-			return err
-		}
-		n, err := q.CountTargetNodes(ctx, sqlc.CountTargetNodesParams{TenantID: tenantID, TargetID: targetID})
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return errs.Wrap(errs.CodeInvalidState, domain.ErrTargetHasNodes.Error(), domain.ErrTargetHasNodes)
-		}
-		if _, err := q.DeleteTarget(ctx, sqlc.DeleteTargetParams{TenantID: tenantID, ID: targetID}); err != nil {
-			return err
-		}
-		return s.audit.Record(ctx, q, audit.Entry{Action: "deleteTarget", ResourceType: "target", ResourceID: targetID})
-	})
-}
-
 // RegistrationToken 是新建的注册令牌与安装命令。Token 只在此返回一次。
 type RegistrationToken struct {
 	Token          string
@@ -809,30 +661,10 @@ type RegistrationToken struct {
 
 // CreateRegistrationToken 为机器生成一次性注册令牌（默认 24 小时有效）与安装命令（租户管理员）。
 func (s *TargetService) CreateRegistrationToken(ctx context.Context, targetID string) (*RegistrationToken, error) {
-	var out *RegistrationToken
-	if sc, p, err := scopeAndPrincipal(ctx); err == nil && authz.CanTenant(p, authz.TargetManage) != nil {
-		if err := authz.CanTenant(p, authz.TargetSelfServe); err != nil {
-			return nil, err
-		}
-		var out *RegistrationToken
-		err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-			t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.TenantID, ID: targetID})
-			if err := memberOwnedTarget(t, err, p.UserID); err != nil {
-				return err
-			}
-			if err := memberSSHTargetsEnabled(ctx, q, sc.TenantID); err != nil {
-				return err
-			}
-			if s.install.CAFingerprint == "" {
-				return errs.New(errs.CodeUnavailable, "node enrollment is not configured on this platform")
-			}
-			out, err = s.issueRegistrationToken(ctx, q, tenantScope{tenantID: sc.TenantID, userID: p.UserID}, t)
-			return err
-		})
-		return out, err
-	} else if err != nil {
-		return nil, err
+	if s.install.CAFingerprint == "" {
+		return nil, errs.New(errs.CodeUnavailable, "node enrollment is not configured on this platform")
 	}
+	var out *RegistrationToken
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.tenantID, ID: targetID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -841,9 +673,6 @@ func (s *TargetService) CreateRegistrationToken(ctx context.Context, targetID st
 		if err != nil {
 			return err
 		}
-		if t.OwnerID.Valid {
-			return errs.New(errs.CodePermissionDenied, "member-owned targets are read-only to administrators")
-		}
 		if t.Type == "sandbox" {
 			return errs.New(errs.CodeInvalidState, "sandbox platforms have no nodes to register").WithDetails(map[string]any{"type": t.Type})
 		}
@@ -851,9 +680,6 @@ func (s *TargetService) CreateRegistrationToken(ctx context.Context, targetID st
 			// 同一个集群只能选择一种接入方式（需求文档 §8.3.1）。
 			return errs.New(errs.CodeInvalidState, "the target is connected through the Kubernetes API and does not register nodes").
 				WithDetails(map[string]any{"access_mode": t.AccessMode})
-		}
-		if s.install.CAFingerprint == "" {
-			return errs.New(errs.CodeUnavailable, "node enrollment is not configured on this platform")
 		}
 		out, err = s.issueRegistrationToken(ctx, q, sc, t)
 		return err
@@ -909,9 +735,8 @@ func (s *TargetService) installCommand(targetType, token string) string {
 		return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_tmp=$(mktemp -d); trap 'rm -rf "$og_tmp"' EXIT; printf '%%s' %s > "$og_tmp/token"; %shelm upgrade --install opengent-operator %s --namespace opengent-system --create-namespace --set-string platform.enrollAddr=%s --set-string platform.hubAddr=%s --set-string platform.serverName=%s --set-string platform.caFingerprint=%s --set-file registration.token="$og_tmp/token")`,
 			quote(token), fetch, chart, quote(i.EnrollAddr), quote(i.HubAddr), quote(i.ServerName), quote(i.CAFingerprint))
 	}
-	// printf is a shell builtin; the one-time token never becomes a subprocess argument. og_sudo lets root run the
-	// command on hosts without sudo.
-	return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_sudo() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%%s' %s > "$og_token_file"; curl -fsSL --proto %s --proto-redir '=https' %s | og_sudo bash -s -- --url %s --mode %s --enroll %s --hub %s --server-name %s --ca-fingerprint %s --token-file "$og_token_file"%s)`,
+	// printf is a shell builtin; the one-time token never becomes a subprocess argument.
+	return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%%s' %s > "$og_token_file"; curl -fsSL --proto %s --proto-redir '=https' %s | sudo bash -s -- --url %s --mode %s --enroll %s --hub %s --server-name %s --ca-fingerprint %s --token-file "$og_token_file"%s)`,
 		quote(token), quote(protocols), quote(strings.TrimRight(i.PublicURL, "/")+"/install/node.sh"), quote(i.PublicURL), quote(targetType), quote(i.EnrollAddr), quote(i.HubAddr), quote(i.ServerName), quote(i.CAFingerprint), dev)
 }
 
@@ -939,16 +764,6 @@ func (s *TargetService) SetNodeScheduling(ctx context.Context, targetID, nodeID,
 	}
 	var out *NodeInfo
 	err := s.manageTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error {
-		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.tenantID, ID: targetID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("target")
-		}
-		if err != nil {
-			return err
-		}
-		if t.OwnerID.Valid {
-			return errs.New(errs.CodePermissionDenied, "member-owned targets cannot be cordoned or drained")
-		}
 		n, err := q.SetNodeScheduling(ctx, sqlc.SetNodeSchedulingParams{
 			TenantID: sc.tenantID, TargetID: targetID, ID: nodeID, Cordoned: cordoned, Draining: draining,
 		})
@@ -992,25 +807,7 @@ func (s *TargetService) SetNodeScheduling(ctx context.Context, targetID, nodeID,
 
 // DeleteNode 移除节点（租户管理员）。移除后该节点的证书不能再连上隧道（Hub 在连接时查不到节点即拒绝）。
 func (s *TargetService) DeleteNode(ctx context.Context, targetID, nodeID string) error {
-	if sc, p, err := scopeAndPrincipal(ctx); err != nil {
-		return err
-	} else if authz.CanTenant(p, authz.TargetManage) != nil {
-		if err := authz.CanTenant(p, authz.TargetSelfServe); err != nil {
-			return err
-		}
-		return s.deleteMemberNode(ctx, sc.TenantID, p.UserID, targetID, nodeID)
-	}
 	return s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
-		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.tenantID, ID: targetID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("target")
-		}
-		if err != nil {
-			return err
-		}
-		if t.OwnerID.Valid {
-			return errs.New(errs.CodePermissionDenied, "member-owned targets are read-only to administrators")
-		}
 		if _, err := q.GetTargetNode(ctx, sqlc.GetTargetNodeParams{TenantID: sc.tenantID, TargetID: targetID, ID: nodeID}); errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("node")
 		} else if err != nil {
@@ -1025,57 +822,6 @@ func (s *TargetService) DeleteNode(ctx context.Context, targetID, nodeID string)
 		}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "deleteTargetNode", ResourceType: "node", ResourceID: nodeID, Params: map[string]any{"target_id": targetID}})
 	})
-}
-
-func (s *TargetService) deleteMemberNode(ctx context.Context, tenantID, userID, targetID, nodeID string) error {
-	return s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
-		if err := memberOwnedTarget(t, err, userID); err != nil {
-			return err
-		}
-		if _, err := q.GetTargetNode(ctx, sqlc.GetTargetNodeParams{TenantID: tenantID, TargetID: targetID, ID: nodeID}); errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("node")
-		} else if err != nil {
-			return err
-		}
-		n, err := q.DeleteTargetNode(ctx, sqlc.DeleteTargetNodeParams{TenantID: tenantID, TargetID: targetID, ID: nodeID})
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return errs.New(errs.CodeInvalidState, "delete or purge instances on this node first").WithDetails(map[string]any{"instances": true})
-		}
-		return s.audit.Record(ctx, q, audit.Entry{Action: "deleteTargetNode", ResourceType: "node", ResourceID: nodeID, Params: map[string]any{"target_id": targetID}})
-	})
-}
-
-// memberSSHTargetsEnabled 在租户关闭 allow_member_ssh_targets 时拒绝成员新接入、签发令牌与 SSH 安装（冻结语义，D-091）。
-func memberSSHTargetsEnabled(ctx context.Context, q *sqlc.Queries, tenantID string) error {
-	policy, err := loadSecurityPolicy(ctx, q, tenantID)
-	if err != nil {
-		return err
-	}
-	if !policy.MemberSSHTargetsAllowed() {
-		return errs.New(errs.CodePermissionDenied, "member SSH targets are disabled").WithDetails(map[string]any{"reason": "member_ssh_targets_disabled"})
-	}
-	return nil
-}
-
-// memberOwnedTarget 校验成员自助路径读到的目标（err 是读取目标的错误）。不存在、管理员的与其他成员的机器一律得到同一个 403，
-// 与引入自助路径前成员得到的响应一致，不泄露目标是否存在（authz 矩阵测试）。
-func memberOwnedTarget(t sqlc.ExecutionTarget, err error, userID string) error {
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	if err == nil && isOwnedSSHTarget(t, userID) {
-		return nil
-	}
-	return errs.New(errs.CodePermissionDenied, "members may only manage their own SSH targets").
-		WithDetails(map[string]any{"reason": "member_ssh_target_owner_only"})
-}
-
-func isOwnedSSHTarget(t sqlc.ExecutionTarget, userID string) bool {
-	return t.OwnerID.Valid && t.OwnerID.String == userID && t.Type == "ssh" && t.Visibility == "owner" && t.AccessMode == AccessModeAgent
 }
 
 type tenantScope struct {

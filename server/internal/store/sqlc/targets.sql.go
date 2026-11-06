@@ -218,9 +218,8 @@ func (q *Queries) CreateRegistrationToken(ctx context.Context, arg CreateRegistr
 }
 
 const createTarget = `-- name: CreateTarget :one
-INSERT INTO execution_targets (id, tenant_id, name, type, min_sandbox_level, labels, created_by, access_mode, visibility, owner_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8::text, ''), 'agent'),
-        coalesce(nullif($9::text, ''), 'tenant'), $10)
+INSERT INTO execution_targets (id, tenant_id, name, type, min_sandbox_level, labels, created_by, access_mode)
+VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8::text, ''), 'agent'))
 RETURNING id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode, role, build_enabled, owner_id
 `
 
@@ -233,8 +232,6 @@ type CreateTargetParams struct {
 	Labels          []byte
 	CreatedBy       pgtype.Text
 	AccessMode      string
-	Visibility      string
-	OwnerID         pgtype.Text
 }
 
 func (q *Queries) CreateTarget(ctx context.Context, arg CreateTargetParams) (ExecutionTarget, error) {
@@ -247,8 +244,6 @@ func (q *Queries) CreateTarget(ctx context.Context, arg CreateTargetParams) (Exe
 		arg.Labels,
 		arg.CreatedBy,
 		arg.AccessMode,
-		arg.Visibility,
-		arg.OwnerID,
 	)
 	var i ExecutionTarget
 	err := row.Scan(
@@ -1493,19 +1488,17 @@ WHERE ($1::text IS NULL OR t.id = $1)
            JOIN tenants tn ON tn.id = $2
            WHERE g.target_id = t.id AND (g.tenant_id = tn.id OR g.plan_id = tn.plan_id)))
        OR (t.tenant_id = $2 AND (t.visibility = 'tenant'
-       OR (t.visibility = 'owner' AND t.owner_id = $3 AND EXISTS (
-           SELECT 1 FROM memberships m WHERE m.tenant_id = t.tenant_id AND m.user_id = t.owner_id AND m.status = 'active'))
        OR EXISTS (
            SELECT 1
            FROM target_project_assignments a
            WHERE a.tenant_id = t.tenant_id
              AND a.target_id = t.id
-             AND (a.project_id = ANY($4::text[])
-                  OR ($5::text IS NOT NULL AND EXISTS (
+             AND (a.project_id = ANY($3::text[])
+                  OR ($4::text IS NOT NULL AND EXISTS (
                       SELECT 1 FROM project_members pm
                       WHERE pm.tenant_id = a.tenant_id
                         AND pm.project_id = a.project_id
-                        AND pm.user_id = $5
+                        AND pm.user_id = $4
                   )))
        ))))
 ORDER BY t.created_at, t.id
@@ -1514,20 +1507,16 @@ ORDER BY t.created_at, t.id
 type ListVisibleTargetsParams struct {
 	TargetID   pgtype.Text
 	TenantID   string
-	OwnerID    pgtype.Text
 	ProjectIds []string
 	UserID     pgtype.Text
 }
 
 // 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
 // 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目；再加上分配给该租户（或其套餐）的平台资源池机器（M6 R）。
-// owner_id 只匹配该成员自助接入的机器（visibility = owner），与 user_id（"调用者所属项目"）分开：调度与建实例只传实例所有者，
-// 不能因为所有者同时属于其他项目就看到分配给那些项目的机器。所有者在本租户被停用时机器冻结（不可见、不可用，第 380 项）。
 func (q *Queries) ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error) {
 	rows, err := q.db.Query(ctx, listVisibleTargets,
 		arg.TargetID,
 		arg.TenantID,
-		arg.OwnerID,
 		arg.ProjectIds,
 		arg.UserID,
 	)

@@ -37,19 +37,16 @@
       "sandbox": "沙箱等级",
       "targetTypes": "允许的机器类型",
       "projects": "可用项目",
-      "default": "设为默认规格（必须对全部项目可用）",
-      "memberSSH": "允许成员自托管的 SSH 机器"
+      "default": "设为默认规格（必须对全部项目可用）"
     },
     "validation": {
       "key": "1–63 个小写字母、数字或连字符，以字母或数字开头",
       "targetTypes": "至少选择一种机器类型",
       "dockerStandard": "允许 Docker 时沙箱等级不能是 kata",
       "sshStandard": "SSH 主机与宿主机共享内核，允许 SSH 时沙箱等级只能是 standard",
-      "defaultAllProjects": "默认规格必须对全部项目可用",
-      "memberSSHStandard": "成员自托管的 SSH 机器只提供 standard 隔离，开启时沙箱等级只能是 standard"
+      "defaultAllProjects": "默认规格必须对全部项目可用"
     },
-    "dockerGvisorHelp": "Docker 机器需要在节点上安装 gVisor（runsc）并注册为 Docker 运行时，未安装的节点不会调度到这类实例。",
-    "memberSSHHelp": "开启后，本规格的实例可以放到成员自己接入的 SSH 机器上（只放所有者自己的实例），不受上面的机器类型限制；租户安全设置中的成员 SSH 开关也要开启。成员机器只提供 standard 隔离。"
+    "dockerGvisorHelp": "Docker 机器需要在节点上安装 gVisor（runsc）并注册为 Docker 运行时，未安装的节点不会调度到这类实例。"
   },
   "lifecycle": {
     "tenantTitle": "租户策略",

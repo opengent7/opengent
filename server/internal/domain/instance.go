@@ -342,15 +342,6 @@ func TargetTypeAllowed(allowed []string, targetType string) bool {
 	return slices.Contains(allowed, targetType)
 }
 
-// ClassAllowsTarget 判定规格是否允许把实例放到该执行目标。成员自托管的 SSH 机器只看规格的 allow_member_ssh_targets 开关，
-// 不受 allowed_target_types 限制（产品负责人 2026-11-04，第 382 项）；其他目标按 allowed_target_types。
-func ClassAllowsTarget(allowedTypes []string, allowMemberSSH bool, targetType string, memberOwned bool) bool {
-	if memberOwned {
-		return allowMemberSSH
-	}
-	return TargetTypeAllowed(allowedTypes, targetType)
-}
-
 // ValidateInstanceClass 校验规格（需求文档 §10.2.6）。tenantMinLevel 为租户安全策略中的最低沙箱等级（空表示 standard）。
 // Docker 目标支持 standard 与 gvisor（M5 G，节点需安装 runsc），Kata 只在 Kubernetes 目标上；SSH 主机只有 L1 隔离。
 func ValidateInstanceClass(key string, c InstanceClass, level string, targetTypes []string, tenantMinLevel string) error {

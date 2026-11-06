@@ -65,7 +65,6 @@ func instanceClassInput(b gen.InstanceClassInput) service.InstanceClassInput {
 	in := service.InstanceClassInput{
 		Key: b.Key, Name: b.Name, CPUMillis: b.CpuMillis, MemoryBytes: b.MemoryBytes, DiskBytes: b.DiskBytes,
 		AllowedProjectIDs: deref(b.AllowedProjectIds), Default: deref(b.Default),
-		AllowMemberSSHTargets: deref(b.AllowMemberSshTargets),
 	}
 	if b.SandboxLevel != nil {
 		in.SandboxLevel = string(*b.SandboxLevel)
@@ -82,6 +81,6 @@ func instanceClassDTO(c sqlc.InstanceClass) gen.InstanceClass {
 	return gen.InstanceClass{
 		Id: c.ID, Key: c.Key, Name: c.Name, CpuMillis: c.CpuMillis, MemoryBytes: c.MemoryBytes, DiskBytes: c.DiskBytes,
 		SandboxLevel: gen.InstanceClassSandboxLevel(c.SandboxLevel), AllowedTargetTypes: c.AllowedTargetTypes,
-		AllowedProjectIds: c.AllowedProjectIds, Default: c.IsDefault, AllowMemberSshTargets: c.AllowMemberSshTargets,
+		AllowedProjectIds: c.AllowedProjectIds, Default: c.IsDefault,
 	}
 }

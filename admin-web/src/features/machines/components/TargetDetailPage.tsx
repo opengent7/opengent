@@ -68,7 +68,6 @@ type SettingsCardProps = {
   hasNodes: boolean;
   /** 资源池机器（平台区管理）：可修改最低沙箱等级（至少 gVisor）。 */
   pool: boolean;
-  readOnly?: boolean;
   onDeleted: () => void;
 };
 
@@ -83,7 +82,6 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
   const query = useQuery(targetQuery(tenant, targetId));
   // 资源池机器在其他租户中只读：不读取节点（租户看不到节点地址），也不提供节点、可见范围与设置管理。
   const readOnly = query.data ? isReadOnlyPool(query.data, tenant) : false;
-  const memberOwned = query.data ? Boolean(query.data.owner_id) : false;
   const nodes = useQuery({
     ...nodesQuery(tenant, targetId),
     enabled: query.data !== undefined && !readOnly,
@@ -155,8 +153,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
             {query.data.type === "sandbox" && query.data.sandbox?.egress_mode !== "platform" ? (
               <EgressReapplyCard tenant={tenant} targetId={targetId} />
             ) : null}
-            {!memberOwned &&
-            query.data.access_mode !== "api" &&
+            {query.data.access_mode !== "api" &&
             query.data.type !== "sandbox" &&
             (query.data.type !== "kubernetes" || (nodes.data && nodes.data.items.length === 0)) ? (
               <div>
@@ -176,7 +173,6 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
                 isPending={nodes.isPending}
                 error={nodes.error}
                 onRetry={() => void nodes.refetch()}
-                readOnly={memberOwned}
                 empty={{
                   title: t("machines:emptyNodes.title"),
                   description:
@@ -190,7 +186,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
               <ClusterCard cluster={nodes.data.items[0].cluster} />
             ) : null}
           </TabsContent>
-          {managePool || memberOwned ? null : (
+          {managePool ? null : (
             <TabsContent value="access" className="pt-4">
               <AccessCard tenant={tenant} target={query.data} />
             </TabsContent>
@@ -201,13 +197,12 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
               target={query.data}
               hasNodes={(nodes.data?.items.length ?? 0) > 0}
               pool={managePool}
-              readOnly={memberOwned}
               onDeleted={() => void backToList()}
             />
           </TabsContent>
         </Tabs>
       ) : null}
-      {query.data && !readOnly && !memberOwned ? (
+      {query.data && !readOnly ? (
         <ConnectTargetWizard
           tenant={tenant}
           pool={managePool}
@@ -264,8 +259,7 @@ function PoolTargetCard({ target }: PoolTargetCardProps) {
 function AccessCard({ tenant, target }: AccessCardProps) {
   const { t } = useTranslation(["machines", "common"]);
   const [value, setValue] = useState<Visibility>({
-    // Owner targets are rendered read-only above and never reach this card.
-    mode: target.visibility === "owner" ? "tenant" : target.visibility,
+    mode: target.visibility,
     project_ids: target.project_ids,
   });
   const save = useApiMutation({
@@ -300,14 +294,7 @@ function AccessCard({ tenant, target }: AccessCardProps) {
   );
 }
 
-function SettingsCard({
-  tenant,
-  target,
-  hasNodes,
-  pool,
-  readOnly = false,
-  onDeleted,
-}: SettingsCardProps) {
+function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCardProps) {
   const { t } = useTranslation(["machines", "common"]);
   // 构建机设置只限超级管理员与 Docker 机器（plan-custom-images.md 4.2）；其他角色不显示。平台区（资源池）只有超级管理员
   // 能进入，租户区按访问上下文判断。
@@ -339,27 +326,6 @@ function SettingsCard({
     success: t("machines:deleted"),
     onSuccess: onDeleted,
   });
-  if (readOnly) {
-    const owner = target.owner_name ?? target.owner_id;
-    return (
-      <Card className="max-w-2xl">
-        <CardHeader>
-          <CardTitle>{t("machines:readOnly.title")}</CardTitle>
-          <CardDescription>{t("machines:readOnly.description")}</CardDescription>
-        </CardHeader>
-        <CardContent className="pt-4">
-          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
-            <dt className="text-muted-foreground">{t("machines:owner")}</dt>
-            <dd>{owner ?? "—"}</dd>
-            <dt className="text-muted-foreground">{t("machines:fields.type")}</dt>
-            <dd>{t(`machines:types.${target.type}`)}</dd>
-            <dt className="text-muted-foreground">{t("machines:fields.minSandbox")}</dt>
-            <dd className="font-mono">{target.min_sandbox_level}</dd>
-          </dl>
-        </CardContent>
-      </Card>
-    );
-  }
   return (
     <div className="flex max-w-2xl flex-col gap-6">
       <Card>

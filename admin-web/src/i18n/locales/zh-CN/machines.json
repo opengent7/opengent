@@ -47,16 +47,10 @@
     "description": "决定哪些项目可以在这台机器上创建实例。收回后已有实例继续运行，但不能再新建。",
     "tenant": "租户共享",
     "projects": "指定项目",
-    "owner": "成员机器",
     "tenantHelp": "本租户的全部项目都可以使用。",
     "projectsHelp": "只有所选项目可以使用。",
     "noProjects": "还没有项目。",
     "saved": "可见范围已保存"
-  },
-  "owner": "所有者：{name}",
-  "readOnly": {
-    "title": "成员机器",
-    "description": "这台机器由租户成员所有。管理员可以查看状态，但不能修改、排空或移除。"
   },
   "wizard": {
     "title": "接入机器",

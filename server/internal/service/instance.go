@@ -1053,7 +1053,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 	targetType := ""
 	if in.TargetID != "" {
 		targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-			TenantID: sc.TenantID, ProjectIds: []string{project.ID}, TargetID: text(in.TargetID), OwnerID: text(ownerID),
+			TenantID: sc.TenantID, ProjectIds: []string{project.ID}, TargetID: text(in.TargetID),
 		})
 		if err != nil {
 			return err
@@ -1061,16 +1061,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 		if len(targets) == 0 {
 			return errs.NotFound("target")
 		}
-		if targets[0].OwnerID.Valid {
-			policy, err := loadSecurityPolicy(ctx, q, sc.TenantID)
-			if err != nil {
-				return err
-			}
-			if !policy.MemberSSHTargetsAllowed() {
-				return errs.New(errs.CodeInvalidState, "member SSH targets are disabled").WithDetails(map[string]any{"reason": "member_ssh_targets_disabled"})
-			}
-		}
-		if !domain.ClassAllowsTarget(cls.AllowedTargetTypes, cls.AllowMemberSshTargets, targets[0].Type, targets[0].OwnerID.Valid) {
+		if !domain.TargetTypeAllowed(cls.AllowedTargetTypes, targets[0].Type) {
 			return invalidArgument("target_id", domain.ErrTargetTypeNotAllowed)
 		}
 		targetID, targetType = text(in.TargetID), targets[0].Type

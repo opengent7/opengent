@@ -30,10 +30,6 @@ done
 	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Run as a non-root user so the command goes through sudo; as root it runs bash directly.
-	if err := os.WriteFile(filepath.Join(dir, "id"), []byte("#!/bin/sh\necho 1000\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	token := "ogn_test'$(exit 8)"
 	svc := &TargetService{install: InstallInfo{PublicURL: "https://platform.example", ServerName: "safe'$(exit 7)"}}
 	command := svc.installCommand("docker", token)
@@ -50,19 +46,6 @@ done
 	}
 	if _, err := os.Stat(string(path)); !os.IsNotExist(err) {
 		t.Fatal("token file was not removed")
-	}
-	// As root the command must not need sudo (minimal hosts often have none).
-	_ = os.Remove(filepath.Join(dir, "args"))
-	if err := os.WriteFile(filepath.Join(dir, "id"), []byte("#!/bin/sh\necho 0\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cmd = exec.Command("bash", "-c", command) //nolint:gosec // The generated shell command is the subject of this test.
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "INSTALL_TEST_DIR="+dir)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("command as root failed: %v %s", err, out)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "args")); !os.IsNotExist(err) {
-		t.Fatal("root must run the installer without sudo")
 	}
 	if !strings.Contains(command, "--proto '=https'") {
 		t.Fatal("production download must require HTTPS")

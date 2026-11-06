@@ -36,8 +36,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 	}, service.SecurityPolicyOptions{
 		AllowMCP: req.Body.AllowMcpEndpoint, InstanceGateway: req.Body.InstanceModelGateway,
 		AllowModelVirtualKeys: req.Body.AllowModelVirtualKeys, ModelVirtualKeyMaxTTLDays: req.Body.ModelVirtualKeyMaxTtlDays,
-		AllowMemberSSHTargets: req.Body.AllowMemberSshTargets,
-		Switches:              runtimeSwitchOptions(req.Body), SandboxUpgradeApply: (*string)(req.Body.SandboxUpgradeApply),
+		Switches: runtimeSwitchOptions(req.Body), SandboxUpgradeApply: (*string)(req.Body.SandboxUpgradeApply),
 		ModelKeyIssuers: strPtr(req.Body.ModelVirtualKeyIssuers), ModelKeyMemberLimit: req.Body.ModelVirtualKeyMemberLimit,
 		ModelKeyProjectAdminsLoosen: req.Body.ModelVirtualKeyProjectAdminsLoosen,
 		ContinuationModelMismatch:   strPtr(req.Body.ContinuationModelMismatch),

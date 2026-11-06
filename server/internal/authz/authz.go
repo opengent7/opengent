@@ -67,8 +67,6 @@ const (
 	SSOManage TenantAction = "sso.manage"
 	// TargetManage 是接入、修改、删除机器，调整可见范围与节点运维（需求文档 §3.2：项目管理员不能接入机器、不能改变分配）。
 	TargetManage TenantAction = "target.manage"
-	// TargetSelfServe 允许成员在租户策略开启时维护自己的 SSH 目标。
-	TargetSelfServe TenantAction = "target.self_serve"
 	// TargetListAll 表示能看到租户内全部机器；没有该权限时只能看到所属项目可用的机器。
 	TargetListAll TenantAction = "target.list_all"
 	// InstanceListAll 表示能看到租户内全部实例；没有该权限时只能看到自己的实例与所管理项目中的实例。
@@ -129,7 +127,6 @@ var tenantRules = map[TenantAction]map[string]bool{
 	MemberManage:         {TenantAdmin: true},
 	SSOManage:            {TenantAdmin: true},
 	TargetManage:         {TenantAdmin: true},
-	TargetSelfServe:      {Member: true},
 	TargetListAll:        {TenantAdmin: true},
 
 	InstanceListAll:       {TenantAdmin: true},

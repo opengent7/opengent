@@ -208,6 +208,23 @@ func TestModelVirtualKeys(t *testing.T) {
 	execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
 		w.tenantA, upstream.URL, providerID)
 
+	// 可用模型（D-098）：Anthropic 路由组经协议转换也服务 Responses / Chat；只列项目可用的；非成员与跨租户 404。
+	models := func(token, project string, hdr opt) response {
+		return c.do(http.MethodGet, "/me/model-keys/models?project_id="+project, nil, bearer(token), hdr)
+	}
+	r = models(w.memberA, w.p1, h)
+	expect(t, r, http.StatusOK, "")
+	if items := r.body["items"].([]any); len(items) != 3 || items[0].(map[string]any)["protocol"] != "anthropic" || items[0].(map[string]any)["slug"] != "claude-vk" {
+		t.Fatalf("p1 models: %v", r.body)
+	}
+	if r = models(w.memberA, w.p2, h); r.status != http.StatusOK || len(r.body["items"].([]any)) != 0 {
+		t.Fatalf("p2 models: %d %v", r.status, r.body)
+	}
+	expect(t, models(w.memberA, w.p3, h), http.StatusNotFound, "NOT_FOUND")
+	expect(t, models(w.memberA, w.pB, h), http.StatusNotFound, "NOT_FOUND")
+	expect(t, models(w.memberA, w.p1, hB), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodGet, "/me/model-keys/models", nil, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+
 	// 实例外推理入口。
 	ca, _, _, err := pki.GenerateCA("Test CA", clock.Real{})
 	if err != nil {

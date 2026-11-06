@@ -127,13 +127,18 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 	return out, ok, nil
 }
 
-// listInstanceGatewayRoutes 在实例租户的作用域内找出实例所在项目可用的已发布路由组（M6 L），可用性与 Gateway 解析路由
+// listInstanceGatewayRoutes 在实例租户的作用域内找出实例所在项目可用的已发布路由组（M6 L），见 listProjectGatewayRoutes。
+func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (instanceGatewayRoutes, error) {
+	return listProjectGatewayRoutes(ctx, q, inst.TenantID, inst.ProjectID)
+}
+
+// listProjectGatewayRoutes 找出项目可用的已发布路由组（M6 L；虚拟 Key 按 Key 的项目解析，规则相同），可用性与 Gateway 解析路由
 // （CredentialService.ResolveModelRoute）一致：路由组允许该项目；当前发布版本中至少一个成员的连接启用、允许该项目、
 // 有可用的上游地址与启用的账户，目录条目启用并支持成员协议；成员协议与客户端协议相同或可以转换（D-078）。
 // 只读元数据，不读取任何凭据。
-func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (instanceGatewayRoutes, error) {
+func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) (instanceGatewayRoutes, error) {
 	out := instanceGatewayRoutes{Models: map[string][]adapter.Model{}}
-	groups, err := q.ListInstanceModelRoutes(ctx, inst.TenantID)
+	groups, err := q.ListInstanceModelRoutes(ctx, tenantID)
 	if err != nil {
 		return out, err
 	}
@@ -144,7 +149,7 @@ func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.A
 	var allowed []group
 	var providerIDs []string
 	for _, g := range groups {
-		if !domain.ProjectAllowed(g.AllowedProjectIds, inst.ProjectID) {
+		if !domain.ProjectAllowed(g.AllowedProjectIds, projectID) {
 			continue
 		}
 		var members []domain.RouteMember
@@ -161,15 +166,15 @@ func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.A
 	if len(providerIDs) == 0 {
 		return out, nil
 	}
-	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: inst.TenantID, ProviderIds: providerIDs})
+	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
 		return out, err
 	}
-	entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: inst.TenantID, ProviderIds: providerIDs})
+	entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
 		return out, err
 	}
-	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: inst.TenantID, ProviderIds: providerIDs})
+	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
 		return out, err
 	}
@@ -180,7 +185,7 @@ func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.A
 	usable := map[string]bool{}
 	for _, p := range providers {
 		_, hasBase := gatewayBaseURL(p)
-		usable[p.ID] = p.Status == domain.GatewayStatusActive && domain.ProjectAllowed(p.AllowedProjectIds, inst.ProjectID) &&
+		usable[p.ID] = p.Status == domain.GatewayStatusActive && domain.ProjectAllowed(p.AllowedProjectIds, projectID) &&
 			hasBase && withAccount[p.ID]
 	}
 	for _, g := range allowed {
