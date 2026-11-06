@@ -10,6 +10,7 @@ import (
 // ModelVirtualKeyService 是模型网关虚拟 Key 接口依赖的用例（P1，plan-model-gateway-plugins.md §5.3、§8）。
 type ModelVirtualKeyService interface {
 	ListMine(ctx context.Context, pageSize int, pageToken string) (*service.ModelVirtualKeyPage, error)
+	ListMineModels(ctx context.Context, projectID string) ([]service.ModelKeyModel, error)
 	CreateMine(ctx context.Context, in service.CreateModelVirtualKeyInput) (*service.IssuedModelVirtualKey, error)
 	RotateMine(ctx context.Context, keyID string, ttlDays *int) (*service.IssuedModelVirtualKey, error)
 	RevokeMine(ctx context.Context, keyID string) (service.ModelVirtualKeyView, error)
@@ -83,6 +84,19 @@ func (a *API) ListMyModelKeys(ctx context.Context, req gen.ListMyModelKeysReques
 		return nil, err
 	}
 	return gen.ListMyModelKeys200JSONResponse(modelVirtualKeyListDTO(p)), nil
+}
+
+// ListMyModelKeyModels 返回本人在项目中经虚拟 Key 能使用的模型。
+func (a *API) ListMyModelKeyModels(ctx context.Context, req gen.ListMyModelKeyModelsRequestObject) (gen.ListMyModelKeyModelsResponseObject, error) {
+	models, err := a.ModelVirtualKeys.ListMineModels(ctx, req.Params.ProjectId)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListMyModelKeyModels200JSONResponse{Items: make([]gen.ModelKeyModel, 0, len(models))}
+	for _, m := range models {
+		out.Items = append(out.Items, gen.ModelKeyModel{Name: optString(m.Name), Protocol: gen.ModelKeyModelProtocol(m.Protocol), Slug: m.Slug})
+	}
+	return out, nil
 }
 
 // CreateMyModelKey 签发本人的虚拟 Key（令牌只在响应中出现一次）。

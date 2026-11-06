@@ -884,6 +884,11 @@ export const operations = {
       path: "/model-gateway/virtual-keys",
       operationId: "listModelVirtualKeys",
     },
+    listMyModelKeyModels: {
+      method: "get",
+      path: "/me/model-keys/models",
+      operationId: "listMyModelKeyModels",
+    },
     listMyModelKeys: { method: "get", path: "/me/model-keys", operationId: "listMyModelKeys" },
     revoke: {
       method: "post",

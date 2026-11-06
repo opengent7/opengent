@@ -2806,6 +2806,18 @@ func (r *ModelVirtualKeysResource) List(ctx context.Context, params *gen.ListMod
 	return resp.JSON200, nil
 }
 
+// ListMyModelKeyModels 调用 listMyModelKeyModels（GET /me/model-keys/models）。
+func (r *ModelVirtualKeysResource) ListMyModelKeyModels(ctx context.Context, params *gen.ListMyModelKeyModelsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelKeyModelList, error) {
+	resp, err := r.c.raw.ListMyModelKeyModelsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListMyModelKeys 调用 listMyModelKeys（GET /me/model-keys）。
 func (r *ModelVirtualKeysResource) ListMyModelKeys(ctx context.Context, params *gen.ListMyModelKeysParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKeyList, error) {
 	resp, err := r.c.raw.ListMyModelKeysWithResponse(ctx, params, reqEditors...)
@@ -4747,6 +4759,7 @@ var operationTable = map[string]struct {
 	"listModelVirtualKeys":                     {"GET", "/model-gateway/virtual-keys", false},
 	"listMyAPITokens":                          {"GET", "/me/api-tokens", false},
 	"listMyLlmUsageRequests":                   {"GET", "/me/llm-usage/requests", false},
+	"listMyModelKeyModels":                     {"GET", "/me/model-keys/models", false},
 	"listMyModelKeys":                          {"GET", "/me/model-keys", false},
 	"listMyNotifications":                      {"GET", "/me/notifications", false},
 	"listMySessions":                           {"GET", "/me/sessions", false},

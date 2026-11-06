@@ -55,8 +55,6 @@ class TenantSecurityPolicy:
         Attributes:
             min_sandbox_level (TenantSecurityPolicyMinSandboxLevel):
             allow_member_capabilities (bool): 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
-            allow_member_ssh_targets (Union[Unset, bool]): 是否允许成员自助接入只限 SSH 的执行目标，默认 true。关闭只冻结成员机器的新建、注册令牌、SSH 安装与新实例放置；
-                已有机器、节点和运行中实例继续工作，租户管理员不能转交或停用成员机器。省略时保持当前值。
             allow_direct_model_keys (Union[Unset, bool]): 是否允许模型供应商以"直接注入"方式使用 Key（需求文档 §6.5，D-057）；省略时为
                 true。关闭时本租户不能存在直接注入的
                 供应商（否则 `INVALID_STATE`，`details.model_provider_ids` 列出它们），实例只经凭据代换使用模型。
@@ -150,7 +148,6 @@ class TenantSecurityPolicy:
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
     allow_member_capabilities: bool
-    allow_member_ssh_targets: Union[Unset, bool] = UNSET
     allow_direct_model_keys: Union[Unset, bool] = UNSET
     break_glass_approval: Union[Unset, TenantSecurityPolicyBreakGlassApproval] = UNSET
     allow_mcp_endpoint: Union[Unset, bool] = UNSET
@@ -181,8 +178,6 @@ class TenantSecurityPolicy:
         min_sandbox_level = self.min_sandbox_level.value
 
         allow_member_capabilities = self.allow_member_capabilities
-
-        allow_member_ssh_targets = self.allow_member_ssh_targets
 
         allow_direct_model_keys = self.allow_direct_model_keys
 
@@ -258,8 +253,6 @@ class TenantSecurityPolicy:
             "min_sandbox_level": min_sandbox_level,
             "allow_member_capabilities": allow_member_capabilities,
         })
-        if allow_member_ssh_targets is not UNSET:
-            field_dict["allow_member_ssh_targets"] = allow_member_ssh_targets
         if allow_direct_model_keys is not UNSET:
             field_dict["allow_direct_model_keys"] = allow_direct_model_keys
         if break_glass_approval is not UNSET:
@@ -314,8 +307,6 @@ class TenantSecurityPolicy:
 
 
         allow_member_capabilities = d.pop("allow_member_capabilities")
-
-        allow_member_ssh_targets = d.pop("allow_member_ssh_targets", UNSET)
 
         allow_direct_model_keys = d.pop("allow_direct_model_keys", UNSET)
 
@@ -432,7 +423,6 @@ class TenantSecurityPolicy:
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
-            allow_member_ssh_targets=allow_member_ssh_targets,
             allow_direct_model_keys=allow_direct_model_keys,
             break_glass_approval=break_glass_approval,
             allow_mcp_endpoint=allow_mcp_endpoint,

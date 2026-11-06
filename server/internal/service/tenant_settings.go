@@ -40,8 +40,6 @@ type SecurityPolicyOptions struct {
 	ModelGatewayRestartChanges *string
 	// HideTenantEgressRules 与 TargetsRequireProjectMembership 是可见范围的开关（第 197、198 项），nil 保持当前值。
 	HideTenantEgressRules, TargetsRequireProjectMembership *bool
-	// AllowMemberSSHTargets 控制成员自助接入 SSH 目标，nil 表示保持当前值。
-	AllowMemberSSHTargets *bool
 	// RecordBackendCost 允许记录外部后端上报的实际费用（第 202 项），nil 保持当前值。
 	RecordBackendCost *bool
 }
@@ -57,16 +55,6 @@ func (o SecurityPolicyOptions) applyVisibilitySwitches(cur domain.VisibilitySwit
 	}
 	params["hide_tenant_egress_rules"] = out.HideTenantEgressRules
 	params["targets_require_project_membership"] = out.TargetsRequireProjectMembership
-	return out
-}
-
-// applyMemberTargetSwitches 把成员自助目标开关覆盖到当前值上并写入审计参数。
-func (o SecurityPolicyOptions) applyMemberTargetSwitches(cur domain.MemberTargetSwitches, params map[string]any) domain.MemberTargetSwitches {
-	out := cur
-	if o.AllowMemberSSHTargets != nil {
-		out.AllowMemberSSHTargets = *o.AllowMemberSSHTargets
-	}
-	params["allow_member_ssh_targets"] = out.AllowMemberSSHTargets
 	return out
 }
 
@@ -266,7 +254,6 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			return err
 		}
 		p.VisibilitySwitches = opt.applyVisibilitySwitches(cur.VisibilitySwitches, params)
-		p.MemberTargetSwitches = opt.applyMemberTargetSwitches(cur.MemberTargetSwitches, params)
 		p.BackendCostSwitches = cur.BackendCostSwitches
 		if opt.RecordBackendCost != nil {
 			p.RecordBackendCost = *opt.RecordBackendCost

@@ -114,8 +114,6 @@ type InstanceClassInput struct {
 	AllowedTargetTypes []string
 	AllowedProjectIDs  []string
 	Default            bool
-	// AllowMemberSSHTargets 允许本规格的实例放到所有者自托管的 SSH 机器上，不受 AllowedTargetTypes 限制（第 382 项）。
-	AllowMemberSSHTargets bool
 }
 
 func (in *InstanceClassInput) normalize() error {
@@ -179,10 +177,6 @@ func validateClass(ctx context.Context, q *sqlc.Queries, tenantID string, in Ins
 		}
 		return invalidArgument(field, err)
 	}
-	// 成员 SSH 机器只提供标准隔离（与 SSH 目标相同）：更高等级的规格开启该开关也不会被调度，直接拒绝。
-	if in.AllowMemberSSHTargets && in.SandboxLevel != "standard" {
-		return invalidArgument("allow_member_ssh_targets", domain.ErrSandboxNotSupported)
-	}
 	if len(in.AllowedProjectIDs) > 0 {
 		n, err := q.CountProjectsByIDs(ctx, sqlc.CountProjectsByIDsParams{TenantID: tenantID, Ids: in.AllowedProjectIDs})
 		if err != nil {
@@ -217,7 +211,6 @@ func (s *InstanceClassService) Create(ctx context.Context, in InstanceClassInput
 			ID: ids.New(ids.InstanceClass), TenantID: tenantID, Key: in.Key, Name: in.Name,
 			CpuMillis: in.CPUMillis, MemoryBytes: in.MemoryBytes, DiskBytes: in.DiskBytes, SandboxLevel: in.SandboxLevel,
 			AllowedTargetTypes: in.AllowedTargetTypes, AllowedProjectIds: in.AllowedProjectIDs, IsDefault: in.Default,
-			AllowMemberSshTargets: in.AllowMemberSSHTargets,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "an instance class with this key already exists").WithDetails(map[string]any{"field": "key"})
@@ -230,7 +223,7 @@ func (s *InstanceClassService) Create(ctx context.Context, in InstanceClassInput
 			Action: "createInstanceClass", ResourceType: "instance_class", ResourceID: c.ID,
 			Params: map[string]any{
 				"key": c.Key, "cpu_millis": c.CpuMillis, "memory_bytes": c.MemoryBytes, "disk_bytes": c.DiskBytes,
-				"sandbox_level": c.SandboxLevel, "default": c.IsDefault, "allow_member_ssh_targets": c.AllowMemberSshTargets,
+				"sandbox_level": c.SandboxLevel, "default": c.IsDefault,
 			},
 		})
 	})
@@ -261,7 +254,7 @@ func (s *InstanceClassService) Update(ctx context.Context, id string, in Instanc
 		if out, err = q.UpdateInstanceClass(ctx, sqlc.UpdateInstanceClassParams{
 			TenantID: tenantID, ID: id, Name: in.Name, CpuMillis: in.CPUMillis, MemoryBytes: in.MemoryBytes,
 			DiskBytes: in.DiskBytes, SandboxLevel: in.SandboxLevel, AllowedTargetTypes: in.AllowedTargetTypes,
-			AllowedProjectIds: in.AllowedProjectIDs, AllowMemberSshTargets: in.AllowMemberSSHTargets,
+			AllowedProjectIds: in.AllowedProjectIDs,
 		}); err != nil {
 			return err
 		}
@@ -282,7 +275,6 @@ func (s *InstanceClassService) Update(ctx context.Context, id string, in Instanc
 			Params: map[string]any{
 				"cpu_millis": out.CpuMillis, "memory_bytes": out.MemoryBytes, "disk_bytes": out.DiskBytes,
 				"sandbox_level": out.SandboxLevel, "allowed_project_ids": out.AllowedProjectIds, "default": out.IsDefault,
-				"allow_member_ssh_targets": out.AllowMemberSshTargets,
 			},
 		})
 	})

@@ -4488,6 +4488,27 @@ func (e ModelGatewayUsageTotalPeriod) Valid() bool {
 	}
 }
 
+// Defines values for ModelKeyModelProtocol.
+const (
+	ModelKeyModelProtocolAnthropic ModelKeyModelProtocol = "anthropic"
+	ModelKeyModelProtocolChat      ModelKeyModelProtocol = "chat"
+	ModelKeyModelProtocolResponses ModelKeyModelProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelKeyModelProtocol enum.
+func (e ModelKeyModelProtocol) Valid() bool {
+	switch e {
+	case ModelKeyModelProtocolAnthropic:
+		return true
+	case ModelKeyModelProtocolChat:
+		return true
+	case ModelKeyModelProtocolResponses:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelPriceCurrency.
 const (
 	ModelPriceCurrencyUSD ModelPriceCurrency = "USD"
@@ -6524,7 +6545,6 @@ func (e TargetType) Valid() bool {
 
 // Defines values for TargetVisibility.
 const (
-	TargetVisibilityOwner    TargetVisibility = "owner"
 	TargetVisibilityProjects TargetVisibility = "projects"
 	TargetVisibilityTenant   TargetVisibility = "tenant"
 )
@@ -6532,8 +6552,6 @@ const (
 // Valid indicates whether the value is a known member of the TargetVisibility enum.
 func (e TargetVisibility) Valid() bool {
 	switch e {
-	case TargetVisibilityOwner:
-		return true
 	case TargetVisibilityProjects:
 		return true
 	case TargetVisibilityTenant:
@@ -10625,9 +10643,6 @@ type InstanceCapabilityList struct {
 
 // InstanceClass defines model for InstanceClass.
 type InstanceClass struct {
-	// AllowMemberSshTargets 本规格的实例可以放到所有者自托管的 SSH 机器上，不受 `allowed_target_types` 限制；默认 false
-	AllowMemberSshTargets bool `json:"allow_member_ssh_targets"`
-
 	// AllowedProjectIds 可用项目；空数组表示全部项目
 	AllowedProjectIds  []string                  `json:"allowed_project_ids"`
 	AllowedTargetTypes []string                  `json:"allowed_target_types"`
@@ -10646,12 +10661,9 @@ type InstanceClassSandboxLevel string
 
 // InstanceClassInput defines model for InstanceClassInput.
 type InstanceClassInput struct {
-	// AllowMemberSshTargets 允许本规格的实例放到所有者自托管的 SSH 机器上（租户开关 `allow_member_ssh_targets` 也要开启），不受 `allowed_target_types`
-	// 限制；成员机器只提供标准隔离，`sandbox_level` 不是 `standard` 时开启返回 `INVALID_ARGUMENT`。省略时为 false（修改时同样按 false 处理）。
-	AllowMemberSshTargets *bool                                   `json:"allow_member_ssh_targets,omitempty"`
-	AllowedProjectIds     *[]string                               `json:"allowed_project_ids,omitempty"`
-	AllowedTargetTypes    *[]InstanceClassInputAllowedTargetTypes `json:"allowed_target_types,omitempty"`
-	CpuMillis             int64                                   `json:"cpu_millis"`
+	AllowedProjectIds  *[]string                               `json:"allowed_project_ids,omitempty"`
+	AllowedTargetTypes *[]InstanceClassInputAllowedTargetTypes `json:"allowed_target_types,omitempty"`
+	CpuMillis          int64                                   `json:"cpu_millis"`
 
 	// Default 省略时为 `false`。
 	Default *bool `json:"default,omitempty"`
@@ -12835,6 +12847,24 @@ type ModelGatewayUsageTotal struct {
 // ModelGatewayUsageTotalPeriod 今天、全部、读取范围（`from`–`to`）内的合计，或后端进程启动以来（CLIProxyAPI 的计数只在内存中）
 type ModelGatewayUsageTotalPeriod string
 
+// ModelKeyModel defines model for ModelKeyModel.
+type ModelKeyModel struct {
+	// Name 显示名
+	Name     *string               `json:"name,omitempty"`
+	Protocol ModelKeyModelProtocol `json:"protocol"`
+
+	// Slug 请求中使用的模型名（路由组的对外模型名）
+	Slug string `json:"slug"`
+}
+
+// ModelKeyModelProtocol defines model for ModelKeyModel.Protocol.
+type ModelKeyModelProtocol string
+
+// ModelKeyModelList defines model for ModelKeyModelList.
+type ModelKeyModelList struct {
+	Items []ModelKeyModel `json:"items"`
+}
+
 // ModelPrice 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
 // 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
 type ModelPrice struct {
@@ -14904,12 +14934,6 @@ type Target struct {
 	NodesReady      int                   `json:"nodes_ready"`
 	NodesTotal      int                   `json:"nodes_total"`
 
-	// OwnerId 成员自助接入机器的所有者；管理员可见，其他成员不可见
-	OwnerId *string `json:"owner_id,omitempty"`
-
-	// OwnerName 所有者显示名；所有者被删除后为空
-	OwnerName *string `json:"owner_name,omitempty"`
-
 	// Pool 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换）
 	Pool bool `json:"pool"`
 
@@ -14921,10 +14945,8 @@ type Target struct {
 	Sandbox *SandboxTargetConfig `json:"sandbox,omitempty"`
 
 	// Status pending 表示还没有节点；ready 表示至少一个 Ready 且未封锁的节点
-	Status TargetStatus `json:"status"`
-	Type   TargetType   `json:"type"`
-
-	// Visibility `owner` 表示成员自助接入的 SSH 机器，由服务端赋值，不能通过接口设置
+	Status     TargetStatus     `json:"status"`
+	Type       TargetType       `json:"type"`
 	Visibility TargetVisibility `json:"visibility"`
 }
 
@@ -14943,7 +14965,7 @@ type TargetStatus string
 // TargetType defines model for Target.Type.
 type TargetType string
 
-// TargetVisibility `owner` 表示成员自助接入的 SSH 机器，由服务端赋值，不能通过接口设置
+// TargetVisibility defines model for Target.Visibility.
 type TargetVisibility string
 
 // Tenant defines model for Tenant.
@@ -15272,10 +15294,6 @@ type TenantSecurityPolicy struct {
 
 	// AllowMemberCapabilities 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
 	AllowMemberCapabilities bool `json:"allow_member_capabilities"`
-
-	// AllowMemberSshTargets 是否允许成员自助接入只限 SSH 的执行目标，默认 true。关闭只冻结成员机器的新建、注册令牌、SSH 安装与新实例放置；
-	// 已有机器、节点和运行中实例继续工作，租户管理员不能转交或停用成员机器。省略时保持当前值。
-	AllowMemberSshTargets *bool `json:"allow_member_ssh_targets,omitempty"`
 
 	// AllowModelVirtualKeys 是否允许成员与服务账号签发模型网关虚拟 Key（P1，实例外调用方），默认 false；省略时保持当前值。关闭时不能签发与轮换，
 	// 已签发的 Key 在网关被拒绝（保留，重新开启后恢复，过期与吊销的除外）。
@@ -17241,6 +17259,14 @@ type ListMyModelKeysParams struct {
 
 // CreateMyModelKeyParams defines parameters for CreateMyModelKey.
 type CreateMyModelKeyParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListMyModelKeyModelsParams defines parameters for ListMyModelKeyModels.
+type ListMyModelKeyModelsParams struct {
+	ProjectId string `form:"project_id" json:"project_id"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -21736,6 +21762,17 @@ type ClientInterface interface {
 	// Corresponds with POST /me/model-keys (the `CreateMyModelKey` operationId).
 	CreateMyModelKey(ctx context.Context, params *CreateMyModelKeyParams, body CreateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListMyModelKeyModels 模型 API Key 可用的模型
+	//
+	// 调用者在指定项目中经模型 API Key（虚拟 Key）能使用的模型：项目可用的已发布路由组的对外模型名，按客户端协议列出
+	// （`anthropic` 为 Anthropic Messages，`responses` 为 OpenAI Responses，`chat` 为 Chat Completions；能经协议转换使用的也列出，
+	// 与实例经模型网关得到的列表相同规则）。只读元数据，不含连接、账户与凭据。桌面端本地模式据此为 Claude Code / Codex 写入
+	// 模型列表（D-098）。`project_id` 必填，调用者必须是该项目的成员（否则 `NOT_FOUND`）。不检查签发策略。
+	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`。
+	//
+	// Corresponds with GET /me/model-keys/models (the `ListMyModelKeyModels` operationId).
+	ListMyModelKeyModels(ctx context.Context, params *ListMyModelKeyModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RevokeMyModelKey 吊销模型 API Key
 	//
 	// 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
@@ -23735,7 +23772,7 @@ type ClientInterface interface {
 
 	// ListTargets 机器列表
 	//
-	// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
+	// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
 	// 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
 	// 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 	//
@@ -23744,10 +23781,8 @@ type ClientInterface interface {
 
 	// CreateTargetWithBody 接入机器
 	//
-	// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
-	// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
-	// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -23762,10 +23797,8 @@ type ClientInterface interface {
 
 	// CreateTarget 接入机器
 	//
-	// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
-	// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
-	// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -23918,7 +23951,7 @@ type ClientInterface interface {
 	// CreateRegistrationToken 生成注册令牌与安装命令
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-	// 租户管理员可为管理员机器签发；成员在开关开启时只能为自己的 SSH 机器签发，开关关闭时拒绝新令牌。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
+	// 租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
 	// 节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
 	//
 	// Corresponds with POST /targets/{target}/registration-tokens (the `CreateRegistrationToken` operationId).
@@ -23962,7 +23995,7 @@ type ClientInterface interface {
 
 	// CreateSSHInstallWithBody 经 SSH 代为安装 Node Agent
 	//
-	// 只限租户管理员，且只能为管理员机器安装；平台不为成员代为连接 SSH 主机（D-093），成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+	// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
@@ -23977,7 +24010,7 @@ type ClientInterface interface {
 
 	// CreateSSHInstall 经 SSH 代为安装 Node Agent
 	//
-	// 只限租户管理员，且只能为管理员机器安装；平台不为成员代为连接 SSH 主机（D-093），成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+	// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
@@ -29117,6 +29150,27 @@ func (c *Client) CreateMyModelKey(ctx context.Context, params *CreateMyModelKeyP
 	return c.Client.Do(req)
 }
 
+// ListMyModelKeyModels 模型 API Key 可用的模型
+//
+// 调用者在指定项目中经模型 API Key（虚拟 Key）能使用的模型：项目可用的已发布路由组的对外模型名，按客户端协议列出
+// （`anthropic` 为 Anthropic Messages，`responses` 为 OpenAI Responses，`chat` 为 Chat Completions；能经协议转换使用的也列出，
+// 与实例经模型网关得到的列表相同规则）。只读元数据，不含连接、账户与凭据。桌面端本地模式据此为 Claude Code / Codex 写入
+// 模型列表（D-098）。`project_id` 必填，调用者必须是该项目的成员（否则 `NOT_FOUND`）。不检查签发策略。
+// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`。
+//
+// Corresponds with GET /me/model-keys/models (the `ListMyModelKeyModels` operationId).
+func (c *Client) ListMyModelKeyModels(ctx context.Context, params *ListMyModelKeyModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMyModelKeyModelsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // RevokeMyModelKey 吊销模型 API Key
 //
 // 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
@@ -33126,7 +33180,7 @@ func (c *Client) CreateSkillVersion(ctx context.Context, skill string, params *C
 
 // ListTargets 机器列表
 //
-// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
+// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
 // 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
 // 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 //
@@ -33145,10 +33199,8 @@ func (c *Client) ListTargets(ctx context.Context, params *ListTargetsParams, req
 
 // CreateTargetWithBody 接入机器
 //
-// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
-// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
-// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -33173,10 +33225,8 @@ func (c *Client) CreateTargetWithBody(ctx context.Context, params *CreateTargetP
 
 // CreateTarget 接入机器
 //
-// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
-// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
-// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -33489,7 +33539,7 @@ func (c *Client) UncordonNode(ctx context.Context, target string, node string, p
 // CreateRegistrationToken 生成注册令牌与安装命令
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-// 租户管理员可为管理员机器签发；成员在开关开启时只能为自己的 SSH 机器签发，开关关闭时拒绝新令牌。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
+// 租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
 // 节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
 //
 // Corresponds with POST /targets/{target}/registration-tokens (the `CreateRegistrationToken` operationId).
@@ -33583,7 +33633,7 @@ func (c *Client) VerifyTargetSandboxCredential(ctx context.Context, target strin
 
 // CreateSSHInstallWithBody 经 SSH 代为安装 Node Agent
 //
-// 只限租户管理员，且只能为管理员机器安装；平台不为成员代为连接 SSH 主机（D-093），成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
@@ -33608,7 +33658,7 @@ func (c *Client) CreateSSHInstallWithBody(ctx context.Context, target string, pa
 
 // CreateSSHInstall 经 SSH 代为安装 Node Agent
 //
-// 只限租户管理员，且只能为管理员机器安装；平台不为成员代为连接 SSH 主机（D-093），成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
@@ -44535,6 +44585,69 @@ func NewCreateMyModelKeyRequestWithBody(server string, params *CreateMyModelKeyP
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewListMyModelKeyModelsRequest constructs an http.Request for the ListMyModelKeyModels method
+func NewListMyModelKeyModelsRequest(server string, params *ListMyModelKeyModelsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/me/model-keys/models")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	if params != nil {
 
@@ -60391,6 +60504,19 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /me/model-keys (the `CreateMyModelKey` operationId).
 	CreateMyModelKeyWithResponse(ctx context.Context, params *CreateMyModelKeyParams, body CreateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateMyModelKeyResp, error)
 
+	// ListMyModelKeyModelsWithResponse 模型 API Key 可用的模型
+	//
+	// 调用者在指定项目中经模型 API Key（虚拟 Key）能使用的模型：项目可用的已发布路由组的对外模型名，按客户端协议列出
+	// （`anthropic` 为 Anthropic Messages，`responses` 为 OpenAI Responses，`chat` 为 Chat Completions；能经协议转换使用的也列出，
+	// 与实例经模型网关得到的列表相同规则）。只读元数据，不含连接、账户与凭据。桌面端本地模式据此为 Claude Code / Codex 写入
+	// 模型列表（D-098）。`project_id` 必填，调用者必须是该项目的成员（否则 `NOT_FOUND`）。不检查签发策略。
+	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /me/model-keys/models (the `ListMyModelKeyModels` operationId).
+	ListMyModelKeyModelsWithResponse(ctx context.Context, params *ListMyModelKeyModelsParams, reqEditors ...RequestEditorFn) (*ListMyModelKeyModelsResp, error)
+
 	// RevokeMyModelKeyWithResponse 吊销模型 API Key
 	//
 	// 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
@@ -62596,7 +62722,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListTargetsWithResponse 机器列表
 	//
-	// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
+	// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
 	// 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
 	// 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 	//
@@ -62607,10 +62733,8 @@ type ClientWithResponsesInterface interface {
 
 	// CreateTargetWithBodyWithResponse 接入机器
 	//
-	// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
-	// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
-	// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -62625,10 +62749,8 @@ type ClientWithResponsesInterface interface {
 
 	// CreateTargetWithResponse 接入机器
 	//
-	// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
-	// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
-	// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -62803,7 +62925,7 @@ type ClientWithResponsesInterface interface {
 	// CreateRegistrationTokenWithResponse 生成注册令牌与安装命令
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-	// 租户管理员可为管理员机器签发；成员在开关开启时只能为自己的 SSH 机器签发，开关关闭时拒绝新令牌。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
+	// 租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
 	// 节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -62853,7 +62975,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateSSHInstallWithBodyWithResponse 经 SSH 代为安装 Node Agent
 	//
-	// 只限租户管理员，且只能为管理员机器安装；平台不为成员代为连接 SSH 主机（D-093），成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+	// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
@@ -62868,7 +62990,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateSSHInstallWithResponse 经 SSH 代为安装 Node Agent
 	//
-	// 只限租户管理员，且只能为管理员机器安装；平台不为成员代为连接 SSH 主机（D-093），成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+	// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
@@ -73947,6 +74069,68 @@ func (r CreateMyModelKeyResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateMyModelKeyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListMyModelKeyModelsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelKeyModelList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMyModelKeyModelsResp) GetJSON200() *ModelKeyModelList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListMyModelKeyModelsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListMyModelKeyModelsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListMyModelKeyModelsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMyModelKeyModelsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMyModelKeyModelsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMyModelKeyModelsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMyModelKeyModelsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -92634,6 +92818,25 @@ func (c *ClientWithResponses) CreateMyModelKeyWithResponse(ctx context.Context, 
 	return ParseCreateMyModelKeyResp(rsp)
 }
 
+// ListMyModelKeyModelsWithResponse 模型 API Key 可用的模型
+//
+// 调用者在指定项目中经模型 API Key（虚拟 Key）能使用的模型：项目可用的已发布路由组的对外模型名，按客户端协议列出
+// （`anthropic` 为 Anthropic Messages，`responses` 为 OpenAI Responses，`chat` 为 Chat Completions；能经协议转换使用的也列出，
+// 与实例经模型网关得到的列表相同规则）。只读元数据，不含连接、账户与凭据。桌面端本地模式据此为 Claude Code / Codex 写入
+// 模型列表（D-098）。`project_id` 必填，调用者必须是该项目的成员（否则 `NOT_FOUND`）。不检查签发策略。
+// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /me/model-keys/models (the `ListMyModelKeyModels` operationId).
+func (c *ClientWithResponses) ListMyModelKeyModelsWithResponse(ctx context.Context, params *ListMyModelKeyModelsParams, reqEditors ...RequestEditorFn) (*ListMyModelKeyModelsResp, error) {
+	rsp, err := c.ListMyModelKeyModels(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMyModelKeyModelsResp(rsp)
+}
+
 // RevokeMyModelKeyWithResponse 吊销模型 API Key
 //
 // 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
@@ -96045,7 +96248,7 @@ func (c *ClientWithResponses) CreateSkillVersionWithResponse(ctx context.Context
 
 // ListTargetsWithResponse 机器列表
 //
-// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）以及自己接入的 SSH 机器。
+// 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
 // 指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
 // 成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 //
@@ -96062,10 +96265,8 @@ func (c *ClientWithResponses) ListTargetsWithResponse(ctx context.Context, param
 
 // CreateTargetWithBodyWithResponse 接入机器
 //
-// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
-// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
-// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -96086,10 +96287,8 @@ func (c *ClientWithResponses) CreateTargetWithBodyWithResponse(ctx context.Conte
 
 // CreateTargetWithResponse 接入机器
 //
-// 租户管理员可接入全部目标类型；成员在租户安全策略 `allow_member_ssh_targets=true` 时只能自助接入 `type=ssh` 的机器。
-// 成员目标由服务端强制设为 `visibility=owner`、`access_mode=agent` 与标准隔离等级，只对所有者可见可用；关闭开关只冻结新建与新放置。
-// 支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
@@ -96360,7 +96559,7 @@ func (c *ClientWithResponses) UncordonNodeWithResponse(ctx context.Context, targ
 // CreateRegistrationTokenWithResponse 生成注册令牌与安装命令
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-// 租户管理员可为管理员机器签发；成员在开关开启时只能为自己的 SSH 机器签发，开关关闭时拒绝新令牌。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
+// 租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
 // 节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -96440,7 +96639,7 @@ func (c *ClientWithResponses) VerifyTargetSandboxCredentialWithResponse(ctx cont
 
 // CreateSSHInstallWithBodyWithResponse 经 SSH 代为安装 Node Agent
 //
-// 只限租户管理员，且只能为管理员机器安装；平台不为成员代为连接 SSH 主机（D-093），成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
@@ -96461,7 +96660,7 @@ func (c *ClientWithResponses) CreateSSHInstallWithBodyWithResponse(ctx context.C
 
 // CreateSSHInstallWithResponse 经 SSH 代为安装 Node Agent
 //
-// 只限租户管理员，且只能为管理员机器安装；平台不为成员代为连接 SSH 主机（D-093），成员机器由桌面端经成员本机的 SSH 安装或成员自行执行安装命令。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+// 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
@@ -105762,6 +105961,53 @@ func ParseCreateMyModelKeyResp(rsp *http.Response) (*CreateMyModelKeyResp, error
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListMyModelKeyModelsResp parses an HTTP response from a ListMyModelKeyModelsWithResponse call
+func ParseListMyModelKeyModelsResp(rsp *http.Response) (*ListMyModelKeyModelsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMyModelKeyModelsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelKeyModelList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

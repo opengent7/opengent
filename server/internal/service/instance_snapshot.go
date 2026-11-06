@@ -431,7 +431,7 @@ func rebuildFallbackAllowed(ctx context.Context, q *sqlc.Queries, tenantID strin
 // rebuildTarget 校验重建到的执行目标：所属项目可用，且实例规格允许该目标类型。
 func rebuildTarget(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetID string) (pgtype.Text, error) {
 	targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-		TenantID: inst.TenantID, ProjectIds: []string{inst.ProjectID}, TargetID: text(targetID), OwnerID: text(inst.OwnerID),
+		TenantID: inst.TenantID, ProjectIds: []string{inst.ProjectID}, TargetID: text(targetID),
 	})
 	if err != nil {
 		return pgtype.Text{}, err
@@ -446,7 +446,7 @@ func rebuildTarget(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance
 	if err != nil {
 		return pgtype.Text{}, err
 	}
-	if !domain.ClassAllowsTarget(class.AllowedTargetTypes, class.AllowMemberSshTargets, targets[0].Type, targets[0].OwnerID.Valid) {
+	if !domain.TargetTypeAllowed(class.AllowedTargetTypes, targets[0].Type) {
 		return pgtype.Text{}, invalidArgument("target_id", domain.ErrTargetTypeNotAllowed)
 	}
 	return text(targetID), nil

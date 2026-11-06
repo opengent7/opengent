@@ -197,6 +197,7 @@ from ._gen.models.model_gateway_settings_update import ModelGatewaySettingsUpdat
 from ._gen.models.model_gateway_tenant_plugin import ModelGatewayTenantPlugin
 from ._gen.models.model_gateway_tenant_plugin_list import ModelGatewayTenantPluginList
 from ._gen.models.model_gateway_upstream_model_list import ModelGatewayUpstreamModelList
+from ._gen.models.model_key_model_list import ModelKeyModelList
 from ._gen.models.model_provider import ModelProvider
 from ._gen.models.model_provider_list import ModelProviderList
 from ._gen.models.model_provider_settings import ModelProviderSettings
@@ -1196,6 +1197,10 @@ from ._gen.api.model_virtual_keys.create_my_model_key import (
 from ._gen.api.model_virtual_keys.list_model_virtual_keys import (
     sync_detailed as _list_model_virtual_keys_sync,
     asyncio_detailed as _list_model_virtual_keys_async,
+)
+from ._gen.api.model_virtual_keys.list_my_model_key_models import (
+    sync_detailed as _list_my_model_key_models_sync,
+    asyncio_detailed as _list_my_model_key_models_async,
 )
 from ._gen.api.model_virtual_keys.list_my_model_keys import (
     sync_detailed as _list_my_model_keys_sync,
@@ -4240,6 +4245,14 @@ class ModelVirtualKeysResource:
                 project_id=project_id,
                 user_id=user_id,
                 x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_my_model_key_models(self, *, project_id: str) -> ModelKeyModelList:
+        """listMyModelKeyModels（GET /me/model-keys/models）。"""
+        return _ok(
+            _list_my_model_key_models_sync(
+                client=self._c._raw, project_id=project_id, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -8054,6 +8067,14 @@ class AsyncModelVirtualKeysResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_my_model_key_models(self, *, project_id: str) -> ModelKeyModelList:
+        """listMyModelKeyModels（GET /me/model-keys/models）。"""
+        return _ok(
+            await _list_my_model_key_models_async(
+                client=self._c._raw, project_id=project_id, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def list_my_model_keys(
         self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelVirtualKeyList:
@@ -9353,6 +9374,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revokeMyAPIToken": ("DELETE", "/me/api-tokens/{token}"),
     "listMyModelKeys": ("GET", "/me/model-keys"),
     "createMyModelKey": ("POST", "/me/model-keys"),
+    "listMyModelKeyModels": ("GET", "/me/model-keys/models"),
     "rotateMyModelKey": ("POST", "/me/model-keys/{key}:rotate"),
     "revokeMyModelKey": ("POST", "/me/model-keys/{key}:revoke"),
     "listServiceAccounts": ("GET", "/service-accounts"),

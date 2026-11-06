@@ -34,7 +34,6 @@ class InstanceClass:
             allowed_target_types (list[str]):
             allowed_project_ids (list[str]): 可用项目；空数组表示全部项目
             default (bool):
-            allow_member_ssh_targets (bool): 本规格的实例可以放到所有者自托管的 SSH 机器上，不受 `allowed_target_types` 限制；默认 false
      """
 
     id: str
@@ -47,7 +46,6 @@ class InstanceClass:
     allowed_target_types: list[str]
     allowed_project_ids: list[str]
     default: bool
-    allow_member_ssh_targets: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -79,8 +77,6 @@ class InstanceClass:
 
         default = self.default
 
-        allow_member_ssh_targets = self.allow_member_ssh_targets
-
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -95,7 +91,6 @@ class InstanceClass:
             "allowed_target_types": allowed_target_types,
             "allowed_project_ids": allowed_project_ids,
             "default": default,
-            "allow_member_ssh_targets": allow_member_ssh_targets,
         })
 
         return field_dict
@@ -130,8 +125,6 @@ class InstanceClass:
 
         default = d.pop("default")
 
-        allow_member_ssh_targets = d.pop("allow_member_ssh_targets")
-
         instance_class = cls(
             id=id,
             key=key,
@@ -143,7 +136,6 @@ class InstanceClass:
             allowed_target_types=allowed_target_types,
             allowed_project_ids=allowed_project_ids,
             default=default,
-            allow_member_ssh_targets=allow_member_ssh_targets,
         )
 
 

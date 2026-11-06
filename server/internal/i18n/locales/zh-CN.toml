@@ -221,11 +221,6 @@ other = "节点出站防火墙已恢复"
 [notification.node_firewall_recovered.body]
 other = "节点 {{.Node}} 的出站防火墙已恢复。平台将按实例的原有运行意图恢复意外停止的实例。"
 
-[notification.member_target_node_registered.title]
-other = "成员接入了 SSH 机器"
-[notification.member_target_node_registered.body]
-other = "成员 {{.Owner}} 的 SSH 机器 {{.Target}} 已接入节点 {{.Node}}。成员机器只服务所有者自己的实例，管理员只读；如需停止成员自助接入，请在租户设置的安全策略中关闭“允许成员自行接入 SSH 机器”。"
-
 [notification.instance_reclaim_notice.title]
 other = "实例将被回收：{{.Instance}}"
 [notification.instance_reclaim_notice.body]

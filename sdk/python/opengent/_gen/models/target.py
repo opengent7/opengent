@@ -45,7 +45,7 @@ class Target:
             type_ (TargetType):
             access_mode (TargetAccessMode): `agent`：在机器 / 集群上运行的 Node Agent 或 Operator 经出站隧道接入（注册令牌）；`api`：K8s API 直连（模式
                 B），平台以受限 ServiceAccount 管理集群
-            visibility (TargetVisibility): `owner` 表示成员自助接入的 SSH 机器，由服务端赋值，不能通过接口设置
+            visibility (TargetVisibility):
             project_ids (list[str]): `visibility` 为 `projects` 时可用的项目；不能查看全部机器的调用者只看到其中自己所属的项目
             min_sandbox_level (TargetMinSandboxLevel):
             labels (TargetLabels):
@@ -54,8 +54,6 @@ class Target:
             nodes_ready (int):
             pool (bool): 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换）
             created_at (datetime.datetime):
-            owner_id (Union[None, Unset, str]): 成员自助接入机器的所有者；管理员可见，其他成员不可见
-            owner_name (Union[None, Unset, str]): 所有者显示名；所有者被删除后为空
             sandbox (Union[Unset, SandboxTargetConfig]):
             role (Union[Unset, TargetRole]): `builder` 表示自定义镜像构建机（只执行构建，不运行实例）
             build_enabled (Union[Unset, bool]): 兼作本租户的构建机（单租户部署）
@@ -74,8 +72,6 @@ class Target:
     nodes_ready: int
     pool: bool
     created_at: datetime.datetime
-    owner_id: Union[None, Unset, str] = UNSET
-    owner_name: Union[None, Unset, str] = UNSET
     sandbox: Union[Unset, 'SandboxTargetConfig'] = UNSET
     role: Union[Unset, TargetRole] = UNSET
     build_enabled: Union[Unset, bool] = UNSET
@@ -116,18 +112,6 @@ class Target:
 
         created_at = self.created_at.isoformat()
 
-        owner_id: Union[None, Unset, str]
-        if isinstance(self.owner_id, Unset):
-            owner_id = UNSET
-        else:
-            owner_id = self.owner_id
-
-        owner_name: Union[None, Unset, str]
-        if isinstance(self.owner_name, Unset):
-            owner_name = UNSET
-        else:
-            owner_name = self.owner_name
-
         sandbox: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.sandbox, Unset):
             sandbox = self.sandbox.to_dict()
@@ -157,10 +141,6 @@ class Target:
             "pool": pool,
             "created_at": created_at,
         })
-        if owner_id is not UNSET:
-            field_dict["owner_id"] = owner_id
-        if owner_name is not UNSET:
-            field_dict["owner_name"] = owner_name
         if sandbox is not UNSET:
             field_dict["sandbox"] = sandbox
         if role is not UNSET:
@@ -225,26 +205,6 @@ class Target:
 
 
 
-        def _parse_owner_id(data: object) -> Union[None, Unset, str]:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            return cast(Union[None, Unset, str], data)
-
-        owner_id = _parse_owner_id(d.pop("owner_id", UNSET))
-
-
-        def _parse_owner_name(data: object) -> Union[None, Unset, str]:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            return cast(Union[None, Unset, str], data)
-
-        owner_name = _parse_owner_name(d.pop("owner_name", UNSET))
-
-
         _sandbox = d.pop("sandbox", UNSET)
         sandbox: Union[Unset, SandboxTargetConfig]
         if isinstance(_sandbox,  Unset):
@@ -281,8 +241,6 @@ class Target:
             nodes_ready=nodes_ready,
             pool=pool,
             created_at=created_at,
-            owner_id=owner_id,
-            owner_name=owner_name,
             sandbox=sandbox,
             role=role,
             build_enabled=build_enabled,

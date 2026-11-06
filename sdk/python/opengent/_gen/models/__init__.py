@@ -605,6 +605,9 @@ from .model_gateway_usage_model import ModelGatewayUsageModel
 from .model_gateway_usage_request import ModelGatewayUsageRequest
 from .model_gateway_usage_total import ModelGatewayUsageTotal
 from .model_gateway_usage_total_period import ModelGatewayUsageTotalPeriod
+from .model_key_model import ModelKeyModel
+from .model_key_model_list import ModelKeyModelList
+from .model_key_model_protocol import ModelKeyModelProtocol
 from .model_price import ModelPrice
 from .model_price_currency import ModelPriceCurrency
 from .model_provider import ModelProvider
@@ -1531,6 +1534,9 @@ __all__ = (
     "ModelGatewayUsageRequest",
     "ModelGatewayUsageTotal",
     "ModelGatewayUsageTotalPeriod",
+    "ModelKeyModel",
+    "ModelKeyModelList",
+    "ModelKeyModelProtocol",
     "ModelPrice",
     "ModelPriceCurrency",
     "ModelProvider",

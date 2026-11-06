@@ -18,7 +18,6 @@ function setup() {
     default: body.default ?? false,
     allowed_target_types: body.allowed_target_types ?? [],
     allowed_project_ids: body.allowed_project_ids ?? [],
-    allow_member_ssh_targets: body.allow_member_ssh_targets ?? false,
   }));
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -70,35 +69,10 @@ it("forces the standard sandbox when SSH is allowed and submits the SSH target t
         allowed_target_types: ["ssh"],
         allowed_project_ids: [],
         default: false,
-        allow_member_ssh_targets: false,
       },
     }),
   );
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-});
-
-it("allows members' own SSH machines without adding the SSH target type", async () => {
-  const user = userEvent.setup();
-  const { create } = setup();
-  const dialog = within(await screen.findByRole("dialog"));
-
-  await user.click(dialog.getByRole("button", { name: "gvisor" }));
-  await user.click(dialog.getByRole("switch", { name: "允许成员自托管的 SSH 机器" }));
-  expect(dialog.getByRole("button", { name: "gvisor" })).toBeDisabled();
-
-  await user.type(dialog.getByLabelText("名称"), "Member SSH");
-  await user.type(dialog.getByLabelText("标识"), "member-ssh");
-  await user.click(dialog.getByRole("button", { name: "保存" }));
-
-  await waitFor(() =>
-    expect(create).toHaveBeenCalledWith({
-      body: expect.objectContaining({
-        sandbox_level: "standard",
-        allowed_target_types: ["docker"],
-        allow_member_ssh_targets: true,
-      }),
-    }),
-  );
 });
 
 it("updates an existing class by its id, not its key", async () => {
@@ -111,7 +85,6 @@ it("updates an existing class by its id, not its key", async () => {
     default: false,
     allowed_target_types: body.allowed_target_types ?? [],
     allowed_project_ids: [],
-    allow_member_ssh_targets: body.allow_member_ssh_targets ?? false,
   }));
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -132,7 +105,6 @@ it("updates an existing class by its id, not its key", async () => {
           allowed_target_types: ["docker"],
           allowed_project_ids: [],
           default: false,
-          allow_member_ssh_targets: false,
         }}
         onClose={onClose}
       />
