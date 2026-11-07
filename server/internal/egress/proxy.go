@@ -233,7 +233,7 @@ func (p *Proxy) connectTarget(ctx context.Context, c Client, pol Policy, host st
 		if !a.Is4() {
 			continue
 		}
-		if !pol.AddressAllowed(a, port, viaDomain, now) {
+		if !pol.AddressAllowed(a, port, viaDomain, now) && (!viaDomain || !pol.PlatformAddressAllowed(host, a, port, now)) {
 			p.Report.Blocked(BlockEvent{Client: c, Host: host, Addr: a, Port: port, Reason: ReasonAddressNotAllow})
 			continue
 		}

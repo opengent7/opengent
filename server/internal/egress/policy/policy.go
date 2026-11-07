@@ -27,6 +27,10 @@ type Rule struct {
 	Ports     []uint16     `json:"ports,omitempty"`
 	Action    string       `json:"action"`
 	ExpiresAt time.Time    `json:"expires_at,omitzero"`
+	// Platform marks an endpoint the platform itself serves (instance enrollment, credential substitution, object
+	// storage). Its domain may resolve to a private address: private deployments name these endpoints with internal
+	// hostnames. Only the control plane sets it; older proxies ignore the field and keep blocking private addresses.
+	Platform bool `json:"platform,omitempty"`
 }
 
 // Validate 校验规则。云元数据地址不能被任何允许规则覆盖；元数据域名不能被精确规则或落在其名下的通配规则放行，
@@ -137,6 +141,34 @@ func (p Policy) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now
 		return false
 	}
 	return viaDomain
+}
+
+// PlatformAddressAllowed 报告 host 已被平台端点规则（Rule.Platform）在 port 上放行时，它解析到的私有地址能否连接：
+// 只放行 RFC 1918 / CGNAT / ULA 这类内网地址；云元数据、回环、链路本地、未指定与组播地址照常拒绝，拒绝规则照常优先。
+// 公网地址仍由 AddressAllowed 判定。
+func (p Policy) PlatformAddressAllowed(host string, addr netip.Addr, port uint16, now time.Time) bool {
+	addr = addr.Unmap()
+	if !addr.IsValid() || IsMetadata(addr) || !IsPrivate(addr) || addr.IsLoopback() || addr.IsLinkLocalUnicast() ||
+		addr.IsUnspecified() || addr.IsMulticast() {
+		return false
+	}
+	host = NormalizeHost(host)
+	if host == "" || !p.DomainAllowed(host, port, now) {
+		return false
+	}
+	platform := false
+	for _, r := range p.Rules {
+		if !r.active(now) || !slices.Contains(r.ports(), port) {
+			continue
+		}
+		if r.Action == ActionDeny && r.CIDR.IsValid() && r.CIDR.Contains(addr) {
+			return false
+		}
+		if r.Platform && r.Action == ActionAllow && r.matchDomain(host) {
+			platform = true
+		}
+	}
+	return platform
 }
 
 // NormalizeHost 把主机名规范化为小写、去掉结尾的点与端口；不是合法主机名时返回空字符串。

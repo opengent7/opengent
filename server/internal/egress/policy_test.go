@@ -20,6 +20,7 @@ func testPolicy() Policy {
 		{CIDR: netip.MustParsePrefix("10.20.0.0/16"), Action: ActionAllow, Ports: []uint16{22}},
 		{CIDR: netip.MustParsePrefix("203.0.113.0/24"), Action: ActionAllow, Ports: []uint16{5432}},
 		{CIDR: netip.MustParsePrefix("198.51.100.0/24"), Action: ActionDeny},
+		{Domain: "enroll.corp.test", Action: ActionAllow, Ports: []uint16{8443}, Platform: true},
 	}}
 }
 

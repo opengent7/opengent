@@ -250,7 +250,7 @@ func TestProxyConnect(t *testing.T) {
 			go func() { defer func() { _ = c.Close() }(); _, _ = io.Copy(c, c) }()
 		}
 	}()
-	env := startProxy(t, loopback, map[string]string{"git.corp.test": "192.0.2.10"}, echo.Addr().String())
+	env := startProxy(t, loopback, map[string]string{"git.corp.test": "192.0.2.10", "enroll.corp.test": "10.43.0.10"}, echo.Addr().String())
 	connect := func(target string) (string, net.Conn) {
 		conn, err := net.Dial("tcp", env.connect)
 		if err != nil {
@@ -273,7 +273,13 @@ func TestProxyConnect(t *testing.T) {
 		t.Fatalf("allowed domain on 22: %q", line)
 	}
 	_ = conn.Close()
-	for _, target := range []string{"10.30.0.1:22", "169.254.169.254:80", "github.com:22", "140.82.112.3:443"} {
+	// 平台端点（注册服务）的域名解析到内网地址：放行，但只在该端点的端口上。
+	line, conn = connect("enroll.corp.test:8443")
+	if !strings.Contains(line, "200") || env.lastDial() != "10.43.0.10:8443" {
+		t.Fatalf("platform endpoint on a private address: %q", line)
+	}
+	_ = conn.Close()
+	for _, target := range []string{"10.30.0.1:22", "169.254.169.254:80", "github.com:22", "140.82.112.3:443", "enroll.corp.test:22"} {
 		line, conn = connect(target)
 		if !strings.Contains(line, "403") {
 			t.Fatalf("%s must be forbidden: %q", target, line)

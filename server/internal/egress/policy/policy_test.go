@@ -91,6 +91,38 @@ func TestAddressAllowed(t *testing.T) {
 	}
 }
 
+func TestPlatformAddressAllowed(t *testing.T) {
+	p := Policy{Rules: []Rule{
+		{Domain: "enroll.corp.test", Action: ActionAllow, Ports: []uint16{8443}, Platform: true},
+		{Domain: "*.minio.corp.test", Action: ActionAllow, Ports: []uint16{9000}, Platform: true},
+		{Domain: "tenant.corp.test", Action: ActionAllow, Ports: []uint16{8443}},
+		{CIDR: netip.MustParsePrefix("10.66.0.0/16"), Action: ActionDeny, Ports: []uint16{8443}},
+		{Domain: "old.corp.test", Action: ActionAllow, Ports: []uint16{8443}, Platform: true, ExpiresAt: now.Add(-time.Minute)},
+	}}
+	for _, tc := range []struct {
+		host string
+		addr string
+		port uint16
+		want bool
+	}{
+		{"enroll.corp.test", "10.43.0.10", 8443, true},
+		{"ENROLL.corp.test.", "192.168.1.5", 8443, true},
+		{"snaps.minio.corp.test", "100.64.1.2", 9000, true},
+		{"enroll.corp.test", "10.43.0.10", 443, false},       // 不是平台端点的端口
+		{"tenant.corp.test", "10.43.0.10", 8443, false},      // 普通规则：私有地址仍拒绝
+		{"enroll.corp.test", "10.66.1.1", 8443, false},       // 拒绝规则优先
+		{"enroll.corp.test", "127.0.0.1", 8443, false},       // 回环
+		{"enroll.corp.test", "169.254.169.254", 8443, false}, // 元数据
+		{"enroll.corp.test", "169.254.10.1", 8443, false},    // 链路本地
+		{"enroll.corp.test", "140.82.112.3", 8443, false},    // 公网地址交给 AddressAllowed
+		{"old.corp.test", "10.43.0.10", 8443, false},         // 过期规则
+	} {
+		if got := p.PlatformAddressAllowed(tc.host, netip.MustParseAddr(tc.addr), tc.port, now); got != tc.want {
+			t.Errorf("PlatformAddressAllowed(%s, %s, %d) = %v, want %v", tc.host, tc.addr, tc.port, got, tc.want)
+		}
+	}
+}
+
 func TestRuleValidate(t *testing.T) {
 	for _, tc := range []struct {
 		name string

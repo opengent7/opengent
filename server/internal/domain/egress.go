@@ -67,6 +67,8 @@ type EgressRule struct {
 	Ports     []int32
 	Action    string
 	ExpiresAt *time.Time
+	// Platform 标记平台自己的端点（注册服务、凭据代换、对象存储）：其域名可以解析到内网地址（egress.Rule.Platform）。
+	Platform bool
 }
 
 // Normalize 规范化并校验规则：域名转小写，CIDR 取网络地址；云元数据地址的允许规则被拒绝。
@@ -96,7 +98,7 @@ func (r EgressRule) Normalize() (EgressRule, error) {
 
 // Proxy 转换为出站代理的规则并校验。
 func (r EgressRule) Proxy() (egress.Rule, error) {
-	out := egress.Rule{Domain: r.Domain, Action: r.Action}
+	out := egress.Rule{Domain: r.Domain, Action: r.Action, Platform: r.Platform}
 	if r.CIDR != "" {
 		p, err := netip.ParsePrefix(r.CIDR)
 		if err != nil {
@@ -332,7 +334,7 @@ func BuildEgressPolicy(rules []EgressRule, presetDomains []string, now time.Time
 
 // ObjectStoreEgressRules 返回实例访问平台对象存储所需的允许规则（快照直传，M2 S4）。endpoint 为 host[:port]；
 // 预签名地址可能是路径风格（endpoint）或虚拟主机风格（bucket.endpoint），两者都放行。IP 字面量的端点用单地址 CIDR 规则
-// 放行（私有地址只有被显式规则覆盖时才能访问）。endpoint 无效时返回 nil。
+// 放行；域名形式的端点标为平台端点（可以解析到内网地址）。endpoint 无效时返回 nil。
 func ObjectStoreEgressRules(endpoint string, secure bool, bucket string) []EgressRule {
 	scheme := "http://"
 	port := int32(80)
@@ -353,13 +355,13 @@ func ObjectStoreEgressRules(endpoint string, secure bool, bucket string) []Egres
 	host := strings.ToLower(u.Hostname())
 	rules := hostRules(host, port)
 	if _, err := netip.ParseAddr(host); err != nil && rules != nil && bucket != "" {
-		rules = append(rules, EgressRule{Domain: strings.ToLower(bucket) + "." + host, Ports: []int32{port}, Action: egress.ActionAllow})
+		rules = append(rules, EgressRule{Domain: strings.ToLower(bucket) + "." + host, Ports: []int32{port}, Action: egress.ActionAllow, Platform: true})
 	}
 	return rules
 }
 
 // PlatformEndpointEgressRules 返回实例访问平台端点（host:port，例如实例注册服务，M2 V1）所需的允许规则；IP 字面量按单
-// 地址 CIDR 放行。地址无效或是云元数据地址时返回 nil。
+// 地址 CIDR 放行，域名标为平台端点（私有部署常用解析到内网地址的主机名）。地址无效或是云元数据地址时返回 nil。
 func PlatformEndpointEgressRules(addr string) []EgressRule {
 	host, p, err := net.SplitHostPort(addr)
 	if err != nil || host == "" {
@@ -379,7 +381,7 @@ func hostRules(host string, port int32) []EgressRule {
 		}
 		return []EgressRule{{CIDR: a.String(), Ports: []int32{port}, Action: egress.ActionAllow}}
 	}
-	return []EgressRule{{Domain: host, Ports: []int32{port}, Action: egress.ActionAllow}}
+	return []EgressRule{{Domain: host, Ports: []int32{port}, Action: egress.ActionAllow, Platform: true}}
 }
 
 // EgressTarget 是 MCP Server 或 Agent 插件需要访问的远程域名与端口（M1b S3）。
