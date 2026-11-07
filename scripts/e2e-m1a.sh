@@ -26,6 +26,10 @@
 #   E2E_ACCEPT=1                  与 E2E_RUNTIME_IMAGE 一起使用：测试主机验收（M1b E2），在真实镜像的实例中检查出站
 #   E2E_DESKTOP_ROOT=PATH         与 E2E_M3 一起使用：t3code 检出目录（已以 OPENGENT_REMOTE=1 构建 apps/server 与 apps/desktop），
 #                                 增加桌面端（Electron）用例 member-desktop.spec.ts，并让平台放行 t3code-dev://app
+#   E2E_DESKTOP_LOCAL_MODELS=1    桌面端本地模式使用平台模型（D-098）的验收：把虚拟 Key 的实例外推理入口
+#                                 （model_gateway.public_url）发布在回环地址上，并以 development 模式启动平台——入口是明文 HTTP
+#                                 （生产模式要求 https，主机不能与平台主机相同；真实部署在入口前终止 TLS）。
+#                                 E2E_MODEL_PUBLIC_URL 覆盖入口地址（默认 http://127.0.0.1:<Gateway 端口>）
 #   E2E_STATE_FILE=PATH           状态文件（含测试账号密码，0600）写到这里并保留，供之后对同一环境运行 admin-web e2e:live
 #   E2E_TARGET=k8s                机器改为 Kubernetes 集群（M2 K3）：在 E2E_KUBECONTEXT 指定的一次性集群中以本地构建的镜像安装
 #                                 Operator Chart（模式 A），实例规格改为只允许 Kubernetes；集群需能直接访问 Compose 网络中的容器
@@ -468,6 +472,13 @@ cp deploy/compose/.env.example "$ENV_FILE"
   echo "GOPROXY=${GOPROXY:-https://proxy.golang.org,direct}"
   if [ "${E2E_MODEL_GATEWAY:-}" = 1 ]; then
     echo "OPENGENT_MODEL_GATEWAY__ENABLED=true"
+  fi
+  # 成员在本地模式中"使用 OpenGent 模型"（D-098）时，客户端经 model_gateway.public_url 调用模型：e2e 环境把这个
+  # 入口发布在回环地址（明文 HTTP）上，因此改用 development 模式启动平台（见文件头的 E2E_DESKTOP_LOCAL_MODELS）。
+  # 两行都追加在 .env.example 之后：compose 的 env 文件同名的取值以最后一个为准（OPENGENT_MODE 也因此在里面改成 development）。
+  if [ "${E2E_DESKTOP_LOCAL_MODELS:-}" = 1 ]; then
+    echo "OPENGENT_MODE=development"
+    echo "OPENGENT_MODEL_GATEWAY__PUBLIC_URL=${E2E_MODEL_PUBLIC_URL:-http://127.0.0.1:${E2E_HTTP_PORT:-8080}}"
   fi
   if [ -n "${E2E_HTTP_PORT:-}" ]; then
     echo "OPENGENT_HTTP_PORT=$E2E_HTTP_PORT"
