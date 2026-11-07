@@ -1,7 +1,7 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-10-26（D1、D2 当前自签名方案与 D-087：主仓库 main `3fe1e41f`；镜像 main `bc33db4c05`；其余内容保留原核对记录）
+> 最后核对：2026-11-07（v0.1.7 Windows 构建：密码登录才能签名、Node 24 与 electron-builder 镜像、t3code#72 恢复 Windows 自签名）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087：主仓库 main `3fe1e41f`；镜像 main `bc33db4c05`；其余内容保留原核对记录）
 > 关联代码：server/internal/gateway/downloads.go、server/internal/app/gateway.go、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts、t3code/scripts/lib/opengent-nsis.nsh
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，当前决策见 D-087；D-037 保留为历史记录。
@@ -161,6 +161,9 @@ Start-Process 'opengent://callback'
   - 通过 SSH 登录的会话里 `winget` 不可用（应用别名报 `Access is denied`），工具链需用官方安装包安装；Windows OpenSSH 会在会话结束时杀掉后台子进程，长任务用计划任务或保持 SSH 会话。
   - 构建 Web 时 `third-party-licenses` 插件会从 `raw.githubusercontent.com` 下载 SPDX 模板；该域名不可达时，先在能访问的机器上 `pnpm licenses:sync`，再把 `t3code/.generated/` 拷到构建机，构建会优先读缓存。
   - VS Build Tools 安装退出码 3010 表示成功但建议重启，构建不需要重启即可进行。
+  - 签名必须在**密码登录**的会话中执行（2026-11-07，v0.1.7）：OpenSSH 公钥登录的会话没有用户凭据，DPAPI 无法保存导入的私钥，`signtool /f signing.pfx` 报 "After Private Key filter, 0 certs were left"（`Import-PfxCertificate` 也不返回证书）。远程构建时用密码登录（例如 `sshpass -f <0600 文件> ssh -o PubkeyAuthentication=no …`）运行 `desktop-dev-signing.ps1 Build`。
+  - `desktop-dev-signing.ps1` 要求 Node.js 24；electron-builder 从 GitHub 下载 NSIS / winCodeSign 超时时，设置 `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`。
+  - t3code#72 之前的镜像（D-094 基线之后）在 Windows 构建中丢弃了 `CSC_LINK`，自签名构建会因没有证书失败。
 
 在 macOS 上构建 Windows 包不可行：上游脚本只在 Windows 宿主运行 Windows 前置检查，并未在 macOS/Linux 上直接拒绝，但仍要求 Windows MSVC 原生组件。通用 electron-builder 可用 Wine/Linux 构建 NSIS，但不能因此跳过 OpenGent 的原生依赖。当前机器没有 Wine，不能将最小 NSIS 语法探针冒充完整交叉包。[electron-builder 跨平台限制](https://www.electron.build/v26/docs/features/multi-platform-build/)、[签名环境变量](https://www.electron.build/v26/docs/features/code-signing/)。
 
