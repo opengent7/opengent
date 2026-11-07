@@ -56,8 +56,8 @@ import {
 //
 // The tmp environment is isolated: T3CODE_HOME, CLAUDE_CONFIG_DIR and CODEX_HOME point into a temporary
 // directory, and the project the local thread runs in is created with the t3 CLI before the desktop starts
-// (the dev build's Electron profile under ~/Library/Application Support/opengent-dev is the caller's
-// responsibility; see the run book in the task). HOME is never overridden: on macOS the login keychain is
+// (the dev build's Electron profile under ~/Library/Application Support/opengent-dev holds the developer's
+// own data: move it aside before the run and restore it afterwards). HOME is never overridden: on macOS the login keychain is
 // found through it and overriding it makes safeStorage block on a dialog.
 const statePath = process.env.E2E_STATE_FILE ?? process.env.OPENGENT_E2E_STATE;
 const desktopRoot = process.env.E2E_DESKTOP_ROOT;
