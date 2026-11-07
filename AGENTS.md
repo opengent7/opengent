@@ -387,7 +387,7 @@ admin-web/
 - **错误类型**：Go `*opengent.APIError`、Python `opengent.APIError`、TypeScript `OpenGentApiError`，都包含 HTTP 状态、`code`、`message`、`details`、`request_id`；错误码常量从 OpenAPI 生成。
 - **不复制业务规则**：SDK 不内置状态矩阵、配额等业务判断，以服务端返回为准。
 - **配置**：默认从环境变量 `OPENGENT_BASE_URL`、`OPENGENT_API_KEY`、`OPENGENT_TENANT` 读取，也可显式传入；User-Agent 带 SDK 名称与版本。
-- **版本**：三种 SDK 使用同一个版本号、同时发布，遵循 SemVer；主版本对应 API 版本（`/api/v1` → 1.x）。
+- **版本**：三种 SDK 与平台使用同一个版本号、同时发布，遵循 SemVer；版本号跟随 t3code 子模块的基线版本（D-101，规则见 `docs/runtime/ops-release.md`）。1.0 之前接口路径仍为 `/api/v1`，次版本可能有不兼容变更，在发布说明中标注。
 - **测试**：`sdk/testdata/` 存放三种 SDK 共用的契约测试用例，每种 SDK 都在 CI 中对 `make dev` 起的测试环境运行；封装层（重试、分页、等待）另有离线单元测试。
 - **发布**：只在 CI 中发布，发布凭据（PyPI、npm、签名）只保存在 CI 密钥库。
 

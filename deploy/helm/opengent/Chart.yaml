@@ -3,7 +3,7 @@ name: opengent
 description: OpenGent platform (control plane, Gateway with Tunnel Hub, Admin Web and user Web) on Kubernetes
 type: application
 # Chart 版本随平台版本发布（M2 H1）；appVersion 是默认的镜像标签。
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.1.7
+appVersion: "0.1.7"
 home: https://github.com/opengent7/opengent
 kubeVersion: ">=1.27.0-0"

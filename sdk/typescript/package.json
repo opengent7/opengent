@@ -1,6 +1,6 @@
 {
   "name": "@opengent/sdk",
-  "version": "1.0.0-alpha.0",
+  "version": "0.1.7",
   "description": "OpenGent Platform API client",
   "license": "UNLICENSED",
   "type": "module",
