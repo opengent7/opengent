@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-11-06（D-099：ChatGPT 订阅账户方案暂缓）。此前 2026-11-06（D-098：成员自助 SSH 机器方案废弃）。此前 2026-11-06（新增 `design/plan-model-gateway-chatgpt.md`，D-096；自定义镜像方案完成并移入 archive）。此前 2026-11-05（模型网关方案完成并移入 archive，D-095）。此前 2026-11-05（M3 客户端与 T3 Code 国际化 P0 两份计划完成并移入 archive；同日成员自助 SSH 机器方案完成并移入 archive）。此前 2026-11-02（新增 `design/plan-member-ssh-targets.md`：成员自助接入 SSH 机器，P1–P4、P6 核心实现已落地，SSH 安装通知与 P5 成员客户端待后续）。此前 2026-10-31（CI7 账号无关项已沉淀到 `runtime/ops-image-build.md`；自定义镜像方案仍有沙箱私有仓库与独立构建机验收，继续保留在 `design/`）。此前 2026-10-30（公网中继方案真实环境验收通过并移入 archive）。此前 2026-10-29（M7 计划已完成并移入 archive、沙箱平台调研标为有效）。此前 2026-10-26（基线提交 3fe1e41f；更新桌面自签名方案、PRD v1.31 与 D1 / D2 状态；其余索引沿用原核对记录）。此前 2026-10-25（基线提交 a9a48d58；plan-m3-client、plan-model-gateway-plugins、plan-api-and-data-model、plan-execution-runtime 的状态按已合并工作核对，均仍有未完成项，保留在 design/）。此前同日（基线提交 03bd57ec；M4、M5 计划已完成并删除：有效内容并入 runtime/（spec-lifecycle-policy、spec-instance-state-machine、ops-ssh-target、guide-admin-tenant、arch-platform），M5 未做的客户端全量翻译与移动端在 plan-m6-p2.md 第九节"待办"）。此前同日（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
+> 最后核对：2026-11-07（M6 执行计划完成并移入 archive，D-100）。此前 2026-11-06（D-099：ChatGPT 订阅账户方案暂缓）。此前 2026-11-06（D-098：成员自助 SSH 机器方案废弃）。此前 2026-11-06（新增 `design/plan-model-gateway-chatgpt.md`，D-096；自定义镜像方案完成并移入 archive）。此前 2026-11-05（模型网关方案完成并移入 archive，D-095）。此前 2026-11-05（M3 客户端与 T3 Code 国际化 P0 两份计划完成并移入 archive；同日成员自助 SSH 机器方案完成并移入 archive）。此前 2026-11-02（新增 `design/plan-member-ssh-targets.md`：成员自助接入 SSH 机器，P1–P4、P6 核心实现已落地，SSH 安装通知与 P5 成员客户端待后续）。此前 2026-10-31（CI7 账号无关项已沉淀到 `runtime/ops-image-build.md`；自定义镜像方案仍有沙箱私有仓库与独立构建机验收，继续保留在 `design/`）。此前 2026-10-30（公网中继方案真实环境验收通过并移入 archive）。此前 2026-10-29（M7 计划已完成并移入 archive、沙箱平台调研标为有效）。此前 2026-10-26（基线提交 3fe1e41f；更新桌面自签名方案、PRD v1.31 与 D1 / D2 状态；其余索引沿用原核对记录）。此前 2026-10-25（基线提交 a9a48d58；plan-m3-client、plan-model-gateway-plugins、plan-api-and-data-model、plan-execution-runtime 的状态按已合并工作核对，均仍有未完成项，保留在 design/）。此前同日（基线提交 03bd57ec；M4、M5 计划已完成并删除：有效内容并入 runtime/（spec-lifecycle-policy、spec-instance-state-machine、ops-ssh-target、guide-admin-tenant、arch-platform），M5 未做的客户端全量翻译与移动端在 plan-m6-p2.md 第九节"待办"）。此前同日（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -111,7 +111,6 @@ flowchart LR
 | [prd-opengent-overview.html](design/prd-opengent-overview.html) | 有效 | 需求概览页（单文件 HTML，浏览器直接打开）：系统是什么、架构、租户与角色、核心能力、生命周期、典型流程、推进计划；内容随 PRD 更新 |
 | [plan-api-and-data-model.md](design/plan-api-and-data-model.md) | 进行中 | 平台 API、Gateway 代理、隧道协议与数据模型初版设计（从 PRD §15–16 拆出） |
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |
-| [plan-m6-p2.md](design/plan-m6-p2.md) | 进行中 | M6 执行计划：P2 功能（只读分享、MCP 端点、端口预览、定时任务、平台资源池、LLM 代理等）的顺序与设计 |
 | [plan-model-gateway-chatgpt.md](design/plan-model-gateway-chatgpt.md) | 草稿 | （暂缓，D-099）模型网关的 ChatGPT 订阅账户（D-096）：设备码登录、令牌加密保存与刷新、Codex 后端推理、5 小时 / 每周额度窗口、条款风险与待确认、PR 拆分 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证结论：T3 Code 改造可行性、gVisor、出站代理、双模式；结论已回写当前 PRD v1.18 |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估：接入门槛、OpenSandbox / E2B / CubeSandbox / SPACE / Vercel / Daytona / Azure 动态会话对比（2026-10-24 M7 复核）、统一 Provider 接口与实例主动隧道（D-046） |
@@ -153,10 +152,11 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
+| [plan-m6-p2.md](archive/plan-m6-p2.md) | 已完成 | M6 执行计划：P2 功能（只读分享、MCP 端点、端口预览、定时任务、平台资源池、Kata、LLM 代理、更多 Agent、IDE 联动、自定义镜像）的顺序、设计与验收记录；未做项与保留待办见 D-100 |
 | [plan-custom-images.md](archive/plan-custom-images.md) | 已完成 | 自定义镜像（PRD §9.6，D-081）：受限规范、平台构建机上的一次性构建、内置仓库与按租户拉取凭据、漏洞扫描与验证、各目标支持与真实验收（含资源池独立构建机与 E2B / Daytona 私有仓库拉取） |
 | [plan-model-gateway-plugins.md](archive/plan-model-gateway-plugins.md) | 已完成 | 模型网关（M6 L）：基于 Magpie fork 的自有内核与 CLIProxyAPI、New API、Sub2API 外部插件、路由组、虚拟 Key、用量与费用、T3 平台模式；验收矩阵与发布门（D-095：首版只支持 API Key 供应商，部署默认开启） |
 | [plan-m3-client.md](archive/plan-m3-client.md) | 已完成 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单、进度与验收记录（平台前置、Runtime、客户端、桌面分发 D-087 自签名）；有效内容在 `runtime/` 的成员指南、客户端原理与桌面发布手册 |
-| [plan-t3code-i18n.md](archive/plan-t3code-i18n.md) | 已完成 | T3 Code 客户端国际化 P0：OpenGent 新增界面、共享语言偏好与语言包；移动端与上游提案未做（`design/plan-m6-p2.md` 第九节待办） |
+| [plan-t3code-i18n.md](archive/plan-t3code-i18n.md) | 已完成 | T3 Code 客户端国际化 P0：OpenGent 新增界面、共享语言偏好与语言包；移动端与上游提案未做（保留为待办，D-100） |
 | [plan-member-ssh-targets.md](archive/plan-member-ssh-targets.md) | 已废弃 | （D-098 取消，代码已删除）成员自助接入 SSH 机器（PRD §6.8.7 例外）：租户开关与规格开关、所有者与可见范围、冻结语义、平台不代为连接（D-093）、管理员通知、成员客户端"我的机器"与真实验收（2026-11-05） |
 | [plan-e2b-public-relay.md](archive/plan-e2b-public-relay.md) | 已完成 | 沙箱目标的公网中继（E2B 兼容回退）：按端口透传 TCP、Gateway 向外连接中继、中继证书与指纹固定、目标级平台入口、故障模式与真实 E2B 验收（2026-10-30 通过） |
 | [plan-m7-sandbox-drivers.md](archive/plan-m7-sandbox-drivers.md) | 已完成 | M7 执行计划：Vercel Sandbox 与 Daytona 驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）的能力映射、框架改动、规则翻译与红线、一致性测试与真实验收、PR 拆分 |
