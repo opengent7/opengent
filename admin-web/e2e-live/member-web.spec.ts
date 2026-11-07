@@ -129,8 +129,11 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     await expect(
       page.getByRole("button", { name: /^(Install|Update|安装|更新)(\s|$)/i }),
     ).toHaveCount(0);
-    // Leave settings through the app: a reload would restore the last route.
-    await page.getByRole("link", { name: "Go to threads" }).click();
+    // Leave settings through the app: a reload would restore the last route, and the
+    // settings route is a modal over the app, so the sidebar is inert until it closes.
+    const settingsDialog = page.getByRole("dialog", { name: "Settings", exact: true });
+    await settingsDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(settingsDialog).toHaveCount(0, { timeout: 30_000 });
 
     await page
       .getByRole("button", { name: /Add project|添加项目/ })
