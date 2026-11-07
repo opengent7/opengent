@@ -694,7 +694,10 @@ fi
 
 if [ "${E2E_M3:-}" = 1 ]; then
   echo "==> member Web against the real Runtime (Playwright)"
-  E2E_BASE_URL="$OPENGENT_BASE_URL" E2E_STATE_FILE="$STATE" pnpm -C admin-web e2e:live
+  # E2E_MODEL_GATEWAY 只用于下方的 M6 网关用例（它在自己的块里清掉 E2E_M3）。这里必须清掉 E2E_MODEL_GATEWAY，
+  # 否则 playwright.live.config.ts 的 testMatch 会改选 member-model-gateway.spec.ts，而该用例需要块里才设置的
+  # E2E_MODEL_GATEWAY_RESULT，M3 成员 Web 用例反而一个都不跑、整次运行以失败结束。
+  E2E_BASE_URL="$OPENGENT_BASE_URL" E2E_STATE_FILE="$STATE" E2E_MODEL_GATEWAY= pnpm -C admin-web e2e:live
 fi
 
 # M5（B4、R9）：成员与受控访问的连接凭据在真实 T3 上兑换，受控访问只读、吊销后断开。
