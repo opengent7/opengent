@@ -333,10 +333,7 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
         timeout: 60_000,
       })
       .toBe(originalThreadID);
-    await expect(client.page.getByRole("textbox", { name: "Message", exact: true })).toHaveText(
-      draft,
-      { timeout: 60_000 },
-    );
+    await expect(composer(client.page)).toHaveText(draft, { timeout: 60_000 });
     await runTerminalCommand(client.page, ":", marker("REAUTHENTICATED"));
     expect(pairings.every((status) => status >= 200 && status < 300)).toBe(true);
   });
