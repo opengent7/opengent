@@ -557,11 +557,13 @@ export function marker(prefix: string) {
 }
 
 export async function fullAccess(page: Page) {
-  const supervised = page.getByText("Supervised", { exact: true }).first();
-  if (await supervised.isVisible()) {
-    await supervised.click();
-    await page.getByText("Full access", { exact: true }).first().click();
-  }
+  // The permissions chip names its mode in its accessible name; the menu lists
+  // the modes as icon-only radio items, so text lookups no longer match them.
+  const chip = page.getByRole("button", { name: /^Permissions: / }).first();
+  if (!(await chip.isVisible().catch(() => false))) return;
+  if ((await chip.getAttribute("aria-label")) === "Permissions: Full access") return;
+  await chip.click();
+  await page.getByRole("menuitemradio", { name: "Full access" }).first().click();
 }
 
 export async function beginTurn(

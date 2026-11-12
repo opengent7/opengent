@@ -219,6 +219,13 @@ func TestPlatformEndpointEgressRules(t *testing.T) {
 				t.Fatal(err)
 			}
 			got = n.Domain + "|" + n.CIDR + ":" + strconv.Itoa(int(n.Ports[0]))
+			// 只有域名形式的平台端点需要解析到内网地址的例外；IP 字面量已由 CIDR 规则显式放行。
+			if r.Platform != (n.Domain != "") {
+				t.Errorf("%s: platform = %v", addr, r.Platform)
+			}
+			if p, err := r.Proxy(); err != nil || p.Platform != r.Platform {
+				t.Errorf("%s: proxy rule %+v %v", addr, p, err)
+			}
 		}
 		if got != want {
 			t.Errorf("%s: %q, want %q", addr, got, want)

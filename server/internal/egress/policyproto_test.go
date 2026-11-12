@@ -15,7 +15,7 @@ func TestBuildPolicyFile(t *testing.T) {
 			{InstanceId: "ins_stopped", TenantId: "tnt_1", ProjectId: "prj_1", Policy: "prj_1"},
 		},
 		Policies: map[string]*tunnelv1.EgressRules{"prj_1": {Rules: []*tunnelv1.EgressRule{
-			{Domain: "api.openai.com", Ports: []uint32{443}, Action: "allow", ExpiresAtUnix: 4102444800},
+			{Domain: "api.openai.com", Ports: []uint32{443}, Action: "allow", ExpiresAtUnix: 4102444800, Platform: true},
 			{Cidr: "203.0.113.0/24", Action: "allow"},
 		}}},
 	}
@@ -32,7 +32,7 @@ func TestBuildPolicyFile(t *testing.T) {
 		t.Fatalf("instances: %+v (instances without an address are skipped)", f.Instances)
 	}
 	rules := f.Policies["prj_1"].Rules
-	if len(rules) != 2 || rules[0].Ports[0] != 443 || rules[0].ExpiresAt.IsZero() || rules[1].CIDR.String() != "203.0.113.0/24" {
+	if len(rules) != 2 || rules[0].Ports[0] != 443 || rules[0].ExpiresAt.IsZero() || !rules[0].Platform || rules[1].CIDR.String() != "203.0.113.0/24" {
 		t.Fatalf("rules: %+v", rules)
 	}
 	tbl, err := NewTable(f)

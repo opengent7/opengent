@@ -606,6 +606,7 @@ func policyProto(p egress.Policy) *tunnelv1.EgressRules {
 		if !r.ExpiresAt.IsZero() {
 			pr.ExpiresAtUnix = r.ExpiresAt.Unix()
 		}
+		pr.Platform = r.Platform
 		out.Rules = append(out.Rules, pr)
 	}
 	return out

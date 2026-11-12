@@ -209,12 +209,12 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
   }) => {
     test.skip(!recovery.providers.length, noModelReason);
     await pickModel(client.page, recovery.providers[0]!);
-    const full = client.page.getByText("Full access", { exact: true }).first();
-    if (await full.isVisible()) {
-      await full.click();
-      await client.page.getByText("Supervised", { exact: true }).first().click();
+    const permissions = client.page.getByRole("button", { name: /^Permissions: / }).first();
+    if ((await permissions.getAttribute("aria-label")) !== "Permissions: Supervised") {
+      await permissions.click();
+      await client.page.getByRole("menuitemradio", { name: "Supervised" }).first().click();
     }
-    await expect(client.page.getByText("Supervised", { exact: true }).first()).toBeVisible();
+    await expect(permissions).toHaveAttribute("aria-label", "Permissions: Supervised");
     const file = `/workspace/${marker("approved")}.txt`;
     const reply = marker("APPROVED");
     await send(
@@ -333,10 +333,7 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
         timeout: 60_000,
       })
       .toBe(originalThreadID);
-    await expect(client.page.getByRole("textbox", { name: "Message", exact: true })).toHaveText(
-      draft,
-      { timeout: 60_000 },
-    );
+    await expect(composer(client.page)).toHaveText(draft, { timeout: 60_000 });
     await runTerminalCommand(client.page, ":", marker("REAUTHENTICATED"));
     expect(pairings.every((status) => status >= 200 && status < 300)).toBe(true);
   });

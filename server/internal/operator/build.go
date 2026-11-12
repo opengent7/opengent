@@ -649,7 +649,7 @@ func buildEgressRules(ctx context.Context, m *tunnelv1.RunImageBuild, req imageb
 			if err != nil {
 				continue
 			}
-			pr := &tunnelv1.EgressRule{Domain: p.Domain, Action: p.Action}
+			pr := &tunnelv1.EgressRule{Domain: p.Domain, Action: p.Action, Platform: p.Platform}
 			if p.CIDR.IsValid() {
 				pr.Cidr = p.CIDR.String()
 			}

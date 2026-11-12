@@ -420,6 +420,8 @@ message EgressRule {
   string action = 4;
   // 到期时间（Unix 秒）；0 表示永久。
   int64 expires_at_unix = 5;
+  // 平台自身端点：域名解析到私有地址时允许连接。
+  bool platform = 6;
 }
 
 message HelloAck {
