@@ -12,7 +12,7 @@ import (
 func PolicyFromProto(r *tunnelv1.EgressRules) (Policy, error) {
 	var out Policy
 	for _, pr := range r.GetRules() {
-		rule := Rule{Domain: pr.GetDomain(), Action: pr.GetAction()}
+		rule := Rule{Domain: pr.GetDomain(), Action: pr.GetAction(), Platform: pr.GetPlatform()}
 		if c := pr.GetCidr(); c != "" {
 			p, err := netip.ParsePrefix(c)
 			if err != nil {

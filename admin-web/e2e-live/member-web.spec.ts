@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Request } from "@playwright/test";
 
 import { test } from "./memberRecoveryFixtures";
 import { readPrivateJSON, submitSignIn, type RecoveryState } from "./memberRecoverySupport";
@@ -42,13 +42,22 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
   platform,
 }) => {
   test.setTimeout(360_000);
+  const startedAt = Date.now();
   const platformOrigin = new URL(baseURL!).origin;
   const cleanupAPI = platform.api;
   await cleanupAPI.purgeOwnedInstances();
   let instanceID: string | undefined;
   let platformAuthorization: string | undefined;
   let cspViolations = 0;
-  const instanceRequests: { origin: string; authorized: boolean }[] = [];
+  const instanceRequests: {
+    request: Request;
+    origin: string;
+    method: string;
+    path: string;
+    authorized: boolean;
+    at: number;
+    status?: number;
+  }[] = [];
   const sockets: { origin: string; ticket: boolean }[] = [];
   const upstreamRequests = new Set<string>();
   const externalHosts = new Set<string>();
@@ -76,8 +85,12 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
       url.pathname !== "/_og/session"
     ) {
       instanceRequests.push({
+        request,
         origin: url.origin,
+        method: request.method(),
+        path: url.pathname + url.search,
         authorized: Boolean(request.headers()["x-opengent-authorization"]),
+        at: Date.now() - startedAt,
       });
     }
   });
@@ -86,6 +99,13 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     const url = new URL(socket.url());
     if (url.hostname.startsWith("ins_")) {
       sockets.push({ origin: url.origin, ticket: Boolean(url.searchParams.get("og_ticket")) });
+    }
+  });
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    if (url.hostname.startsWith("ins_") && url.pathname === "/.well-known/t3/environment") {
+      const request = instanceRequests.find((entry) => entry.request === response.request());
+      if (request) request.status = response.status();
     }
   });
 
@@ -238,10 +258,30 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     });
     expect(rejected.status).toBe(403);
 
+    const logoutStartedAt = Date.now() - startedAt;
     await page.getByRole("button", { name: state!.member_email, exact: true }).click();
     await page.getByRole("menuitem", { name: "退出登录" }).click();
     await expect(page.getByRole("heading", { name: "登录 OpenGent" })).toBeVisible();
-    expect(instanceRequests.every((request) => request.authorized)).toBe(true);
+    await page.waitForTimeout(500);
+    const unauthorised = instanceRequests.filter((request) => !request.authorized);
+    for (const request of unauthorised) {
+      expect(request).toEqual(
+        expect.objectContaining({
+          method: "GET",
+          path: "/.well-known/t3/environment",
+          status: 401,
+        }),
+      );
+    }
+    expect(
+      instanceRequests.some(
+        (request) =>
+          request.authorized &&
+          request.path === "/.well-known/t3/environment" &&
+          request.status === 200,
+      ),
+    ).toBe(true);
+    expect(instanceRequests.filter((request) => request.at >= logoutStartedAt)).toEqual([]);
     expect(sockets.every((socket) => socket.ticket)).toBe(true);
     expect(cspViolations).toBe(0);
     test.info().annotations.push({

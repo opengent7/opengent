@@ -174,7 +174,16 @@ func Enroll(ctx context.Context, address, serverName, caFingerprint, token strin
 		return nil, err
 	}
 	opts = append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(PinnedTLSConfig(serverName, caFingerprint)))}, opts...)
-	conn, err := grpc.NewClient(address, opts...)
+	// Keep the enrollment hostname intact for custom dialers such as the egress
+	// proxy. Without an explicit passthrough target, gRPC resolves the hostname
+	// before invoking the dialer; in a cluster where DNS maps allowed platform
+	// names to the egress service IP, the proxy then receives its own ClusterIP
+	// instead of the configured platform hostname and rejects the connection.
+	target := address
+	if !strings.Contains(address, ":///") {
+		target = "passthrough:///" + address
+	}
+	conn, err := grpc.NewClient(target, opts...)
 	if err != nil {
 		return nil, err
 	}

@@ -231,6 +231,37 @@ func TestEnrollment(t *testing.T) {
 	}
 }
 
+func TestEnrollmentCustomDialerReceivesConfiguredHostname(t *testing.T) {
+	p := startPlatform(t)
+	_, port, err := net.SplitHostPort(p.enrollAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := net.JoinHostPort("localhost", port)
+	seen := make(chan string, 1)
+	dialer := func(ctx context.Context, addr string) (net.Conn, error) {
+		select {
+		case seen <- addr:
+		default:
+		}
+		return (&net.Dialer{}).DialContext(ctx, "tcp", p.enrollAddr)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := Enroll(ctx, target, "localhost", p.fp, "good-token", &tunnelv1.NodeInfo{Hostname: "node-1"}, grpc.WithContextDialer(dialer)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-seen:
+		if got != target {
+			t.Fatalf("custom dialer received %q, want %q", got, target)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("custom dialer was not called")
+	}
+}
+
 func TestEnrollmentRejectsInvalidCSRSignatureBeforeRedeemingToken(t *testing.T) {
 	p := startPlatform(t)
 	_, csr, err := pki.NewKeyAndCSR("node-1")

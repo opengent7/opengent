@@ -3045,6 +3045,8 @@ type EgressRule struct {
 	Action string `protobuf:"bytes,4,opt,name=action,proto3" json:"action,omitempty"`
 	// 到期时间（Unix 秒）；0 表示永久。
 	ExpiresAtUnix int64 `protobuf:"varint,5,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"`
+	// 平台自身端点：域名解析到私有地址时允许连接。
+	Platform      bool `protobuf:"varint,6,opt,name=platform,proto3" json:"platform,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3112,6 +3114,13 @@ func (x *EgressRule) GetExpiresAtUnix() int64 {
 		return x.ExpiresAtUnix
 	}
 	return 0
+}
+
+func (x *EgressRule) GetPlatform() bool {
+	if x != nil {
+		return x.Platform
+	}
+	return false
 }
 
 type HelloAck struct {
@@ -4131,14 +4140,15 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"project_id\x18\x03 \x01(\tR\tprojectId\x12\x16\n" +
 	"\x06policy\x18\x04 \x01(\tR\x06policy\":\n" +
 	"\vEgressRules\x12+\n" +
-	"\x05rules\x18\x01 \x03(\v2\x15.tunnel.v1.EgressRuleR\x05rules\"\x8e\x01\n" +
+	"\x05rules\x18\x01 \x03(\v2\x15.tunnel.v1.EgressRuleR\x05rules\"\xaa\x01\n" +
 	"\n" +
 	"EgressRule\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x12\n" +
 	"\x04cidr\x18\x02 \x01(\tR\x04cidr\x12\x14\n" +
 	"\x05ports\x18\x03 \x03(\rR\x05ports\x12\x16\n" +
 	"\x06action\x18\x04 \x01(\tR\x06action\x12&\n" +
-	"\x0fexpires_at_unix\x18\x05 \x01(\x03R\rexpiresAtUnix\"a\n" +
+	"\x0fexpires_at_unix\x18\x05 \x01(\x03R\rexpiresAtUnix\x12\x1a\n" +
+	"\bplatform\x18\x06 \x01(\bR\bplatform\"a\n" +
 	"\bHelloAck\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12<\n" +
 	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xa5\x05\n" +

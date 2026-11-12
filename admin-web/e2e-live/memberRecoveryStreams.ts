@@ -652,7 +652,7 @@ export async function checkBrowserPreview(page: Page, testInfo: TestInfo): Promi
     await page.waitForTimeout(500);
 
     const samples: number[] = [];
-    for (const [index, key] of ["F2", "F3", "F4", "F6", "F7", "F8"].entries()) {
+    for (const [index, key] of ["F2", "F3", "F4", "F5", "F9", "F10"].entries()) {
       // Each sample retains only frames that could have resulted from this key.
       received.length = 0;
       const sentStart = sent.length;
