@@ -1,7 +1,7 @@
 # 版本与发布
 
 > 状态：有效
-> 最后核对：2026-11-07（首个发布 v0.1.7，D-101；GitHub Actions 当前不可用，按"手动发布"执行）
+> 最后核对：2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
 > 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、deploy/docker/docker-bake.hcl、scripts/build-image-binaries.sh、scripts/package-charts.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、sdk/go/version.go、sdk/python/pyproject.toml、sdk/typescript/package.json、deploy/helm/*/Chart.yaml
 
 ## 版本号
@@ -49,6 +49,8 @@ git push origin v0.1.7 sdk/go/v0.1.7
 3. 桌面端：按 `ops-desktop-release.md` 构建与签名，上传到发布页或下载地址，再经 `POST /api/v1/desktop-releases` 在平台登记。
 
 Python 与 TypeScript SDK 发布到 PyPI / npm 只在 CI 中进行（AGENTS.md §7），Actions 不可用时这一步顺延，源码与 Go SDK 标签照常发布。
+
+v0.1.7 的实际发布、验收和交付物清单已归档到 [release-v0.1.7.md](../archive/release-v0.1.7.md)。
 
 ## 发布说明
 

@@ -1,7 +1,7 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-11-07（v0.1.7 Windows 构建：密码登录才能签名、Node 24 与 electron-builder 镜像、t3code#72 恢复 Windows 自签名）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087：主仓库 main `3fe1e41f`；镜像 main `bc33db4c05`；其余内容保留原核对记录）
+> 最后核对：2026-11-13（v0.1.7 三平台产物、更新源登记与下载验证完成）。此前 2026-11-07（v0.1.7 Windows 构建：密码登录才能签名、Node 24 与 electron-builder 镜像、t3code#72 恢复 Windows 自签名）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087：主仓库 main `3fe1e41f`；镜像 main `bc33db4c05`；其余内容保留原核对记录）
 > 关联代码：server/internal/gateway/downloads.go、server/internal/app/gateway.go、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts、t3code/scripts/lib/opengent-nsis.nsh
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，当前决策见 D-087；D-037 保留为历史记录。
@@ -14,6 +14,8 @@
 | --- | --- |
 | macOS x64 | 成功（按产品负责人 2026-10-26 指示确认） |
 | Windows arm64 | 成功（按产品负责人 2026-10-26 指示确认） |
+
+v0.1.7 的三平台产物、更新源登记和下载验证记录已归档到 [release-v0.1.7.md](../archive/release-v0.1.7.md)。
 
 ## 打包
 
