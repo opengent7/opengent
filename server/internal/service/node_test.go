@@ -84,7 +84,7 @@ func TestNodeDisconnectedPropagatesCancellation(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
-		svc.NodeDisconnected(ctx, "nod_test")
+		svc.NodeDisconnected(ctx, "nod_test", time.Now())
 		close(done)
 	}()
 	select {

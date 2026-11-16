@@ -617,7 +617,7 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	if len(nodes()) != 0 {
 		t.Fatal("node must be removed")
 	}
-	if err := built.Nodes.NodeConnected(context.Background(), nodeID, "", &tunnelv1.Hello{Node: &tunnelv1.NodeInfo{}}); err == nil {
+	if _, err := built.Nodes.NodeConnected(context.Background(), nodeID, "", &tunnelv1.Hello{Node: &tunnelv1.NodeInfo{}}); err == nil {
 		t.Fatal("a removed node must be rejected when it reconnects")
 	}
 	expect(t, c.do(http.MethodDelete, "/targets/"+target, nil, bearer(w.adminA), h), http.StatusNoContent, "")
