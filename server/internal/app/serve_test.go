@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
 var quietLogger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -42,5 +45,35 @@ func TestServeGRPCStopIsNotAnError(t *testing.T) {
 	case err := <-errc:
 		t.Fatalf("graceful stop must not be reported as a failure: %v", err)
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// 长连接流（例如节点的 Connect）不会因 GracefulStop 发出的 GOAWAY 结束：停止函数必须在宽限期后强制关闭，不能让进程挂住。
+func TestServeGRPCStopIsBoundedWithOpenStreams(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := grpc.NewServer()
+	healthpb.RegisterHealthServer(gs, health.NewServer())
+	stop, _ := serveGRPC(gs, lis, "test", quietLogger)
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	watch, err := healthpb.NewHealthClient(conn).Watch(t.Context(), &healthpb.HealthCheckRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := watch.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan struct{})
+	go func() { stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(grpcStopGrace + 5*time.Second):
+		t.Fatal("stop blocked on an open stream")
 	}
 }
