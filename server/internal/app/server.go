@@ -919,6 +919,10 @@ func serveEnrollment(cfg *config.Server, built *Server, logger *slog.Logger) (fu
 	return stop, errc, nil
 }
 
+// grpcStopGrace 是停止 gRPC 服务时等待进行中的调用结束的上限。节点的 Connect 等长连接流不会因 GracefulStop 的 GOAWAY 结束，
+// 超过上限后强制关闭连接。
+const grpcStopGrace = 5 * time.Second
+
 // serveGRPC 在 lis 上运行 gs，返回停止函数与错误通道：Serve 非正常退出（监听失败或被关闭）时通道收到错误，
 // 调用方据此让进程退出；正常停止（调用停止函数）不报告错误。
 func serveGRPC(gs *grpc.Server, lis net.Listener, name string, logger *slog.Logger) (func(), <-chan error) {
@@ -935,7 +939,17 @@ func serveGRPC(gs *grpc.Server, lis net.Listener, name string, logger *slog.Logg
 		}
 		errc <- err
 	}()
-	return func() { stopped.Store(true); gs.GracefulStop() }, errc
+	return func() {
+		stopped.Store(true)
+		done := make(chan struct{})
+		go func() { gs.GracefulStop(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(grpcStopGrace):
+			gs.Stop()
+			<-done
+		}
+	}, errc
 }
 
 // bootstrapSuperAdmin 在首次启动时创建超级管理员。生成的初始密码只交付一次：写入配置的 0600 文件，

@@ -95,17 +95,19 @@ func (s *NodeService) Redeem(ctx context.Context, token string, node *tunnelv1.N
 
 // NodeConnected 在节点连上隧道时调用：节点必须仍然存在（被移除的节点即使证书有效也被拒绝），
 // 并记录 Hello 中上报的能力（需求文档 §8.7"能力上报"）。
-func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello *tunnelv1.Hello) error {
+func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello *tunnelv1.Hello) (time.Time, error) {
 	c, err := nodeCapabilitiesOf(nodeID, hello.GetNode())
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
+	// 截断到 PostgreSQL 的微秒精度：断开时按这个值做相等比较。
+	connectedAt := s.clock.Now().Truncate(time.Microsecond)
 	// 单条 UPDATE 同时完成"节点仍存在"的检查与写入：与删除并发时不会把已删除的节点标记为在线。
-	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		n, err := q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
 			ID: c.ID, Hostname: c.Hostname, AgentVersion: c.AgentVersion, Os: c.Os, Arch: c.Arch, Kernel: c.Kernel,
 			FormFactor: c.FormFactor, Kvm: c.Kvm, SandboxRuntimes: c.SandboxRuntimes, CgroupVersion: c.CgroupVersion,
-			Capacity: c.Capacity, ConnectedAt: ts(s.clock.Now()), Cluster: c.Cluster,
+			Capacity: c.Capacity, ConnectedAt: ts(connectedAt), Cluster: c.Cluster,
 		})
 		if err != nil {
 			return err
@@ -115,6 +117,10 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 		}
 		return nil
 	})
+	if err != nil {
+		return time.Time{}, err
+	}
+	return connectedAt, nil
 }
 
 // nodeInfo 记录节点在连接期间重新上报的能力（例如注册了 runsc、增删了 RuntimeClass）：校验与截断同连接时，
@@ -485,12 +491,13 @@ func nodeRecoveryDelay(attempts int32) time.Duration {
 	return min(delay, nodeRecoveryMaxDelay)
 }
 
-// NodeDisconnected 记录断开；节点状态按心跳时间计算，宽限期内仍为 Ready（需求文档 §7.5）。
-func (s *NodeService) NodeDisconnected(ctx context.Context, nodeID string) {
+// NodeDisconnected 记录断开；节点状态按心跳时间计算，宽限期内仍为 Ready（需求文档 §7.5）。节点已以新会话重连
+// （connected_at 不再是本会话写入的值）时不改动。
+func (s *NodeService) NodeDisconnected(ctx context.Context, nodeID string, connectedAt time.Time) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		return q.MarkNodeDisconnected(ctx, nodeID)
+		return q.MarkNodeDisconnected(ctx, sqlc.MarkNodeDisconnectedParams{ID: nodeID, ConnectedAt: ts(connectedAt)})
 	}); err != nil {
 		s.logger.Warn("record node disconnect", "node_id", nodeID, "error", err)
 	}

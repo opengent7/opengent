@@ -102,11 +102,11 @@ func (noNodes) Redeem(context.Context, string, *tunnelv1.NodeInfo) (string, stri
 	return "", "", tunnel.ErrInvalidToken
 }
 
-func (noNodes) NodeConnected(context.Context, string, string, *tunnelv1.Hello) error {
-	return errors.New("no nodes")
+func (noNodes) NodeConnected(context.Context, string, string, *tunnelv1.Hello) (time.Time, error) {
+	return time.Time{}, errors.New("no nodes")
 }
 func (noNodes) NodeMessage(context.Context, string, *tunnelv1.AgentMessage) error { return nil }
-func (noNodes) NodeDisconnected(context.Context, string)                          {}
+func (noNodes) NodeDisconnected(context.Context, string, time.Time)               {}
 
 // resolver 把每个实例的模型请求代换到测试上游。
 type resolver struct{ up gateway.Upstream }

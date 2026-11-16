@@ -110,6 +110,10 @@ type Agent struct {
 	idePort      atomic.Int32
 	previewMu    sync.Mutex
 	previewConns map[int]int
+
+	// objHTTP 是访问对象存储的客户端，首次使用时创建并复用，让各分段请求共享连接池。
+	objOnce sync.Once
+	objHTTP *http.Client
 }
 
 // SetIdentity 记录兑换到的实例证书（访问模型凭据代换端点时使用，D-057）。

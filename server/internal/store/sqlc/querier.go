@@ -975,7 +975,8 @@ type Querier interface {
 	// DO UPDATE 持有行锁：汇总删除标记时会等这次写入提交，之后读取事件就能看到它。
 	MarkLateModelUsageHour(ctx context.Context, arg MarkLateModelUsageHourParams) error
 	MarkNativeAuthCodeUsed(ctx context.Context, arg MarkNativeAuthCodeUsedParams) error
-	MarkNodeDisconnected(ctx context.Context, id string) error
+	// 只清除本会话写入的连接时间：同一节点的新会话（本副本或其他副本）已重新记录连接时保持在线。
+	MarkNodeDisconnected(ctx context.Context, arg MarkNodeDisconnectedParams) error
 	// 当前连接没有防火墙健康快照时保持 fail-closed；重复心跳不制造无意义写入。
 	MarkNodeFirewallUnknown(ctx context.Context, arg MarkNodeFirewallUnknownParams) (int64, error)
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)

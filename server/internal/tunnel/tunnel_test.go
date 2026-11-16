@@ -44,15 +44,15 @@ func newRecorder() *recorder {
 	}
 }
 
-func (r *recorder) NodeConnected(_ context.Context, nodeID, _ string, _ *tunnelv1.Hello) error {
+func (r *recorder) NodeConnected(_ context.Context, nodeID, _ string, _ *tunnelv1.Hello) (time.Time, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.reject[nodeID] {
-		return errors.New("rejected")
+		return time.Time{}, errors.New("rejected")
 	}
 	r.connects[nodeID]++
 	r.connected <- nodeID
-	return nil
+	return time.Now(), nil
 }
 
 func (r *recorder) NodeMessage(_ context.Context, _ string, msg *tunnelv1.AgentMessage) error {
@@ -60,7 +60,7 @@ func (r *recorder) NodeMessage(_ context.Context, _ string, msg *tunnelv1.AgentM
 	return nil
 }
 
-func (r *recorder) NodeDisconnected(_ context.Context, nodeID string) { r.gone <- nodeID }
+func (r *recorder) NodeDisconnected(_ context.Context, nodeID string, _ time.Time) { r.gone <- nodeID }
 
 func (r *recorder) count(nodeID string) int {
 	r.mu.Lock()
@@ -545,6 +545,12 @@ func TestNewSessionReplacesOld(t *testing.T) {
 	}
 	if !p.hub.Connected(e.NodeID) {
 		t.Fatal("the new session must stay registered")
+	}
+	// 被取代的会话结束时不能记录断开：新会话已记录连接，节点仍在线。
+	select {
+	case id := <-p.rec.gone:
+		t.Fatalf("replaced session reported %s as disconnected", id)
+	case <-time.After(300 * time.Millisecond):
 	}
 }
 

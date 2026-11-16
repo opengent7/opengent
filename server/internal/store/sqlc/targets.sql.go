@@ -1588,11 +1588,17 @@ func (q *Queries) LockTarget(ctx context.Context, arg LockTargetParams) (Executi
 }
 
 const markNodeDisconnected = `-- name: MarkNodeDisconnected :exec
-UPDATE target_nodes SET connected_at = NULL, updated_at = now() WHERE id = $1
+UPDATE target_nodes SET connected_at = NULL, updated_at = now() WHERE id = $1 AND connected_at = $2
 `
 
-func (q *Queries) MarkNodeDisconnected(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, markNodeDisconnected, id)
+type MarkNodeDisconnectedParams struct {
+	ID          string
+	ConnectedAt pgtype.Timestamptz
+}
+
+// 只清除本会话写入的连接时间：同一节点的新会话（本副本或其他副本）已重新记录连接时保持在线。
+func (q *Queries) MarkNodeDisconnected(ctx context.Context, arg MarkNodeDisconnectedParams) error {
+	_, err := q.db.Exec(ctx, markNodeDisconnected, arg.ID, arg.ConnectedAt)
 	return err
 }
 

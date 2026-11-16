@@ -139,7 +139,8 @@ WHERE id = $1;
 UPDATE target_nodes SET used = $2, running_instances = $3, last_heartbeat_at = $4 WHERE id = $1;
 
 -- name: MarkNodeDisconnected :exec
-UPDATE target_nodes SET connected_at = NULL, updated_at = now() WHERE id = $1;
+-- 只清除本会话写入的连接时间：同一节点的新会话（本副本或其他副本）已重新记录连接时保持在线。
+UPDATE target_nodes SET connected_at = NULL, updated_at = now() WHERE id = $1 AND connected_at = sqlc.arg('connected_at');
 
 -- name: UpsertTargetK8sCredential :one
 INSERT INTO target_k8s_credentials (target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, healthy)

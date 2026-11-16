@@ -219,7 +219,7 @@ func firewallHeartbeat(healthy bool, incidentID string, sequence int64) *tunnelv
 
 func reconnectNode(t *testing.T, lp *lifecyclePlatform, nodeID string) {
 	t.Helper()
-	if err := lp.built.Nodes.NodeConnected(context.Background(), nodeID, "", &tunnelv1.Hello{
+	if _, err := lp.built.Nodes.NodeConnected(context.Background(), nodeID, "", &tunnelv1.Hello{
 		Node: &tunnelv1.NodeInfo{Hostname: "firewall-test", AgentVersion: "test"},
 	}); err != nil {
 		t.Fatal(err)

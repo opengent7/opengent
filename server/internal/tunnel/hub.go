@@ -47,13 +47,14 @@ const (
 
 // NodeHandler 接收节点事件（控制面实现：更新节点状态、实例状态、操作结果等）。
 type NodeHandler interface {
-	// NodeConnected 在收到 Hello 后调用；返回错误则拒绝该连接（例如节点已被删除或证书已吊销）。
-	NodeConnected(ctx context.Context, nodeID string, serial string, hello *tunnelv1.Hello) error
+	// NodeConnected 在收到 Hello 后调用；返回错误则拒绝该连接（例如节点已被删除或证书已吊销）。connectedAt 是本次连接
+	// 记录的连接时间，会话结束时原样传给 NodeDisconnected。
+	NodeConnected(ctx context.Context, nodeID string, serial string, hello *tunnelv1.Hello) (connectedAt time.Time, err error)
 	// NodeMessage 处理 Hello 之后的消息（心跳、实例状态、操作结果、对账）。返回 ErrNodeRemoved 时结束会话；
 	// 其他错误只记录，不中断隧道（例如数据库短暂不可用）。
 	NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) error
-	// NodeDisconnected 在控制通道结束时调用。
-	NodeDisconnected(ctx context.Context, nodeID string)
+	// NodeDisconnected 在控制通道结束时调用；connectedAt 是该会话的 NodeConnected 返回值，用来识别节点是否已经以新会话重连。
+	NodeDisconnected(ctx context.Context, nodeID string, connectedAt time.Time)
 }
 
 // InstanceHandler 接收实例主动隧道的事件（需求文档 §8.8.3；M2 U3）。实例以"单实例虚拟节点"连入，会话键是实例 ID；
@@ -193,6 +194,12 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 		// 规则在 Gateway 上执行，实例不需要也不应看到规则（D-061）。
 		return h.cfg.Egress.SetPolicy(nodeID, msg.GetEgressPolicy())
 	}
+	// select 在多个分支同时就绪时随机选择：会话已结束而发送队列仍有空位时，不先检查 done 就可能把消息写进无人读取的队列并返回 nil。
+	select {
+	case <-s.done:
+		return ErrNodeOffline
+	default:
+	}
 	select {
 	case s.send <- msg:
 		return nil
@@ -259,7 +266,8 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	}
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
-	if err := ev.connected(ctx, nodeID, serial, hello); err != nil {
+	connectedAt, err := ev.connected(ctx, nodeID, serial, hello)
+	if err != nil {
 		log.WarnContext(ctx, "node rejected", "error", err)
 		return status.Error(codes.PermissionDenied, "node is not allowed to connect")
 	}
@@ -277,7 +285,8 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	defer func() {
 		close(s.done)
 		h.mu.Lock()
-		if h.sessions[nodeID] == s {
+		replaced := h.sessions[nodeID] != s
+		if !replaced {
 			delete(h.sessions, nodeID)
 		}
 		h.mu.Unlock()
@@ -286,8 +295,13 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		if instance && h.cfg.Egress != nil && !h.Connected(nodeID) {
 			h.cfg.Egress.Forget(nodeID)
 		}
+		if replaced {
+			// 新会话已记录连接；此时记录断开会把仍在线的节点标为离线。
+			log.Info("node session replaced")
+			return
+		}
 		disconnectCtx, disconnectCancel := context.WithTimeout(context.WithoutCancel(stream.Context()), disconnectTimeout)
-		ev.disconnected(disconnectCtx, nodeID)
+		ev.disconnected(disconnectCtx, nodeID, connectedAt)
 		disconnectCancel()
 		log.Info("node disconnected")
 	}()
@@ -341,9 +355,9 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 
 // sessionEvents 是一种连接（节点或实例主动隧道）的事件处理。
 type sessionEvents struct {
-	connected    func(ctx context.Context, id, serial string, hello *tunnelv1.Hello) error
+	connected    func(ctx context.Context, id, serial string, hello *tunnelv1.Hello) (time.Time, error)
 	message      func(ctx context.Context, id string, msg *tunnelv1.AgentMessage) error
-	disconnected func(ctx context.Context, id string)
+	disconnected func(ctx context.Context, id string, connectedAt time.Time)
 }
 
 func (h *Hub) events(instance bool) (sessionEvents, error) {
@@ -355,10 +369,11 @@ func (h *Hub) events(instance bool) (sessionEvents, error) {
 	}
 	in := h.cfg.Instances
 	return sessionEvents{
-		connected: func(ctx context.Context, id, serial string, _ *tunnelv1.Hello) error {
-			return in.InstanceConnected(ctx, id, serial)
+		connected: func(ctx context.Context, id, serial string, _ *tunnelv1.Hello) (time.Time, error) {
+			return time.Time{}, in.InstanceConnected(ctx, id, serial)
 		},
-		message: in.InstanceMessage, disconnected: in.InstanceDisconnected,
+		message:      in.InstanceMessage,
+		disconnected: func(ctx context.Context, id string, _ time.Time) { in.InstanceDisconnected(ctx, id) },
 	}, nil
 }
 
