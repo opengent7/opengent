@@ -1351,8 +1351,11 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 			continue
 		}
 		insp, err := p.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+		if errdefs.IsNotFound(err) {
+			continue // 列出之后被删除
+		}
 		if err != nil {
-			continue
+			return 0, 0, 0, fmt.Errorf("inspect container %s: %w", c.ID, err)
 		}
 		cpuMillis += insp.Container.HostConfig.NanoCPUs / 1_000_000
 		memoryBytes += insp.Container.HostConfig.Memory

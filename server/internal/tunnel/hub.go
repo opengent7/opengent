@@ -193,6 +193,12 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 		// 规则在 Gateway 上执行，实例不需要也不应看到规则（D-061）。
 		return h.cfg.Egress.SetPolicy(nodeID, msg.GetEgressPolicy())
 	}
+	// select 在多个分支同时就绪时随机选择：会话已结束而发送队列仍有空位时，不先检查 done 就可能把消息写进无人读取的队列并返回 nil。
+	select {
+	case <-s.done:
+		return ErrNodeOffline
+	default:
+	}
 	select {
 	case s.send <- msg:
 		return nil
@@ -277,7 +283,8 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	defer func() {
 		close(s.done)
 		h.mu.Lock()
-		if h.sessions[nodeID] == s {
+		replaced := h.sessions[nodeID] != s
+		if !replaced {
 			delete(h.sessions, nodeID)
 		}
 		h.mu.Unlock()
@@ -285,6 +292,11 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		<-ownerDone
 		if instance && h.cfg.Egress != nil && !h.Connected(nodeID) {
 			h.cfg.Egress.Forget(nodeID)
+		}
+		if replaced {
+			// 新会话已记录连接；此时记录断开会把仍在线的节点标为离线。
+			log.Info("node session replaced")
+			return
 		}
 		disconnectCtx, disconnectCancel := context.WithTimeout(context.WithoutCancel(stream.Context()), disconnectTimeout)
 		ev.disconnected(disconnectCtx, nodeID)

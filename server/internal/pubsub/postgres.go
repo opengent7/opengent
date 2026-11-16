@@ -24,8 +24,10 @@ type Postgres struct {
 
 	mu        sync.Mutex
 	listening map[string]bool
-	subs      map[string]map[chan []byte]struct{}
-	wg        sync.WaitGroup
+	// ready 在频道的 LISTEN 生效时关闭；监听中断后换成新的未关闭通道。
+	ready map[string]chan struct{}
+	subs  map[string]map[chan []byte]struct{}
+	wg    sync.WaitGroup
 }
 
 // NewPostgres 创建基于 LISTEN/NOTIFY 的 Bus。监听在第一次订阅某频道时开始，Close 时结束。
@@ -33,7 +35,7 @@ func NewPostgres(pool *pgxpool.Pool, logger *slog.Logger) *Postgres {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Postgres{
 		pool: pool, logger: logger, ctx: ctx, cancel: cancel,
-		listening: map[string]bool{}, subs: map[string]map[chan []byte]struct{}{},
+		listening: map[string]bool{}, ready: map[string]chan struct{}{}, subs: map[string]map[chan []byte]struct{}{},
 	}
 }
 
@@ -46,7 +48,8 @@ func (p *Postgres) Close() {
 	p.wg.Wait()
 }
 
-// Subscribe 实现 Bus。channel 必须是合法的 PostgreSQL 标识符（由调用方使用常量）。
+// Subscribe 实现 Bus。channel 必须是合法的 PostgreSQL 标识符（由调用方使用常量）。返回前等待该频道的 LISTEN 生效：
+// 调用方先订阅、再读取持久化的积压，LISTEN 未生效期间提交的事件既不在积压中也收不到通知。
 func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte, error) {
 	if !validChannel(channel) {
 		return nil, fmt.Errorf("invalid channel name %q", channel)
@@ -61,6 +64,10 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 		p.subs[channel] = map[chan []byte]struct{}{}
 	}
 	p.subs[channel][ch] = struct{}{}
+	if p.ready[channel] == nil {
+		p.ready[channel] = make(chan struct{})
+	}
+	ready := p.ready[channel]
 	if !p.listening[channel] {
 		p.listening[channel] = true
 		p.wg.Add(1)
@@ -74,7 +81,14 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 		}
 		p.drop(channel, ch)
 	}()
-	return ch, nil
+	select {
+	case <-ready:
+		return ch, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-p.ctx.Done():
+		return nil, errors.New("bus is closed")
+	}
 }
 
 // drop 移除并关闭订阅者（可重复调用）。
@@ -116,7 +130,7 @@ func (p *Postgres) listen(channel string) {
 	backoff := time.Second
 	for p.ctx.Err() == nil {
 		err := p.listenOnce(channel)
-		p.dropAll(channel)
+		p.listenerDown(channel)
 		if p.ctx.Err() != nil {
 			break
 		}
@@ -128,6 +142,23 @@ func (p *Postgres) listen(channel string) {
 		backoff = min(backoff*2, 30*time.Second)
 	}
 	p.dropAll(channel)
+}
+
+// listenerDown 在 LISTEN 中断后调用。中断前已返回的订阅者可能漏掉通知，关闭它们以便重新订阅并从积压续传；还在等待 LISTEN
+// 生效的订阅者尚未读取积压，保留并继续等待下一次 LISTEN。
+func (p *Postgres) listenerDown(channel string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	select {
+	case <-p.ready[channel]:
+	default:
+		return
+	}
+	p.ready[channel] = make(chan struct{})
+	for ch := range p.subs[channel] {
+		delete(p.subs[channel], ch)
+		close(ch)
+	}
 }
 
 func (p *Postgres) listenOnce(channel string) error {
@@ -144,6 +175,9 @@ func (p *Postgres) listenOnce(channel string) error {
 	if _, err := conn.Exec(p.ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
 		return fmt.Errorf("listen %s: %w", channel, err)
 	}
+	p.mu.Lock()
+	close(p.ready[channel])
+	p.mu.Unlock()
 	for {
 		n, err := conn.WaitForNotification(p.ctx)
 		if err != nil {

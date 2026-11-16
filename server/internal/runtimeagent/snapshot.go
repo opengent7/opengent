@@ -284,18 +284,21 @@ func (a *Agent) jobStatus(kind string) http.HandlerFunc {
 // 没有代理时直连。出站代理只接受 HTTP CONNECT，而 Go 对 http:// 目标默认按转发代理发送绝对 URI，因此一律自己建立
 // CONNECT 隧道（https 与 http 的对象存储都经隧道）。
 func (a *Agent) objectClient() *http.Client {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = nil
-	proxy := a.cfg.ObjectProxy
-	if proxy == "" {
-		proxy = a.cfg.EgressProxy
-	}
-	if proxy != "" {
-		if u, err := url.Parse(proxy); err == nil && u.Host != "" {
-			tr.DialContext = connectDialer(u.Host)
+	a.objOnce.Do(func() {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.Proxy = nil
+		proxy := a.cfg.ObjectProxy
+		if proxy == "" {
+			proxy = a.cfg.EgressProxy
 		}
-	}
-	return &http.Client{Transport: tr, Timeout: 30 * time.Minute}
+		if proxy != "" {
+			if u, err := url.Parse(proxy); err == nil && u.Host != "" {
+				tr.DialContext = connectDialer(u.Host)
+			}
+		}
+		a.objHTTP = &http.Client{Transport: tr, Timeout: 30 * time.Minute}
+	})
+	return a.objHTTP
 }
 
 // connectDialer 返回经 HTTP CONNECT 代理连接目标的拨号函数（建立隧道最多 30 秒）。

@@ -466,6 +466,33 @@ func TestRunningUsageSkipsManagedNonInstanceContainers(t *testing.T) {
 	}
 }
 
+// 调度依据已分配量：查询容器失败时必须报错，不能少算后当作成功；列出后已删除的容器跳过。
+func TestRunningUsageReportsInspectFailures(t *testing.T) {
+	inspectStatus := http.StatusInternalServerError
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		switch {
+		case r.Method == http.MethodGet && path == "/containers/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"Id":"instance","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a"}}]`))
+		case r.Method == http.MethodGet && path == "/containers/instance/json":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(inspectStatus)
+			_, _ = w.Write([]byte(`{"message":"boom"}`))
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{})
+	if _, _, _, err := p.RunningUsage(context.Background()); err == nil {
+		t.Fatal("RunningUsage must fail when a container cannot be inspected")
+	}
+	inspectStatus = http.StatusNotFound
+	if _, _, running, err := p.RunningUsage(context.Background()); err != nil || running != 0 {
+		t.Fatalf("RunningUsage after removal = running:%d err:%v", running, err)
+	}
+}
+
 func TestEgressImageUpgradePullsBeforeRemoveAndReconnectsAllNetworks(t *testing.T) {
 	var events []string
 	writeJSON := func(w http.ResponseWriter, status int, body string) {

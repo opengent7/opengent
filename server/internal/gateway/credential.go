@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -295,11 +296,11 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// 上游不可达时写出的 502 是 Gateway 自己的响应，不算首字节
 			rec.firstByte = cw.first
 		}
-		rec.record(cw.status, outcome, errorClass, body.n, cw.n)
+		rec.record(cw.status, outcome, errorClass, body.n.Load(), cw.n)
 		p.Logger.InfoContext(r.Context(), "model request",
 			"instance_id", instanceID, "tenant_id", up.TenantID, "provider_id", providerID, "method", r.Method,
 			"status", cw.status, "outcome", outcome, "duration_ms", time.Since(rec.start).Milliseconds(),
-			"bytes_in", body.n, "bytes_out", cw.n)
+			"bytes_in", body.n.Load(), "bytes_out", cw.n)
 		if v != nil {
 			panic(v)
 		}
@@ -476,14 +477,15 @@ func (c *countingWriter) Write(b []byte) (int, error) {
 // Unwrap 让 ResponseController 透传刷新与升级能力。
 func (c *countingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
+// countingReader 的计数用原子量：上游提前响应时，Transport 可能在 ServeHTTP 返回后仍在另一个 goroutine 读取请求正文。
 type countingReader struct {
 	io.ReadCloser
-	n int64
+	n atomic.Int64
 }
 
 // Read 只计量已读入的字节数，不保留请求正文。
 func (c *countingReader) Read(b []byte) (int, error) {
 	n, err := c.ReadCloser.Read(b)
-	c.n += int64(n)
+	c.n.Add(int64(n))
 	return n, err
 }

@@ -546,6 +546,12 @@ func TestNewSessionReplacesOld(t *testing.T) {
 	if !p.hub.Connected(e.NodeID) {
 		t.Fatal("the new session must stay registered")
 	}
+	// 被取代的会话结束时不能记录断开：新会话已记录连接，节点仍在线。
+	select {
+	case id := <-p.rec.gone:
+		t.Fatalf("replaced session reported %s as disconnected", id)
+	case <-time.After(300 * time.Millisecond):
+	}
 }
 
 func TestCertificateRenewal(t *testing.T) {
