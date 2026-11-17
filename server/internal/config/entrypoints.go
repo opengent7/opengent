@@ -11,15 +11,22 @@ import (
 
 // NodeEntrypoint 是 Node Agent 入口的环境配置；同名命令行参数仍具有更高优先级。
 type NodeEntrypoint struct {
-	LogLevel     string
-	StateDir     string
-	SubnetPool   string
-	Egress       string
-	EgressImage  string
-	EgressDir    string
+	// LogLevel 取 debug / info / warn / error。
+	LogLevel   string
+	StateDir   string
+	SubnetPool string
+	// Egress 是实例出站方式：proxy（默认，经节点出站代理）或 open（直接出站，只用于本地开发，需同时设置 OPENGENT_NODE_DEV=1）。
+	Egress string
+	// EgressImage 是 Node Agent 创建的出站代理容器的镜像。
+	EgressImage string
+	// EgressDir 是写入出站策略文件的目录（出站代理容器挂载同一目录读取）。
+	EgressDir string
+	// EgressVolume 是挂载在 EgressDir 并与出站代理共用的 Docker 卷（Node Agent 运行在容器中时设置）。
 	EgressVolume string
+	// HostFirewall 是 proxy 模式下实例网络在宿主机上的默认拒绝：nftables（默认）或 off（见 arch-egress.md）。
 	HostFirewall string
-	Development  bool
+	// Development 为真时才允许 Egress=open（只用于本地开发）。
+	Development bool
 	// Mode 是实例实现：docker（默认）或 ssh（没有 Docker 的主机：systemd 单元，D-065）。
 	Mode string
 	// DataDir 是 ssh 模式下 rootfs 与实例数据的目录。
@@ -92,22 +99,29 @@ func LoadNodeEnv(defaultEgressImage string) (NodeEntrypoint, error) {
 
 // OperatorEntrypoint 是 K8s / K3s Operator 的环境配置（M2 K2），由 Helm Chart 注入；同名命令行参数优先。
 type OperatorEntrypoint struct {
+	// LogLevel 取 debug / info / warn / error。
 	LogLevel string
 	// Namespace 是 Operator 所在的命名空间：身份 Secret 与选主 Lease 放在这里。
 	Namespace string
 	// IdentitySecret 保存注册后的节点身份、证书与私钥。
 	IdentitySecret string
-	// 首次注册的参数（与 Node Agent 的安装命令相同）；身份 Secret 已存在时不再使用。
-	EnrollAddr    string
-	HubAddr       string
-	ServerName    string
+	// EnrollAddr / HubAddr 是首次注册时注册服务与 Tunnel Hub 的 host:port（与 Node Agent 的安装命令相同）；身份 Secret
+	// 已存在时不再使用 EnrollAddr。
+	EnrollAddr string
+	HubAddr    string
+	// ServerName 是注册服务与 Hub 证书中的主机名（平台的 tunnel.server_name）。
+	ServerName string
+	// CAFingerprint 是平台 CA 证书 DER 的 SHA-256，首次注册时据此校验注册服务。
 	CAFingerprint string
-	TokenFile     string
+	// TokenFile 是一次性注册令牌所在的文件（Helm Chart 从 Secret 挂载）；注册成功后不再读取。
+	TokenFile string
 	// ClusterName 作为节点的主机名上报。
-	ClusterName    string
+	ClusterName string
+	// LeaderElection 为真（默认）时多副本经 Lease 选主，只有主副本连接平台并调和。
 	LeaderElection bool
-	HealthAddr     string
-	MetricsAddr    string
+	// HealthAddr / MetricsAddr 是健康检查与 Prometheus 指标的监听地址。
+	HealthAddr  string
+	MetricsAddr string
 	// TunnelOnly 让 Operator 作为模式 B 的集群内隧道组件运行（需求文档 §8.3.1；M2 B2）：写入期望状态、回报结果、连到实例
 	// Pod、维护出站策略，但不调和 AgentInstance（调和在平台控制面进行）。
 	TunnelOnly bool
@@ -182,14 +196,22 @@ func LoadOperatorEnv() OperatorEntrypoint {
 
 // EgressEntrypoint 是出站代理入口的环境配置；同名命令行参数仍具有更高优先级。
 type EgressEntrypoint struct {
-	LogLevel       string
-	PolicyFile     string
-	PolicyConfig   string
-	ListenIP       string
-	ProxyIP        string
-	Ports          string
-	ConnectPort    uint
-	DNSPort        uint
+	// LogLevel 取 debug / info / warn / error。
+	LogLevel string
+	// PolicyFile 是 Node Agent 写入的出站策略文件。
+	PolicyFile string
+	// PolicyConfig 是 K8s Operator 写入策略的 ConfigMap（namespace/name），设置后代替 PolicyFile。
+	PolicyConfig string
+	// ListenIP 是代理与 DNS 的监听地址。
+	ListenIP string
+	// ProxyIP 是 DNS 应答中返回的 IPv4 地址：auto（客户端所在网络上的本机地址）、具体地址或 service:<namespace>/<name>（其 Cluster IP）。
+	ProxyIP string
+	// Ports 是按 SNI / Host 转发的端口（逗号分隔）；port=listen-port 表示在另一端口监听（例如 443=8443）。
+	Ports string
+	// ConnectPort 是 HTTP CONNECT 端口（0 表示关闭）；DNSPort 是 DNS 端口。
+	ConnectPort uint
+	DNSPort     uint
+	// UpstreamDNS 是上游 DNS 的 host:port；为空时使用系统解析器。
 	UpstreamDNS    string
 	ReloadInterval time.Duration
 }
@@ -214,13 +236,19 @@ func LoadEgressEnv() (EgressEntrypoint, error) {
 
 // RuntimeAgentEntrypoint 是实例内 Runtime Agent 的引导配置。
 type RuntimeAgentEntrypoint struct {
-	LogLevel    string
-	PlatformCA  string
+	// LogLevel 取 debug / info / warn / error。
+	LogLevel string
+	// PlatformCA 是平台内部 CA 证书（PEM 内容），用于校验访问两个 mTLS 端口的客户端证书。
+	PlatformCA string
+	// ForwardAddr 是转发到 T3 Runtime 的 mTLS 端口（Gateway 经此访问 T3）；ControlAddr 是控制 API 的 mTLS 端口（arch-platform.md）。
 	ForwardAddr string
 	ControlAddr string
+	// RuntimeAddr 是 T3 Runtime 在实例内回环上的地址。
 	RuntimeAddr string
-	InitSocket  string
-	AgentUID    int
+	// InitSocket 是 og-init 的 Unix 套接字。
+	InitSocket string
+	// AgentUID 是运行 T3 与终端的用户（统计终端前台进程只看该用户）。
+	AgentUID int
 	// EgressProxy 是执行目标注入的出站代理地址（快照访问对象存储时使用）。
 	EgressProxy string
 	// InstanceID 与 Tunnel* 是实例证书的引导配置（M2 U3、V1，所有目标）；InstanceTunnel 只在没有节点的目标上为
@@ -233,8 +261,10 @@ type RuntimeAgentEntrypoint struct {
 	EgressMode string
 	// CredentialEndpoint 是模型凭据代换端点的 host:port（D-057）；为空表示不使用代换。ModelAddr 是本地模型端点的回环
 	// 监听地址。
-	CredentialEndpoint  string
-	ModelAddr           string
+	CredentialEndpoint string
+	ModelAddr          string
+	// TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与
+	// TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。
 	TunnelEnroll        string
 	TunnelHub           string
 	TunnelServerName    string
@@ -270,7 +300,9 @@ func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
 
 // OGInitEntrypoint 是实例 init 进程自身的配置。传给子进程的完整环境仍由入口按白名单组装。
 type OGInitEntrypoint struct {
-	LogLevel        string
+	// LogLevel 取 debug / info / warn / error。
+	LogLevel string
+	// T3Bin / RuntimeAgentBin 是镜像中 T3 Runtime 与 Runtime Agent 的可执行文件。
 	T3Bin           string
 	RuntimeAgentBin string
 	// AgentUID / AgentGID 与 RuntimeUID / RuntimeGID 是 agent 与 og-runtime 的身份。容器目标使用镜像中的 10001 / 10002；
@@ -320,9 +352,12 @@ func LoadOGInitEnv() (OGInitEntrypoint, error) {
 
 // OGCTLEntrypoint 是命令行客户端的环境配置。
 type OGCTLEntrypoint struct {
+	// BaseURL 是平台地址（Gateway）。
 	BaseURL string
-	APIKey  string
-	Tenant  string
+	// APIKey 是 API 令牌或服务账号令牌。
+	APIKey string
+	// Tenant 是默认租户（X-OpenGent-Tenant）。
+	Tenant string
 }
 
 // LoadOGCTLEnv 读取 ogctl 环境配置。

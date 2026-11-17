@@ -150,7 +150,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_HTTP__PUBLIC_SCHEME` | `http.public_scheme` | 字符串 | `https` | PublicScheme 是用户访问 Gateway 的协议，写入转发到实例的 X-Forwarded-Proto，默认 https。 |
 | `OPENGENT_HTTP__ENV_PORT` | `http.env_port` | 数字 | — | EnvPort 是实例地址中的端口（与控制面的 http.env_port 一致）；0 表示协议默认端口。 |
 | `OPENGENT_HTTP__REGISTRY_URL` | `http.registry_url` | 字符串 | — | RegistryURL 是平台内置镜像仓库的内部地址（例如 http://image-registry:5000）；非空时平台域名下的 /v2/ 转发到仓库（自定义镜像，CI2）。 |
-| `OPENGENT_HTTP__SHUTDOWN_TIMEOUT` | `http.shutdown_timeout` | 时长 | `20s` |  |
+| `OPENGENT_HTTP__SHUTDOWN_TIMEOUT` | `http.shutdown_timeout` | 时长 | `20s` | ShutdownTimeout 是收到停止信号后等待进行中请求结束的上限。 |
 | `OPENGENT_AUTH__SIGNING_KEY` | `auth.signing_key` | 字符串 | — | SigningKey 与控制面的 auth.signing_key 相同，用于校验平台 Access Token。 |
 | `OPENGENT_DATABASE__URL` | `database.url` | 字符串 | — | URL 是 PostgreSQL 连接串（postgres://…）；迁移以该账号（表所有者）执行，查询切换到 AppRole。 |
 | `OPENGENT_DATABASE__MAX_CONNS` | `database.max_conns` | 数字 | `10` | MaxConns 是连接池的最大连接数。 |
@@ -219,11 +219,11 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 
 | 环境变量 | YAML 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `OPENGENT_RELAY_LISTEN__ENROLL` | `listen.enroll` | 字符串 | `:8443` |  |
-| `OPENGENT_RELAY_LISTEN__HUB` | `listen.hub` | 字符串 | `:8444` |  |
-| `OPENGENT_RELAY_LISTEN__CREDENTIAL` | `listen.credential` | 字符串 | `:8446` |  |
-| `OPENGENT_RELAY_LISTEN__CONNECTOR` | `listen.connector` | 字符串 | `:7443` |  |
-| `OPENGENT_RELAY_LISTEN__METRICS` | `listen.metrics` | 字符串 | `127.0.0.1:9464` |  |
+| `OPENGENT_RELAY_LISTEN__ENROLL` | `listen.enroll` | 字符串 | `:8443` | Enroll / Hub / Credential 是沙箱访问注册服务、Tunnel Hub 与凭据代换端点的公网监听地址。 |
+| `OPENGENT_RELAY_LISTEN__HUB` | `listen.hub` | 字符串 | `:8444` | Enroll / Hub / Credential 是沙箱访问注册服务、Tunnel Hub 与凭据代换端点的公网监听地址。 |
+| `OPENGENT_RELAY_LISTEN__CREDENTIAL` | `listen.credential` | 字符串 | `:8446` | Enroll / Hub / Credential 是沙箱访问注册服务、Tunnel Hub 与凭据代换端点的公网监听地址。 |
+| `OPENGENT_RELAY_LISTEN__CONNECTOR` | `listen.connector` | 字符串 | `:7443` | Connector 是平台连接器（Gateway）连入的监听地址。 |
+| `OPENGENT_RELAY_LISTEN__METRICS` | `listen.metrics` | 字符串 | `127.0.0.1:9464` | Metrics 是 Prometheus 指标与健康检查的监听地址，不要对公网开放。 |
 | `OPENGENT_RELAY_SERVER_NAME` | `server_name` | 字符串 | — | ServerName 是期望的 SNI，必须等于平台的 tunnel.server_name。 |
 | `OPENGENT_RELAY_PLATFORM_CA_FILE` | `platform_ca_file` | 字符串 | — | PlatformCAFile 是平台 CA 证书（公开），只用于校验连接器的客户端证书与本中继的证书链。 |
 | `OPENGENT_RELAY_PLATFORM_CA_FINGERPRINT` | `platform_ca_fingerprint` | 字符串 | — | PlatformCAFingerprint 是平台 CA 证书 DER 的 SHA-256（与安装命令中的指纹相同），启动时比对 PlatformCAFile。 |
@@ -248,13 +248,13 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | --- | --- | --- |
 | `OPENGENT_NODE_AGENT_PACKAGE_CONNECT_TIMEOUT` | `10s` | AgentPackageConnectTimeout 是下载制品时建立连接（含 TLS 握手）的上限，AgentPackageHeaderTimeout 是发出请求后等待响应头的上限（待确认第 272 项）：对象存储丢包时不必等 TCP 连接超时（Linux 约 127 秒）才退回镜像 CLI。 |
 | `OPENGENT_NODE_AGENT_PACKAGE_HEADER_TIMEOUT` | `30s` | AgentPackageConnectTimeout 是下载制品时建立连接（含 TLS 握手）的上限，AgentPackageHeaderTimeout 是发出请求后等待响应头的上限（待确认第 272 项）：对象存储丢包时不必等 TCP 连接超时（Linux 约 127 秒）才退回镜像 CLI。 |
-| `OPENGENT_NODE_LOG_LEVEL` | `info` |  |
-| `OPENGENT_NODE_EGRESS` | `proxy` |  |
-| `OPENGENT_NODE_EGRESS_IMAGE` | 与组件版本相同的出站代理镜像 |  |
-| `OPENGENT_NODE_EGRESS_DIR` | `/var/lib/opengent-egress` |  |
-| `OPENGENT_NODE_EGRESS_VOLUME` | — |  |
-| `OPENGENT_NODE_HOST_FIREWALL` | `nftables` |  |
-| `OPENGENT_NODE_DEV` | `0` | 开关：设为 `1` 时启用。 |
+| `OPENGENT_NODE_LOG_LEVEL` | `info` | LogLevel 取 debug / info / warn / error。 |
+| `OPENGENT_NODE_EGRESS` | `proxy` | Egress 是实例出站方式：proxy（默认，经节点出站代理）或 open（直接出站，只用于本地开发，需同时设置 OPENGENT_NODE_DEV=1）。 |
+| `OPENGENT_NODE_EGRESS_IMAGE` | 与组件版本相同的出站代理镜像 | EgressImage 是 Node Agent 创建的出站代理容器的镜像。 |
+| `OPENGENT_NODE_EGRESS_DIR` | `/var/lib/opengent-egress` | EgressDir 是写入出站策略文件的目录（出站代理容器挂载同一目录读取）。 |
+| `OPENGENT_NODE_EGRESS_VOLUME` | — | EgressVolume 是挂载在 EgressDir 并与出站代理共用的 Docker 卷（Node Agent 运行在容器中时设置）。 |
+| `OPENGENT_NODE_HOST_FIREWALL` | `nftables` | HostFirewall 是 proxy 模式下实例网络在宿主机上的默认拒绝：nftables（默认）或 off（见 arch-egress.md）。 |
+| `OPENGENT_NODE_DEV` | `0` | 开关：设为 `1` 时启用。Development 为真时才允许 Egress=open（只用于本地开发）。 |
 | `OPENGENT_NODE_MODE` | `docker` | Mode 是实例实现：docker（默认）或 ssh（没有 Docker 的主机：systemd 单元，D-065）。 |
 | `OPENGENT_NODE_DATA_DIR` | `/var/lib/opengent` | DataDir 是 ssh 模式下 rootfs 与实例数据的目录。 |
 | `OPENGENT_NODE_INSECURE_REGISTRIES` | — | InsecureRegistries 是 ssh 模式下经明文 HTTP 拉取镜像的仓库（逗号分隔；回环与私有地址总是明文）。 |
@@ -269,18 +269,18 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `OPENGENT_OPERATOR_LOG_LEVEL` | `info` |  |
+| `OPENGENT_OPERATOR_LOG_LEVEL` | `info` | LogLevel 取 debug / info / warn / error。 |
 | `OPENGENT_OPERATOR_NAMESPACE` | `opengent-system` | Namespace 是 Operator 所在的命名空间：身份 Secret 与选主 Lease 放在这里。 |
 | `OPENGENT_OPERATOR_IDENTITY_SECRET` | `opengent-operator-identity` | IdentitySecret 保存注册后的节点身份、证书与私钥。 |
-| `OPENGENT_OPERATOR_ENROLL` | — | 首次注册的参数（与 Node Agent 的安装命令相同）；身份 Secret 已存在时不再使用。 |
-| `OPENGENT_OPERATOR_HUB` | — |  |
-| `OPENGENT_OPERATOR_SERVER_NAME` | — |  |
-| `OPENGENT_OPERATOR_CA_FINGERPRINT` | — |  |
-| `OPENGENT_OPERATOR_TOKEN_FILE` | `/etc/opengent-operator/registration/token` |  |
+| `OPENGENT_OPERATOR_ENROLL` | — | EnrollAddr / HubAddr 是首次注册时注册服务与 Tunnel Hub 的 host:port（与 Node Agent 的安装命令相同）；身份 Secret 已存在时不再使用 EnrollAddr。 |
+| `OPENGENT_OPERATOR_HUB` | — | EnrollAddr / HubAddr 是首次注册时注册服务与 Tunnel Hub 的 host:port（与 Node Agent 的安装命令相同）；身份 Secret 已存在时不再使用 EnrollAddr。 |
+| `OPENGENT_OPERATOR_SERVER_NAME` | — | ServerName 是注册服务与 Hub 证书中的主机名（平台的 tunnel.server_name）。 |
+| `OPENGENT_OPERATOR_CA_FINGERPRINT` | — | CAFingerprint 是平台 CA 证书 DER 的 SHA-256，首次注册时据此校验注册服务。 |
+| `OPENGENT_OPERATOR_TOKEN_FILE` | `/etc/opengent-operator/registration/token` | TokenFile 是一次性注册令牌所在的文件（Helm Chart 从 Secret 挂载）；注册成功后不再读取。 |
 | `OPENGENT_OPERATOR_CLUSTER_NAME` | `kubernetes` | ClusterName 作为节点的主机名上报。 |
-| `OPENGENT_OPERATOR_LEADER_ELECTION` | `1` | 开关：设为 `1` 时启用。 |
-| `OPENGENT_OPERATOR_HEALTH_ADDR` | `:8081` |  |
-| `OPENGENT_OPERATOR_METRICS_ADDR` | `:8080` |  |
+| `OPENGENT_OPERATOR_LEADER_ELECTION` | `1` | 开关：设为 `1` 时启用。LeaderElection 为真（默认）时多副本经 Lease 选主，只有主副本连接平台并调和。 |
+| `OPENGENT_OPERATOR_HEALTH_ADDR` | `:8081` | HealthAddr / MetricsAddr 是健康检查与 Prometheus 指标的监听地址。 |
+| `OPENGENT_OPERATOR_METRICS_ADDR` | `:8080` | HealthAddr / MetricsAddr 是健康检查与 Prometheus 指标的监听地址。 |
 | `OPENGENT_OPERATOR_TUNNEL_ONLY` | — | 开关：设为 `1` 时启用。TunnelOnly 让 Operator 作为模式 B 的集群内隧道组件运行（需求文档 §8.3.1；M2 B2）：写入期望状态、回报结果、连到实例 Pod、维护出站策略，但不调和 AgentInstance（调和在平台控制面进行）。 |
 | `OPENGENT_OPERATOR_IMAGE` | — | Image 是 Operator 自身的镜像：K8s 构建机的构建 Pod 用它运行受信的 prepare / publish 步骤（自定义镜像 CI7a）。 |
 | `OPENGENT_OPERATOR_BUILDKIT_IMAGE` | — | BuildKitImage 覆盖构建使用的 rootless BuildKit 镜像（内网同步副本，必须以 digest 固定）；为空时使用内置默认值。 |
@@ -294,27 +294,27 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `OPENGENT_EGRESS_CONNECT_PORT` | `3128` |  |
-| `OPENGENT_EGRESS_DNS_PORT` | `53` |  |
-| `OPENGENT_EGRESS_LOG_LEVEL` | `info` |  |
-| `OPENGENT_EGRESS_POLICY_FILE` | `/etc/opengent-egress/policy.json` |  |
-| `OPENGENT_EGRESS_POLICY_CONFIGMAP` | — |  |
-| `OPENGENT_EGRESS_LISTEN_IP` | `0.0.0.0` |  |
-| `OPENGENT_EGRESS_PROXY_IP` | — |  |
-| `OPENGENT_EGRESS_PORTS` | `80,443` |  |
-| `OPENGENT_EGRESS_UPSTREAM_DNS` | — |  |
+| `OPENGENT_EGRESS_CONNECT_PORT` | `3128` | ConnectPort 是 HTTP CONNECT 端口（0 表示关闭）；DNSPort 是 DNS 端口。 |
+| `OPENGENT_EGRESS_DNS_PORT` | `53` | ConnectPort 是 HTTP CONNECT 端口（0 表示关闭）；DNSPort 是 DNS 端口。 |
+| `OPENGENT_EGRESS_LOG_LEVEL` | `info` | LogLevel 取 debug / info / warn / error。 |
+| `OPENGENT_EGRESS_POLICY_FILE` | `/etc/opengent-egress/policy.json` | PolicyFile 是 Node Agent 写入的出站策略文件。 |
+| `OPENGENT_EGRESS_POLICY_CONFIGMAP` | — | PolicyConfig 是 K8s Operator 写入策略的 ConfigMap（namespace/name），设置后代替 PolicyFile。 |
+| `OPENGENT_EGRESS_LISTEN_IP` | `0.0.0.0` | ListenIP 是代理与 DNS 的监听地址。 |
+| `OPENGENT_EGRESS_PROXY_IP` | — | ProxyIP 是 DNS 应答中返回的 IPv4 地址：auto（客户端所在网络上的本机地址）、具体地址或 service:<namespace>/<name>（其 Cluster IP）。 |
+| `OPENGENT_EGRESS_PORTS` | `80,443` | Ports 是按 SNI / Host 转发的端口（逗号分隔）；port=listen-port 表示在另一端口监听（例如 443=8443）。 |
+| `OPENGENT_EGRESS_UPSTREAM_DNS` | — | UpstreamDNS 是上游 DNS 的 host:port；为空时使用系统解析器。 |
 
 ## Runtime Agent（runtime-agent，实例内）
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `OPENGENT_AGENT_UID` | `10001` |  |
-| `OPENGENT_LOG_LEVEL` | `info` |  |
-| `OPENGENT_PLATFORM_CA` | — |  |
-| `OPENGENT_FORWARD_ADDR` | `:7443` |  |
-| `OPENGENT_CONTROL_ADDR` | `:7444` |  |
-| `OPENGENT_RUNTIME_ADDR` | `127.0.0.1:3773` |  |
-| `OPENGENT_INIT_SOCKET` | `/run/opengent/init.sock` |  |
+| `OPENGENT_AGENT_UID` | `10001` | AgentUID 是运行 T3 与终端的用户（统计终端前台进程只看该用户）。 |
+| `OPENGENT_LOG_LEVEL` | `info` | LogLevel 取 debug / info / warn / error。 |
+| `OPENGENT_PLATFORM_CA` | — | PlatformCA 是平台内部 CA 证书（PEM 内容），用于校验访问两个 mTLS 端口的客户端证书。 |
+| `OPENGENT_FORWARD_ADDR` | `:7443` | ForwardAddr 是转发到 T3 Runtime 的 mTLS 端口（Gateway 经此访问 T3）；ControlAddr 是控制 API 的 mTLS 端口（arch-platform.md）。 |
+| `OPENGENT_CONTROL_ADDR` | `:7444` | ForwardAddr 是转发到 T3 Runtime 的 mTLS 端口（Gateway 经此访问 T3）；ControlAddr 是控制 API 的 mTLS 端口（arch-platform.md）。 |
+| `OPENGENT_RUNTIME_ADDR` | `127.0.0.1:3773` | RuntimeAddr 是 T3 Runtime 在实例内回环上的地址。 |
+| `OPENGENT_INIT_SOCKET` | `/run/opengent/init.sock` | InitSocket 是 og-init 的 Unix 套接字。 |
 | `OPENGENT_EGRESS_PROXY` | — | EgressProxy 是执行目标注入的出站代理地址（快照访问对象存储时使用）。 |
 | `OPENGENT_INSTANCE_ID` | — | InstanceID 与 Tunnel* 是实例证书的引导配置（M2 U3、V1，所有目标）；InstanceTunnel 只在没有节点的目标上为 true，此时还要以实例证书建立实例主动隧道。 |
 | `OPENGENT_INSTANCE_TUNNEL` | — | 开关：设为 `1` 时启用。InstanceID 与 Tunnel* 是实例证书的引导配置（M2 U3、V1，所有目标）；InstanceTunnel 只在没有节点的目标上为 true，此时还要以实例证书建立实例主动隧道。 |
@@ -322,19 +322,19 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_IDENTITY_DIR` | `/var/lib/opengent-runtime/identity` | InstanceID 与 Tunnel* 是实例证书的引导配置（M2 U3、V1，所有目标）；InstanceTunnel 只在没有节点的目标上为 true，此时还要以实例证书建立实例主动隧道。 |
 | `OPENGENT_CREDENTIAL_ENDPOINT` | — | CredentialEndpoint 是模型凭据代换端点的 host:port（D-057）；为空表示不使用代换。 |
 | `OPENGENT_MODEL_ADDR` | `127.0.0.1:7447` | CredentialEndpoint 是模型凭据代换端点的 host:port（D-057）；为空表示不使用代换。 |
-| `OPENGENT_TUNNEL_ENROLL` | — |  |
-| `OPENGENT_TUNNEL_HUB` | — |  |
-| `OPENGENT_TUNNEL_SERVER_NAME` | — |  |
-| `OPENGENT_TUNNEL_CA_FINGERPRINT` | — |  |
-| `OPENGENT_TUNNEL_TOKEN` | — |  |
+| `OPENGENT_TUNNEL_ENROLL` | — | TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。 |
+| `OPENGENT_TUNNEL_HUB` | — | TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。 |
+| `OPENGENT_TUNNEL_SERVER_NAME` | — | TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。 |
+| `OPENGENT_TUNNEL_CA_FINGERPRINT` | — | TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。 |
+| `OPENGENT_TUNNEL_TOKEN` | — | TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。 |
 
 ## og-init（实例内）
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `OPENGENT_LOG_LEVEL` | `info` |  |
-| `OPENGENT_T3_BIN` | `/usr/local/bin/t3` |  |
-| `OPENGENT_RUNTIME_AGENT_BIN` | `/opt/opengent/runtime/runtime-agent` |  |
+| `OPENGENT_LOG_LEVEL` | `info` | LogLevel 取 debug / info / warn / error。 |
+| `OPENGENT_T3_BIN` | `/usr/local/bin/t3` | T3Bin / RuntimeAgentBin 是镜像中 T3 Runtime 与 Runtime Agent 的可执行文件。 |
+| `OPENGENT_RUNTIME_AGENT_BIN` | `/opt/opengent/runtime/runtime-agent` | T3Bin / RuntimeAgentBin 是镜像中 T3 Runtime 与 Runtime Agent 的可执行文件。 |
 | `OPENGENT_CODE_SERVER_BIN` | `/opt/code-server/bin/code-server` | CodeServerBin 是镜像中的 code-server（M6 C17）；IDEPort 是它在回环上的端口。 |
 | `OPENGENT_AGENT_UID` | `10001` | AgentUID / AgentGID 与 RuntimeUID / RuntimeGID 是 agent 与 og-runtime 的身份。 |
 | `OPENGENT_AGENT_GID` | 与 `OPENGENT_AGENT_UID` 相同 | AgentUID / AgentGID 与 RuntimeUID / RuntimeGID 是 agent 与 og-runtime 的身份。 |
@@ -347,6 +347,6 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `OPENGENT_BASE_URL` | `http://localhost:8080` |  |
-| `OPENGENT_API_KEY` | — |  |
-| `OPENGENT_TENANT` | — |  |
+| `OPENGENT_BASE_URL` | `http://localhost:8080` | BaseURL 是平台地址（Gateway）。 |
+| `OPENGENT_API_KEY` | — | APIKey 是 API 令牌或服务账号令牌。 |
+| `OPENGENT_TENANT` | — | Tenant 是默认租户（X-OpenGent-Tenant）。 |

@@ -773,7 +773,8 @@ type GatewayHTTP struct {
 	EnvPort int `koanf:"env_port"`
 	// RegistryURL 是平台内置镜像仓库的内部地址（例如 http://image-registry:5000）；非空时平台域名下的 /v2/ 转发到仓库
 	// （自定义镜像，CI2）。仓库自己按控制面签发的令牌鉴权，Gateway 只转发。
-	RegistryURL     string        `koanf:"registry_url"`
+	RegistryURL string `koanf:"registry_url"`
+	// ShutdownTimeout 是收到停止信号后等待进行中请求结束的上限。
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
 }
 
