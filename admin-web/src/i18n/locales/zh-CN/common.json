@@ -62,7 +62,18 @@
       "IMAGE_APPROVAL_REQUIRED": "镜像修订需要租户管理员批准。",
       "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE": "该连接不具备这项能力。",
       "OBJECT_STORAGE_NOT_CONFIGURED": "部署没有配置对象存储，不能改为使用制品。请先配置对象存储。",
-      "INVITATION_INVALID": "邀请链接无效、已过期或已使用。"
+      "INVITATION_INVALID": "邀请链接无效、已过期或已使用。",
+      "CONTINUATION_EXPIRED": "无法经模型网关继续这次回复（未知、已过期或没有被保存），请新建会话。",
+      "CONTINUATION_REVOKED": "这个会话所用的连接或路由已不再可用，请新建会话。",
+      "CONTINUATION_UNSUPPORTED": "模型网关不支持这种有状态请求。",
+      "INSTANCE_STOPPED": "实例已停止，请先启动实例。",
+      "INSTANCE_UNAVAILABLE": "实例当前不可访问。",
+      "INSTANCE_WAKE_FAILED": "实例唤醒失败。",
+      "INSTANCE_WAKING": "实例正在启动，请稍后重试。",
+      "INTERNAL": "服务器内部错误，请稍后重试；问题持续时请把请求 ID 提供给管理员。",
+      "PAYLOAD_TOO_LARGE": "请求内容过大，请减小后重试。",
+      "SSO_REQUIRED": "请使用所属租户的单点登录。",
+      "TENANT_SUSPENDED": "该租户已停用。"
     },
     "unexpected": "页面出错了",
     "network": "无法连接到服务器，请检查网络后重试。"
