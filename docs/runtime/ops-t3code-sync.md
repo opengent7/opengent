@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前基线为上游正式标签 `v0.1.10`（`7d32075e3757ded707914e2450c3e392a9665765`，2026-11-16，D-102 基线 `afff0d3efe` 之后 1078 个提交），经 t3code#76 合并进镜像 `main`（D-103）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.10`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
+当前基线为上游正式标签 `v0.1.10`（`7d32075e3757ded707914e2450c3e392a9665765`，2026-11-16，D-102 基线 `afff0d3efe` 之后 1078 个提交），经 t3code#76 合并进镜像 `main`，主仓库锁定其后包含 t3code#77（Gateway 套接字票据修复）的 `4b42f1cb7f`（D-103）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.10`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 

@@ -12,6 +12,7 @@
 - 决策：按同步手册优先选择正式标签，以 `v0.1.10` 为源码基线，在镜像 `main` 上做真实合并（t3code#76），逐文件核对 OpenGent 新增行均保留；`runtime/Dockerfile` 的 npm 回退版本改为 `t3@0.1.10`，CLI 归档构建改用 `node:26.13.1-bookworm` 与同版本的 `VP_NODE_VERSION`（pnpm 由 corepack 按 `packageManager` 安装）。
 - 合并要点：24 个冲突文件均以上游新结构为准补回 OpenGent 改动——桌面端更新的平台 feed 校验接到上游新的 `admitAfterCheck` 准入流程；平台连接断言同样覆盖上游新增的设备批准路径；Cursor 文本生成的嵌套沙箱开关移到上游按运行重试沙箱的位置；平台模型限制按 `settleRunBeforeStart` 的新参数补齐运行上下文。
 - 验证：typecheck、lint、knip、格式检查、Web 默认与 `OPENGENT_REMOTE=1` 构建通过；各包测试除与纯上游 `v0.1.10` 相同的本机环境失败外全部通过（t3code#76）。两种架构的 CLI 归档已构建，制品 `opengent/t3code:0d96247488` 已发布；`TestRealRuntimeImage`、`TestRealRuntimeMCPEndpoint` 通过，`TestRealRuntimeIDE` 用上一基线的镜像同样失败，与本次合并无关。PRD §11.6 回归（2026-11-17，本机 Compose 平台 + 真实 arm64 Runtime，`make e2e-m3` 加桌面端）：桌面端 5 个用例、成员 Web 的终端、浏览器预览、重启重连通过。发现两处与本次合并无关、上一基线同样存在的问题：成员 Web 的 RPC 套接字偶尔不带 `og_ticket`（T3 申请的是带用途的 `/api/auth/websocket-ticket/rpc`，OpenGent 的 Gateway 路由只匹配不带用途的路径；t3code#77 已修复，随下一次子模块更新带入）；桌面端用例的本地首次运行步骤没有处理上游欢迎页的导入勾选与 Start 按钮（本 PR 修正）。无模型时的"休眠 / 吊销后恢复上次草稿"两个用例在新旧基线上都失败，待查。需要真实模型回合的用例未覆盖：测试用模型供应商凭据已失效（401）。
+- 落地（2026-11-17）：子模块指针改为镜像 `main` 的 `4b42f1cb7f`（带入 t3code#77），制品 `opengent/t3code:4b42f1cb7f` 已发布，`TestRealRuntimeImage`、`TestRealRuntimeMCPEndpoint` 通过。
 - 影响：`v0.1.10` 标签上 `apps/server/package.json` 的版本仍为 0.1.9（上游在发布流程中改写版本号）。按 D-101 平台版本跟随基线，下一个 OpenGent 发布取 0.1.10。
 
 ## D-102 T3 Code 基线更新到上游 main `afff0d3efe`（v0.1.9 之后 846 个提交，2026-11-13，有效）
