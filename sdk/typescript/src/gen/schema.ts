@@ -7998,6 +7998,25 @@ export interface components {
       /** @description 是否为发起本请求的会话 */
       current: boolean;
     };
+    /**
+     * @example {
+     *       "id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "branding": {},
+     *       "quota_overrides": {},
+     *       "quotas": {},
+     *       "security_policy": {
+     *         "allow_member_capabilities": false,
+     *         "min_sandbox_level": "standard"
+     *       },
+     *       "slug": "acme",
+     *       "name": "Acme",
+     *       "status": "active",
+     *       "plan_id": "pln_default",
+     *       "default_locale": "zh-CN",
+     *       "default_timezone": "Asia/Shanghai",
+     *       "created_at": "2026-10-10T08:00:00Z"
+     *     }
+     */
     Tenant: {
       id: string;
       slug: string;
@@ -9759,6 +9778,18 @@ export interface components {
     SandboxCredentialInput: {
       api_key: string;
     };
+    /**
+     * @example {
+     *       "key_last4": "cdef",
+     *       "check": {
+     *         "ok": true,
+     *         "reachable": true,
+     *         "authorized": true,
+     *         "checked_at": "2026-10-18T08:00:00Z"
+     *       },
+     *       "updated_at": "2026-10-18T08:00:00Z"
+     *     }
+     */
     SandboxCredential: {
       key_last4: string;
       check: components["schemas"]["SandboxCheck"];
@@ -9886,6 +9917,32 @@ export interface components {
       /** @description 校验时的原始技术细节（英文，可能省略） */
       detail?: string;
     };
+    /**
+     * @example {
+     *       "kind": "token",
+     *       "api_server": "https://203.0.113.10:6443",
+     *       "token_last4": "x7Kq",
+     *       "insecure_skip_tls_verify": false,
+     *       "check": {
+     *         "ok": true,
+     *         "reachable": true,
+     *         "version": "v1.31.2",
+     *         "missing": [],
+     *         "storage_classes": [
+     *           "local-path"
+     *         ],
+     *         "runtime_classes": [],
+     *         "warnings": [
+     *           {
+     *             "code": "custom_image_pull_secret",
+     *             "message": "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限，使用自定义镜像的实例在该集群上会启动失败。请重新执行该集群的 RBAC 清单（kubectl apply -f）。"
+     *           }
+     *         ],
+     *         "checked_at": "2026-10-18T08:00:00Z"
+     *       },
+     *       "updated_at": "2026-10-18T08:00:00Z"
+     *     }
+     */
     K8sCredential: {
       /** @enum {string} */
       kind: "kubeconfig" | "token";
@@ -10064,6 +10121,30 @@ export interface components {
     InstanceClassList: {
       items: components["schemas"]["InstanceClass"][];
     };
+    /**
+     * @example {
+     *       "id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "pinned": false,
+     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "name": "my-backend-dev",
+     *       "state": "running",
+     *       "desired_state": "running",
+     *       "instance_class": "standard-2c4g",
+     *       "resources": {
+     *         "cpu_millis": 2000,
+     *         "memory_bytes": 4294967296,
+     *         "disk_bytes": 21474836480
+     *       },
+     *       "target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "node_id": "nod_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "status_reason": "",
+     *       "status_message": "",
+     *       "created_at": "2026-10-11T08:00:00Z",
+     *       "updated_at": "2026-10-11T08:01:00Z"
+     *     }
+     */
     Instance: {
       id: string;
       project_id: string;
@@ -11160,6 +11241,40 @@ export interface components {
       /** @description 显示名 */
       name?: string;
     };
+    /**
+     * @example {
+     *       "items": [
+     *         {
+     *           "id": "mvk_01jbz3k6x8q2w5e7r9t1y3u5i7",
+     *           "name": "laptop",
+     *           "project_id": "prj_01jabcdefghjkmnpqrstvwxyz0",
+     *           "project_name": "web",
+     *           "user_id": "usr_01jabcdefghjkmnpqrstvwxyz1",
+     *           "user_email": "alice@example.com",
+     *           "user_name": "Alice",
+     *           "route_group_ids": [],
+     *           "model_patterns": [
+     *             "claude-*"
+     *           ],
+     *           "last4": "k3mP",
+     *           "status": "active",
+     *           "expires_at": "2026-11-23T08:00:00Z",
+     *           "created_at": "2026-10-24T08:00:00Z"
+     *         }
+     *       ],
+     *       "policy": {
+     *         "enabled": true,
+     *         "max_ttl_days": 90,
+     *         "default_ttl_days": 30,
+     *         "gateway_available": true,
+     *         "endpoints": {
+     *           "anthropic": "https://models.example.com/m/anthropic",
+     *           "chat": "https://models.example.com/m/chat/v1",
+     *           "responses": "https://models.example.com/m/responses/v1"
+     *         }
+     *       }
+     *     }
+     */
     ModelVirtualKeyList: {
       items: components["schemas"]["ModelVirtualKey"][];
       next_page_token?: string;
@@ -11537,7 +11652,15 @@ export interface components {
       /** @enum {string} */
       tenant_default_status: "enabled" | "disabled";
     };
-    /** @description 模型网关的平台设置（D-084）。 */
+    /**
+     * @description 模型网关的平台设置（D-084）。
+     * @example {
+     *       "new_tenant_allow_model_virtual_keys": false,
+     *       "personal_tokens_manage_model_keys": false,
+     *       "audit_virtual_key_requests": false,
+     *       "effort_rounding": "up"
+     *     }
+     */
     ModelGatewaySettings: {
       /** @description 新建租户时安全策略 `allow_model_virtual_keys` 的初值（第 148 项，默认 false）。只在创建租户（含自助注册）时写入，不改变已有租户。 */
       new_tenant_allow_model_virtual_keys: boolean;
@@ -13172,6 +13295,14 @@ export interface components {
     ApproveAgentPluginVersionRequest: {
       allow_domains?: string[];
     };
+    /**
+     * @example {
+     *       "environment_url": "https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com",
+     *       "pairing_url": "https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com/pair#token=PAIRING",
+     *       "pairing_credential": "PAIRING",
+     *       "expires_at": "2026-10-11T08:05:00Z"
+     *     }
+     */
     ConnectResponse: {
       /** @description 实例地址 `{scheme}://{instanceId}.{env_domain}` */
       environment_url: string;

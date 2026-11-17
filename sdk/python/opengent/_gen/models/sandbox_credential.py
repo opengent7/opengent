@@ -31,6 +31,10 @@ T = TypeVar("T", bound="SandboxCredential")
 @_attrs_define
 class SandboxCredential:
     """ 
+        Example:
+            {'key_last4': 'cdef', 'check': {'ok': True, 'reachable': True, 'authorized': True, 'checked_at':
+                '2026-10-18T08:00:00Z'}, 'updated_at': '2026-10-18T08:00:00Z'}
+
         Attributes:
             key_last4 (str):
             check (SandboxCheck):

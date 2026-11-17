@@ -31,7 +31,10 @@ T = TypeVar("T", bound="CreateTenantResponse")
 class CreateTenantResponse:
     """ 
         Attributes:
-            tenant (Tenant):
+            tenant (Tenant):  Example: {'id': 'tnt_01j9z3k6x8q2w5e7r9t1y3u5i7', 'branding': {}, 'quota_overrides': {},
+                'quotas': {}, 'security_policy': {'allow_member_capabilities': False, 'min_sandbox_level': 'standard'}, 'slug':
+                'acme', 'name': 'Acme', 'status': 'active', 'plan_id': 'pln_default', 'default_locale': 'zh-CN',
+                'default_timezone': 'Asia/Shanghai', 'created_at': '2026-10-10T08:00:00Z'}.
             admin (CreateTenantResponseAdmin):
             default_project_id (str):
      """

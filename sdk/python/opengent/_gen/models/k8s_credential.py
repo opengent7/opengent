@@ -32,6 +32,13 @@ T = TypeVar("T", bound="K8SCredential")
 @_attrs_define
 class K8SCredential:
     """ 
+        Example:
+            {'kind': 'token', 'api_server': 'https://203.0.113.10:6443', 'token_last4': 'x7Kq', 'insecure_skip_tls_verify':
+                False, 'check': {'ok': True, 'reachable': True, 'version': 'v1.31.2', 'missing': [], 'storage_classes': ['local-
+                path'], 'runtime_classes': [], 'warnings': [{'code': 'custom_image_pull_secret', 'message': '集群内的隧道组件没有写入镜像拉取
+                Secret og-registry 的权限，使用自定义镜像的实例在该集群上会启动失败。请重新执行该集群的 RBAC 清单（kubectl apply -f）。'}], 'checked_at':
+                '2026-10-18T08:00:00Z'}, 'updated_at': '2026-10-18T08:00:00Z'}
+
         Attributes:
             kind (K8SCredentialKind):
             api_server (str):
