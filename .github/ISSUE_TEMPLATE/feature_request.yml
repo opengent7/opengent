@@ -1,0 +1,20 @@
+name: 功能建议
+description: 提出新能力或改进
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 谁（哪个角色）在什么场景下遇到了什么限制。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议的方案
+      description: 如果和 docs/design/prd-opengent.md 中的某一节相关，请注明章节。
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的其他方案

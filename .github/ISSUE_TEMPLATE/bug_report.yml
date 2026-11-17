@@ -1,0 +1,57 @@
+name: 缺陷报告
+description: 报告一个可以复现的问题
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 请先搜索已有 Issue。安全问题请走 SECURITY.md 中的私密报告流程。
+  - type: dropdown
+    id: component
+    attributes:
+      label: 组件
+      multiple: true
+      options:
+        - 控制面 Server
+        - Gateway / Tunnel Hub
+        - Node Agent
+        - K8s / K3s Operator
+        - 沙箱平台驱动
+        - Runtime Agent / og-init
+        - 出站代理
+        - Admin Web
+        - 成员客户端（Web / 桌面）
+        - SDK（Go / Python / TypeScript）
+        - 部署（Compose / Helm / 离线包）
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交
+      placeholder: v0.1.7 / e087e247
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: 执行目标
+      options: [不涉及, Docker, SSH 主机, K8s / K3s, 沙箱平台]
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 包含使用的角色（超级管理员 / 租户管理员 / 项目管理员 / 成员）与关键配置。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与错误
+      description: 错误响应的 `code` 与 `request_id`、相关组件日志。提交前删除密钥、令牌与会话内容。
+      render: text
