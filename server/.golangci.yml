@@ -27,6 +27,21 @@ linters:
           deny:
             - pkg: github.com/nats-io
               desc: add a pubsub.Bus implementation in internal/pubsub instead of importing NATS directly
+        # 分层（AGENTS.md §3.2）：domain 是纯 Go 的领域规则；授权判断在 service 中经 authz 完成，handler 只做绑定与映射。
+        domain:
+          files: ["**/internal/domain/**"]
+          deny:
+            - pkg: github.com/gin-gonic/gin
+              desc: domain is plain Go; keep HTTP in internal/http
+            - pkg: github.com/jackc/pgx
+              desc: domain is plain Go; keep database access in internal/store
+            - pkg: net/http
+              desc: domain is plain Go; keep HTTP in internal/http
+        handler:
+          files: ["**/internal/http/handler/**"]
+          deny:
+            - pkg: github.com/opengent7/opengent/server/internal/authz
+              desc: authorization decisions belong in the service layer (AGENTS.md §3.2, §3.5)
   exclusions:
     paths:
       - internal/http/gen
