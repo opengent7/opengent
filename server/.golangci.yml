@@ -12,7 +12,14 @@ linters:
     - gosec
     - misspell
     - depguard
+    - forbidigo
   settings:
+    # 配置集中在 config 包读取（AGENTS.md §3.7），因此也出现在生成的配置参考中；os.Environ 传给子进程不在此列。
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^os\.(Getenv|LookupEnv)$
+          msg: read environment variables through internal/config so they are validated and listed in REFERENCE.md
     # 基础设施依赖只出现在各自的封装包中（AGENTS.md §3.4）：业务代码经 cache.Cache、pubsub.Bus 与 lifecycle 的队列使用它们。
     depguard:
       rules:
@@ -51,6 +58,12 @@ linters:
       - internal/store/sqlc
       - proto/gen
     rules:
+      # 测试、测试工具包与端到端检查的开关不是部署配置。
+      - path: (_test\.go|^test/|test/|internal/config/|cmd/ogctl/e2e)
+        linters: [forbidigo]
+      # Go SDK 是独立模块（共用这份配置），按 AGENTS.md §7 从 OPENGENT_BASE_URL 等环境变量读取默认值。
+      - path: sdk/go/
+        linters: [forbidigo]
       # 测试代码中的固定凭据夹具、子进程、按变量读文件、监听全部地址与本地测试地址上的污点分析属于预期写法。
       - path: _test\.go
         linters: [gosec]

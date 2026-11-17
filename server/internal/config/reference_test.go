@@ -195,6 +195,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（` + "`http.addr
 		{"出站代理（egress）", "LoadEgressEnv", "EgressEntrypoint"},
 		{"Runtime Agent（runtime-agent，实例内）", "LoadRuntimeAgentEnv", "RuntimeAgentEntrypoint"},
 		{"og-init（实例内）", "LoadOGInitEnv", "OGInitEntrypoint"},
+		{"自定义镜像构建步骤（operator build-step，K8s 构建 Pod 内）", "LoadBuildStepEnv", "BuildStepEntrypoint"},
 		{"ogctl 与 SDK", "LoadOGCTLEnv", "OGCTLEntrypoint"},
 	} {
 		rows, err := entrypointRows(files, e.fn, e.typ, docs)
