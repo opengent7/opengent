@@ -32,7 +32,13 @@ T = TypeVar("T", bound="UpgradeInstanceResponse")
 class UpgradeInstanceResponse:
     """ 
         Attributes:
-            instance (Instance):
+            instance (Instance):  Example: {'id': 'ins_01j9z3k6x8q2w5e7r9t1y3u5i7', 'pinned': False, 'project_id':
+                'prj_01j9z3k6x8q2w5e7r9t1y3u5i7', 'owner_id': 'usr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'name': 'my-backend-dev',
+                'state': 'running', 'desired_state': 'running', 'instance_class': 'standard-2c4g', 'resources': {'cpu_millis':
+                2000, 'memory_bytes': 4294967296, 'disk_bytes': 21474836480}, 'target_id': 'tgt_01j9z3k6x8q2w5e7r9t1y3u5i7',
+                'node_id': 'nod_01j9z3k6x8q2w5e7r9t1y3u5i7', 'runtime_version_id': 'rtv_01j9z3k6x8q2w5e7r9t1y3u5i7',
+                'status_reason': '', 'status_message': '', 'created_at': '2026-10-11T08:00:00Z', 'updated_at':
+                '2026-10-11T08:01:00Z'}.
             operation (Union[Unset, Operation]):
             waiting_image (Union[Unset, bool]): 镜像在目标版本上的构建尚未就绪，变更已记为待生效（租户策略 `upgrade_when_image_not_ready=wait`）
      """

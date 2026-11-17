@@ -17,6 +17,10 @@ T = TypeVar("T", bound="ModelGatewaySettings")
 class ModelGatewaySettings:
     """ 模型网关的平台设置（D-084）。
 
+        Example:
+            {'new_tenant_allow_model_virtual_keys': False, 'personal_tokens_manage_model_keys': False,
+                'audit_virtual_key_requests': False, 'effort_rounding': 'up'}
+
         Attributes:
             new_tenant_allow_model_virtual_keys (bool): 新建租户时安全策略 `allow_model_virtual_keys` 的初值（第 148 项，默认
                 false）。只在创建租户（含自助注册）时写入，不改变已有租户。

@@ -31,6 +31,15 @@ T = TypeVar("T", bound="ModelVirtualKeyList")
 @_attrs_define
 class ModelVirtualKeyList:
     """ 
+        Example:
+            {'items': [{'id': 'mvk_01jbz3k6x8q2w5e7r9t1y3u5i7', 'name': 'laptop', 'project_id':
+                'prj_01jabcdefghjkmnpqrstvwxyz0', 'project_name': 'web', 'user_id': 'usr_01jabcdefghjkmnpqrstvwxyz1',
+                'user_email': 'alice@example.com', 'user_name': 'Alice', 'route_group_ids': [], 'model_patterns': ['claude-*'],
+                'last4': 'k3mP', 'status': 'active', 'expires_at': '2026-11-23T08:00:00Z', 'created_at':
+                '2026-10-24T08:00:00Z'}], 'policy': {'enabled': True, 'max_ttl_days': 90, 'default_ttl_days': 30,
+                'gateway_available': True, 'endpoints': {'anthropic': 'https://models.example.com/m/anthropic', 'chat':
+                'https://models.example.com/m/chat/v1', 'responses': 'https://models.example.com/m/responses/v1'}}}
+
         Attributes:
             items (list['ModelVirtualKey']):
             policy (ModelVirtualKeyPolicy):

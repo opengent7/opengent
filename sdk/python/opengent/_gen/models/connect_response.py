@@ -13,6 +13,11 @@ T = TypeVar("T", bound="ConnectResponse")
 @_attrs_define
 class ConnectResponse:
     """ 
+        Example:
+            {'environment_url': 'https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com', 'pairing_url':
+                'https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com/pair#token=PAIRING', 'pairing_credential': 'PAIRING',
+                'expires_at': '2026-10-11T08:05:00Z'}
+
         Attributes:
             environment_url (str): 实例地址 `{scheme}://{instanceId}.{env_domain}`
             pairing_url (str): T3 的配对链接（凭据在 URL 片段中，不会发送到服务器日志）
