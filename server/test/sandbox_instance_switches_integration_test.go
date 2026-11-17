@@ -331,9 +331,9 @@ func (d *reapplyDriver) ReapplyTunnelEgress(_ context.Context, t sandbox.Target,
 	if t.APIKey != "good-key" {
 		return sandbox.ErrEgressReapplyUnsupported
 	}
-	d.fakeSandboxPlatform.mu.Lock()
+	d.mu.Lock()
 	_, running := d.running[inst.ID]
-	d.fakeSandboxPlatform.mu.Unlock()
+	d.mu.Unlock()
 	if !running {
 		return sandbox.ErrNoRunningSandbox
 	}

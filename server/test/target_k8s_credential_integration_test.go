@@ -41,7 +41,7 @@ func TestTargetK8sCredential(t *testing.T) {
 			var review authorizationv1.SelfSubjectAccessReview
 			_ = json.NewDecoder(r.Body).Decode(&review)
 			a := review.Spec.ResourceAttributes
-			review.Status.Allowed = allowAll.Load() || !(a.Resource == "daemonsets" && a.Verb == "create")
+			review.Status.Allowed = allowAll.Load() || a.Resource != "daemonsets" || a.Verb != "create"
 			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
 			_ = json.NewEncoder(w).Encode(review)
 		case strings.HasSuffix(r.URL.Path, "/storageclasses"):

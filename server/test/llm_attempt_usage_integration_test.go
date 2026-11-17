@@ -330,7 +330,7 @@ func TestLLMUsageCrossHourCorrection(t *testing.T) {
 	now := time.Now().UTC()
 	old := now.Truncate(time.Hour).Add(-5 * time.Hour)
 	recent := now.Truncate(time.Hour).Add(-time.Hour)
-	record := func(tenantID string, e gateway.ModelRequestEvent) {
+	record := func(_ string, e gateway.ModelRequestEvent) {
 		t.Helper()
 		if err := svc.RecordModelRequest(ctx, e); err != nil {
 			t.Fatal(err)
