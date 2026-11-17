@@ -357,7 +357,7 @@ func (s *CustomImageService) Rescan(ctx context.Context, buildID string) (Custom
 		return CustomImageBuildView{}, fmt.Errorf("rescan build %s: %w", buildID, err)
 	}
 	if s.enqueueBuild != nil {
-		_ = s.enqueueBuild(ctx)
+		_ = s.enqueueBuild(ctx) // 派发失败不影响已排队的构建：周期清扫任务会再次派发
 	}
 	return out, nil
 }
