@@ -225,7 +225,9 @@ func TestSecurityPolicyConcurrentUpdates(t *testing.T) {
 		}
 		return c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", body, bearer(w.adminA))
 	}
-	t.Cleanup(func() { put(map[string]any{"hide_tenant_egress_rules": false, "targets_require_project_membership": false}) })
+	t.Cleanup(func() {
+		put(map[string]any{"hide_tenant_egress_rules": false, "targets_require_project_membership": false})
+	})
 	for round := range 15 {
 		expect(t, put(map[string]any{"hide_tenant_egress_rules": false, "targets_require_project_membership": false}), http.StatusOK, "")
 		var wg sync.WaitGroup

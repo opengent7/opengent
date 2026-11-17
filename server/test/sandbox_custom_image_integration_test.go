@@ -345,12 +345,12 @@ func TestSandboxCustomImageOnDaytona(t *testing.T) {
 	f.PullAuth = func(image, user, pass string) bool { return p.reg.canPull(image, user, pass) }
 	runtimeAddr, _ := startFakeRuntimeAgent(t, p.nodePlatform)
 	startFakeDaytonaRuntime(t, p.lifecyclePlatform, f, runtimeAddr)
-	real := &daytona.Driver{HTTP: f.Client(), PollInterval: 20 * time.Millisecond, Resolve: fakeDaytonaResolve, Templates: p.built.Targets}
+	daytonaDriver := &daytona.Driver{HTTP: f.Client(), PollInterval: 20 * time.Millisecond, Resolve: fakeDaytonaResolve, Templates: p.built.Targets}
 	use := func(d sandbox.Driver) {
 		p.built.Lifecycle.Sandboxes.Drivers["daytona"] = d
 		p.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"daytona": d})
 	}
-	use(noCustomImages{real})
+	use(noCustomImages{daytonaDriver})
 	p.allowSaaS(t)
 
 	r := c.do(http.MethodPost, "/targets", map[string]any{"name": "daytona", "type": "sandbox", "sandbox": map[string]any{
@@ -384,7 +384,7 @@ func TestSandboxCustomImageOnDaytona(t *testing.T) {
 	require.Contains(t, failed.str("status_message"), "custom image")
 
 	// 驱动支持：平台仓库以租户前缀登记到组织，snapshot 由构建准备，实例运行。
-	use(real)
+	use(daytonaDriver)
 	r = create("dtn-img", false)
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)

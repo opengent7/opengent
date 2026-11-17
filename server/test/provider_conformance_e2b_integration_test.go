@@ -166,7 +166,7 @@ func (h *e2bHarness) runOnce(ctx context.Context, base, id, host, token, cmd str
 	msg, _ := json.Marshal(map[string]any{"process": map[string]any{"cmd": "/bin/sh", "args": []string{"-c", cmd}}})
 	var body bytes.Buffer
 	body.WriteByte(0)
-	_ = binary.Write(&body, binary.BigEndian, uint32(len(msg)))
+	_ = binary.Write(&body, binary.BigEndian, uint32(len(msg))) //nolint:gosec // 测试消息只有几十字节
 	body.Write(msg)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/process.Process/Start", &body)
 	req.Header.Set("Content-Type", "application/connect+json")

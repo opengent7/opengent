@@ -60,7 +60,7 @@ func (h *k8sHarness) Provider() lifecycle.Provider  { return h.p }
 func (h *k8sHarness) PlatformCert() tls.Certificate { return h.cert }
 func (h *k8sHarness) Timeout() time.Duration        { return 3 * time.Minute }
 
-func (h *k8sHarness) NewInstance(t *testing.T) provider.EnsureRequest {
+func (h *k8sHarness) NewInstance(_ *testing.T) provider.EnsureRequest {
 	id := ids.New(ids.Instance)
 	return provider.EnsureRequest{
 		Instance:  provider.Instance{ID: id, TenantID: h.tenantID, ProjectID: h.projectID, NodeID: h.nodeID, TargetID: h.targetID},

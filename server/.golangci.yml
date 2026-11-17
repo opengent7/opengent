@@ -2,6 +2,9 @@
 version: "2"
 run:
   timeout: 5m
+  # 集成测试（//go:build integration）也要检查：该标签只增加文件，普通文件照常参与。
+  build-tags:
+    - integration
 linters:
   default: standard
   enable:
@@ -47,6 +50,11 @@ linters:
       - internal/http/gen
       - internal/store/sqlc
       - proto/gen
+    rules:
+      # 测试代码中的固定凭据夹具、子进程、按变量读文件、监听全部地址与本地测试地址上的污点分析属于预期写法。
+      - path: _test\.go
+        linters: [gosec]
+        text: "G(101|102|204|304|702|703|704|710):"
 formatters:
   enable:
     - gofumpt

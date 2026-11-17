@@ -33,7 +33,7 @@ var (
 	_ sandbox.EgressApplier = (*platformEgressDriver)(nil)
 )
 
-func newPlatformEgressDriver(t *testing.T, base *fakeSandboxPlatform) *platformEgressDriver {
+func newPlatformEgressDriver(_ *testing.T, base *fakeSandboxPlatform) *platformEgressDriver {
 	return &platformEgressDriver{fakeSandboxPlatform: base, spec: provider.EgressSpec{
 		Domains: true, Wildcards: true, DomainPorts: []uint16{80, 443}, PlainHTTP: true, DenyCIDRs: true, PrivateDenied: true, OpenResolver: true,
 	}}

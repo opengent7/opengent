@@ -24,10 +24,10 @@ func TestAgentPackageMountsOnDocker(t *testing.T) {
 	ctx := context.Background()
 	cache := t.TempDir()
 	sha := strings.Repeat("ab", 32)
-	if err := os.MkdirAll(filepath.Join(cache, sha), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(cache, sha), 0o755); err != nil { //nolint:gosec // 容器内非 root 用户读取挂载的制品
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cache, sha, "hello"), []byte("from-package\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, sha, "hello"), []byte("from-package\n"), 0o644); err != nil { //nolint:gosec // 同上
 		t.Fatal(err)
 	}
 	p, err := New(Options{

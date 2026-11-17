@@ -291,7 +291,7 @@ func TestAgentPackagesInstanceFlow(t *testing.T) {
 	}
 	warnings := func() []map[string]any {
 		var out []map[string]any
-		for _, wv := range instanceWarnings(t, ctx, w.tenantA, instID) {
+		for _, wv := range instanceWarnings(ctx, t, w.tenantA, instID) {
 			if wv["code"] == "agent_package_unavailable" {
 				out = append(out, wv)
 			}
@@ -318,7 +318,7 @@ func TestAgentPackagesInstanceFlow(t *testing.T) {
 }
 
 // instanceWarnings 返回实例的 instance.warning 事件数据（按顺序）。
-func instanceWarnings(t *testing.T, ctx context.Context, tenantID, instID string) []map[string]any {
+func instanceWarnings(ctx context.Context, t *testing.T, tenantID, instID string) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	err := db.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
