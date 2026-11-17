@@ -1,6 +1,7 @@
 import i18n from "i18next";
 import ICU from "i18next-icu";
 import { initReactI18next } from "react-i18next";
+import { z } from "zod";
 
 export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -22,6 +23,19 @@ export const resources: Record<string, Record<string, Record<string, unknown>>> 
 for (const [path, messages] of Object.entries(localeFiles)) {
   const [, , locale = "", file = ""] = path.split("/");
   (resources[locale] ??= {})[file.replace(/\.json$/, "")] = messages;
+}
+
+/**
+ * 表单校验中没有写明文案的规则（例如 .max(100)）显示 Zod 自带的提示：按界面语言切换 Zod 的语言（AGENTS.md §5）。
+ * 新增语言时在这里加上对应的 Zod 语言，否则类型检查失败。
+ */
+const ZOD_LOCALES: Record<Locale, typeof z.locales.en> = {
+  "zh-CN": z.locales.zhCN,
+  "en-US": z.locales.en,
+};
+
+function applyZodLocale(lng: string) {
+  if (isLocale(lng)) z.config(ZOD_LOCALES[lng]());
 }
 
 export function isLocale(v: unknown): v is Locale {
@@ -81,6 +95,8 @@ export function onUserLocaleChange(listener: (locale: Locale) => void): () => vo
 }
 
 export function initI18n(locale: Locale = detectLocale()) {
+  applyZodLocale(locale);
+  i18n.on("languageChanged", applyZodLocale);
   void i18n
     .use(ICU)
     .use(initReactI18next)
