@@ -214,6 +214,7 @@ const lockInstanceTunnelTokenByHash = `-- name: LockInstanceTunnelTokenByHash :o
 SELECT id, tenant_id, instance_id, token_hash, expires_at, used_at, created_at, updated_at FROM instance_tunnel_tokens WHERE token_hash = $1 FOR UPDATE
 `
 
+// scope: credential 以一次性引导令牌的摘要定位实例。
 func (q *Queries) LockInstanceTunnelTokenByHash(ctx context.Context, tokenHash string) (InstanceTunnelToken, error) {
 	row := q.db.QueryRow(ctx, lockInstanceTunnelTokenByHash, tokenHash)
 	var i InstanceTunnelToken
@@ -239,6 +240,7 @@ type MarkInstanceTunnelTokenUsedParams struct {
 	UsedAt pgtype.Timestamptz
 }
 
+// scope: credential 兑换引导令牌后标为已使用。
 func (q *Queries) MarkInstanceTunnelTokenUsed(ctx context.Context, arg MarkInstanceTunnelTokenUsedParams) error {
 	_, err := q.db.Exec(ctx, markInstanceTunnelTokenUsed, arg.ID, arg.UsedAt)
 	return err
@@ -257,6 +259,7 @@ type RenewInstanceTunnelCertSerialParams struct {
 	ClosedStates []string
 }
 
+// scope: identity 实例以当前证书续期，按证书中的实例 ID 与序列号定位。
 // 证书续期：只有当前证书可以换新，且实例未处于删除流程。
 func (q *Queries) RenewInstanceTunnelCertSerial(ctx context.Context, arg RenewInstanceTunnelCertSerialParams) (int64, error) {
 	result, err := q.db.Exec(ctx, renewInstanceTunnelCertSerial,

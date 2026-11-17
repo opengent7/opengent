@@ -505,6 +505,7 @@ type DeleteExpiredImageBuildLogsParams struct {
 	MaxRows int32
 }
 
+// scope: platform 定期清理过期的构建日志。
 // 平台作用域的清扫：删除超过保留期的日志分块（每次一批）。
 func (q *Queries) DeleteExpiredImageBuildLogs(ctx context.Context, arg DeleteExpiredImageBuildLogsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredImageBuildLogs, arg.Cutoff, arg.MaxRows)
@@ -1591,6 +1592,7 @@ type ListOverdueImageBuildsParams struct {
 	LostBefore   pgtype.Timestamptz
 }
 
+// scope: platform 构建调度扫描超时的构建。
 // 平台作用域的清扫：超过截止时间、取消请求超过宽限期，或构建机长时间没有回报的进行中构建。
 func (q *Queries) ListOverdueImageBuilds(ctx context.Context, arg ListOverdueImageBuildsParams) ([]CustomImageBuild, error) {
 	rows, err := q.db.Query(ctx, listOverdueImageBuilds, arg.Now, arg.CancelBefore, arg.LostBefore)
@@ -1775,6 +1777,7 @@ SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id,
 `
 
 // ---------- 构建流水线（CI3，plan-custom-images.md 第四节） ----------
+// scope: platform 构建调度扫描排队中的构建（跨租户的构建队列）。
 // 平台作用域的派发任务：排队中的构建，按创建顺序（跨租户；每租户并发由调用方按 CountActiveImageBuildsByTenant 限制）。
 func (q *Queries) ListQueuedImageBuilds(ctx context.Context, maxRows int32) ([]CustomImageBuild, error) {
 	rows, err := q.db.Query(ctx, listQueuedImageBuilds, maxRows)
@@ -2754,6 +2757,7 @@ type TouchImageBuildsOfNodeParams struct {
 	Ids           []string
 }
 
+// scope: identity 构建机按节点证书中的节点 ID 回报进行中的构建。
 // 平台作用域：构建机心跳中列出的进行中构建（证明构建仍在执行），只更新派发给该节点的构建。
 func (q *Queries) TouchImageBuildsOfNode(ctx context.Context, arg TouchImageBuildsOfNodeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, touchImageBuildsOfNode, arg.Now, arg.BuilderNodeID, arg.Ids)

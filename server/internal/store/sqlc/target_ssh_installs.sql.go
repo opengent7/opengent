@@ -92,6 +92,7 @@ SET status = 'failed', error = 'the installation was interrupted', finished_at =
 WHERE status IN ('pending', 'running') AND updated_at < $1
 `
 
+// scope: platform 定期把超时的 SSH 安装标为失败。
 // 控制面重启等原因中断、超过时限仍未结束的安装标记为失败（并删除不保留的凭据）。
 func (q *Queries) FailStaleSSHInstalls(ctx context.Context, before pgtype.Timestamptz) error {
 	_, err := q.db.Exec(ctx, failStaleSSHInstalls, before)

@@ -119,6 +119,7 @@ ORDER BY last_seen_at DESC, id DESC
 LIMIT sqlc.arg('page_limit');
 
 -- name: PruneEgressBlocks :execrows
+-- scope: platform 定期清理过期的出站拦截记录。
 -- 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
 DELETE FROM egress_blocks WHERE created_at < $1;
 

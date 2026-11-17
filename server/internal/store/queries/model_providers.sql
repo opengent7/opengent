@@ -48,6 +48,7 @@ SELECT count(*) FROM model_providers WHERE tenant_id = $1 AND secret_id = $2;
 SELECT * FROM model_providers WHERE tenant_id = $1 AND secret_id = $2 ORDER BY id;
 
 -- name: ListLegacyModelProviderKeys :many
+-- scope: platform 控制面启动时把旧供应商的 Key 迁移为密钥。
 -- 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
 SELECT * FROM model_providers WHERE secret_id IS NULL AND api_key_enc IS NOT NULL;
 

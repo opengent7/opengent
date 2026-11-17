@@ -106,20 +106,24 @@ VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING *;
 
 -- name: GetRegistrationTokenByHash :one
+-- scope: credential 以注册令牌的摘要定位。
 -- 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
 SELECT * FROM registration_tokens WHERE token_hash = $1 FOR UPDATE;
 
 -- name: MarkRegistrationTokenUsed :exec
+-- scope: credential 兑换注册令牌后标为已使用。
 UPDATE registration_tokens SET used_at = $2, node_id = $3 WHERE id = $1;
 
 -- name: CreateTargetNode :exec
 INSERT INTO target_nodes (id, tenant_id, target_id, hostname, agent_version, arch) VALUES ($1, $2, $3, $4, $5, $6);
 
 -- name: GetNodeByID :one
+-- scope: identity 节点隧道按节点证书中的节点 ID 定位。
 -- 平台作用域内调用（隧道连接只知道节点 ID）。
 SELECT * FROM target_nodes WHERE id = $1;
 
 -- name: UpdateNodeOnConnect :execrows
+-- scope: identity 节点隧道按节点证书中的节点 ID 定位。
 UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12,
@@ -129,6 +133,7 @@ SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_fac
 WHERE id = $1;
 
 -- name: UpdateNodeInfo :execrows
+-- scope: identity 节点隧道按节点证书中的节点 ID 定位。
 -- 节点在连接期间重新上报的能力（与 UpdateNodeOnConnect 相同的列，不改连接时间与防火墙状态）。
 UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
@@ -136,9 +141,11 @@ SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_fac
 WHERE id = $1;
 
 -- name: UpdateNodeHeartbeat :execrows
+-- scope: identity 节点隧道按节点证书中的节点 ID 定位。
 UPDATE target_nodes SET used = $2, running_instances = $3, last_heartbeat_at = $4 WHERE id = $1;
 
 -- name: MarkNodeDisconnected :exec
+-- scope: identity 节点隧道按节点证书中的节点 ID 定位。
 -- 只清除本会话写入的连接时间：同一节点的新会话（本副本或其他副本）已重新记录连接时保持在线。
 UPDATE target_nodes SET connected_at = NULL, updated_at = now() WHERE id = $1 AND connected_at = sqlc.arg('connected_at');
 
@@ -306,6 +313,7 @@ WHERE (sqlc.narg('target_id')::text IS NULL OR g.target_id = sqlc.narg('target_i
 ORDER BY g.created_at, g.id;
 
 -- name: DeletePoolGrant :one
+-- scope: platform 超级管理员管理资源池授权。
 DELETE FROM target_pool_grants WHERE id = $1 RETURNING *;
 
 -- name: InstanceOnPool :one
@@ -316,6 +324,7 @@ SELECT EXISTS (
 )::boolean;
 
 -- name: CountLiveInstancesOnTarget :one
+-- scope: platform 资源池机器上是各使用者租户的实例。
 -- 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
 SELECT count(*) FROM agent_instances WHERE target_id = sqlc.arg('target_id') AND state <> 'purged';
 
@@ -337,6 +346,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state = 'run
   AND state_changed_at = sqlc.arg('state_changed_at');
 
 -- name: CountRestartingInstancesByTarget :many
+-- scope: platform 计划内重启按目标限制并发，跨租户。
 -- 各目标上正在重启的实例数（M7-5：计划内重启按目标限制并发，避免同时重启大批实例）。跨租户，只在平台作用域中调用。
 SELECT target_id::text AS target_id, count(*)::int AS restarting
 FROM agent_instances

@@ -16,6 +16,7 @@ DELETE FROM http_idempotency_records WHERE expires_at <= $1
 `
 
 // Platform maintenance runs only through WithPlatformScope.
+// scope: platform 定期清理过期的幂等记录。
 func (q *Queries) PruneExpiredHTTPIdempotency(ctx context.Context, expiresAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneExpiredHTTPIdempotency, expiresAt)
 	if err != nil {
@@ -28,6 +29,7 @@ const pruneExpiredOIDCStates = `-- name: PruneExpiredOIDCStates :exec
 DELETE FROM oidc_login_states WHERE expires_at <= $1
 `
 
+// scope: platform 定期清理过期的 OIDC 登录状态。
 func (q *Queries) PruneExpiredOIDCStates(ctx context.Context, expiresAt pgtype.Timestamptz) error {
 	_, err := q.db.Exec(ctx, pruneExpiredOIDCStates, expiresAt)
 	return err

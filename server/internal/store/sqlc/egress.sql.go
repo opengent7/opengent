@@ -929,6 +929,7 @@ const pruneEgressBlocks = `-- name: PruneEgressBlocks :execrows
 DELETE FROM egress_blocks WHERE created_at < $1
 `
 
+// scope: platform 定期清理过期的出站拦截记录。
 // 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
 func (q *Queries) PruneEgressBlocks(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneEgressBlocks, createdAt)

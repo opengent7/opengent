@@ -140,6 +140,7 @@ INSERT INTO usage_rollup_state (id, last_period) VALUES (1, $1)
 ON CONFLICT (id) DO UPDATE SET last_period = EXCLUDED.last_period, updated_at = now();
 
 -- name: EarliestUsageEvent :one
+-- scope: platform 用量汇总任务确定起点。
 -- 第一次汇总从最早的原始事件开始。
 SELECT coalesce(min(started_at), sqlc.arg('fallback')::timestamptz)::timestamptz FROM usage_events;
 
@@ -159,10 +160,12 @@ GROUP BY 1, 2
 ORDER BY 1, 2;
 
 -- name: PruneUsageEvents :execrows
+-- scope: platform 定期清理已汇总的用量事件。
 -- 删除超过保留期（30 天）的原始事件；仍在运行的区间保留（平台作用域的系统维护）。
 DELETE FROM usage_events WHERE coalesce(ended_at, started_at) < $1 AND NOT (kind = 'running' AND ended_at IS NULL);
 
 -- name: PruneUsageRecords :execrows
+-- scope: platform 定期清理过期的用量记录。
 -- 删除超过保留期（13 个月）的小时汇总。
 DELETE FROM usage_records WHERE period_start < $1;
 

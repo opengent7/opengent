@@ -1021,6 +1021,7 @@ ORDER BY id
 LIMIT 500
 `
 
+// scope: platform 回收任务扫描到期的归档实例。
 // 归档保留期已过的实例，以及已清除但回收快照尚未删除干净的实例（平台作用域的系统任务）。
 func (q *Queries) ListExpiredArchives(ctx context.Context, now pgtype.Timestamptz) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listExpiredArchives, now)
@@ -1117,6 +1118,7 @@ type ListIdleCandidatesParams struct {
 	MaxRows             int32
 }
 
+// scope: platform 空闲休眠任务扫描候选实例。
 // 空闲休眠的候选（平台作用域的系统任务，跨租户）：运行中、且最近活跃时间（访问、转为运行、保持唤醒截止中最晚者）
 // 早于 cutoff 的实例。是否真正空闲由调用方按生效策略与实例内活跃度判定。
 func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error) {
@@ -1608,6 +1610,7 @@ type ListReclaimCandidatesParams struct {
 	MaxRows int32
 }
 
+// scope: platform 长期未用回收任务扫描候选实例。
 // 长期未用回收的候选（平台作用域的系统任务，跨租户）：休眠或停止、未钉住，最近活跃时间（访问或创建中较晚者）早于
 // cutoff。是否到期、发哪一次提醒由调用方按生效策略判定。
 func (q *Queries) ListReclaimCandidates(ctx context.Context, arg ListReclaimCandidatesParams) ([]AgentInstance, error) {

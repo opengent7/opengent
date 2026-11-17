@@ -306,6 +306,7 @@ WHERE u.status IN ('succeeded', 'built', 'rejected', 'failed') AND u.image_ref <
 // 进行中的验证；已发布修订在 published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。
 // 被拒绝或失败、但已推送产物的构建从不保留（豁免只能在回收前进行）。重新被保留的构建清除标记。
 // 跨租户的平台清扫任务，在平台作用域下执行。
+// scope: platform 镜像仓库回收时检查跨租户的构建引用。
 func (q *Queries) SweepImageBuildReferences(ctx context.Context, now pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, sweepImageBuildReferences, now)
 	if err != nil {

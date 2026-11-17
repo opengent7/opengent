@@ -68,6 +68,7 @@ HAVING sum(l.size) > 0;
 -- 被拒绝或失败、但已推送产物的构建从不保留（豁免只能在回收前进行）。重新被保留的构建清除标记。
 -- 跨租户的平台清扫任务，在平台作用域下执行。
 -- name: SweepImageBuildReferences :execrows
+-- scope: platform 镜像仓库回收时检查跨租户的构建引用。
 WITH retained AS (
     SELECT b.id FROM custom_image_builds b
     WHERE b.image_ref <> '' AND EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id AND i.state <> 'purged')

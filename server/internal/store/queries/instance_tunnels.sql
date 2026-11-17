@@ -7,9 +7,11 @@ VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
 
 -- name: LockInstanceTunnelTokenByHash :one
+-- scope: credential 以一次性引导令牌的摘要定位实例。
 SELECT * FROM instance_tunnel_tokens WHERE token_hash = $1 FOR UPDATE;
 
 -- name: MarkInstanceTunnelTokenUsed :exec
+-- scope: credential 兑换引导令牌后标为已使用。
 UPDATE instance_tunnel_tokens SET used_at = $2, updated_at = now() WHERE id = $1;
 
 -- name: GetInstanceTunnelIdentity :one
@@ -20,6 +22,7 @@ SELECT id, tenant_id, target_id, state, tunnel_cert_serial FROM agent_instances 
 UPDATE agent_instances SET tunnel_cert_serial = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2;
 
 -- name: RenewInstanceTunnelCertSerial :execrows
+-- scope: identity 实例以当前证书续期，按证书中的实例 ID 与序列号定位。
 -- 证书续期：只有当前证书可以换新，且实例未处于删除流程。
 UPDATE agent_instances SET tunnel_cert_serial = sqlc.arg('new_serial'), updated_at = now()
 WHERE id = sqlc.arg('id') AND tunnel_cert_serial = sqlc.arg('old_serial') AND tunnel_cert_serial <> ''

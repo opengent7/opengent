@@ -7,6 +7,7 @@ SELECT * FROM instance_events WHERE tenant_id = $1 AND seq > $2 ORDER BY seq LIM
 SELECT EXISTS (SELECT 1 FROM instance_events WHERE tenant_id = $1 AND seq = $2);
 
 -- name: PruneInstanceEvents :execrows
+-- scope: platform 定期清理过期的实例事件。
 -- 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
 DELETE FROM instance_events WHERE created_at < $1;
 
