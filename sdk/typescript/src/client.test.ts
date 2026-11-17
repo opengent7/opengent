@@ -269,6 +269,54 @@ describe("retries", () => {
   });
 });
 
+describe("idempotency follows the contract", () => {
+  const unavailable = () => json(503, { error: { code: "UNAVAILABLE", message: "x" } });
+  const token = { name: "ci", scopes: ["read" as const], expires_in_days: 30 };
+
+  it("does not add a key to or retry writes that return one-time credentials", async () => {
+    const { fetch, calls } = mockFetch(unavailable);
+    const client = createClient({
+      baseUrl: "https://og.test",
+      apiKey: "ogsa_test",
+      fetch,
+      retry: { attempts: 3, baseDelayMs: 1 },
+    });
+    await expect(client.me.createMyAPIToken({ body: token })).rejects.toBeInstanceOf(
+      OpenGentApiError,
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.headers.has("Idempotency-Key")).toBe(false);
+
+    // 显式提供的键不会让服务端不重放的接口变为可重试。
+    await expect(
+      client.me.createMyAPIToken({ body: token, headers: { "Idempotency-Key": "k" } }),
+    ).rejects.toBeInstanceOf(OpenGentApiError);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("adds a key to and retries PATCH and DELETE declared in the contract", async () => {
+    const { fetch, calls } = mockFetch(unavailable);
+    const client = createClient({
+      baseUrl: "https://og.test/",
+      apiKey: "ogsa_test",
+      fetch,
+      retry: { attempts: 2, baseDelayMs: 1 },
+    });
+    await expect(
+      client.projects.update({ path: { project: "prj_1" }, body: { name: "x" } }),
+    ).rejects.toBeInstanceOf(OpenGentApiError);
+    await expect(client.projects.delete({ path: { project: "prj_1" } })).rejects.toBeInstanceOf(
+      OpenGentApiError,
+    );
+    expect(calls.map((c) => [c.method, c.headers.has("Idempotency-Key")])).toEqual([
+      ["PATCH", true],
+      ["PATCH", true],
+      ["DELETE", true],
+      ["DELETE", true],
+    ]);
+  });
+});
+
 describe("helpers", () => {
   it("paginates through next_page_token", async () => {
     const pages: Record<string, { items: number[]; next_page_token?: string }> = {

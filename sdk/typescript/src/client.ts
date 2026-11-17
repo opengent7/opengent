@@ -1,6 +1,7 @@
 import createFetchClient, { type Client } from "openapi-fetch";
 
 import { OpenGentApiError } from "./errors";
+import { idempotentWrites } from "./gen/idempotency";
 import { operations } from "./gen/operations";
 import type { paths } from "./gen/schema";
 import type { Resources } from "./types";
@@ -28,11 +29,14 @@ export type ClientOptions = {
   onSessionExpired?: () => void;
   /** 自定义 fetch（测试或特殊运行环境）。 */
   fetch?: typeof fetch;
-  /** 重试：网络错误与 429 / 502 / 503 / 504，只对幂等请求（GET / HEAD / PUT / DELETE 或带 Idempotency-Key 的请求）。 */
+  /**
+   * 重试：网络错误与 429 / 502 / 503 / 504，只对 GET / HEAD，或契约声明了 Idempotency-Key 且带着它的写请求。
+   */
   retry?: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number };
   /**
-   * 为已认证的 POST / PATCH 自动生成 Idempotency-Key（默认开启），写请求的重试不会重复执行。服务端只对已认证的写请求
-   * 保存幂等记录，因此登录、SSO 验证等公开接口不自动添加（也就不会自动重试）。
+   * 为契约声明了 Idempotency-Key 的已认证写请求自动生成幂等键（默认开启），重试时复用同一个，写请求不会重复执行。公开写接口
+   * 与返回一次性凭据的接口（个人 API Token、服务账号 Key、注册令牌、Gateway 票据、实例配对、创建租户等）不声明，服务端不
+   * 重放它们：不附加幂等键，即使调用方显式提供也不自动重试。
    */
   autoIdempotency?: boolean;
 };
@@ -40,7 +44,24 @@ export type ClientOptions = {
 export const API_PREFIX = "/api/v1";
 const TENANT_HEADER = "X-OpenGent-Tenant";
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
-const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "PUT", "DELETE"]);
+const IDEMPOTENT_WRITES = idempotentWrites.map(([method, template]) => ({
+  method,
+  pattern: new RegExp(
+    `^${template
+      .split(/\{[^}]+\}/)
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("[^/]+")}$`,
+  ),
+}));
+
+/** 契约是否为该写请求声明了 Idempotency-Key（与 Go SDK 的 supportsIdempotency 同一规则）；未知路径按不支持处理。 */
+function supportsIdempotency(req: Request): boolean {
+  const { pathname } = new URL(req.url);
+  const i = pathname.indexOf(`${API_PREFIX}/`);
+  if (i < 0) return false;
+  const path = pathname.slice(i + API_PREFIX.length);
+  return IDEMPOTENT_WRITES.some((w) => w.method === req.method && w.pattern.test(path));
+}
 
 function env(name: string): string | undefined {
   const p = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
@@ -130,8 +151,8 @@ export class Session {
   private withIdempotencyKey(req: Request): Request {
     if (
       this.options.autoIdempotency === false ||
-      (req.method !== "POST" && req.method !== "PATCH") ||
-      req.headers.has("Idempotency-Key")
+      req.headers.has("Idempotency-Key") ||
+      !supportsIdempotency(req)
     )
       return req;
     const headers = new Headers(req.headers);
@@ -141,7 +162,10 @@ export class Session {
 
   private async withRetry(req: Request): Promise<Response> {
     const { attempts = 3, baseDelayMs = 200, maxDelayMs = 5000 } = this.options.retry ?? {};
-    const retryable = IDEMPOTENT_METHODS.has(req.method) || req.headers.has("Idempotency-Key");
+    const retryable =
+      req.method === "GET" ||
+      req.method === "HEAD" ||
+      (req.headers.has("Idempotency-Key") && supportsIdempotency(req));
     for (let attempt = 1; ; attempt++) {
       const last = !retryable || attempt >= attempts;
       try {
