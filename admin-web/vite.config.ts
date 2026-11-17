@@ -61,7 +61,7 @@ export default defineConfig({
   // understand the user client (mobile/runtime) stay in the t3code submodule.
   lint: {
     ignorePatterns: ["dist", "node_modules", "**/routeTree.gen.ts"],
-    plugins: ["eslint", "oxc", "react", "unicorn", "typescript"],
+    plugins: ["eslint", "oxc", "react", "unicorn", "typescript", "jsx-a11y"],
     jsPlugins: ["@shadcn/lint"],
     settings: { shadcn: { ui: "~/components/ui" } },
     categories: { correctness: "error", suspicious: "warn", perf: "warn" },
@@ -78,6 +78,13 @@ export default defineConfig({
       "react/no-unstable-nested-components": ["error", { allowAsProps: true }],
       "react/static-components": "error",
       "react/capitalized-calls": "error",
+      // jsx-a11y（AGENTS.md §4.3）：保留 alt、ARIA 属性与角色、空链接等规则。以下规则在本仓库只产生误报或属于写法偏好：
+      // Base UI 的 render 属性（render={<a />}）让规则看不到按钮文字；可滚动的日志区域需要 tabIndex 才能用键盘滚动；
+      // role="status" 改为 <output> 与对话框首个输入框自动聚焦是写法选择，不是可访问性缺陷。
+      "jsx-a11y/control-has-associated-label": "off",
+      "jsx-a11y/no-noninteractive-tabindex": "off",
+      "jsx-a11y/prefer-tag-over-role": "off",
+      "jsx-a11y/no-autofocus": "off",
       "typescript/no-extraneous-class": "error",
       "eslint/no-empty-pattern": "error",
       "eslint/no-new": "error",
@@ -109,6 +116,18 @@ export default defineConfig({
       "typescript/no-explicit-any": "error",
       "typescript/ban-ts-comment": ["error", { "ts-expect-error": "allow-with-description" }],
     },
+    overrides: [
+      {
+        // shadcn 生成的基础组件尽量不改（AGENTS.md §4.2）：Label 在使用处经 htmlFor 关联控件；InputGroup 的点击聚焦只是
+        // 鼠标的便利，键盘直接聚焦其中的输入框。
+        files: ["src/components/ui/**"],
+        rules: {
+          "jsx-a11y/label-has-associated-control": "off",
+          "jsx-a11y/click-events-have-key-events": "off",
+          "jsx-a11y/no-noninteractive-element-interactions": "off",
+        },
+      },
+    ],
   },
   test: {
     // ICU 的 ESM 入口需经 Vite 转换，避免 Node 将 intl-messageformat 的 CJS 默认导出读成对象。
