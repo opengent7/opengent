@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { detectLocale, LOCALE_STORAGE_KEY, matchLocale } from "~/i18n";
+import { z } from "zod";
+
+import { detectLocale, LOCALE_STORAGE_KEY, matchLocale, setLocale } from "~/i18n";
 
 describe("matchLocale", () => {
   it.each([
@@ -27,5 +29,16 @@ describe("detectLocale", () => {
   it("falls back to zh-CN", () => {
     Object.defineProperty(navigator, "language", { value: "fr-FR", configurable: true });
     expect(detectLocale()).toBe("zh-CN");
+  });
+});
+
+describe("zod messages follow the interface language", () => {
+  it("translates rules that have no explicit message", async () => {
+    const tooLong = () => z.string().max(2).safeParse("abcd").error?.issues[0]?.message ?? "";
+    await setLocale("zh-CN", false);
+    expect(tooLong()).toMatch(/[\u4e00-\u9fff]/);
+    await setLocale("en-US", false);
+    expect(tooLong()).toMatch(/^Too big/);
+    await setLocale("zh-CN", false);
   });
 });
