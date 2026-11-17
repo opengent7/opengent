@@ -2,8 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 
@@ -47,7 +49,9 @@ export function ProjectScopePicker({
         <ToggleGroupItem value="all">{t("scope.all")}</ToggleGroupItem>
         <ToggleGroupItem value="selected">{t("scope.selected")}</ToggleGroupItem>
       </ToggleGroup>
-      {selected ? (
+      {selected && projects.isPending ? <Skeleton className="h-16" /> : null}
+      {selected && projects.isError ? <ErrorAlert error={projects.error} /> : null}
+      {selected && projects.isSuccess ? (
         <div className="flex max-h-40 flex-col gap-2 overflow-y-auto">
           {options.length === 0 ? <FieldDescription>{t("scope.none")}</FieldDescription> : null}
           {options.map((p) => (

@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 
@@ -36,7 +38,9 @@ export function VisibilityEditor({ tenant, value, onChange }: VisibilityEditorPr
         <ToggleGroupItem value="projects">{t("visibility.projects")}</ToggleGroupItem>
       </ToggleGroup>
       <FieldDescription>{t(`visibility.${value.mode}Help`)}</FieldDescription>
-      {value.mode === "projects" ? (
+      {value.mode === "projects" && projects.isPending ? <Skeleton className="h-16" /> : null}
+      {value.mode === "projects" && projects.isError ? <ErrorAlert error={projects.error} /> : null}
+      {value.mode === "projects" && projects.isSuccess ? (
         <div className="flex max-h-48 flex-col gap-2 overflow-y-auto">
           {active.length === 0 ? (
             <FieldDescription>{t("visibility.noProjects")}</FieldDescription>
