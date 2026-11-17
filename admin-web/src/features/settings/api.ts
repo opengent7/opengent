@@ -11,8 +11,9 @@ type Tenant = components["schemas"]["Tenant"];
 type Domain = components["schemas"]["TenantDomain"];
 
 export const settingsKeys = {
-  availablePlans: (tenantId: string) => [tenantId, "settings", "available-plans"] as const,
-  domains: (tenantId: string) => [tenantId, "settings", "domains"] as const,
+  availablePlans: (tenantId: string) =>
+    [...tenantKeys.all(tenantId), "settings", "available-plans"] as const,
+  domains: (tenantId: string) => [...tenantKeys.all(tenantId), "settings", "domains"] as const,
 };
 
 export const availablePlansQuery = (tenantId: string) =>

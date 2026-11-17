@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { tenantKeys } from "~/features/tenants/api";
 
 export type BreakGlassGrant = components["schemas"]["BreakGlassGrant"];
 export type BreakGlassRequest = components["schemas"]["CreateBreakGlassGrantRequest"];
@@ -9,9 +10,9 @@ export type BreakGlassRequest = components["schemas"]["CreateBreakGlassGrantRequ
 /** Use the tenant ID in both cache keys and headers, including outside the tenant shell. */
 export const breakGlassKeys = {
   list: (tenantId: string, instanceId: string) =>
-    [tenantId, "breakGlass", "list", instanceId] as const,
+    [...tenantKeys.all(tenantId), "breakGlass", "list", instanceId] as const,
   detail: (tenantId: string, grantId: string) =>
-    [tenantId, "breakGlass", "detail", grantId] as const,
+    [...tenantKeys.all(tenantId), "breakGlass", "detail", grantId] as const,
 };
 
 export function useBreakGlassGrants(tenantId: string, instanceId: string, cursor?: string) {

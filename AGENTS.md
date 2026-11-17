@@ -316,7 +316,7 @@ admin-web/
 ### 4.5 多租户与权限（前端）
 
 - 租户作用域的路由带 `$tenantSlug`：`/admin/t/{tenantSlug}/projects/{projectId}`，链接可分享；切换租户时保留当前页面类型并跳转。项目是租户内的筛选维度（列表页的项目筛选器 + 项目详情页），不再嵌套一层路由前缀。
-- API 客户端从路由读取当前租户，并统一注入 `X-OpenGent-Tenant`；TanStack Query 的 query key 必须以 `tenantId` 开头，切换租户后不会串用缓存。
+- API 客户端从路由读取当前租户，并统一注入 `X-OpenGent-Tenant`；TanStack Query 的 query key 必须以 `tenantKeys.all(tenant)` 开头（平台、当前用户与公开数据分别以 `"platform"`、`"me"`、`"public"` 等固定根开头），切换或删除租户时按前缀清理缓存；`src/api/queryKeys.test.ts` 检查。
 - 菜单与按钮按角色控制显隐（超级管理员 / 租户管理员 / 项目管理员 / 审计员（P1），需求文档 §3.2、§10.1"按角色可见"）；项目管理员只看到自己管理的项目。权限判断封装为 `useCan(action, resource)`。前端只负责体验，真正的鉴权在后端。
 - 超级管理员区域（`/admin/platform/*`）与租户区域在视觉上要有明确区分；超级管理员进入某个租户视图时，顶栏常驻"正在以超级管理员身份管理租户 X"提示（§10.2.14）。
 

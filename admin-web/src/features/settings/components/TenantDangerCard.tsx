@@ -98,7 +98,7 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
   const remove = useDeleteTenant(tenant, async () => {
     // Do not refetch resources after access is revoked. Refresh membership before choosing a landing page.
     queryClient.removeQueries({ queryKey: tenantKeys.all(tenant.slug) });
-    queryClient.removeQueries({ queryKey: [tenant.id] });
+    queryClient.removeQueries({ queryKey: tenantKeys.all(tenant.id) });
     setCurrentTenant(undefined);
     queryClient.setQueryData<components["schemas"]["Me"]>(meKeys.me(), (me) =>
       me
