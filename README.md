@@ -2,16 +2,18 @@
 
 OpenGent 是一个多租户远程 Coding Agent 控制平台。它把成员的 Coding Agent 实例长期运行在受控执行目标上，并通过 Web 或桌面客户端提供持续会话；管理员统一管理租户、项目、机器、Agent Runtime、模型供应商和实例生命周期。
 
-> 当前项目处于积极开发阶段。仓库现阶段包含 Go 控制面、Gateway、Docker 执行链路、M1b 治理能力、Admin Web 与 TypeScript SDK；Kubernetes / K3s、SSH 执行目标、用户客户端平台模式与 Go / Python SDK 按推进计划逐步交付。
+> 当前项目处于积极开发阶段（1.0 之前次版本可能有不兼容变更）。各能力的实现范围与限制以 [`docs/runtime/arch-platform.md`](docs/runtime/arch-platform.md)"当前范围与限制"为准。
 
 ## 能力概览
 
 - **多租户与项目隔离**：平台 → 租户 → 项目 → 实例，实例默认归成员私有。
 - **持久化实例**：Workspace、配置和可恢复状态保存在实例持久卷中，Agent 进程可以停止后恢复。
 - **统一接入**：Gateway 负责 API 入口、实例域名代理、一次性票据和隧道访问控制。
-- **执行目标抽象**：通过 Provider 管理执行资源；当前可用的端到端链路是 Docker，Kubernetes / K3s 与 SSH 在后续阶段接入。
+- **执行目标抽象**：Docker、SSH 主机、Kubernetes / K3s（Operator 或 API 直连）与沙箱平台（OpenSandbox、E2B 协议、Daytona、Vercel Sandbox）实现同一个 Provider 接口，并通过同一组一致性测试。
+- **模型网关**：模型供应商的真实 Key 只留在平台侧，实例经凭据代换或模型网关访问模型。
 - **Runtime 管理**：实例镜像包含 T3 Runtime、Runtime Agent、`og-init` 以及预置的 Claude Code / Codex 工具链。
-- **安全边界**：租户隔离、成员私有、密钥信封加密、审计日志、节点 mTLS 隧道和实例沙箱约束。
+- **安全边界**：PostgreSQL RLS 租户隔离、成员私有、密钥信封加密、只追加的审计日志、节点 mTLS 隧道、实例出站代理与沙箱约束。
+- **客户端与 SDK**：Admin Web、基于 T3 Code 的成员 Web 与桌面端；Go、Python、TypeScript SDK 由 OpenAPI 生成。
 
 ## 架构
 
@@ -20,7 +22,10 @@ Web / Desktop Client
           │
           ▼
        Gateway ─────────── Tunnel Hub ─────────── Node Agent ─── Instance
-          │                                      (Docker)
+          │                                (Docker / SSH 主机)
+          │
+          ├──────────────── K8s / K3s Operator ─── Instance
+          ├──────────────── 沙箱平台驱动 ───────── Instance
           ▼
       Control Plane ───────── PostgreSQL
 ```
@@ -31,11 +36,15 @@ Web / Desktop Client
 | --- | --- | --- |
 | Control Plane | `server/cmd/server` | API、认证授权、租户 / 项目 / 实例、生命周期和节点注册 |
 | Gateway / Tunnel Hub | `server/cmd/gateway` | 统一入口、实例代理、平台到节点的隧道 |
-| Node Agent | `server/cmd/node` | 在 Docker 主机上创建和管理实例容器 |
-| Operator | `server/cmd/operator` | Kubernetes / K3s 执行目标的后续接入点 |
+| Node Agent | `server/cmd/node` | 在 Docker 主机或 SSH 主机（systemd）上创建和管理实例 |
+| Operator | `server/cmd/operator` | Kubernetes / K3s 执行目标的调和器（模式 B；模式 A 由控制面直连 API） |
 | Runtime Agent | `server/cmd/runtime-agent` | 实例内端口转发、配置下发和 Runtime 控制 |
 | `og-init` | `server/cmd/og-init` | 实例内最小 init 进程，负责启动 Runtime 并代签配对凭据 |
+| 出站代理 | `server/cmd/egress` | DNS 过滤与 SNI / Host 匹配的实例出站代理 |
+| 公网中继 | `server/cmd/relay` | 沙箱平台实例经公网接入平台的中继 |
 | `ogctl` | `server/cmd/ogctl` | 登录、API 调用和端到端检查的命令行工具 |
+| Admin Web | `admin-web/` | 超级管理员与租户管理员的控制台 |
+| SDK | `sdk/{go,python,typescript}` | 由 `server/api/openapi.yaml` 生成的客户端与封装 |
 | T3 Code 镜像 | `t3code/` | 用户客户端与实例 Runtime 的私有镜像子模块 |
 
 ## 快速开始
@@ -70,9 +79,11 @@ rm /安全路径/node.token
 
 ## 常用命令
 
+`make help` 列出全部目标。
+
 | 命令 | 用途 |
 | --- | --- |
-| `make gen` | 生成 OpenAPI、sqlc 和 protobuf 代码 |
+| `make gen` | 生成 OpenAPI、sqlc、protobuf、K8s CRD 与三种 SDK 的代码 |
 | `make build` | 构建全部 Go 组件到 `bin/` |
 | `make test` | 运行单元测试（Go 与 Admin Web） |
 | `make test-int` | 使用 testcontainers 运行集成测试 |
@@ -96,9 +107,9 @@ rm /安全路径/node.token
 
 接口以 [`server/api/openapi.yaml`](server/api/openapi.yaml) 为准，隧道协议以 [`server/proto/`](server/proto/) 为准。设计期文档与运行时文档的边界见 `docs/README.md`。
 
-## 开发约定
+## 参与贡献
 
-开始修改前请阅读 [`AGENTS.md`](AGENTS.md) 和 [`CLAUDE.md`](CLAUDE.md)。
+提交流程见 [`CONTRIBUTING.md`](CONTRIBUTING.md)，工程约定见 [`AGENTS.md`](AGENTS.md)。安全问题请按 [`SECURITY.md`](SECURITY.md) 私密报告。
 
 - 先修改 OpenAPI 契约，再生成服务端类型和客户端代码。
 - 不要手改生成目录：`server/internal/store/sqlc/`、`server/internal/http/gen/`、`server/proto/gen/` 等。
