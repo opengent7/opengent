@@ -343,6 +343,12 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_T3_PORT` | `3773` | T3Port 是 T3 Runtime 在回环上的端口（SSH 目标的实例共用主机网络，每个实例一个端口）。 |
 | `OPENGENT_IDE_PORT` | `13337` | CodeServerBin 是镜像中的 code-server（M6 C17）；IDEPort 是它在回环上的端口。 |
 
+## 自定义镜像构建步骤（operator build-step，K8s 构建 Pod 内）
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `OPENGENT_BUILD_PROXY` | — | Proxy 是受信步骤访问镜像仓库与漏洞库时使用的出站代理 CONNECT 地址（host:port）；为空时直接连接。 |
+
 ## ogctl 与 SDK
 
 | 环境变量 | 默认值 | 说明 |

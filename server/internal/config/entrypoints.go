@@ -350,6 +350,18 @@ func LoadOGInitEnv() (OGInitEntrypoint, error) {
 	return c, errors.Join(errsList...)
 }
 
+// BuildStepEntrypoint 是 K8s 构建 Pod 中受信步骤（opengent-operator build-step）的环境配置，由 Operator 注入
+// （变量名与 imagebuild.EnvProxy 相同）。
+type BuildStepEntrypoint struct {
+	// Proxy 是受信步骤访问镜像仓库与漏洞库时使用的出站代理 CONNECT 地址（host:port）；为空时直接连接。
+	Proxy string
+}
+
+// LoadBuildStepEnv 读取构建步骤的环境配置。
+func LoadBuildStepEnv() BuildStepEntrypoint {
+	return BuildStepEntrypoint{Proxy: envValue("OPENGENT_BUILD_PROXY", "")}
+}
+
 // OGCTLEntrypoint 是命令行客户端的环境配置。
 type OGCTLEntrypoint struct {
 	// BaseURL 是平台地址（Gateway）。

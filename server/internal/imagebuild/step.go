@@ -27,6 +27,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -105,7 +106,7 @@ const (
 	// ScanExit 是扫描退出状态文件名，nodb 表示漏洞库不可用。
 	ScanExit = "exit"
 
-	// EnvProxy 是受信步骤使用的出站代理 CONNECT 地址（host:port）。
+	// EnvProxy 是受信步骤使用的出站代理 CONNECT 地址（host:port），由 Operator 注入、经 config.LoadBuildStepEnv 读取。
 	EnvProxy = "OPENGENT_BUILD_PROXY"
 
 	// ResultPrefix 开头的行是 publish 的结果：ResultPrefix + 随机数 + 空格 + "<序号>/<总数>" + 空格 + 一段数据（回报状态的
@@ -296,7 +297,7 @@ func RunStep(ctx context.Context, args []string, stdout io.Writer) int {
 		b, _ := os.ReadFile(filepath.Join(a.input, file)) //nolint:gosec // 构建 Secret 的挂载目录
 		return strings.TrimSpace(string(b))
 	}
-	proxy := os.Getenv(EnvProxy)
+	proxy := config.LoadBuildStepEnv().Proxy
 	a.pull, a.push = Registry{Token: read(InputPullToken), Proxy: proxy}, Registry{Token: read(InputPushToken), Proxy: proxy}
 	a.dbReg, a.rescanAuth = Registry{Token: read(InputDBToken), Proxy: proxy}, Registry{Token: read(InputRescanToken), Proxy: proxy}
 	a.nonce = read(InputNonce)
