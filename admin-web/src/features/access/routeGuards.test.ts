@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { TENANT_NAV } from "~/features/shell/nav";
+
 // 菜单按角色显隐（AGENTS.md §4.5），直接打开地址时由路由的 beforeLoad 拦截：租户区的页面自身或上层布局要有
 // requireCan(...)，或在 beforeLoad 中按 context.access 判断（例如按项目判断的 can(...)）；租户布局（$tenantSlug.tsx）的 beforeLoad 只解析租户与成员关系，不算权限检查。平台区由 platform.tsx
 // 统一检查超级管理员。前端只负责体验，鉴权在后端。
@@ -39,6 +41,30 @@ describe("route guards", () => {
     expect(tenantPages.length).toBeGreaterThan(20);
     expect(tenantPages.filter((f) => !guarded(f) && !OPEN[f])).toEqual([]);
     expect(Object.keys(OPEN).filter((f) => guarded(f) || !files[f])).toEqual([]);
+  });
+
+  // 菜单项的 action 必须是其页面（或上层布局）requireCan 检查的动作之一：否则菜单可见但打开后被跳走，或页面可进却没有入口。
+  // 首页按 tenantHome（dashboard.view 优先）跳转，没有 requireCan。
+  it("uses the same permission for a menu item and its page", () => {
+    const mismatched: string[] = [];
+    for (const item of TENANT_NAV.flatMap((g) => g.items)) {
+      if (!item.action) continue;
+      const rel = item.to.replace(/^\/t\/\$tenantSlug\/?/, "");
+      const parts = rel ? rel.split("/") : [];
+      const chain = [
+        `_app/t/$tenantSlug/${rel}.tsx`,
+        `_app/t/$tenantSlug/${rel}/index.tsx`,
+        ...parts.map((_, i) => `_app/t/$tenantSlug/${parts.slice(0, i + 1).join("/")}.tsx`),
+      ];
+      const actions = new Set(
+        chain.flatMap((f) =>
+          [...(files[f] ?? "").matchAll(/requireCan\("([^"]+)"\)/g)].map((m) => m[1]!),
+        ),
+      );
+      if (actions.size > 0 && !actions.has(item.action))
+        mismatched.push(`${item.to}: ${item.action}`);
+    }
+    expect(mismatched).toEqual([]);
   });
 
   it("guards the platform area as a whole", () => {
