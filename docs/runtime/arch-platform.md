@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-11-07（M6 方案归档后改为指向 D-100）。此前 2026-11-05（M3 计划归档后更新引用）。此前 2026-11-05（Runtime Agent 就绪判断不把 T3 启动期间的 503 当作就绪，D-094）。此前 2026-10-29（ACP 安装失败的原因带 npm 错误码；Qwen Code 的 `customModels` 改为 Qwen Code 的 ACP 模型 ID，`/etc/qwen-code` 目录权限，A4 真实回合验收）。此前 2026-10-26（控制通道增加连接期间的 NodeInfo 能力更新）。此前同日（基线 6512cc6e；节点证书与私钥单文件原子替换，兼容旧双文件）。此前同日（成员选择 Agent 版本的界面数据 `getInstanceAgentVersions`，确认事项 321–326）。此前 2026-10-25（Agent 制品的管理员开关，确认事项 243、248–252、262–264、266：租户覆盖 CLI 来源、启动等待方式、成员选版本、兼容回退、对象回收、只拉取已验证版本、镜像结构不合规时启动失败、制品地址有效期、tarball 主机白名单、节点缓存复用时重新校验）。此前同日（Agent 制品在 arm64 的 Docker 与 SSH 节点上的真实验收通过）。此前同日（Agent 制品验收后续（确认事项 271、272、275、276）：没有发布版本的 Agent 静默使用镜像 CLI，节点下载的连接 / 响应头超时，IDE 终端带上制品目录，没有对象存储时不能改为 package 并标明不生效）。此前同日（Agent 制品的真实测试机验收：amd64 的 Docker 与 SSH 节点通过，拉取使用的受检 HTTP 客户端保留 HTTP/2（#311），对象存储丢包时节点下载受 TCP 连接超时约束；同日 Agent 制品的链接逐段解析与 SSH 挂载点经 os.Root 创建；同日 Agent 制品的拉取、上传与按版本挂载（平台开关默认 image）；同日 og-init 的系统日志缓冲与 `GET /instances/{id}/logs`；同日运行中实例的模型列表热更新：og-init `sync_models`、Runtime Agent `PUT /v1/models`、经 `capability_sync` 推送；网关专用模式下没有网关条目时 `T3CODE_OPENGENT_MODEL_GATEWAY=pending`）。此前同日（执行目标补充 Daytona、Vercel 驱动；同日 Idempotency-Key 请求指纹改为主密钥派生密钥的 HMAC-SHA256（确认事项 200）；同日基线提交 03bd57ec；M4 / M5 计划收尾："当前范围与限制"中的生命周期、用量、审计、SDK 与执行目标按已实现的能力更新）。此前 2026-10-24（实例条目列表 `GET /instances/{id}/capabilities` 返回 `managed_only`，与同步计划同一规则；同日 已确认默认做法的管理员开关：只走模型网关时 `model_gateway_unrouted_keys=block_all`；平台放行的 `T3CODE_` 密钥变量名）。此前 2026-10-23（CI6c：平台跨租户构建队列 `GET /platform/image-builds`；同日 D-080：通信路径补充沙箱经公网中继接入；同日 Codex：只拦截平台下发的 `ACCESS_TOKEN` / `T3CODE_CODEX_LAUNCH_ARGS`，成员 / 项目的同名 env 密钥照常注入）。此前 2026-10-22（M6 L：租户策略开启时只走模型网关，无路由组的协议不下发模型、ACP Agent 按网关协议判断；同日有网关条目时注入 `T3CODE_OPENGENT_MODEL_GATEWAY=1`、缺省标题生成选择按下发模型归一化；同日模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
+> 最后核对：2026-11-17（新增"新增 Agent 适配"清单）。此前 2026-11-07（M6 方案归档后改为指向 D-100）。此前 2026-11-05（M3 计划归档后更新引用）。此前 2026-11-05（Runtime Agent 就绪判断不把 T3 启动期间的 503 当作就绪，D-094）。此前 2026-10-29（ACP 安装失败的原因带 npm 错误码；Qwen Code 的 `customModels` 改为 Qwen Code 的 ACP 模型 ID，`/etc/qwen-code` 目录权限，A4 真实回合验收）。此前 2026-10-26（控制通道增加连接期间的 NodeInfo 能力更新）。此前同日（基线 6512cc6e；节点证书与私钥单文件原子替换，兼容旧双文件）。此前同日（成员选择 Agent 版本的界面数据 `getInstanceAgentVersions`，确认事项 321–326）。此前 2026-10-25（Agent 制品的管理员开关，确认事项 243、248–252、262–264、266：租户覆盖 CLI 来源、启动等待方式、成员选版本、兼容回退、对象回收、只拉取已验证版本、镜像结构不合规时启动失败、制品地址有效期、tarball 主机白名单、节点缓存复用时重新校验）。此前同日（Agent 制品在 arm64 的 Docker 与 SSH 节点上的真实验收通过）。此前同日（Agent 制品验收后续（确认事项 271、272、275、276）：没有发布版本的 Agent 静默使用镜像 CLI，节点下载的连接 / 响应头超时，IDE 终端带上制品目录，没有对象存储时不能改为 package 并标明不生效）。此前同日（Agent 制品的真实测试机验收：amd64 的 Docker 与 SSH 节点通过，拉取使用的受检 HTTP 客户端保留 HTTP/2（#311），对象存储丢包时节点下载受 TCP 连接超时约束；同日 Agent 制品的链接逐段解析与 SSH 挂载点经 os.Root 创建；同日 Agent 制品的拉取、上传与按版本挂载（平台开关默认 image）；同日 og-init 的系统日志缓冲与 `GET /instances/{id}/logs`；同日运行中实例的模型列表热更新：og-init `sync_models`、Runtime Agent `PUT /v1/models`、经 `capability_sync` 推送；网关专用模式下没有网关条目时 `T3CODE_OPENGENT_MODEL_GATEWAY=pending`）。此前同日（执行目标补充 Daytona、Vercel 驱动；同日 Idempotency-Key 请求指纹改为主密钥派生密钥的 HMAC-SHA256（确认事项 200）；同日基线提交 03bd57ec；M4 / M5 计划收尾："当前范围与限制"中的生命周期、用量、审计、SDK 与执行目标按已实现的能力更新）。此前 2026-10-24（实例条目列表 `GET /instances/{id}/capabilities` 返回 `managed_only`，与同步计划同一规则；同日 已确认默认做法的管理员开关：只走模型网关时 `model_gateway_unrouted_keys=block_all`；平台放行的 `T3CODE_` 密钥变量名）。此前 2026-10-23（CI6c：平台跨租户构建队列 `GET /platform/image-builds`；同日 D-080：通信路径补充沙箱经公网中继接入；同日 Codex：只拦截平台下发的 `ACCESS_TOKEN` / `T3CODE_CODEX_LAUNCH_ARGS`，成员 / 项目的同名 env 密钥照常注入）。此前 2026-10-22（M6 L：租户策略开启时只走模型网关，无路由组的协议不下发模型、ACP Agent 按网关协议判断；同日有网关条目时注入 `T3CODE_OPENGENT_MODEL_GATEWAY=1`、缺省标题生成选择按下发模型归一化；同日模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/service/capability_delivery.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/internal/service/acp_delivery.go、server/internal/service/model_provider.go、server/internal/service/model_gateway_instance.go、server/internal/service/secret.go、server/internal/domain/secret.go、server/internal/secret/secret.go、server/internal/http/idempotency.go、runtime/bin/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -167,6 +167,33 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
   T3 进程环境另有 `OPENGENT_QWEN_BASE_URL`、`OPENGENT_QWEN_API_KEY`（代换方式下为本地模型端点 `/p/<供应商>` 与占位值，D-057）、`OPENGENT_QWEN_MODEL`（第一个模型）。Qwen Code 只能使用经 `OPENAI_MODEL` 指定的这一个模型，T3 平台模式只允许选择 `customModels` 中的模型并把所选值原样作为 ACP 的 `model` 选项，所以 `customModels` 只写这一个模型、且用 Qwen Code 自己的 ACP 模型 ID（2026-10-29 按 0.26.3 核对；写供应商的模型名时打开会话被拒绝）。模型选择器因此显示这个 ID。上架新版本时按 A4 验收清单复核。
 - R8：包装脚本 `/opt/opengent/bin/qwen`（`runtime/bin/qwen`）执行 `current/opengent-entry`，把 `OPENGENT_QWEN_*` 映射为 Qwen Code 读取的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL`，设置 `QWEN_DEFAULT_AUTH_TYPE=openai` 与 `QWEN_CODE_SYSTEM_SETTINGS_PATH=/etc/qwen-code/settings.json`，并拒绝 `auth` / `login`。镜像中的系统级设置 `/etc/qwen-code/settings.json`（root 所有，目录 0755、文件 0644，agent 可读；目录不可读时设置不生效，Qwen Code 0.26 起直接拒绝启动）强制 `security.auth.enforcedType=openai`，关闭使用统计与遥测；og-init 的订阅凭据清理包括 `~/.qwen/oauth_creds.json`。
 - 登记 Runtime 版本时声明 `features` 含 `acp:qwen-code`（镜像带有 `runtime/bin/qwen` 与系统级设置）；旧镜像不声明，控制面不下发。
+
+## 新增 Agent 适配
+
+Agent 之间的差异只在 Runtime Agent 的适配层与 Runtime 镜像中处理（AGENTS.md §3.2）；控制面只认目录中的 `key` 与与 Agent 无关的条目。新增分两种情况。
+
+**经审核的 ACP Agent**（经 T3 的 `acpRegistry` 启动，如 Qwen Code）：
+
+| 位置 | 内容 |
+| --- | --- |
+| `server/internal/store/migrations/` | 新迁移在 `agent_definitions` 写入 `kind=acp` 的条目：`acp` 中的 `npm_package`（或 binary 来源）、`args`、`auth_method_id`、`model_provider_type`（决定下发哪种协议的供应商或网关条目）与 `wrapper`（参考 `20261020130000_acp_agents.sql`） |
+| `server/internal/domain/catalog_acp.go` | 把 `acp:<key>` 加入 `ACPRuntimeFeatures` |
+| `server/api/openapi.yaml` | Runtime `features` 枚举加入 `acp:<key>`，`make gen`；`admin-web/src/features/platform/runtimeFeatures.ts` 与 `platform.json`（中英）加上它的说明 |
+| `server/internal/runtimeagent/adapter/<key>/` | `Configure(adapter.ACPAgent, adapter.ModelProvider) adapter.ACPOutput`：`providerInstances` 中的一项、包装脚本读取的环境变量与可选的文件；在 `runtimeagent/config.go` 的 `expandACPAgents` 中按 `Key` 分派。Agent 自己的模型变量需要被保护时加入 `runtimeagent/models.go` 的 `defaultModelEnv` |
+| `runtime/bin/<wrapper>`、`runtime/etc/`、`runtime/Dockerfile` | 包装脚本（把 `OPENGENT_*` 映射为 Agent 读取的变量，拒绝登录类子命令，R8）与 root 所有的系统级设置（强制认证方式、关闭遥测）；系统目录同时加入 `domain/image_check.go` 与 `domain/custom_image.go` 的受保护路径 |
+| `server/internal/oginit/subscriptions.go` | Agent 的订阅登录凭据文件，og-init 启动前删除 |
+| `domain/llm_request_detail.go` | 用量明细按协议推断调用方；新 Agent 与已有 Agent 共用协议时在这里说明无法区分 |
+
+登记 Runtime 版本时声明 `acp:<key>` 后控制面才会下发。上架后按真实模型回合验收（参考上文 Qwen Code 的模型 ID 核对）。
+
+**Skill、MCP 与插件的新 Agent**（T3 内置的 Provider，如 Claude Code、Codex；OpenCode、Cursor 计划中）：
+
+| 位置 | 内容 |
+| --- | --- |
+| `server/internal/domain/capability.go` | `SupportedAgents`（条目可选择的 Agent），支持插件时同时加入 `PluginAgents`；Agent 制品另见 `domain/agent_package.go` 的 `AgentPackageAgents` |
+| `server/internal/runtimeagent/adapter/<agent>/` | `Configure`（模型供应商 → 环境变量与文件，在 `runtimeagent/config.go` 的 `Expand` 中调用）与 `ApplyCapabilities(ctx, capsync.Env, capsync.Plan) error`（Skill 链接、MCP 配置、插件市场；遵守上文"托管条目只替换平台上次写入的部分、个人条目保留"的规则与仅托管策略的清理） |
+| `server/internal/runtimeagent/capapply/capapply.go` | 把适配器加入 `Apply` 的列表；一个 Agent 失败不影响其他 Agent |
+| `server/api/openapi.yaml`、`admin-web/src/features/capabilities/components/AgentPicker.tsx` | 条目 Agent 的枚举（OpenCode、Cursor 已在其中）、`AGENT_KINDS` 与中英文案；`make gen` |
 
 ## 租户、用户与平台设置（D-024）
 
