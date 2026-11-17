@@ -148,6 +148,9 @@ func TestSignupApprovalFlow(t *testing.T) {
 	if r.str("status") != "approved" || r.str("tenant_id") == "" || r.str("decided_by") == "" {
 		t.Fatalf("approve: %v", r.body)
 	}
+	if n := auditCount(t, "approveSignupRequest", okID, "success"); n != 1 {
+		t.Fatalf("approveSignupRequest success audits = %d, want 1", n)
+	}
 	if mail := mp.waitForMail(t, okEmail); mail.Subject != "租户「Signup "+okSlug+"」的注册已通过" {
 		t.Fatalf("approved subject: %q", mail.Subject)
 	}

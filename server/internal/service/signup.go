@@ -350,6 +350,13 @@ func (s *SignupService) decide(ctx context.Context, requestID string, approve bo
 			if _, err := s.provision(ctx, q, r, now, id.UserID); err != nil {
 				return err
 			}
+			// 审批本身也以 operationId 记录（与拒绝对称、与失败记录对应）；创建出的租户另有 signupTenant。
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				Action: "approveSignupRequest", ResourceType: "signup_request", ResourceID: r.ID,
+				Params: map[string]any{"slug": r.TenantSlug},
+			}); err != nil {
+				return err
+			}
 		} else {
 			if _, err := q.SetSignupRequestStatus(ctx, sqlc.SetSignupRequestStatusParams{
 				Status: SignupRejected, DecidedAt: ts(now), DecidedBy: text(id.UserID), RejectReason: reason, ID: r.ID,
