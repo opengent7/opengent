@@ -43,6 +43,14 @@ jobs:
             t3: [*ci, "t3code", "scripts/fetch-t3-runtime.sh"]
             e2e: [*ci, *js, "server/**", "admin-web/**", "sdk/**", "deploy/**", "scripts/**"]
 
+  # 文档的相对链接、运行时文档"关联代码"中的路径与文档索引（scripts/check-doc-links.mjs，与 make lint 相同）。代码移动或删除也会
+  # 让关联路径失效，所以每个拉取请求都运行；只用 Node 内置模块，不安装依赖。t3code 子模块未检出，其中的路径跳过。
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: node scripts/check-doc-links.mjs
+
   # 生成代码一致性（make gen 后工作区无 diff）。TypeScript / Python SDK 的生成由各自的任务检查。
   gen:
     needs: changes
@@ -308,7 +316,7 @@ jobs:
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:
     if: always()
-    needs: [changes, gen, go-lint, go-test, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b]
+    needs: [changes, docs, gen, go-lint, go-test, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b]
     runs-on: ubuntu-latest
     steps:
       - name: all required jobs passed or were skipped
