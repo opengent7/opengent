@@ -225,6 +225,8 @@ INSERT INTO plans (id, key, name, default_quotas, is_default)
 VALUES ('pln_default', 'default', 'Default', '{"member_instances": 3, "member_running_instances": 2}', true);
 
 -- +goose Down
+-- tenants_scope 引用 memberships，而 memberships 又有外键指向 tenants：先删策略，表才能按顺序删除。
+DROP POLICY tenants_scope ON tenants;
 DROP TABLE notifications;
 DROP TABLE audit_logs;
 DROP TABLE tenant_invitations;
