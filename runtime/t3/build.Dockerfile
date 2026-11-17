@@ -4,9 +4,9 @@
 # 构建上下文是 t3code 的 git archive（只含已提交的文件，不含 .repos），见 scripts/build-t3-runtime.sh。
 # 上游 engines 固定 Node 版本，build-exe 的单可执行文件（SEA）也要求与它完全一致；
 # 整个构建都用这一版本的官方镜像，升级上游时随 t3code/package.json 的 engines.node 一起改。
-FROM node:26.12.1-bookworm AS build
+FROM node:26.13.1-bookworm AS build
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
-# pnpm 11 不读 NPM_CONFIG_REGISTRY（只认 pnpm_config_* 与 .npmrc），三处都写上，换源时 npm / corepack / pnpm 一致。
+# pnpm 11 起不读 NPM_CONFIG_REGISTRY（只认 pnpm_config_* 与 .npmrc），三处都写上，换源时 npm / corepack / pnpm 一致。
 ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} pnpm_config_registry=${NPM_CONFIG_REGISTRY} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY}
 RUN printf 'registry=%s\n' "${NPM_CONFIG_REGISTRY}" > /root/.npmrc
 RUN apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update \
@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 ARG T3_VERSION
 RUN node scripts/update-release-package-versions.ts "${T3_VERSION}"
 # 与上游 engines.node 保持一致。
-ENV VP_NODE_VERSION=26.12.1
+ENV VP_NODE_VERSION=26.13.1
 # T3_BUILD_PROXY 只用于两处外部下载：Web 构建插件 third-party-licenses 从 raw.githubusercontent.com 下载 SPDX 许可证数据
 #（Node 的 fetch 需要 NODE_USE_ENV_PROXY=1 才读代理变量），以及 cargo 从 crates.io 下载依赖。apt、npm 不经过它。
 ARG T3_BUILD_PROXY=

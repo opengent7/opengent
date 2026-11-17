@@ -132,14 +132,19 @@ async function closeDesktop(desktop: Desktop | undefined) {
 /* eslint-disable no-await-in-loop -- Wizard steps must be clicked one after another. */
 async function finishLocalFirstRun(page: Page) {
   const next = page.getByRole("button", {
-    name: /^(Continue|Do not import projects|Skip|Done|Finish)\b/,
+    name: /^(Continue|Do not import projects|Skip|Done|Finish|Start)$/,
   });
+  // The welcome page offers to import the member's own Claude Code / Codex history (HOME is the real
+  // one, see above); start without importing it.
+  const importHistory = page.getByRole("checkbox", { name: /^Import .* and their threads/ });
   for (let step = 0; step < 10; step++) {
     if (await modeSwitch(page, "platform").isVisible()) {
       const blocked = (await page.locator('[role="dialog"]:visible').count()) > 0;
       if (!blocked) return;
     }
-    if (await next.first().isVisible()) await next.first().click();
+    if ((await importHistory.isVisible()) && (await importHistory.isChecked())) {
+      await importHistory.uncheck();
+    } else if (await next.first().isVisible()) await next.first().click();
     else await page.waitForTimeout(1_000);
   }
   await expect(page.locator('[role="dialog"]:visible')).toHaveCount(0);
