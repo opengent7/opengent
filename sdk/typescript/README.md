@@ -31,7 +31,9 @@ for await (const event of streamEvents(client, { signal })) {
 ## 约定
 
 - 资源命名空间取 OpenAPI 的 tag（`instances`、`auditLogs`…），方法名取 operationId 去掉资源名词（`createInstance` → `instances.create`，`keepInstanceAwake` → `instances.keepAwake`）。参数为 `{ path, query, body, headers, signal }`，类型来自 OpenAPI。
-- 401 时用 Refresh Token 刷新一次并重试（并发请求共用一次刷新）；API Key 不刷新。网络错误与 429 / 502 / 503 / 504 只对幂等请求重试（GET / HEAD / PUT / DELETE，或带 `Idempotency-Key` 的请求）。
+- 401 时用 Refresh Token 刷新一次并重试（并发请求共用一次刷新）；API Key 不刷新。
+- **幂等：** 只为契约声明了 `Idempotency-Key` 的已认证写请求自动生成幂等键（`autoIdempotency: false` 关闭），重试复用同一个；表由 `make gen` 从 spec 生成（`src/gen/idempotency.ts`），规则与 Go SDK 相同。公开写接口与返回一次性凭据的接口（个人 API Token、服务账号 Key、注册令牌、Gateway 票据、实例配对、创建租户等）服务端不重放，SDK 不附加幂等键，即使调用方显式提供也不自动重试。
+- **重试：** 网络错误与 429 / 502 / 503 / 504 只对 GET / HEAD，或契约声明了幂等且带键的写请求重试，遵循 `Retry-After`。
 - SDK 不内置状态矩阵、配额等业务规则，以服务端返回为准。
 
 ## 开发

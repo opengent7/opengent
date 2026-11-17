@@ -69,6 +69,28 @@ for (const ns of [...namespaces.keys()].sort()) {
 out += "} as const;\n";
 writeFileSync(`${root}src/gen/operations.ts`, out);
 
+// 契约声明了 Idempotency-Key（操作级或路径级参数）的写操作：服务端只对这些请求提供幂等重放，客户端只为它们附加幂等键并重试
+// （与 Go SDK 的 operationTable.Idempotent 同一规则）。返回一次性凭据的操作与公开写操作不声明。
+const idempotencyKeyRef = "#/components/parameters/IdempotencyKey";
+const idempotent = [];
+for (const [path, item] of Object.entries(spec.paths)) {
+  for (const method of ["post", "put", "patch", "delete"]) {
+    const op = item[method];
+    if (!op) continue;
+    const params = [...(op.parameters ?? []), ...(item.parameters ?? [])];
+    if (params.some((p) => p.$ref === idempotencyKeyRef)) idempotent.push([method.toUpperCase(), path]);
+  }
+}
+idempotent.sort(([am, ap], [bm, bp]) => ap.localeCompare(bp) || am.localeCompare(bm));
+writeFileSync(
+  `${root}src/gen/idempotency.ts`,
+  "// 由 scripts/gen-operations.mjs 根据 server/api/openapi.yaml 生成，不要手改。\n\n" +
+    "/** 契约声明了 Idempotency-Key 的写操作（方法与路径模板）：服务端只对这些请求提供幂等重放。 */\n" +
+    "export const idempotentWrites: readonly (readonly [string, string])[] = [\n" +
+    idempotent.map(([m, p]) => `  ["${m}", "${p}"],\n`).join("") +
+    "];\n",
+);
+
 const codes = spec.components.schemas.ErrorCode.enum;
 let errOut =
   "// 由 scripts/gen-operations.mjs 根据 server/api/openapi.yaml 的 ErrorCode 生成，不要手改。\n\n";
