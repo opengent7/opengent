@@ -27,6 +27,7 @@
 
 ```bash
 make gen && git diff --exit-code   # 生成代码与 spec 一致
+make api-compat                    # 已发布的 operationId 没有被删除、改名或移动（对比最近的 v* 标签）
 make lint
 make test
 make test-int                      # 涉及 store、service、provider 时（需要 Docker）
