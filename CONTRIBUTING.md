@@ -16,8 +16,8 @@
 | --- | --- |
 | 接口 | 先改 `server/api/openapi.yaml` → `make gen`（同时更新服务端代码与三种 SDK）→ 再写实现 |
 | 数据模型 | 新增 goose 迁移（带 down，向前兼容一个版本）+ sqlc 查询 → `make gen`；租户表同一迁移内写 RLS 策略 |
-| 新的执行目标 | 只在 `server/internal/provider/<name>/` 内实现 Provider 接口，并通过 `providertest` 一致性测试（见 `docs/runtime/arch-provider.md`） |
-| Agent 差异（Skill、MCP、插件、认证） | 只在 `server/internal/runtimeagent/adapter/<agent>/` 处理 |
+| 新的执行目标 | 只在 `server/internal/provider/<name>/` 内实现 Provider 接口，并通过 `providertest` 一致性测试；沙箱平台驱动按 [`arch-provider.md`](docs/runtime/arch-provider.md)"新增沙箱驱动"的清单修改 |
+| 新的 Agent（ACP Agent，或 Skill / MCP / 插件适配） | 差异只在 `server/internal/runtimeagent/adapter/<agent>/` 与 Runtime 镜像中处理，清单见 [`arch-platform.md`](docs/runtime/arch-platform.md)"新增 Agent 适配" |
 | Admin Web 文案 | `zh-CN` 与 `en-US` 两份 locale 同时补齐 |
 | 运行时行为 | 同一个 PR 更新 `docs/runtime/` 中对应文档及其"最后核对"日期 |
 
