@@ -8,6 +8,25 @@ linters:
     - revive
     - gosec
     - misspell
+    - depguard
+  settings:
+    # 基础设施依赖只出现在各自的封装包中（AGENTS.md §3.4）：业务代码经 cache.Cache、pubsub.Bus 与 lifecycle 的队列使用它们。
+    depguard:
+      rules:
+        redis:
+          files: ["$all", "!**/internal/cache/**"]
+          deny:
+            - pkg: github.com/redis/go-redis
+              desc: use cache.Cache (internal/cache) instead of importing go-redis
+        river:
+          files: ["$all", "!**/internal/lifecycle/**"]
+          deny:
+            - pkg: github.com/riverqueue/river
+              desc: enqueue work through the lifecycle queue instead of importing River
+        nats:
+          deny:
+            - pkg: github.com/nats-io
+              desc: add a pubsub.Bus implementation in internal/pubsub instead of importing NATS directly
   exclusions:
     paths:
       - internal/http/gen

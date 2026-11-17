@@ -57,7 +57,7 @@ opengent/
 │   │   ├── provider/{k8s,docker,ssh}/   # Provider 接口实现（K3s 复用 k8s）；k8s 的调和逻辑同时供 Operator 模式（cmd/operator）与 API 直连模式（控制面）使用
 │   │   ├── gateway/ tunnel/    # Gateway 路由 / 鉴权 / 唤醒；隧道多路复用
 │   │   ├── runtimeagent/       # Runtime Agent 逻辑；adapter/<agent>/ 处理各 Agent 的 Skill、MCP、插件、认证配置差异
-│   │   ├── queue/ cache/ pubsub/ lock/  # 基础设施抽象（§3.4）
+│   │   ├── cache/ pubsub/      # 基础设施抽象（§3.4）；任务队列由 lifecycle 封装 River
 │   │   ├── i18n/locales/       # 后端文案（§5）
 │   │   └── pkg/                # 与业务无关：ids、errs、pagination、crypto、clock
 │   └── test/                   # 跨包集成测试、端到端测试与夹具
@@ -152,8 +152,8 @@ PostgreSQL 是**唯一必需**的有状态依赖；Redis 和 MQ 都通过接口�
 | 消息队列（如果真需要） | — | **NATS JetStream**（Go 原生、单二进制、易部署）；不引入 Kafka / RabbitMQ |
 
 规则：
-- 业务代码只依赖 `queue.Queue`、`cache.Cache`、`pubsub.Bus`、`lock.Locker` 接口，不直接 import `go-redis` / `nats.go`。
-- 通过配置 `OPENGENT_CACHE_DRIVER=memory|redis`、`OPENGENT_PUBSUB_DRIVER=postgres|redis|nats` 切换。
+- 业务代码只依赖 `cache.Cache`、`pubsub.Bus` 接口与 `lifecycle` 中封装 River 的队列，不直接 import `go-redis`、`river`、`nats.go`；`server/.golangci.yml` 的 depguard 规则检查这一点。分布式锁直接使用 PG advisory lock（写在 `store/queries` 中），Operator 选主用 K8s Lease，没有单独的锁抽象。
+- 缓存通过 `cache.driver`（`OPENGENT_CACHE__DRIVER=memory|redis`）切换。事件广播目前只有 PostgreSQL 实现（`pubsub.NewPostgres`，多副本共用同一个数据库即可广播）；确有需要时在 `pubsub` 中新增 Redis / NATS 实现并增加对应的配置项。
 - 引入新的基础设施依赖前先在 PR 描述里说明理由，并在 `docs/design/decisions.md` 记一条决策。
 
 ### 3.5 多租户与项目（后端）
