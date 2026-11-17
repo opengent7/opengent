@@ -619,6 +619,6 @@ func (s *BreakGlassService) sendMail(ctx context.Context, n *pendingNotice) {
 		return
 	}
 	if err := s.notifier.SendTemplate(ctx, n.to, n.locale, n.key, n.data); err != nil {
-		s.logger.DebugContext(ctx, "break-glass mail not sent", "key", n.key, "error", err)
+		s.logger.DebugContext(ctx, "break-glass mail not sent", "template", n.key, "error", err)
 	}
 }
