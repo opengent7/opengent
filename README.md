@@ -101,6 +101,7 @@ rm /安全路径/node.token
 - [`docs/README.md`](docs/README.md)：文档索引和维护约定
 - [`docs/design/prd-opengent.md`](docs/design/prd-opengent.md)：当前产品需求基线
 - [`docs/runtime/arch-platform.md`](docs/runtime/arch-platform.md)：已实现的平台组件与通信路径
+- [`server/internal/config/REFERENCE.md`](server/internal/config/REFERENCE.md)：全部组件的配置项、环境变量与默认值（由代码生成）
 - [`docs/runtime/spec-instance-state-machine.md`](docs/runtime/spec-instance-state-machine.md)：实例状态机与异步操作
 - [`docs/runtime/spec-access-control.md`](docs/runtime/spec-access-control.md)：角色、租户隔离与成员私有规则
 - [`docs/runtime/guide-admin-tenant.md`](docs/runtime/guide-admin-tenant.md)、[`docs/runtime/guide-admin-platform.md`](docs/runtime/guide-admin-platform.md)：Admin Web 使用指南

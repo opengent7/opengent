@@ -184,6 +184,7 @@ func Repositories(list string) []string {
 
 // ServerModelGateway 是控制面关心的模型网关配置。
 type ServerModelGateway struct {
+	// Enabled 与 Gateway 的 model_gateway.enabled 取同一个值：关闭时实例启动配置不下发模型网关条目。
 	Enabled bool `koanf:"enabled"`
 	// AttemptUnknownAfter 是模型网关尝试保持 dispatching 多久后标为 unknown，默认 1 小时，最短 5 分钟。
 	AttemptUnknownAfter time.Duration `koanf:"attempt_unknown_after"`
@@ -233,12 +234,16 @@ type Agents struct {
 // IDP 是飞书、钉钉、企业微信开放平台的地址。为空时使用各平台的公有云地址；使用 Lark 国际版
 // （accounts.larksuite.com、open.larksuite.com）或私有部署时修改。
 type IDP struct {
+	// FeishuAccountsURL / FeishuOpenURL 是飞书的登录授权与开放接口地址，默认 https://accounts.feishu.cn、https://open.feishu.cn。
 	FeishuAccountsURL string `koanf:"feishu_accounts_url"`
 	FeishuOpenURL     string `koanf:"feishu_open_url"`
-	DingTalkLoginURL  string `koanf:"dingtalk_login_url"`
-	DingTalkAPIURL    string `koanf:"dingtalk_api_url"`
-	WeComLoginURL     string `koanf:"wecom_login_url"`
-	WeComAPIURL       string `koanf:"wecom_api_url"`
+	// DingTalkLoginURL / DingTalkAPIURL 是钉钉的登录授权与开放接口地址，默认 https://login.dingtalk.com、https://api.dingtalk.com。
+	DingTalkLoginURL string `koanf:"dingtalk_login_url"`
+	DingTalkAPIURL   string `koanf:"dingtalk_api_url"`
+	// WeComLoginURL / WeComAPIURL 是企业微信的扫码登录与开放接口地址，默认 https://login.work.weixin.qq.com、
+	// https://qyapi.weixin.qq.com。
+	WeComLoginURL string `koanf:"wecom_login_url"`
+	WeComAPIURL   string `koanf:"wecom_api_url"`
 	// WeComOpenURL 是企业微信客户端内网页授权（snsapi_privateinfo）的地址，默认 https://open.weixin.qq.com。
 	WeComOpenURL string `koanf:"wecom_open_url"`
 }
@@ -280,8 +285,10 @@ type ObjectStore struct {
 	// Endpoint 是 host[:port]，不含协议（例如 oss-cn-hangzhou.aliyuncs.com、minio:9000）。
 	Endpoint string `koanf:"endpoint"`
 	// Secure 为 true 时使用 HTTPS。
-	Secure bool   `koanf:"secure"`
+	Secure bool `koanf:"secure"`
+	// Region 是签名使用的区域；MinIO 等不区分区域的服务保持默认值。
 	Region string `koanf:"region"`
+	// Bucket 是平台使用的桶（快照、桌面安装包、Agent 制品），需预先创建。
 	Bucket string `koanf:"bucket"`
 	// AccessKey / SecretKey 是访问凭据；只来自环境变量或配置文件，不写日志。
 	AccessKey string `koanf:"access_key"`
@@ -323,17 +330,19 @@ type Tunnel struct {
 	HubPublicAddr    string `koanf:"hub_public_addr"`
 	// ServerName 是注册服务与 Hub 证书中的主机名，节点据此校验。
 	ServerName string `koanf:"server_name"`
-	// CACertFile / CAKeyFile 是平台内部 CA。development 模式下文件不存在时自动生成；production 模式必须预先提供。
 	// ControlListenAddr 是 Gateway 中 NodeControlService（gRPC over mTLS，只接受平台组件证书）的监听地址；
 	// ControlAddr 是控制面访问它的 host:port（D-021）。控制面未配置 ControlAddr 时无法向节点下发实例操作。
 	ControlListenAddr string `koanf:"control_listen_addr"`
 	ControlAddr       string `koanf:"control_addr"`
-	CACertFile        string `koanf:"ca_cert_file"`
+	// CACertFile / CAKeyFile 是平台内部 CA 的证书与私钥文件。development 模式下文件不存在时自动生成；production 模式必须预先提供。
+	CACertFile string `koanf:"ca_cert_file"`
+	CAKeyFile  string `koanf:"ca_key_file"`
 	// CAGenerate 允许控制面在 CA 文件不存在时生成（单机 Compose 部署：CA 保存在数据卷中）。多副本或已有节点的部署
 	// 应预先提供 CA 文件并关闭本项。
-	CAGenerate           bool          `koanf:"ca_generate"`
-	CAKeyFile            string        `koanf:"ca_key_file"`
-	NodeCertTTL          time.Duration `koanf:"node_cert_ttl"`
+	CAGenerate bool `koanf:"ca_generate"`
+	// NodeCertTTL 是签发给节点、实例与平台组件的证书有效期；到期前由持有方在线续期。
+	NodeCertTTL time.Duration `koanf:"node_cert_ttl"`
+	// RegistrationTokenTTL 是机器注册令牌（安装命令中的一次性令牌）的有效期。
 	RegistrationTokenTTL time.Duration `koanf:"registration_token_ttl"`
 	// ControlAdvertiseAddr 是其他 Gateway 副本访问本副本 NodeControlService 的 host:port（多副本时为 Pod 地址，
 	// 例如 10.42.0.17:8445）。写入隧道归属表；为空时不记录归属，只能处理连在本副本上的节点。
@@ -360,6 +369,7 @@ type Tunnel struct {
 // RelayEntry 是沙箱经公网中继（或托管的 TCP 透传服务）访问平台三个服务的 host:port（D-080）。只描述"沙箱从哪里进来"，
 // 与中继的实现无关。注册与 Hub 地址要么都填、要么都不填；平台启用了凭据代换（credential_public_addr）时代换地址也必须填。
 type RelayEntry struct {
+	// EnrollAddr / HubAddr / CredentialAddr 是沙箱经中继访问注册服务、Tunnel Hub 与凭据代换端点的 host:port。
 	EnrollAddr     string `koanf:"enroll_addr"`
 	HubAddr        string `koanf:"hub_addr"`
 	CredentialAddr string `koanf:"credential_addr"`
@@ -399,23 +409,32 @@ func (r RelayEntry) validate(credentialPublic string) error {
 // Secrets 是密钥加密配置。MasterKey 是 32 字节主密钥（标准 Base64），用于信封加密（internal/secret）；
 // 为空时保存密钥类配置（如租户 SSO 的 Client Secret）的接口返回 UNAVAILABLE。主密钥丢失后已保存的密钥无法解密。
 type Secrets struct {
+	// MasterKey 是信封加密的主密钥（32 字节，标准 Base64），控制面与 Gateway 使用同一个值；丢失后已保存的密钥无法解密。
 	MasterKey string `koanf:"master_key"`
 }
 
 // Mail 是邮件配置（需求文档 §6.8.3；本地开发用 Mailpit）。SMTPAddr 为空表示不发送邮件。
 type Mail struct {
-	SMTPAddr   string        `koanf:"smtp_addr"`
-	From       string        `koanf:"from"`
-	Username   string        `koanf:"username"`
-	Password   string        `koanf:"password"`
-	RequireTLS bool          `koanf:"require_tls"`
-	Timeout    time.Duration `koanf:"timeout"`
+	// SMTPAddr 是 SMTP 服务器的 host:port；为空表示不发送邮件。
+	SMTPAddr string `koanf:"smtp_addr"`
+	// From 是发件人（可带显示名，例如 OpenGent <noreply@example.com>）。
+	From string `koanf:"from"`
+	// Username / Password 是 SMTP 认证凭据；为空时不认证。
+	Username string `koanf:"username"`
+	Password string `koanf:"password"`
+	// RequireTLS 为 true 时服务器不支持 STARTTLS 即失败；本地开发（Mailpit）设为 false。
+	RequireTLS bool `koanf:"require_tls"`
+	// Timeout 是一次发送（连接到完成）的上限。
+	Timeout time.Duration `koanf:"timeout"`
 }
 
 // HTTP 是 HTTP 服务配置。
 type HTTP struct {
-	Addr            string        `koanf:"addr"`
-	ReadTimeout     time.Duration `koanf:"read_timeout"`
+	// Addr 是 API 的监听地址；对外入口是 Gateway，控制面默认只监听回环。
+	Addr string `koanf:"addr"`
+	// ReadTimeout 是读取整个请求（含请求体）的上限。
+	ReadTimeout time.Duration `koanf:"read_timeout"`
+	// ShutdownTimeout 是收到停止信号后等待进行中请求结束的上限。
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
 	// PublicURL 是用户访问平台的地址（不带结尾斜杠），用于邮件中的链接。
 	PublicURL string `koanf:"public_url"`
@@ -437,12 +456,15 @@ type HTTP struct {
 type Auth struct {
 	// SigningKey 是 Access Token 的 Ed25519 私钥种子（32 字节，标准 Base64）。production 模式必填；
 	// development 模式为空时启动时临时生成，重启后已签发的令牌全部失效，且多副本之间无法互认。
-	SigningKey        string        `koanf:"signing_key"`
-	AccessTokenTTL    time.Duration `koanf:"access_token_ttl"`
-	RefreshTokenTTL   time.Duration `koanf:"refresh_token_ttl"`
+	SigningKey string `koanf:"signing_key"`
+	// AccessTokenTTL / RefreshTokenTTL 是 Access Token 与 Refresh Token 的有效期。
+	AccessTokenTTL  time.Duration `koanf:"access_token_ttl"`
+	RefreshTokenTTL time.Duration `koanf:"refresh_token_ttl"`
+	// RefreshReuseGrace 内重放已轮换的 Refresh Token 视为并发刷新，不吊销整次登录。
 	RefreshReuseGrace time.Duration `koanf:"refresh_reuse_grace"`
-	LockoutThreshold  int           `koanf:"lockout_threshold"`
-	LockoutDuration   time.Duration `koanf:"lockout_duration"`
+	// LockoutThreshold 次连续密码错误后锁定账号 LockoutDuration。
+	LockoutThreshold int           `koanf:"lockout_threshold"`
+	LockoutDuration  time.Duration `koanf:"lockout_duration"`
 	// LoginRateLimit 是每个来源 IP 在 LoginRateWindow 内允许的登录请求数。
 	LoginRateLimit  int           `koanf:"login_rate_limit"`
 	LoginRateWindow time.Duration `koanf:"login_rate_window"`
@@ -472,9 +494,12 @@ func (a Auth) SigningKeySeed() ([]byte, error) {
 // 配置了 InitialPasswordFile 时写入该文件（权限 0600，文件已存在则拒绝覆盖）；否则只有 development
 // 模式会输出到日志。production 模式必须二选一，避免初始密码进入集中持久日志。
 type Bootstrap struct {
-	AdminEmail          string `koanf:"admin_email"`
-	AdminName           string `koanf:"admin_name"`
-	AdminPassword       string `koanf:"admin_password"`
+	// AdminEmail / AdminName 是首次启动时创建的超级管理员的邮箱与显示名；已有超级管理员时不使用。
+	AdminEmail string `koanf:"admin_email"`
+	AdminName  string `koanf:"admin_name"`
+	// AdminPassword 是初始密码；为空时生成随机密码，首次登录后必须修改。
+	AdminPassword string `koanf:"admin_password"`
+	// InitialPasswordFile 是生成的初始密码写入的文件（权限 0600，文件已存在则拒绝覆盖）。
 	InitialPasswordFile string `koanf:"initial_password_file"`
 }
 
@@ -483,16 +508,21 @@ func (c *Server) IsDevelopment() bool { return c.Mode == ModeDevelopment }
 
 // Database 是 PostgreSQL 配置。
 type Database struct {
-	URL            string `koanf:"url"`
-	MaxConns       int32  `koanf:"max_conns"`
-	MigrateOnStart bool   `koanf:"migrate_on_start"`
+	// URL 是 PostgreSQL 连接串（postgres://…）；迁移以该账号（表所有者）执行，查询切换到 AppRole。
+	URL string `koanf:"url"`
+	// MaxConns 是连接池的最大连接数。
+	MaxConns int32 `koanf:"max_conns"`
+	// MigrateOnStart 为 true 时启动时先执行数据库迁移（goose up）再打开连接池。
+	MigrateOnStart bool `koanf:"migrate_on_start"`
 	// AppRole 是应用查询时切换到的数据库角色，使行级安全生效；为空则不切换（仅限测试）。
 	AppRole string `koanf:"app_role"`
 }
 
 // Log 是日志配置。
 type Log struct {
-	Level  string `koanf:"level"`
+	// Level 取 debug / info / warn / error。
+	Level string `koanf:"level"`
+	// Format 取 json（默认）或 text。
 	Format string `koanf:"format"`
 }
 
@@ -619,6 +649,7 @@ func loadPrefixed(defaults map[string]any, configFile, prefix string, value func
 
 // Gateway 是 Gateway 组件的配置。M1a 中 Gateway 承载 Tunnel Hub（D-019）；平台入口与实例代理在任务 C1–C3 接入。
 type Gateway struct {
+	// Mode 与控制面相同：production（默认）或 development。
 	Mode     string      `koanf:"mode"`
 	HTTP     GatewayHTTP `koanf:"http"`
 	Auth     GatewayAuth `koanf:"auth"`
@@ -711,6 +742,7 @@ type Cache struct {
 
 // GatewayAuth 是 Gateway 校验平台 Access Token 所需的配置，与控制面的 auth.signing_key 相同。
 type GatewayAuth struct {
+	// SigningKey 与控制面的 auth.signing_key 相同，用于校验平台 Access Token。
 	SigningKey string `koanf:"signing_key"`
 }
 
