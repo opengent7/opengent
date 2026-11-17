@@ -275,7 +275,7 @@ func (s *RuntimeRolloutService) QueueRuntimeRebuilds(ctx context.Context, rv sql
 		return queued, fmt.Errorf("queue rebuilds for runtime %s: %w", rv.ID, err)
 	}
 	if queued > 0 && s.enqueueBuild != nil {
-		_ = s.enqueueBuild(ctx)
+		_ = s.enqueueBuild(ctx) // 派发失败不影响已排队的构建：周期清扫任务会再次派发
 	}
 	return queued, nil
 }

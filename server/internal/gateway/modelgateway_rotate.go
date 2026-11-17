@@ -226,6 +226,7 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 		if err := issuer.RevokeToken(ctx, target, r.backend()); err != nil {
 			if r.Status != domain.ManagedRefCleanupPending {
 				r.Status = domain.ManagedRefCleanupPending
+				// best effort: if this write fails the ref keeps creating / revoking, which the next rotation retries too
 				_ = g.KeyRotations.UpdateManagedRef(ctx, req.TenantID, r)
 			}
 			out.Warnings = appendOnce(out.Warnings, domain.RotationWarnCleanupPending)
