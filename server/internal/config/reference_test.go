@@ -29,6 +29,12 @@ func TestReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 每个配置项都要有说明：新增字段时写字段注释（或在类型注释中以"<字段名>（"提到它）。
+	for line := range strings.SplitSeq(string(got), "\n") {
+		if strings.HasPrefix(line, "| `") && strings.HasSuffix(line, "|  |") {
+			t.Errorf("setting has no description, add a field comment: %s", line)
+		}
+	}
 	if *updateReference {
 		if err := os.WriteFile(referenceFile, got, 0o600); err != nil {
 			t.Fatal(err)

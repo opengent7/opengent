@@ -35,11 +35,14 @@ type Relay struct {
 
 // RelayListen 是中继的监听地址：三个服务端口按端口区分上游，connector 只给平台连接器使用，metrics 不对公网开放。
 type RelayListen struct {
+	// Enroll / Hub / Credential 是沙箱访问注册服务、Tunnel Hub 与凭据代换端点的公网监听地址。
 	Enroll     string `koanf:"enroll"`
 	Hub        string `koanf:"hub"`
 	Credential string `koanf:"credential"`
-	Connector  string `koanf:"connector"`
-	Metrics    string `koanf:"metrics"`
+	// Connector 是平台连接器（Gateway）连入的监听地址。
+	Connector string `koanf:"connector"`
+	// Metrics 是 Prometheus 指标与健康检查的监听地址，不要对公网开放。
+	Metrics string `koanf:"metrics"`
 }
 
 // RelayLimits 是中继的限额与超时。沙箱平台常常共用少量出口地址，每个来源 IP 的限额默认偏宽。
