@@ -153,6 +153,7 @@ WHERE (status = 'active' AND expires_at <= $1) OR (status = 'pending' AND approv
 RETURNING id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at, kind
 `
 
+// scope: platform 定期把过期的受控访问授权标为过期。
 // 回收（平台作用域）：生效中已到期的改为 expired；等待审批已超时的改为 denied（自动拒绝）。
 func (q *Queries) ExpireBreakGlassGrants(ctx context.Context, now pgtype.Timestamptz) ([]BreakGlassGrant, error) {
 	rows, err := q.db.Query(ctx, expireBreakGlassGrants, now)
@@ -450,6 +451,7 @@ ORDER BY g.updated_at
 LIMIT 100
 `
 
+// scope: platform 定期找出需要吊销会话的受控访问授权。
 // 已结束（到期、吊销）但还没有请求实例吊销会话的授权（平台作用域）。
 func (q *Queries) ListBreakGlassSessionsToRevoke(ctx context.Context) ([]BreakGlassGrant, error) {
 	rows, err := q.db.Query(ctx, listBreakGlassSessionsToRevoke)

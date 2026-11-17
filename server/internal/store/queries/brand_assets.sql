@@ -4,6 +4,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)
 RETURNING id, tenant_id, content_type, size_bytes, sha256, created_by, created_at, updated_at;
 
 -- name: GetBrandAsset :one
+-- scope: public 品牌资源按 ID 公开读取（登录页等未登录页面使用）。
 -- 公开读取（RLS 对读取不限制）。
 SELECT * FROM brand_assets WHERE id = $1;
 

@@ -55,6 +55,7 @@ WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.instance_id = sqlc.arg('instance
 LIMIT 1;
 
 -- name: ExpireBreakGlassGrants :many
+-- scope: platform 定期把过期的受控访问授权标为过期。
 -- 回收（平台作用域）：生效中已到期的改为 expired；等待审批已超时的改为 denied（自动拒绝）。
 UPDATE break_glass_grants
 SET status = CASE WHEN status = 'active' THEN 'expired' ELSE 'denied' END,
@@ -64,6 +65,7 @@ WHERE (status = 'active' AND expires_at <= sqlc.arg('now')) OR (status = 'pendin
 RETURNING *;
 
 -- name: ListBreakGlassSessionsToRevoke :many
+-- scope: platform 定期找出需要吊销会话的受控访问授权。
 -- 已结束（到期、吊销）但还没有请求实例吊销会话的授权（平台作用域）。
 SELECT g.* FROM break_glass_grants g
 WHERE g.status IN ('expired', 'revoked') AND g.activated_at IS NOT NULL AND NOT g.sessions_revoked

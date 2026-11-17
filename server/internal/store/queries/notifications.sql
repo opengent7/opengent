@@ -4,6 +4,7 @@ INSERT INTO notifications (id, user_id, tenant_id, type, title, body, data, crea
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: ListNotificationsPage :many
+-- scope: user 站内通知按用户汇总，跨所属租户。
 SELECT * FROM notifications
 WHERE user_id = sqlc.arg('user_id')
   AND (NOT sqlc.arg('unread_only')::boolean OR read_at IS NULL)
@@ -13,12 +14,15 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg('page_limit');
 
 -- name: CountUnreadNotifications :one
+-- scope: user 站内通知按用户汇总，跨所属租户。
 SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL;
 
 -- name: MarkNotificationRead :execrows
+-- scope: user 站内通知按用户汇总，跨所属租户。
 UPDATE notifications SET read_at = coalesce(read_at, sqlc.arg('now')::timestamptz), updated_at = now()
 WHERE user_id = sqlc.arg('user_id') AND id = sqlc.arg('id');
 
 -- name: MarkAllNotificationsRead :execrows
+-- scope: user 站内通知按用户汇总，跨所属租户。
 UPDATE notifications SET read_at = sqlc.arg('now')::timestamptz, updated_at = now()
 WHERE user_id = sqlc.arg('user_id') AND read_at IS NULL;

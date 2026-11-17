@@ -30,6 +30,7 @@ const countLiveInstancesOnTarget = `-- name: CountLiveInstancesOnTarget :one
 SELECT count(*) FROM agent_instances WHERE target_id = $1 AND state <> 'purged'
 `
 
+// scope: platform 资源池机器上是各使用者租户的实例。
 // 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
 func (q *Queries) CountLiveInstancesOnTarget(ctx context.Context, targetID pgtype.Text) (int64, error) {
 	row := q.db.QueryRow(ctx, countLiveInstancesOnTarget, targetID)
@@ -50,6 +51,7 @@ type CountRestartingInstancesByTargetRow struct {
 	Restarting int32
 }
 
+// scope: platform 计划内重启按目标限制并发，跨租户。
 // 各目标上正在重启的实例数（M7-5：计划内重启按目标限制并发，避免同时重启大批实例）。跨租户，只在平台作用域中调用。
 func (q *Queries) CountRestartingInstancesByTarget(ctx context.Context, targetIds []string) ([]CountRestartingInstancesByTargetRow, error) {
 	rows, err := q.db.Query(ctx, countRestartingInstancesByTarget, targetIds)
@@ -295,6 +297,7 @@ const deletePoolGrant = `-- name: DeletePoolGrant :one
 DELETE FROM target_pool_grants WHERE id = $1 RETURNING id, target_id, tenant_id, plan_id, created_by, created_at, updated_at
 `
 
+// scope: platform 超级管理员管理资源池授权。
 func (q *Queries) DeletePoolGrant(ctx context.Context, id string) (TargetPoolGrant, error) {
 	row := q.db.QueryRow(ctx, deletePoolGrant, id)
 	var i TargetPoolGrant
@@ -435,6 +438,7 @@ const getNodeByID = `-- name: GetNodeByID :one
 SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash FROM target_nodes WHERE id = $1
 `
 
+// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 // 平台作用域内调用（隧道连接只知道节点 ID）。
 func (q *Queries) GetNodeByID(ctx context.Context, id string) (TargetNode, error) {
 	row := q.db.QueryRow(ctx, getNodeByID, id)
@@ -476,6 +480,7 @@ const getRegistrationTokenByHash = `-- name: GetRegistrationTokenByHash :one
 SELECT id, tenant_id, target_id, token_hash, expires_at, used_at, node_id, created_by, created_at FROM registration_tokens WHERE token_hash = $1 FOR UPDATE
 `
 
+// scope: credential 以注册令牌的摘要定位。
 // 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
 func (q *Queries) GetRegistrationTokenByHash(ctx context.Context, tokenHash string) (RegistrationToken, error) {
 	row := q.db.QueryRow(ctx, getRegistrationTokenByHash, tokenHash)
@@ -1596,6 +1601,7 @@ type MarkNodeDisconnectedParams struct {
 	ConnectedAt pgtype.Timestamptz
 }
 
+// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 // 只清除本会话写入的连接时间：同一节点的新会话（本副本或其他副本）已重新记录连接时保持在线。
 func (q *Queries) MarkNodeDisconnected(ctx context.Context, arg MarkNodeDisconnectedParams) error {
 	_, err := q.db.Exec(ctx, markNodeDisconnected, arg.ID, arg.ConnectedAt)
@@ -1612,6 +1618,7 @@ type MarkRegistrationTokenUsedParams struct {
 	NodeID pgtype.Text
 }
 
+// scope: credential 兑换注册令牌后标为已使用。
 func (q *Queries) MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error {
 	_, err := q.db.Exec(ctx, markRegistrationTokenUsed, arg.ID, arg.UsedAt, arg.NodeID)
 	return err
@@ -2137,6 +2144,7 @@ type UpdateNodeHeartbeatParams struct {
 	LastHeartbeatAt  pgtype.Timestamptz
 }
 
+// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 func (q *Queries) UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateNodeHeartbeat,
 		arg.ID,
@@ -2172,6 +2180,7 @@ type UpdateNodeInfoParams struct {
 	Cluster         []byte
 }
 
+// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 // 节点在连接期间重新上报的能力（与 UpdateNodeOnConnect 相同的列，不改连接时间与防火墙状态）。
 func (q *Queries) UpdateNodeInfo(ctx context.Context, arg UpdateNodeInfoParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateNodeInfo,
@@ -2220,6 +2229,7 @@ type UpdateNodeOnConnectParams struct {
 	Cluster         []byte
 }
 
+// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 func (q *Queries) UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateNodeOnConnect,
 		arg.ID,

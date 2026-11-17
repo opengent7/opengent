@@ -112,6 +112,7 @@ const earliestUsageEvent = `-- name: EarliestUsageEvent :one
 SELECT coalesce(min(started_at), $1::timestamptz)::timestamptz FROM usage_events
 `
 
+// scope: platform 用量汇总任务确定起点。
 // 第一次汇总从最早的原始事件开始。
 func (q *Queries) EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, earliestUsageEvent, fallback)
@@ -273,6 +274,7 @@ const pruneUsageEvents = `-- name: PruneUsageEvents :execrows
 DELETE FROM usage_events WHERE coalesce(ended_at, started_at) < $1 AND NOT (kind = 'running' AND ended_at IS NULL)
 `
 
+// scope: platform 定期清理已汇总的用量事件。
 // 删除超过保留期（30 天）的原始事件；仍在运行的区间保留（平台作用域的系统维护）。
 func (q *Queries) PruneUsageEvents(ctx context.Context, endedAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneUsageEvents, endedAt)
@@ -286,6 +288,7 @@ const pruneUsageRecords = `-- name: PruneUsageRecords :execrows
 DELETE FROM usage_records WHERE period_start < $1
 `
 
+// scope: platform 定期清理过期的用量记录。
 // 删除超过保留期（13 个月）的小时汇总。
 func (q *Queries) PruneUsageRecords(ctx context.Context, periodStart pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneUsageRecords, periodStart)

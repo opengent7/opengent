@@ -335,6 +335,7 @@ const listLegacyModelProviderKeys = `-- name: ListLegacyModelProviderKeys :many
 SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids, credential_mode, last_test_ok, last_test_error_class, last_test_latency_ms, last_test_automatic, last_tested_at FROM model_providers WHERE secret_id IS NULL AND api_key_enc IS NOT NULL
 `
 
+// scope: platform 控制面启动时把旧供应商的 Key 迁移为密钥。
 // 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
 func (q *Queries) ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvider, error) {
 	rows, err := q.db.Query(ctx, listLegacyModelProviderKeys)

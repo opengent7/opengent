@@ -30,6 +30,7 @@ SET status = sqlc.arg('status'), error = sqlc.arg('error'), output = sqlc.arg('o
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: FailStaleSSHInstalls :exec
+-- scope: platform 定期把超时的 SSH 安装标为失败。
 -- 控制面重启等原因中断、超过时限仍未结束的安装标记为失败（并删除不保留的凭据）。
 UPDATE target_ssh_installs
 SET status = 'failed', error = 'the installation was interrupted', finished_at = now(), updated_at = now(),

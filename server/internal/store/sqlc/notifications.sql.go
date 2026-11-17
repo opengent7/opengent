@@ -15,6 +15,7 @@ const countUnreadNotifications = `-- name: CountUnreadNotifications :one
 SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL
 `
 
+// scope: user 站内通知按用户汇总，跨所属租户。
 func (q *Queries) CountUnreadNotifications(ctx context.Context, userID string) (int64, error) {
 	row := q.db.QueryRow(ctx, countUnreadNotifications, userID)
 	var count int64
@@ -71,6 +72,7 @@ type ListNotificationsPageParams struct {
 	PageLimit       int32
 }
 
+// scope: user 站内通知按用户汇总，跨所属租户。
 func (q *Queries) ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error) {
 	rows, err := q.db.Query(ctx, listNotificationsPage,
 		arg.UserID,
@@ -118,6 +120,7 @@ type MarkAllNotificationsReadParams struct {
 	UserID string
 }
 
+// scope: user 站内通知按用户汇总，跨所属租户。
 func (q *Queries) MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markAllNotificationsRead, arg.Now, arg.UserID)
 	if err != nil {
@@ -137,6 +140,7 @@ type MarkNotificationReadParams struct {
 	ID     string
 }
 
+// scope: user 站内通知按用户汇总，跨所属租户。
 func (q *Queries) MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markNotificationRead, arg.Now, arg.UserID, arg.ID)
 	if err != nil {

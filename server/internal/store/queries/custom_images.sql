@@ -113,6 +113,7 @@ SELECT * FROM runtime_versions WHERE (id = $1 OR version = $1) AND status = 'pub
 -- ---------- 构建流水线（CI3，plan-custom-images.md 第四节） ----------
 
 -- name: ListQueuedImageBuilds :many
+-- scope: platform 构建调度扫描排队中的构建（跨租户的构建队列）。
 -- 平台作用域的派发任务：排队中的构建，按创建顺序（跨租户；每租户并发由调用方按 CountActiveImageBuildsByTenant 限制）。
 SELECT * FROM custom_image_builds WHERE status = 'queued' ORDER BY created_at, id LIMIT sqlc.arg('max_rows');
 
@@ -185,6 +186,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('
 RETURNING *;
 
 -- name: ListOverdueImageBuilds :many
+-- scope: platform 构建调度扫描超时的构建。
 -- 平台作用域的清扫：超过截止时间、取消请求超过宽限期，或构建机长时间没有回报的进行中构建。
 SELECT * FROM custom_image_builds
 WHERE status IN ('preparing', 'building', 'scanning', 'publishing')
@@ -195,6 +197,7 @@ ORDER BY created_at, id
 LIMIT 100;
 
 -- name: TouchImageBuildsOfNode :execrows
+-- scope: identity 构建机按节点证书中的节点 ID 回报进行中的构建。
 -- 平台作用域：构建机心跳中列出的进行中构建（证明构建仍在执行），只更新派发给该节点的构建。
 UPDATE custom_image_builds SET last_report_at = sqlc.arg('now')
 WHERE builder_node_id = sqlc.arg('builder_node_id') AND id = ANY(sqlc.arg('ids')::text[])
@@ -218,6 +221,7 @@ ORDER BY seq
 LIMIT sqlc.arg('max_rows');
 
 -- name: DeleteExpiredImageBuildLogs :execrows
+-- scope: platform 定期清理过期的构建日志。
 -- 平台作用域的清扫：删除超过保留期的日志分块（每次一批）。
 DELETE FROM custom_image_build_logs
 WHERE (build_id, seq) IN (

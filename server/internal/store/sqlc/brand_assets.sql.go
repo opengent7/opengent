@@ -66,6 +66,7 @@ const getBrandAsset = `-- name: GetBrandAsset :one
 SELECT id, tenant_id, content_type, data, size_bytes, sha256, created_by, created_at, updated_at FROM brand_assets WHERE id = $1
 `
 
+// scope: public 品牌资源按 ID 公开读取（登录页等未登录页面使用）。
 // 公开读取（RLS 对读取不限制）。
 func (q *Queries) GetBrandAsset(ctx context.Context, id string) (BrandAsset, error) {
 	row := q.db.QueryRow(ctx, getBrandAsset, id)
