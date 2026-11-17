@@ -28,6 +28,13 @@ T = TypeVar("T", bound="ModelVirtualKey")
 class ModelVirtualKey:
     """ 模型网关虚拟 Key（P1）。不含令牌与哈希。
 
+        Example:
+            {'id': 'mvk_01j9z3k6x8q2w5e7r9t1y3u5i7', 'name': 'ci-eval', 'project_id': 'prj_01j9z3k6x8q2w5e7r9t1y3u5i7',
+                'project_name': 'Backend', 'user_id': 'usr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'user_email': 'alice@example.com',
+                'route_group_ids': ['mrg_01j9z3k6x8q2w5e7r9t1y3u5i7'], 'model_patterns': ['claude-*'], 'last4': '3k9P',
+                'status': 'active', 'expires_at': '2027-01-23T08:00:00Z', 'last_used_at': '2026-10-25T07:45:00Z', 'created_at':
+                '2026-10-25T08:00:00Z'}
+
         Attributes:
             id (str): Key ID（`mvk_` 前缀），也是令牌 `ogvk.<id>.<secret>` 的中间一段；只用于定位，不是凭据
             name (str):

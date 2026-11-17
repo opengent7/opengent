@@ -10642,6 +10642,23 @@ export interface components {
       /** @description 省略时为 `false`。安装完成后保留加密的凭据（重装与升级时使用） */
       keep_credential?: boolean;
     };
+    /**
+     * @example {
+     *       "id": "ssi_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "host": "203.0.113.10",
+     *       "port": 22,
+     *       "username": "root",
+     *       "auth_method": "private_key",
+     *       "status": "succeeded",
+     *       "host_key_fingerprint": "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8",
+     *       "keep_credential": false,
+     *       "error": "",
+     *       "output": "preflight ok: systemd, cgroup v2\nnode agent installed and registered\n",
+     *       "created_at": "2026-10-25T08:00:00Z",
+     *       "finished_at": "2026-10-25T08:01:30Z"
+     *     }
+     */
     SSHInstall: {
       id: string;
       target_id: string;
@@ -10663,6 +10680,27 @@ export interface components {
       /** Format: date-time */
       finished_at?: string;
     };
+    /**
+     * @example {
+     *       "id": "sa_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "name": "ci-deployer",
+     *       "description": "Creates preview instances from CI",
+     *       "role": "project_member",
+     *       "project_ids": [
+     *         "prj_01j9z3k6x8q2w5e7r9t1y3u5i7"
+     *       ],
+     *       "scopes": [
+     *         "read",
+     *         "write"
+     *       ],
+     *       "status": "active",
+     *       "key_count": 1,
+     *       "last_used_at": "2026-10-25T07:45:00Z",
+     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "created_at": "2026-10-20T08:00:00Z",
+     *       "updated_at": "2026-10-20T08:00:00Z"
+     *     }
+     */
     ServiceAccount: {
       /** @example sa_01j9z3k6x8q2w5e7r9t1y3u5i7 */
       id: string;
@@ -10714,6 +10752,27 @@ export interface components {
       /** @description 新旧 Key 并存的小时数（只在轮换时有效），默认 24 */
       overlap_hours?: number;
     };
+    /**
+     * @example {
+     *       "id": "bkg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "kind": "break_glass",
+     *       "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "requester_id": "usr_01j9z4a1b2c3d4e5f6g7h8j9k0",
+     *       "reason": "Investigate a failed start (ticket OPS-1024)",
+     *       "duration_minutes": 60,
+     *       "include_filesystem": false,
+     *       "approval_mode": "owner_approval",
+     *       "status": "active",
+     *       "approval_deadline": "2026-10-25T08:30:00Z",
+     *       "activated_at": "2026-10-25T08:12:00Z",
+     *       "expires_at": "2026-10-25T09:12:00Z",
+     *       "decided_at": "2026-10-25T08:12:00Z",
+     *       "decided_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "created_at": "2026-10-25T08:00:00Z"
+     *     }
+     */
     BreakGlassGrant: {
       id: string;
       /**
@@ -11125,6 +11184,21 @@ export interface components {
       refresh_token?: string;
       expires_in?: number;
     };
+    /**
+     * @example {
+     *       "id": "sgr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "email": "owner@example.com",
+     *       "name": "Dana Li",
+     *       "tenant_name": "Example Labs",
+     *       "tenant_slug": "example-labs",
+     *       "status": "approved",
+     *       "tenant_id": "tnt_01j9z5m2n3p4q5r6s7t8v9w0x1",
+     *       "verified_at": "2026-10-25T08:05:00Z",
+     *       "decided_at": "2026-10-25T09:00:00Z",
+     *       "decided_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "created_at": "2026-10-25T08:00:00Z"
+     *     }
+     */
     SignupRequestRecord: {
       id: string;
       email: string;
@@ -11143,6 +11217,21 @@ export interface components {
       /** Format: date-time */
       created_at: string;
     };
+    /**
+     * @example {
+     *       "id": "apt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "name": "laptop-cli",
+     *       "prefix": "ogt_k3mP",
+     *       "last4": "x7Qe",
+     *       "scopes": [
+     *         "read",
+     *         "write"
+     *       ],
+     *       "expires_at": "2027-01-23T08:00:00Z",
+     *       "last_used_at": "2026-10-25T07:45:00Z",
+     *       "created_at": "2026-10-25T08:00:00Z"
+     *     }
+     */
     ApiToken: {
       id: string;
       name: string;
@@ -11157,7 +11246,28 @@ export interface components {
       /** Format: date-time */
       created_at: string;
     };
-    /** @description 模型网关虚拟 Key（P1）。不含令牌与哈希。 */
+    /**
+     * @description 模型网关虚拟 Key（P1）。不含令牌与哈希。
+     * @example {
+     *       "id": "mvk_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "name": "ci-eval",
+     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "project_name": "Backend",
+     *       "user_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "user_email": "alice@example.com",
+     *       "route_group_ids": [
+     *         "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7"
+     *       ],
+     *       "model_patterns": [
+     *         "claude-*"
+     *       ],
+     *       "last4": "3k9P",
+     *       "status": "active",
+     *       "expires_at": "2027-01-23T08:00:00Z",
+     *       "last_used_at": "2026-10-25T07:45:00Z",
+     *       "created_at": "2026-10-25T08:00:00Z"
+     *     }
+     */
     ModelVirtualKey: {
       /** @description Key ID（`mvk_` 前缀），也是令牌 `ogvk.<id>.<secret>` 的中间一段；只用于定位，不是凭据 */
       id: string;
@@ -11200,6 +11310,26 @@ export interface components {
       /** Format: date-time */
       created_at: string;
     };
+    /**
+     * @example {
+     *       "id": "mvk_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "name": "ci-eval",
+     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "project_name": "Backend",
+     *       "user_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "route_group_ids": [
+     *         "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7"
+     *       ],
+     *       "model_patterns": [
+     *         "claude-*"
+     *       ],
+     *       "last4": "3k9P",
+     *       "status": "active",
+     *       "expires_at": "2027-01-23T08:00:00Z",
+     *       "created_at": "2026-10-25T08:00:00Z",
+     *       "token": "ogvk.mvk_01j9z3k6x8q2w5e7r9t1y3u5i7.q8Zr2Lw9Vb4Nc6Hd1Tf5Jx3k9P"
+     *     }
+     */
     CreatedModelVirtualKey: components["schemas"]["ModelVirtualKey"] & {
       /** @description 令牌 `ogvk.<id>.<secret>`（只在签发与轮换的响应中返回一次） */
       token: string;
@@ -11297,6 +11427,21 @@ export interface components {
       scopes: ("read" | "write")[];
       expires_in_days: number;
     };
+    /**
+     * @example {
+     *       "id": "apt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "name": "laptop-cli",
+     *       "prefix": "ogt_k3mP",
+     *       "last4": "x7Qe",
+     *       "scopes": [
+     *         "read",
+     *         "write"
+     *       ],
+     *       "expires_at": "2027-01-23T08:00:00Z",
+     *       "created_at": "2026-10-25T08:00:00Z",
+     *       "token": "ogt_k3mPq8Zr2Lw9Vb4Nc6Hd1Tf5Jx7Qe"
+     *     }
+     */
     CreatedApiToken: components["schemas"]["ApiToken"] & {
       /** @description 令牌（只在创建时返回一次） */
       token: string;
@@ -13690,6 +13835,24 @@ export interface components {
       /** @description 部署中注册的驱动 */
       readonly registered_drivers?: string[];
     };
+    /**
+     * @example {
+     *       "id": "rcr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "relay_name": "hk-1",
+     *       "spki_sha256": "5c0e9b2f1a7d4e6c8b3a9f0d2e4c6a8b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a",
+     *       "status": "issued",
+     *       "current_not_after": "2026-11-01T00:00:00Z",
+     *       "request_count": 1,
+     *       "last_requested_at": "2026-10-25T08:00:00Z",
+     *       "requested_by": "gateway:opengent-gateway-0",
+     *       "decided_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "decided_at": "2026-10-25T08:10:00Z",
+     *       "issued_serial": "7f3a91c24e",
+     *       "issued_not_after": "2027-01-23T08:10:00Z",
+     *       "created_at": "2026-10-25T08:00:00Z",
+     *       "updated_at": "2026-10-25T08:10:00Z"
+     *     }
+     */
     RelayCertRenewal: {
       id: string;
       relay_name: string;

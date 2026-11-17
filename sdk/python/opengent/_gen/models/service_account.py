@@ -28,6 +28,12 @@ T = TypeVar("T", bound="ServiceAccount")
 @_attrs_define
 class ServiceAccount:
     """ 
+        Example:
+            {'id': 'sa_01j9z3k6x8q2w5e7r9t1y3u5i7', 'name': 'ci-deployer', 'description': 'Creates preview instances from
+                CI', 'role': 'project_member', 'project_ids': ['prj_01j9z3k6x8q2w5e7r9t1y3u5i7'], 'scopes': ['read', 'write'],
+                'status': 'active', 'key_count': 1, 'last_used_at': '2026-10-25T07:45:00Z', 'created_by':
+                'usr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'created_at': '2026-10-20T08:00:00Z', 'updated_at': '2026-10-20T08:00:00Z'}
+
         Attributes:
             id (str):  Example: sa_01j9z3k6x8q2w5e7r9t1y3u5i7.
             name (str):
