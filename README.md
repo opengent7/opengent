@@ -4,6 +4,26 @@ OpenGent 是一个多租户远程 Coding Agent 控制平台。它把成员的 Co
 
 > 当前项目处于积极开发阶段（1.0 之前次版本可能有不兼容变更）。各能力的实现范围与限制以 [`docs/runtime/arch-platform.md`](docs/runtime/arch-platform.md)"当前范围与限制"为准。
 
+## English
+
+OpenGent is a multi-tenant control plane for remote coding agents. Members get private, long-running agent instances (Claude Code, Codex and other agents) on execution targets the organization controls, and use them from a web or desktop client; administrators manage tenants, projects, machines, agent runtimes, model providers and instance lifecycles.
+
+- **Isolation:** platform → tenant → project → instance, with PostgreSQL row-level security; instances are private to their owner.
+- **Execution targets:** Docker, SSH hosts, Kubernetes / K3s and sandbox platforms (OpenSandbox, E2B, Daytona, Vercel Sandbox) behind one provider interface and one conformance suite.
+- **Security:** envelope-encrypted secrets that are never readable through the API, model keys kept on the platform side, egress control, mTLS tunnels, append-only audit logs.
+- **APIs and SDKs:** OpenAPI 3 contract with Go, Python and TypeScript SDKs generated from it.
+
+Quick start (Docker with Compose v2; Go version from `server/go.mod`):
+
+```bash
+cp deploy/compose/.env.example deploy/compose/.env   # set OPENGENT_AUTH__SIGNING_KEY, OPENGENT_SECRETS__MASTER_KEY and the database password
+make dev              # PostgreSQL, Mailpit, a local registry, control plane and Gateway on http://localhost:8080
+make admin-password   # initial super admin password
+make help             # every make target
+```
+
+Where to go next: [`CONTRIBUTING.md`](CONTRIBUTING.md) for the change workflow, [`AGENTS.md`](AGENTS.md) for engineering conventions, [`server/internal/config/REFERENCE.md`](server/internal/config/REFERENCE.md) for every setting, [`server/api/openapi.yaml`](server/api/openapi.yaml) for the API, and [`SECURITY.md`](SECURITY.md) to report vulnerabilities. Design and runtime documents under [`docs/`](docs/README.md) are written in Chinese.
+
 ## 能力概览
 
 - **多租户与项目隔离**：平台 → 租户 → 项目 → 实例，实例默认归成员私有。
