@@ -504,7 +504,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 		return targets.K8sAPIClient(ctx, tenantID, targetID)
 	}
-	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点）：OpenSandbox（M2 U6）。实例只能访问
+	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点）。实例只能访问
 	// Gateway 的注册服务、Tunnel Hub 与凭据代换端点。
 	var allow []string
 	for _, a := range []string{install.EnrollAddr, install.HubAddr, cfg.Tunnel.CredentialPublicAddr} {
@@ -526,14 +526,17 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	// Vercel Sandbox（M7-4）：Runtime 镜像用目标的 Token 同步到租户的 VCR，同步状态记录到目标上；只允许 SaaS。平台地址只按
 	// 域名（SNI）放行，SNI 为 tunnel.server_name。真实账号上的一致性测试待运行（plan-m7-sandbox-drivers.md "M7-4 实施记录"）。
 	vcl := &vercel.Driver{Allow: allow, HTTP: sandboxHTTP, ServerName: install.ServerName, Templates: targets, PlatformEgress: cfg.Sandbox.VercelPlatformEgress}
-	lc.Sandboxes.Drivers[domain.SandboxDriverOpenSandbox] = osb
-	lc.Sandboxes.Drivers[domain.SandboxDriverE2B] = e2bd
-	lc.Sandboxes.Drivers[domain.SandboxDriverDaytona] = dtn
-	lc.Sandboxes.Drivers[domain.SandboxDriverVercel] = vcl
-	targets.SetSandboxDrivers(map[string]service.SandboxDriver{
+	// 生命周期（Router）与目标管理（凭据校验、能力）使用同一份注册表；新增驱动只在这里登记一次（arch-provider.md"新增沙箱驱动"）。
+	drivers := map[string]sandbox.Driver{
 		domain.SandboxDriverOpenSandbox: osb, domain.SandboxDriverE2B: e2bd, domain.SandboxDriverDaytona: dtn,
 		domain.SandboxDriverVercel: vcl,
-	})
+	}
+	targetDrivers := make(map[string]service.SandboxDriver, len(drivers))
+	for name, d := range drivers {
+		lc.Sandboxes.Drivers[name] = d
+		targetDrivers[name] = d
+	}
+	targets.SetSandboxDrivers(targetDrivers)
 	// 续期：E2B 与 Vercel 的单次运行有时长上限（续期到会话上限为止；上限前的计划内重启见 SandboxSessionService，M7-5）。
 	renewer := service.NewSandboxRenewer(db, []string{domain.SandboxDriverE2B, domain.SandboxDriverVercel}, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
 	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
