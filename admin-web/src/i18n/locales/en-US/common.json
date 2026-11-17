@@ -62,7 +62,18 @@
       "IMAGE_APPROVAL_REQUIRED": "The image revision requires tenant admin approval.",
       "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE": "This connection lacks the capability.",
       "OBJECT_STORAGE_NOT_CONFIGURED": "Object storage is not configured in this deployment, so packages cannot be used. Configure object storage first.",
-      "INVITATION_INVALID": "This invitation is invalid, expired, or already used."
+      "INVITATION_INVALID": "This invitation is invalid, expired, or already used.",
+      "CONTINUATION_EXPIRED": "This response cannot be continued through the model gateway (it is unknown, expired or was not stored). Start a new conversation.",
+      "CONTINUATION_REVOKED": "The connection or route that served this conversation is no longer available. Start a new conversation.",
+      "CONTINUATION_UNSUPPORTED": "This kind of stateful request is not supported through the model gateway.",
+      "INSTANCE_STOPPED": "The instance is stopped. Start it first.",
+      "INSTANCE_UNAVAILABLE": "The instance is not available right now.",
+      "INSTANCE_WAKE_FAILED": "The instance could not be woken up.",
+      "INSTANCE_WAKING": "The instance is starting. Try again shortly.",
+      "INTERNAL": "Internal server error. Try again later; if it persists, give the request ID to your administrator.",
+      "PAYLOAD_TOO_LARGE": "The request is too large. Reduce its size and try again.",
+      "SSO_REQUIRED": "Sign in with your tenant’s single sign-on provider.",
+      "TENANT_SUSPENDED": "This tenant is suspended."
     },
     "unexpected": "Something went wrong",
     "network": "Can't reach the server. Check your connection and try again."
