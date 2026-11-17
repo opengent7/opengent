@@ -121,7 +121,8 @@ def sync_detailed(
         egress_request (str):
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (EgressRuleRejection):
+        body (EgressRuleRejection):  Example: {'reason': 'Use the npm mirror that is already
+            allowed'}.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -163,7 +164,8 @@ def sync(
         egress_request (str):
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (EgressRuleRejection):
+        body (EgressRuleRejection):  Example: {'reason': 'Use the npm mirror that is already
+            allowed'}.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -200,7 +202,8 @@ async def asyncio_detailed(
         egress_request (str):
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (EgressRuleRejection):
+        body (EgressRuleRejection):  Example: {'reason': 'Use the npm mirror that is already
+            allowed'}.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -242,7 +245,8 @@ async def asyncio(
         egress_request (str):
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (EgressRuleRejection):
+        body (EgressRuleRejection):  Example: {'reason': 'Use the npm mirror that is already
+            allowed'}.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

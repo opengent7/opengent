@@ -8079,7 +8079,17 @@ export interface components {
       expires_at?: string;
       reason: string;
     };
-    /** @description 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant 为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field` 为 `domain`、`cidr` 或 `ports`） */
+    /**
+     * @description 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant 为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field` 为 `domain`、`cidr` 或 `ports`）
+     * @example {
+     *       "domain": "registry.npmjs.org",
+     *       "ports": [
+     *         443
+     *       ],
+     *       "expires_at": "2026-11-25T08:00:00Z",
+     *       "to_tenant": false
+     *     }
+     */
     EgressRuleApproval: {
       domain?: string;
       cidr?: string;
@@ -8088,6 +8098,11 @@ export interface components {
       expires_at?: string;
       to_tenant?: boolean;
     };
+    /**
+     * @example {
+     *       "reason": "Use the npm mirror that is already allowed"
+     *     }
+     */
     EgressRuleRejection: {
       reason: string;
     };
@@ -8114,6 +8129,27 @@ export interface components {
       /** Format: date-time */
       created_at: string;
     };
+    /**
+     * @example {
+     *       "items": [
+     *         {
+     *           "id": "egq_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *           "requested_by": "usr_01j9z4a1b2c3d4e5f6g7h8j9k0",
+     *           "domain": "registry.npmjs.org",
+     *           "cidr": "",
+     *           "ports": [
+     *             443
+     *           ],
+     *           "reason": "Install npm packages during builds",
+     *           "status": "pending",
+     *           "private": false,
+     *           "decision_reason": "",
+     *           "created_at": "2026-10-25T08:00:00Z"
+     *         }
+     *       ]
+     *     }
+     */
     EgressRuleRequestList: {
       items: components["schemas"]["EgressRuleRequest"][];
     };
@@ -11123,6 +11159,40 @@ export interface components {
       label: string;
       metrics: components["schemas"]["UsageMetrics"];
     };
+    /**
+     * @example {
+     *       "group_by": "project",
+     *       "from": "2026-10-01",
+     *       "to": "2026-10-31",
+     *       "tz": "Asia/Shanghai",
+     *       "items": [
+     *         {
+     *           "key": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *           "label": "Backend",
+     *           "metrics": {
+     *             "instance_running_seconds": 864000,
+     *             "vcpu_seconds": 1728000,
+     *             "memory_gib_seconds": 3456000,
+     *             "storage_gib_hours": 4800,
+     *             "wake_count": 42,
+     *             "snapshot_storage_gib_hours": 1200,
+     *             "image_build_seconds": 1800,
+     *             "image_storage_gib_hours": 300
+     *           }
+     *         }
+     *       ],
+     *       "totals": {
+     *         "instance_running_seconds": 864000,
+     *         "vcpu_seconds": 1728000,
+     *         "memory_gib_seconds": 3456000,
+     *         "storage_gib_hours": 4800,
+     *         "wake_count": 42,
+     *         "snapshot_storage_gib_hours": 1200,
+     *         "image_build_seconds": 1800,
+     *         "image_storage_gib_hours": 300
+     *       }
+     *     }
+     */
     UsageReport: {
       /** @enum {string} */
       group_by:
@@ -11174,6 +11244,12 @@ export interface components {
       /** @enum {string} */
       locale?: "zh-CN" | "en-US";
     };
+    /**
+     * @example {
+     *       "status": "pending_approval",
+     *       "tenant_slug": "example-labs"
+     *     }
+     */
     SignupResult: {
       /** @enum {string} */
       status: "approved" | "pending_approval";
@@ -14319,6 +14395,11 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "status": "ok"
+           *     }
+           */
           "application/json": {
             /** @example ok */
             status: string;
@@ -15119,6 +15200,25 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "apt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "name": "laptop-cli",
+           *           "prefix": "ogt_k3mP",
+           *           "last4": "x7Qe",
+           *           "scopes": [
+           *             "read",
+           *             "write"
+           *           ],
+           *           "expires_at": "2027-01-23T08:00:00Z",
+           *           "last_used_at": "2026-10-25T07:45:00Z",
+           *           "created_at": "2026-10-25T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
           "application/json": {
             items: components["schemas"]["ApiToken"][];
           };
@@ -15431,6 +15531,31 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "sa_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "name": "ci-deployer",
+           *           "description": "Creates preview instances from CI",
+           *           "role": "project_member",
+           *           "project_ids": [
+           *             "prj_01j9z3k6x8q2w5e7r9t1y3u5i7"
+           *           ],
+           *           "scopes": [
+           *             "read",
+           *             "write"
+           *           ],
+           *           "status": "active",
+           *           "key_count": 1,
+           *           "last_used_at": "2026-10-25T07:45:00Z",
+           *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "created_at": "2026-10-20T08:00:00Z",
+           *           "updated_at": "2026-10-20T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
           "application/json": {
             items: components["schemas"]["ServiceAccount"][];
           };
@@ -15578,6 +15703,25 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "apt_01j9z6a2b3c4d5e6f7g8h9j0k1",
+           *           "name": "ci",
+           *           "prefix": "ogsa_7Hq2",
+           *           "last4": "x7Qe",
+           *           "scopes": [
+           *             "read",
+           *             "write"
+           *           ],
+           *           "expires_at": "2027-01-23T08:00:00Z",
+           *           "last_used_at": "2026-10-25T07:45:00Z",
+           *           "created_at": "2026-10-25T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
           "application/json": {
             items: components["schemas"]["ApiToken"][];
           };
@@ -15770,6 +15914,31 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "bkg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "kind": "break_glass",
+           *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "requester_id": "usr_01j9z4a1b2c3d4e5f6g7h8j9k0",
+           *           "reason": "Investigate a failed start (ticket OPS-1024)",
+           *           "duration_minutes": 60,
+           *           "include_filesystem": false,
+           *           "approval_mode": "owner_approval",
+           *           "status": "active",
+           *           "approval_deadline": "2026-10-25T08:30:00Z",
+           *           "activated_at": "2026-10-25T08:12:00Z",
+           *           "expires_at": "2026-10-25T09:12:00Z",
+           *           "decided_at": "2026-10-25T08:12:00Z",
+           *           "decided_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "created_at": "2026-10-25T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
           "application/json": {
             items: components["schemas"]["BreakGlassGrant"][];
             next_page_token?: string;
@@ -16421,6 +16590,12 @@ export interface operations {
     };
     requestBody: {
       content: {
+        /**
+         * @example {
+         *       "token": "ogs_4Xk9Pq2Lm7Zr1Vb6",
+         *       "refresh_token_delivery": "body"
+         *     }
+         */
         "application/json": {
           token: string;
           /**
@@ -16463,6 +16638,11 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "mode": "approval"
+           *     }
+           */
           "application/json": {
             /** @enum {string} */
             mode: "disabled" | "open" | "approval";
@@ -16491,6 +16671,25 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "sgr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "email": "owner@example.com",
+           *           "name": "Dana Li",
+           *           "tenant_name": "Example Labs",
+           *           "tenant_slug": "example-labs",
+           *           "status": "approved",
+           *           "tenant_id": "tnt_01j9z5m2n3p4q5r6s7t8v9w0x1",
+           *           "verified_at": "2026-10-25T08:05:00Z",
+           *           "decided_at": "2026-10-25T09:00:00Z",
+           *           "decided_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "created_at": "2026-10-25T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
           "application/json": {
             items: components["schemas"]["SignupRequestRecord"][];
             next_page_token?: string;
@@ -16545,6 +16744,11 @@ export interface operations {
     };
     requestBody?: {
       content: {
+        /**
+         * @example {
+         *       "reason": "The email domain does not match the company name"
+         *     }
+         */
         "application/json": {
           reason?: string;
         };
@@ -16585,6 +16789,22 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "pln_default",
+           *           "key": "default",
+           *           "name": "Default",
+           *           "default_quotas": {
+           *             "member_instances": 3,
+           *             "member_running_instances": 2
+           *           },
+           *           "is_default": true
+           *         }
+           *       ]
+           *     }
+           */
           "application/json": {
             items: components["schemas"]["Plan"][];
           };
@@ -16610,6 +16830,11 @@ export interface operations {
     };
     requestBody: {
       content: {
+        /**
+         * @example {
+         *       "plan_id": "pln_default"
+         *     }
+         */
         "application/json": {
           plan_id: string;
         };
@@ -21823,6 +22048,33 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "instance": {
+           *         "id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "pinned": false,
+           *         "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "name": "my-backend-dev",
+           *         "state": "running",
+           *         "desired_state": "running",
+           *         "instance_class": "standard-2c4g",
+           *         "resources": {
+           *           "cpu_millis": 2000,
+           *           "memory_bytes": 4294967296,
+           *           "disk_bytes": 21474836480
+           *         },
+           *         "target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "node_id": "nod_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "status_reason": "",
+           *         "status_message": "",
+           *         "created_at": "2026-10-11T08:00:00Z",
+           *         "updated_at": "2026-10-11T08:01:00Z"
+           *       },
+           *       "waiting_image": false
+           *     }
+           */
           "application/json": components["schemas"]["UpgradeInstanceResponse"];
         };
       };
@@ -21832,6 +22084,42 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "instance": {
+           *         "id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "pinned": false,
+           *         "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "name": "my-backend-dev",
+           *         "state": "restarting",
+           *         "desired_state": "running",
+           *         "instance_class": "standard-2c4g",
+           *         "resources": {
+           *           "cpu_millis": 2000,
+           *           "memory_bytes": 4294967296,
+           *           "disk_bytes": 21474836480
+           *         },
+           *         "target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "node_id": "nod_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "status_reason": "",
+           *         "status_message": "",
+           *         "created_at": "2026-10-11T08:00:00Z",
+           *         "updated_at": "2026-10-11T08:01:00Z"
+           *       },
+           *       "operation": {
+           *         "id": "op_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "type": "restart",
+           *         "status": "pending",
+           *         "error_code": "",
+           *         "error_message": "",
+           *         "created_at": "2026-10-25T08:00:00Z"
+           *       },
+           *       "waiting_image": false
+           *     }
+           */
           "application/json": components["schemas"]["UpgradeInstanceResponse"];
         };
       };
@@ -22687,6 +22975,12 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "url": "https://3000-ins_01j9z3k6x8q2w5e7r9t1y3u5i7.preview.example.com/_og/preview-session?og_ticket=ogt_9mT2yQ&return_to=%2F",
+           *       "expires_at": "2026-10-25T08:01:00Z"
+           *     }
+           */
           "application/json": {
             url: string;
             /** Format: date-time */

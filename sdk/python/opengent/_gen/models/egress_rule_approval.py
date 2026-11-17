@@ -27,6 +27,9 @@ class EgressRuleApproval:
     """ 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant 为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field`
     为 `domain`、`cidr` 或 `ports`）
 
+        Example:
+            {'domain': 'registry.npmjs.org', 'ports': [443], 'expires_at': '2026-11-25T08:00:00Z', 'to_tenant': False}
+
         Attributes:
             domain (Union[Unset, str]):
             cidr (Union[Unset, str]):
