@@ -34,6 +34,15 @@ T = TypeVar("T", bound="UsageReport")
 @_attrs_define
 class UsageReport:
     """ 
+        Example:
+            {'group_by': 'project', 'from': '2026-10-01', 'to': '2026-10-31', 'tz': 'Asia/Shanghai', 'items': [{'key':
+                'prj_01j9z3k6x8q2w5e7r9t1y3u5i7', 'label': 'Backend', 'metrics': {'instance_running_seconds': 864000,
+                'vcpu_seconds': 1728000, 'memory_gib_seconds': 3456000, 'storage_gib_hours': 4800, 'wake_count': 42,
+                'snapshot_storage_gib_hours': 1200, 'image_build_seconds': 1800, 'image_storage_gib_hours': 300}}], 'totals':
+                {'instance_running_seconds': 864000, 'vcpu_seconds': 1728000, 'memory_gib_seconds': 3456000,
+                'storage_gib_hours': 4800, 'wake_count': 42, 'snapshot_storage_gib_hours': 1200, 'image_build_seconds': 1800,
+                'image_storage_gib_hours': 300}}
+
         Attributes:
             group_by (UsageReportGroupBy):
             from_ (datetime.date):

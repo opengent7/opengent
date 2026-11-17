@@ -29,6 +29,12 @@ T = TypeVar("T", bound="EgressRuleRequestList")
 @_attrs_define
 class EgressRuleRequestList:
     """ 
+        Example:
+            {'items': [{'id': 'egq_01j9z3k6x8q2w5e7r9t1y3u5i7', 'project_id': 'prj_01j9z3k6x8q2w5e7r9t1y3u5i7',
+                'requested_by': 'usr_01j9z4a1b2c3d4e5f6g7h8j9k0', 'domain': 'registry.npmjs.org', 'cidr': '', 'ports': [443],
+                'reason': 'Install npm packages during builds', 'status': 'pending', 'private': False, 'decision_reason': '',
+                'created_at': '2026-10-25T08:00:00Z'}]}
+
         Attributes:
             items (list['EgressRuleRequest']):
      """

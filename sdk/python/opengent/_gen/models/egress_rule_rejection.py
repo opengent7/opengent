@@ -13,6 +13,9 @@ T = TypeVar("T", bound="EgressRuleRejection")
 @_attrs_define
 class EgressRuleRejection:
     """ 
+        Example:
+            {'reason': 'Use the npm mirror that is already allowed'}
+
         Attributes:
             reason (str):
      """

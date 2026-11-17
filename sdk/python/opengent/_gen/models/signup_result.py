@@ -23,6 +23,9 @@ T = TypeVar("T", bound="SignupResult")
 @_attrs_define
 class SignupResult:
     """ 
+        Example:
+            {'status': 'pending_approval', 'tenant_slug': 'example-labs'}
+
         Attributes:
             status (SignupResultStatus):
             tenant_slug (str):
