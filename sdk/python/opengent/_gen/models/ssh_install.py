@@ -26,7 +26,14 @@ T = TypeVar("T", bound="SSHInstall")
 
 @_attrs_define
 class SSHInstall:
-    """ 
+    r""" 
+        Example:
+            {'id': 'ssi_01j9z3k6x8q2w5e7r9t1y3u5i7', 'target_id': 'tgt_01j9z3k6x8q2w5e7r9t1y3u5i7', 'host': '203.0.113.10',
+                'port': 22, 'username': 'root', 'auth_method': 'private_key', 'status': 'succeeded', 'host_key_fingerprint':
+                'SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8', 'keep_credential': False, 'error': '', 'output':
+                'preflight ok: systemd, cgroup v2\nnode agent installed and registered\n', 'created_at': '2026-10-25T08:00:00Z',
+                'finished_at': '2026-10-25T08:01:30Z'}
+
         Attributes:
             id (str):
             target_id (str):

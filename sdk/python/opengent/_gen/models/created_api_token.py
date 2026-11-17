@@ -26,6 +26,11 @@ T = TypeVar("T", bound="CreatedApiToken")
 @_attrs_define
 class CreatedApiToken:
     """ 
+        Example:
+            {'id': 'apt_01j9z3k6x8q2w5e7r9t1y3u5i7', 'name': 'laptop-cli', 'prefix': 'ogt_k3mP', 'last4': 'x7Qe', 'scopes':
+                ['read', 'write'], 'expires_at': '2027-01-23T08:00:00Z', 'created_at': '2026-10-25T08:00:00Z', 'token':
+                'ogt_k3mPq8Zr2Lw9Vb4Nc6Hd1Tf5Jx7Qe'}
+
         Attributes:
             id (str):
             name (str):

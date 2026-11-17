@@ -26,6 +26,14 @@ T = TypeVar("T", bound="RelayCertRenewal")
 @_attrs_define
 class RelayCertRenewal:
     """ 
+        Example:
+            {'id': 'rcr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'relay_name': 'hk-1', 'spki_sha256':
+                '5c0e9b2f1a7d4e6c8b3a9f0d2e4c6a8b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a', 'status': 'issued', 'current_not_after':
+                '2026-11-01T00:00:00Z', 'request_count': 1, 'last_requested_at': '2026-10-25T08:00:00Z', 'requested_by':
+                'gateway:opengent-gateway-0', 'decided_by': 'usr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'decided_at':
+                '2026-10-25T08:10:00Z', 'issued_serial': '7f3a91c24e', 'issued_not_after': '2027-01-23T08:10:00Z', 'created_at':
+                '2026-10-25T08:00:00Z', 'updated_at': '2026-10-25T08:10:00Z'}
+
         Attributes:
             id (str):
             relay_name (str):

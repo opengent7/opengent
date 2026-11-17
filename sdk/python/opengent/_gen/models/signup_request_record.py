@@ -26,6 +26,12 @@ T = TypeVar("T", bound="SignupRequestRecord")
 @_attrs_define
 class SignupRequestRecord:
     """ 
+        Example:
+            {'id': 'sgr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'email': 'owner@example.com', 'name': 'Dana Li', 'tenant_name':
+                'Example Labs', 'tenant_slug': 'example-labs', 'status': 'approved', 'tenant_id':
+                'tnt_01j9z5m2n3p4q5r6s7t8v9w0x1', 'verified_at': '2026-10-25T08:05:00Z', 'decided_at': '2026-10-25T09:00:00Z',
+                'decided_by': 'usr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'created_at': '2026-10-25T08:00:00Z'}
+
         Attributes:
             id (str):
             email (str):

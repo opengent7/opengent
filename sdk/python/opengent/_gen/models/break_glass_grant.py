@@ -28,6 +28,15 @@ T = TypeVar("T", bound="BreakGlassGrant")
 @_attrs_define
 class BreakGlassGrant:
     """ 
+        Example:
+            {'id': 'bkg_01j9z3k6x8q2w5e7r9t1y3u5i7', 'kind': 'break_glass', 'instance_id': 'ins_01j9z3k6x8q2w5e7r9t1y3u5i7',
+                'project_id': 'prj_01j9z3k6x8q2w5e7r9t1y3u5i7', 'owner_id': 'usr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'requester_id':
+                'usr_01j9z4a1b2c3d4e5f6g7h8j9k0', 'reason': 'Investigate a failed start (ticket OPS-1024)', 'duration_minutes':
+                60, 'include_filesystem': False, 'approval_mode': 'owner_approval', 'status': 'active', 'approval_deadline':
+                '2026-10-25T08:30:00Z', 'activated_at': '2026-10-25T08:12:00Z', 'expires_at': '2026-10-25T09:12:00Z',
+                'decided_at': '2026-10-25T08:12:00Z', 'decided_by': 'usr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'created_at':
+                '2026-10-25T08:00:00Z'}
+
         Attributes:
             id (str):
             kind (BreakGlassGrantKind): `share` 时 `requester_id` 是被分享人，`reason` 是所有者的备注（可为空）
