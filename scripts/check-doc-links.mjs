@@ -1,4 +1,5 @@
-// 检查文档中的相对链接与运行时 / 设计文档抬头"关联代码"中的路径都存在（docs/README.md：运行时文档必须和代码一致）。
+// 检查文档中的相对链接与运行时 / 设计文档抬头"关联代码"中的路径都存在（docs/README.md：运行时文档必须和代码一致），
+// 以及 design/、runtime/ 中的文档都列在 docs/README.md 的索引中。
 // t3code/ 下的路径按主仓库记录的子模块提交检查；子模块未检出时跳过（CI 没有私有镜像的访问权限）。archive/ 不再维护，不检查。
 // 用法：node scripts/check-doc-links.mjs（make lint 会执行）
 import { execFileSync } from "node:child_process";
@@ -62,6 +63,16 @@ for (const file of files) {
     if (!exists(item.split("#")[0])) problems.push(`${file}: 关联代码 ${item} does not exist`);
   }
 }
+// docs/README.md 是文档入口：design/ 与 runtime/ 中的每篇文档都要列在索引中。
+const index = readFileSync("docs/README.md", "utf8");
+for (const dir of ["design", "runtime"]) {
+  for (const name of readdirSync(join("docs", dir)).filter((f) => f.endsWith(".md"))) {
+    if (!index.includes(`(${dir}/${name})`) && !index.includes(`\`${dir}/${name}\``)) {
+      problems.push(`docs/README.md: ${dir}/${name} is not listed in the document index`);
+    }
+  }
+}
+
 if (problems.length) {
   console.error(`doc link check failed:\n  ${problems.join("\n  ")}`);
   process.exit(1);
