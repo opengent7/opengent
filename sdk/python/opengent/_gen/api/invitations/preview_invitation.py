@@ -46,6 +46,13 @@ def _parse_response(*, client: Union[AuthenticatedClient, Client], response: htt
 
         return response_200
 
+    if response.status_code == 400:
+        response_400 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_400
+
     if response.status_code == 410:
         response_410 = ErrorBody.from_dict(response.json())
 

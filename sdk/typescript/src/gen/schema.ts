@@ -15056,6 +15056,7 @@ export interface operations {
           "application/json": components["schemas"]["TokenResponse"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       429: components["responses"]["Error"];
@@ -15091,6 +15092,7 @@ export interface operations {
         };
         content?: never;
       };
+      400: components["responses"]["Error"];
     };
   };
   getMe: {
@@ -16625,6 +16627,7 @@ export interface operations {
           "application/json": components["schemas"]["Tenant"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
@@ -16686,6 +16689,7 @@ export interface operations {
           "application/json": components["schemas"]["Tenant"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
@@ -17098,6 +17102,7 @@ export interface operations {
           "application/json": components["schemas"]["Tenant"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
@@ -18092,6 +18097,7 @@ export interface operations {
           "application/json": components["schemas"]["InvitationPreview"];
         };
       };
+      400: components["responses"]["Error"];
       410: components["responses"]["Error"];
     };
   };
@@ -27995,6 +28001,7 @@ export interface operations {
           "application/json": components["schemas"]["AgentPlugin"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
