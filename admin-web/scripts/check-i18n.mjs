@@ -1,9 +1,12 @@
-// 检查 zh-CN 与 en-US 的文案键一致（AGENTS.md §5）：两种语言的命名空间文件相同，每个文件的键集合相同，值都不为空。
+// 检查各语言的文案键一致（AGENTS.md §5）：locales/ 下每种语言的命名空间文件相同，每个文件的键集合相同，值都不为空。
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = new URL("../src/i18n/locales/", import.meta.url).pathname;
-const locales = ["zh-CN", "en-US"];
+const locales = readdirSync(root, { withFileTypes: true })
+  .filter((d) => d.isDirectory())
+  .map((d) => d.name)
+  .sort();
 
 function flatten(obj, prefix = "", out = new Map()) {
   for (const [k, v] of Object.entries(obj)) {
