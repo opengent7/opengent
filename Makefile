@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: help dev deps down admin-password node-up build image-binaries gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: help api-compat dev deps down admin-password node-up build image-binaries gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
 
 # 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
 # 生成工具默认按 server/go.mod 的 tool 段固定版本运行；CI 换成同版本的预编译二进制（scripts/ci/install-go-tools.sh），不现场编译。
@@ -61,6 +61,14 @@ gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插
 	cp $(SERVER_DIR)/internal/provider/k8s/crd/*.yaml deploy/helm/opengent-operator/crds/
 	@if command -v pnpm >/dev/null 2>&1; then pnpm -C sdk/typescript gen; else echo "pnpm 不可用，跳过 TypeScript SDK 生成"; fi
 	@if command -v uv >/dev/null 2>&1; then cd sdk/python && uv run --frozen python scripts/generate.py; else echo "uv 不可用，跳过 Python SDK 生成"; fi
+
+# 对外契约的兼容性基线：默认取版本号最高的 v* 标签（不要求是当前提交的祖先，CI 只需浅拉取标签）。
+API_BASE ?= $(shell git tag --list 'v*' --sort=-v:refname | head -1)
+
+api-compat: ## 检查 API_BASE（默认最近的 v* 发布标签）中已发布的 operationId 没有被删除、改名或改变方法与路径
+	@if [ -z "$(API_BASE)" ]; then echo "没有 v* 发布标签，跳过 api-compat"; exit 0; fi; \
+	mkdir -p $(SERVER_DIR)/.build && git show "$(API_BASE):server/api/openapi.yaml" > $(SERVER_DIR)/.build/openapi.base.yaml && \
+	echo "api-compat: base $(API_BASE)" && cd $(SERVER_DIR) && go run ./internal/tools/apicompat .build/openapi.base.yaml api/openapi.yaml
 
 migrate: ## goose up（数据库连接串取自 OPENGENT_DATABASE__URL）
 	@test -n "$$OPENGENT_DATABASE__URL" || { echo "请设置 OPENGENT_DATABASE__URL"; exit 1; }

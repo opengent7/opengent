@@ -64,6 +64,11 @@ jobs:
         run: |
           make gen SQLC=sqlc BUF=buf CONTROLLER_GEN=controller-gen
           git diff --exit-code && test -z "$(git ls-files --others --exclude-standard -- server sdk deploy)"
+      # 已发布的 operationId 不删除、不改名、不改方法与路径（AGENTS.md §3.3）；基线是版本号最高的 v* 标签，浅拉取即可。
+      - name: published operations unchanged
+        run: |
+          git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
+          make api-compat
 
   # golangci-lint 用发布的预编译二进制，版本取自 server/go.mod；server 与 Go SDK 共用一份配置。
   go-lint:
