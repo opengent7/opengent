@@ -6,16 +6,20 @@ OpenGent 平台 API 的 Python 客户端（AGENTS.md §7），PyPI 包 `opengent
 - `opengent/_resources.py`、`opengent/_errorcodes.py` 由 `scripts/generate.py` 生成。
 - 其余文件是封装层：认证与令牌刷新、租户头、重试与幂等、错误类型、分页、等待操作完成、事件流重连。
 
+下面是用法概览；同样的流程（含异步版本）以可类型检查的代码保存在 [`examples/usage.py`](examples/usage.py)，`make sdk-python` 中的 pyright 与 ruff 会检查它与 API 一致。
+
 ```python
 from opengent import APIError, Client, ErrorCodes
-from opengent.models import CreateInstanceRequest
+from opengent.models import CreateInstanceRequest, ListInstancesScope
 
 # 默认读取 OPENGENT_BASE_URL、OPENGENT_API_KEY（服务账号 Key 或个人 API Token）、OPENGENT_TENANT。
 with Client() as client:
     out = client.instances.create(body=CreateInstanceRequest(name="dev", project_id="prj_…", owner_id="usr_…"))
     client.wait_for_operation(out.operation.id)
 
-    for inst in client.paginate(lambda token: client.instances.list(scope="tenant", page_token=token)):
+    for inst in client.paginate(
+        lambda token: client.instances.list(scope=ListInstancesScope.TENANT, page_token=token)
+    ):
         print(inst.name, inst.state)
 
     try:
