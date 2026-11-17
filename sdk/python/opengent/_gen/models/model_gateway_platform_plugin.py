@@ -48,6 +48,36 @@ T = TypeVar("T", bound="ModelGatewayPlatformPlugin")
 class ModelGatewayPlatformPlugin:
     """ 插件的平台视图（超级管理员）。
 
+        Example:
+            {'allow_dedicated_management': False, 'compatibility': {'known_issues': [{'code': 'upstream_error_text_logged',
+                'summary': 'On upstream errors New API writes the upstream error message and non-JSON error bodies to its own
+                stdout; no setting turns it off. Prompts and replies are not written.'}, {'code':
+                'messages_stream_missing_stop', 'summary': "On an OpenAI channel whose upstream reports usage in a chunk with
+                non-empty choices after finish_reason, New API's Chat-to-Messages stream conversion ends without message_stop:
+                with conversion=backend a streaming Messages client's reply is recorded as a broken stream (upstream_stream,
+                partial usage). Use conversion=opengent for Messages clients on such channels."}, {'code':
+                'responses_continuation_unsupported', 'summary': 'New API passes store and previous_response_id through on
+                OpenAI channels but picks the channel per request: with several channels for a model a continuation can reach
+                another channel (channel affinity only by prompt_cache_key, 1 hour, in memory; a disabled channel is replaced).
+                OpenGent records no continuation bindings for this plugin: continuing a reply gets CONTINUATION_EXPIRED; clients
+                send the full input.'}], 'locked_versions': [{'commit': '633b4c5b190d', 'image': 'calciumion/new-
+                api:v1.0.0-rc.44@sha256:67bf271602177ff31bbb4b34f20d5f33003d3108514bd23412cff66498c05a84', 'version':
+                'v1.0.0-rc.44'}], 'source': {'license': 'AGPL-3.0', 'upstream': 'QuantumNous/new-api'}, 'verified_at':
+                '2026-10-25', 'verified_capabilities': ['inference', 'health', 'models', 'quota.read', 'usage.read',
+                'usage.reconcile', 'pricing.read', 'accounts.read', 'routes.read', 'tokens.issue']}, 'dedicated_connections': 0,
+                'id': 'mgp_00000000000000000000000003', 'integrity': 'verified', 'manifest': {'backend_compatibility_ref':
+                'compatibility/new-api.json', 'backend_versions': ['v1.0.0-rc.44'], 'capabilities': ['inference', 'health',
+                'models', 'quota.read', 'usage.read', 'usage.reconcile', 'pricing.read', 'accounts.read', 'routes.read',
+                'tokens.issue'], 'capability_tiers': {'accounts.read': 'dedicated', 'pricing.read': 'self', 'quota.read':
+                'inference', 'routes.read': 'self', 'routes.write': 'dedicated', 'tokens.issue': 'self', 'usage.read': 'self',
+                'usage.reconcile': 'self'}, 'connection_mode': 'external_service', 'contract_version': 'og-model-gateway-
+                plugin-v1', 'credential_purposes': ['backend_inference', 'backend_management'], 'optional_capabilities':
+                ['routes.write'], 'plugin_key': 'new-api', 'plugin_kind': 'external_connector', 'sha256':
+                'sha256:ff717dfe9d54a3b15c007681a47f777f48a2b3e90daa05eb767ce8719a58720e', 'supported_protocols': ['chat',
+                'responses', 'anthropic'], 'version': '1.4.2'}, 'platform_status': 'allowed', 'plugin_key': 'new-api',
+                'tenant_default_status': 'enabled', 'tenants_using_default': 12, 'tenants_with_connections': 3, 'updated_at':
+                '2026-10-25T08:00:00Z'}
+
         Attributes:
             id (str):
             plugin_key (ModelGatewayPlatformPluginPluginKey):
