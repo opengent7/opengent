@@ -13920,6 +13920,7 @@ export interface components {
          * @example {
          *       "instance": {
          *         "id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+         *         "pinned": false,
          *         "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
          *         "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
          *         "name": "my-backend-dev",
@@ -15759,6 +15760,11 @@ export interface operations {
            *       "items": [
            *         {
            *           "id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "branding": {},
+           *           "security_policy": {
+           *             "allow_member_capabilities": false,
+           *             "min_sandbox_level": "standard"
+           *           },
            *           "slug": "acme",
            *           "name": "Acme",
            *           "status": "active",
@@ -15816,6 +15822,11 @@ export interface operations {
            * @example {
            *       "tenant": {
            *         "id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "branding": {},
+           *         "security_policy": {
+           *           "allow_member_capabilities": false,
+           *           "min_sandbox_level": "standard"
+           *         },
            *         "slug": "acme",
            *         "name": "Acme",
            *         "status": "active",
@@ -15881,6 +15892,11 @@ export interface operations {
           /**
            * @example {
            *       "id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "branding": {},
+           *       "security_policy": {
+           *         "allow_member_capabilities": false,
+           *         "min_sandbox_level": "standard"
+           *       },
            *       "slug": "acme",
            *       "name": "Acme",
            *       "status": "suspended",
@@ -15937,6 +15953,11 @@ export interface operations {
           /**
            * @example {
            *       "id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "branding": {},
+           *       "security_policy": {
+           *         "allow_member_capabilities": false,
+           *         "min_sandbox_level": "standard"
+           *       },
            *       "slug": "acme",
            *       "name": "Acme",
            *       "status": "active",
@@ -16353,6 +16374,11 @@ export interface operations {
           /**
            * @example {
            *       "id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "branding": {},
+           *       "security_policy": {
+           *         "allow_member_capabilities": false,
+           *         "min_sandbox_level": "standard"
+           *       },
            *       "slug": "acme",
            *       "name": "Acme",
            *       "status": "active",
@@ -16398,6 +16424,13 @@ export interface operations {
           /**
            * @example {
            *       "id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "branding": {},
+           *       "quota_overrides": {},
+           *       "quotas": {},
+           *       "security_policy": {
+           *         "allow_member_capabilities": false,
+           *         "min_sandbox_level": "standard"
+           *       },
            *       "slug": "acme",
            *       "name": "Acme",
            *       "status": "active",
@@ -16449,6 +16482,13 @@ export interface operations {
           /**
            * @example {
            *       "id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "branding": {},
+           *       "quota_overrides": {},
+           *       "quotas": {},
+           *       "security_policy": {
+           *         "allow_member_capabilities": false,
+           *         "min_sandbox_level": "standard"
+           *       },
            *       "slug": "acme",
            *       "name": "Acme Inc.",
            *       "status": "active",
@@ -16495,6 +16535,8 @@ export interface operations {
            *       "items": [
            *         {
            *           "id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "instance_count": 2,
+           *           "member_count": 3,
            *           "slug": "default",
            *           "name": "default",
            *           "description": "",
@@ -16549,6 +16591,8 @@ export interface operations {
           /**
            * @example {
            *       "id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "instance_count": 2,
+           *       "member_count": 3,
            *       "slug": "web",
            *       "name": "Web",
            *       "description": "前端团队",
@@ -16590,6 +16634,8 @@ export interface operations {
           /**
            * @example {
            *       "id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "instance_count": 2,
+           *       "member_count": 3,
            *       "slug": "default",
            *       "name": "default",
            *       "description": "",
@@ -16668,6 +16714,8 @@ export interface operations {
           /**
            * @example {
            *       "id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "instance_count": 2,
+           *       "member_count": 3,
            *       "slug": "default",
            *       "name": "default",
            *       "description": "前端团队",
@@ -16710,6 +16758,8 @@ export interface operations {
           /**
            * @example {
            *       "id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "instance_count": 2,
+           *       "member_count": 3,
            *       "slug": "web",
            *       "name": "Web",
            *       "description": "前端团队",
@@ -16751,6 +16801,8 @@ export interface operations {
           /**
            * @example {
            *       "id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "instance_count": 2,
+           *       "member_count": 3,
            *       "slug": "web",
            *       "name": "Web",
            *       "description": "前端团队",
@@ -18573,6 +18625,7 @@ export interface operations {
            *       "items": [
            *         {
            *           "id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "features": [],
            *           "version": "rt-1.0.0",
            *           "image": "ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
            *           "t3_version": "0.0.46-nightly.20261010.2922",
@@ -18631,6 +18684,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "features": [],
            *       "version": "rt-1.0.0",
            *       "image": "ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
            *       "t3_version": "0.0.46-nightly.20261010.2922",
@@ -18760,6 +18814,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "features": [],
            *       "version": "rt-1.0.0",
            *       "image": "ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
            *       "t3_version": "0.0.46-nightly.20261010.2922",
@@ -18818,6 +18873,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "features": [],
            *       "version": "rt-1.0.0",
            *       "image": "ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
            *       "t3_version": "0.0.46-nightly.20261010.2922",
@@ -18866,6 +18922,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "features": [],
            *       "version": "rt-1.0.0",
            *       "image": "ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
            *       "t3_version": "0.0.46-nightly.20261010.2922",
@@ -18923,6 +18980,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "features": [],
            *       "version": "rt-1.0.0",
            *       "image": "ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
            *       "t3_version": "0.0.46-nightly.20261010.2922",
@@ -19423,6 +19481,7 @@ export interface operations {
           /**
            * @example {
            *       "issuer": "https://login.acme.com",
+           *       "protocol": "oidc",
            *       "client_id": "opengent",
            *       "client_secret_last4": "9f3a",
            *       "groups_claim": "groups",
@@ -19493,6 +19552,7 @@ export interface operations {
           /**
            * @example {
            *       "issuer": "https://login.acme.com",
+           *       "protocol": "oidc",
            *       "client_id": "opengent",
            *       "client_secret_last4": "9f3a",
            *       "groups_claim": "groups",
@@ -19725,6 +19785,8 @@ export interface operations {
            *       "items": [
            *         {
            *           "id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "access_mode": "agent",
+           *           "pool": false,
            *           "name": "build-host-1",
            *           "type": "docker",
            *           "visibility": "tenant",
@@ -19785,6 +19847,8 @@ export interface operations {
           /**
            * @example {
            *       "id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "access_mode": "agent",
+           *       "pool": false,
            *       "name": "build-host-1",
            *       "type": "docker",
            *       "visibility": "tenant",
@@ -19832,6 +19896,8 @@ export interface operations {
           /**
            * @example {
            *       "id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "access_mode": "agent",
+           *       "pool": false,
            *       "name": "build-host-1",
            *       "type": "docker",
            *       "visibility": "tenant",
@@ -19917,6 +19983,8 @@ export interface operations {
           /**
            * @example {
            *       "id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "access_mode": "agent",
+           *       "pool": false,
            *       "name": "build-host-1",
            *       "type": "docker",
            *       "visibility": "tenant",
@@ -19978,6 +20046,8 @@ export interface operations {
           /**
            * @example {
            *       "id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "access_mode": "agent",
+           *       "pool": false,
            *       "name": "build-host-1",
            *       "type": "docker",
            *       "visibility": "tenant",
@@ -20154,6 +20224,7 @@ export interface operations {
            *       "items": [
            *         {
            *           "driver": "opensandbox",
+           *           "egress_modes": [],
            *           "hosting": [
            *             "self-hosted"
            *           ],
@@ -21088,6 +21159,7 @@ export interface operations {
            *       "items": [
            *         {
            *           "id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "pinned": false,
            *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *           "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *           "name": "my-backend-dev",
@@ -21153,6 +21225,7 @@ export interface operations {
            * @example {
            *       "instance": {
            *         "id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "pinned": false,
            *         "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *         "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *         "name": "my-backend-dev",
@@ -21215,6 +21288,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "pinned": false,
            *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *       "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *       "name": "my-backend-dev",
@@ -22473,6 +22547,7 @@ export interface operations {
            *       "items": [
            *         {
            *           "id": "mdp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "credential_mode": "substitute",
            *           "type": "anthropic",
            *           "name": "内部网关",
            *           "base_url": "https://llm.example.com/anthropic",
@@ -22540,6 +22615,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "mdp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "credential_mode": "substitute",
            *       "type": "anthropic",
            *       "name": "内部网关",
            *       "base_url": "https://llm.example.com/anthropic",
@@ -22590,6 +22666,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "mdp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "credential_mode": "substitute",
            *       "type": "openai",
            *       "name": "OpenAI 兼容",
            *       "base_url": "https://llm.example.com/v1",
@@ -22676,6 +22753,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "mdp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "credential_mode": "substitute",
            *       "type": "openai",
            *       "name": "OpenAI 兼容",
            *       "base_url": "https://llm.example.com/v1",
@@ -22767,6 +22845,7 @@ export interface operations {
            *       "items": [
            *         {
            *           "id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "conversion": "opengent",
            *           "plugin_key": "opengent",
            *           "provider_kind": "native",
            *           "plugin_version": "",
@@ -22839,6 +22918,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *       "conversion": "opengent",
            *       "plugin_key": "cliproxyapi",
            *       "provider_kind": "external_connector",
            *       "plugin_version": "",
@@ -22899,6 +22979,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "conversion": "opengent",
            *       "plugin_key": "opengent",
            *       "provider_kind": "native",
            *       "plugin_version": "",
@@ -23019,6 +23100,7 @@ export interface operations {
           /**
            * @example {
            *       "id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *       "conversion": "opengent",
            *       "plugin_key": "cliproxyapi",
            *       "provider_kind": "external_connector",
            *       "plugin_version": "",
@@ -25711,6 +25793,8 @@ export interface operations {
            *       "items": [
            *         {
            *           "id": "snp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "format_version": 1,
+           *           "referenced_bytes": 0,
            *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *           "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
@@ -25757,6 +25841,8 @@ export interface operations {
           /**
            * @example {
            *       "id": "snp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "format_version": 1,
+           *       "referenced_bytes": 0,
            *       "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *       "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
@@ -29939,6 +30025,8 @@ export interface operations {
            * @example {
            *       "values": {
            *         "idle_timeout_minutes": 60,
+           *         "snapshot_interval_hours": 0,
+           *         "snapshot_retain": 0,
            *         "member_adjustable": true,
            *         "keep_awake_max_hours": 49,
            *         "pending_approval_hold_minutes": 0,
