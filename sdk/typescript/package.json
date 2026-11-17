@@ -28,8 +28,8 @@
     "build": "vp pack",
     "test": "vp test run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.contract.json",
-    "lint": "vp lint src",
-    "fmt": "vp fmt src/*.ts contract scripts vite.config.ts",
+    "lint": "vp lint src examples",
+    "fmt": "vp fmt src/*.ts contract examples scripts vite.config.ts",
     "contract": "vp test run contract"
   },
   "dependencies": {
