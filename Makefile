@@ -129,9 +129,10 @@ sdk-go: ## Go SDK：vet、golangci-lint（沿用 server 的配置）、单元测
 sdk-python: ## Python SDK：ruff、pyright、pytest（Python 3.10）；设置 OPENGENT_CONTRACT_STATE 时运行契约测试
 	cd sdk/python && uv sync --frozen --python 3.10 && uv run ruff check && uv run ruff format --check && uv run pyright && uv run pytest -q
 
-lint: ## 静态检查：golangci-lint + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性
+lint: ## 静态检查：golangci-lint + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性 + 文档链接
 	cd $(SERVER_DIR) && go tool golangci-lint run ./...
 	$(WEB) typecheck && pnpm -C admin-web lint && pnpm -C admin-web fmt:check $(NO_PNPM)
+	@if command -v node >/dev/null 2>&1; then node scripts/check-doc-links.mjs; else echo "node 不可用，跳过文档链接检查"; fi
 
 fmt: ## 格式化：gofumpt / goimports + vp fmt
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
