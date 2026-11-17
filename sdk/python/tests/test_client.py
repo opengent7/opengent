@@ -10,7 +10,13 @@ import httpx
 import pytest
 
 from opengent import APIError, AsyncClient, Client, ErrorCodes, OperationError, Retry, Tokens
-from opengent.models import UNSET, CreateInstanceRequest
+from opengent.models import (
+    UNSET,
+    CreateApiTokenRequest,
+    CreateApiTokenRequestScopesItem,
+    CreateInstanceRequest,
+    ProjectUpdate,
+)
 
 FAST = Retry(attempts=3, base_delay=0.001, max_delay=0.002)
 Handler = Callable[[httpx.Request], httpx.Response]
@@ -127,6 +133,39 @@ def test_no_retry_without_idempotency() -> None:
             body=CreateInstanceRequest(name="dev", project_id="prj_1")
         )
     assert len(calls) == 1
+
+
+def test_one_time_credential_writes_are_not_retried() -> None:
+    # 服务端不重放返回一次性凭据的接口：不加幂等键，即使调用方显式提供也不重试（与 Go、TypeScript SDK 相同）。
+    calls: list[httpx.Request] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        calls.append(r)
+        return err(503, "UNAVAILABLE")
+
+    c = client(handler)
+    body = CreateApiTokenRequest(name="ci", scopes=[CreateApiTokenRequestScopesItem.READ], expires_in_days=30)
+    with pytest.raises(APIError):
+        c.me.create_my_api_token(body=body)
+    assert len(calls) == 1 and "Idempotency-Key" not in calls[0].headers
+
+    c._http.post("/me/api-tokens", json=body.to_dict(), headers={"Idempotency-Key": "k"})
+    assert len(calls) == 2
+
+
+def test_declared_patch_and_delete_get_a_key_and_are_retried() -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        calls.append(r)
+        return err(503, "UNAVAILABLE")
+
+    c = client(handler)
+    with pytest.raises(APIError):
+        c.projects.update("prj_1", body=ProjectUpdate(name="x"))
+    with pytest.raises(APIError):
+        c.projects.delete("prj_1")
+    assert [(r.method, "Idempotency-Key" in r.headers) for r in calls] == [("PATCH", True)] * 3 + [("DELETE", True)] * 3
 
 
 def test_unauthenticated_login_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
