@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import threading
 import time
 import uuid
@@ -12,17 +13,32 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from ._idempotency import IDEMPOTENT_WRITES
 from ._version import __version__
 
 USER_AGENT = f"opengent-sdk-python/{__version__}"
 TENANT_HEADER = "X-OpenGent-Tenant"
 RETRY_STATUS = {429, 502, 503, 504}
-IDEMPOTENT_METHODS = {"GET", "HEAD", "PUT", "DELETE"}
+API_PREFIX = "/api/v1"
+_IDEMPOTENT_WRITES = [
+    (method, re.compile("^" + "[^/]+".join(re.escape(part) for part in re.split(r"\{[^}]+\}", path)) + "$"))
+    for method, path in IDEMPOTENT_WRITES
+]
+
+
+def supports_idempotency(request: httpx.Request) -> bool:
+    """契约是否为该写请求声明了 Idempotency-Key（与 Go、TypeScript SDK 同一规则）；未知路径按不支持处理。"""
+    path = request.url.path
+    i = path.find(API_PREFIX + "/")
+    if i < 0:
+        return False
+    path = path[i + len(API_PREFIX) :]
+    return any(m == request.method and p.match(path) for m, p in _IDEMPOTENT_WRITES)
 
 
 @dataclass
 class Retry:
-    """重试网络错误与 429 / 502 / 503 / 504，只对幂等请求（GET / HEAD / PUT / DELETE 或带 Idempotency-Key）。"""
+    """重试网络错误与 429 / 502 / 503 / 504，只对 GET / HEAD，或契约声明了 Idempotency-Key 且带着它的写请求。"""
 
     attempts: int = 3
     base_delay: float = 0.2
@@ -66,18 +82,22 @@ class _State:
         if self.tenant and not request.headers.get(TENANT_HEADER):
             request.headers[TENANT_HEADER] = self.tenant
         request.headers["User-Agent"] = USER_AGENT
-        # 服务端只对已认证的写请求保存幂等记录：公开接口（登录、SSO 验证）不自动添加，也就不会自动重试。
+        # 只为契约声明了幂等键的已认证写请求自动添加：公开接口与返回一次性凭据的接口
+        # （API Token、服务账号 Key、注册令牌、Gateway 票据、实例配对、创建租户等）服务端不重放，
+        # 不添加，也就不会自动重试。
         if (
             self.auto_idempotency
-            and request.method in ("POST", "PATCH")
             and "Idempotency-Key" not in request.headers
             and (access or explicit)
+            and supports_idempotency(request)
         ):
             request.headers["Idempotency-Key"] = uuid.uuid4().hex
         return access, explicit
 
     def retryable(self, request: httpx.Request) -> bool:
-        return request.method in IDEMPOTENT_METHODS or "Idempotency-Key" in request.headers
+        if request.method in ("GET", "HEAD"):
+            return True
+        return "Idempotency-Key" in request.headers and supports_idempotency(request)
 
     def delay(self, attempt: int, response: httpx.Response | None) -> float:
         if response is not None:

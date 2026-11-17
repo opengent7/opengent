@@ -36,8 +36,8 @@ with Client() as client:
 - **命名：** 资源命名空间取 OpenAPI 的 tag（`instances`、`audit_logs`…），方法名取 operationId 去掉资源名词并转为 snake_case（`createInstance` → `instances.create`，`keepInstanceAwake` → `instances.keep_awake`），规则与 TypeScript、Go SDK 相同。路径参数按位置传入，其余参数按关键字传入。方法返回成功响应体（`opengent.models` 中的模型），非 2xx 抛出 `APIError`。
 - **租户：** 租户头由客户端统一注入（`tenant` 参数、`set_tenant()` 或 `OPENGENT_TENANT`）。
 - **认证：** `api_key` 或 `OPENGENT_API_KEY` 作为 Bearer 发送，不刷新。用户登录（`login()` 或 `access_token` + `refresh_token`）时，401 会刷新一次后重试。
-- **幂等：** 已认证的 POST / PATCH 自动带随机 `Idempotency-Key`（`auto_idempotency=False` 关闭），重试时复用同一个。登录等公开接口不带。
-- **重试：** 网络错误与 429 / 502 / 503 / 504 只对幂等请求重试，遵循 `Retry-After`。
+- **幂等：** 只为契约声明了 `Idempotency-Key` 的已认证写请求自动生成幂等键（`auto_idempotency=False` 关闭），重试时复用同一个；表由 `make gen` 从 spec 生成（`opengent/_idempotency.py`），规则与 Go、TypeScript SDK 相同。公开写接口与返回一次性凭据的接口（个人 API Token、服务账号 Key、注册令牌、Gateway 票据、实例配对、创建租户等）服务端不重放，SDK 不附加幂等键，即使调用方显式提供也不自动重试。
+- **重试：** 网络错误与 429 / 502 / 503 / 504 只对 GET / HEAD，或契约声明了幂等且带键的写请求重试，遵循 `Retry-After`。
 - **业务规则：** SDK 不内置状态矩阵、配额等业务规则，以服务端返回为准。
 - **其他接口：** `client.request(method, path, ...)` 可以调用任意接口。上传二进制（Skill / 插件压缩包）的接口暂未收录在命名空间中，用 `client.raw` 配合 httpx 调用。
 

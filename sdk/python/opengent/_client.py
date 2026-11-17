@@ -18,9 +18,7 @@ from ._gen.models.operation import Operation
 from ._gen.types import UNSET
 from ._resources import _AsyncResources, _Resources
 from ._sse import Event, SSEParser
-from ._transport import AsyncTransport, Retry, SyncTransport, Tokens, _State
-
-API_PREFIX = "/api/v1"
+from ._transport import API_PREFIX, AsyncTransport, Retry, SyncTransport, Tokens, _State
 
 
 def _state(
