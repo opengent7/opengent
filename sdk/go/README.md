@@ -6,6 +6,8 @@ OpenGent 平台 API 的 Go 客户端（AGENTS.md §7），模块 `github.com/ope
 - `resources.gen.go`、`errorcodes.gen.go` 由 `server/internal/tools/gensdk` 生成。
 - 其余文件是封装层：认证与令牌刷新、租户头、重试与幂等、错误类型、分页、等待操作完成、事件流重连。
 
+下面是用法概览；完整、可编译的示例在 [`example_test.go`](example_test.go)（pkg.go.dev 上显示为 `New`、`Client.Login`、`Client.WaitForOperation`、`Paginate`、`APIError`、`Client.StreamEvents` 的 Example），`go vet` 与 `go test` 会检查它们与 API 一致。
+
 ```go
 import (
 	opengent "github.com/opengent7/opengent/sdk/go"
