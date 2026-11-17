@@ -102,7 +102,7 @@ export const runtimeVerificationsQuery = (version: string) =>
 
 export const verificationProjectsQuery = (tenantId: string) =>
   queryOptions({
-    queryKey: [tenantId, "verification", "projects"],
+    queryKey: [...platformKeys.all, "verification", "projects", tenantId],
     queryFn: ({ signal }) =>
       collect((page_token) =>
         api.platform.listProjects({

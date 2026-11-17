@@ -66,7 +66,7 @@ export const instanceQuery = (tenant: string, id: string) =>
 /** Readable runtime catalog scoped to the current tenant cache. */
 export const instanceRuntimesQuery = (tenantId: string) =>
   queryOptions({
-    queryKey: [tenantId, "instances", "runtimes"] as const,
+    queryKey: [...tenantKeys.all(tenantId), "instances", "runtimes"] as const,
     queryFn: ({ signal }) => api.runtimes.list({ signal }),
   });
 

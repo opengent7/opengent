@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api, ApiError } from "~/api/client";
+import { tenantKeys } from "~/features/tenants/api";
 import { downloadFilename, saveDownload } from "~/features/usage/download";
 import type {
   LlmRequestFilters,
@@ -10,7 +11,7 @@ import type {
 } from "~/features/usage/search";
 
 export const usageKeys = {
-  all: (tenantId: string) => [tenantId, "usage"] as const,
+  all: (tenantId: string) => [...tenantKeys.all(tenantId), "usage"] as const,
   report: (tenantId: string, filters: UsageFilters, cursor?: string) =>
     [...usageKeys.all(tenantId), "report", filters, cursor] as const,
 };
@@ -30,7 +31,7 @@ export const usageReportQuery = (tenantId: string, filters: UsageFilters, cursor
   });
 
 export const llmUsageKeys = {
-  all: (tenantId: string) => [tenantId, "llm-usage"] as const,
+  all: (tenantId: string) => [...tenantKeys.all(tenantId), "llm-usage"] as const,
   overview: (tenantId: string, filters: LlmUsageFilters) =>
     [...llmUsageKeys.all(tenantId), "overview", filters] as const,
   report: (tenantId: string, filters: LlmUsageFilters, groupBy: LlmUsageGroupBy, cursor?: string) =>
