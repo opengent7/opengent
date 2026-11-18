@@ -46,12 +46,6 @@ func sealSecret(box *secret.Box, tenantID, id, value string) ([]byte, error) {
 	return enc, err
 }
 
-// SecretView 是密钥的元数据（不含密文）。
-func SecretView(s sqlc.Secret) sqlc.Secret {
-	s.ValueEnc = nil
-	return s
-}
-
 // SecretInput 是新建或修改密钥的参数；修改时 nil 表示不修改，作用域、项目与类型只在新建时使用。
 type SecretInput struct {
 	Scope, ProjectID, Type string
@@ -144,11 +138,11 @@ func (s *SecretService) withAccess(ctx context.Context, fn func(q *sqlc.Queries,
 }
 
 // List 返回调用者可见的密钥，可按作用域与项目（该项目可用的密钥）筛选。
-func (s *SecretService) List(ctx context.Context, scope, projectID string) ([]sqlc.Secret, error) {
+func (s *SecretService) List(ctx context.Context, scope, projectID string) ([]SecretView, error) {
 	if scope != "" && scope != domain.SecretScopeTenant && scope != domain.SecretScopeProject && scope != domain.SecretScopeUser {
 		return nil, invalidArgument("scope", errors.New("must be tenant, project or user"))
 	}
-	var out []sqlc.Secret
+	var out []SecretView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
 		if projectID != "" {
 			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
@@ -166,7 +160,7 @@ func (s *SecretService) List(ctx context.Context, scope, projectID string) ([]sq
 			if projectID != "" && !availableInProject(r, projectID) {
 				continue
 			}
-			out = append(out, SecretView(r))
+			out = append(out, newSecretView(r))
 		}
 		return nil
 	})
@@ -188,18 +182,18 @@ func availableInProject(s sqlc.Secret, projectID string) bool {
 }
 
 // Get 返回调用者可见的密钥元数据。
-func (s *SecretService) Get(ctx context.Context, id string) (sqlc.Secret, error) {
-	var out sqlc.Secret
+func (s *SecretService) Get(ctx context.Context, id string) (SecretView, error) {
+	var out SecretView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
 		r, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: a.tenantID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(r)) {
 			return errs.NotFound("secret")
 		}
-		out = SecretView(r)
+		out = newSecretView(r)
 		return err
 	})
 	if err != nil {
-		return sqlc.Secret{}, fmt.Errorf("get secret: %w", err)
+		return SecretView{}, fmt.Errorf("get secret: %w", err)
 	}
 	return out, nil
 }
@@ -258,36 +252,36 @@ func deref(p *string) string {
 }
 
 // Create 新建密钥。
-func (s *SecretService) Create(ctx context.Context, in SecretInput) (sqlc.Secret, error) {
+func (s *SecretService) Create(ctx context.Context, in SecretInput) (SecretView, error) {
 	allowedT3, err := s.bindableT3Env(ctx, deref(in.EnvName))
 	if err != nil {
-		return sqlc.Secret{}, err
+		return SecretView{}, err
 	}
 	spec, err := domain.SecretSpec{
 		Scope: in.Scope, Type: in.Type, Name: deref(in.Name), EnvName: deref(in.EnvName), FileName: deref(in.FileName),
 	}.NormalizeAllowing(allowedT3)
 	if err != nil {
-		return sqlc.Secret{}, secretFieldErr(err)
+		return SecretView{}, secretFieldErr(err)
 	}
 	if in.Value == nil {
-		return sqlc.Secret{}, invalidArgument("value", errors.New("is required"))
+		return SecretView{}, invalidArgument("value", errors.New("is required"))
 	}
 	if err := validValue(*in.Value); err != nil {
-		return sqlc.Secret{}, err
+		return SecretView{}, err
 	}
 	desc, err := validDescription(in.Description)
 	if err != nil {
-		return sqlc.Secret{}, err
+		return SecretView{}, err
 	}
 	switch {
 	case spec.Scope == domain.SecretScopeProject && in.ProjectID == "":
-		return sqlc.Secret{}, invalidArgument("project_id", errors.New("is required for project secrets"))
+		return SecretView{}, invalidArgument("project_id", errors.New("is required for project secrets"))
 	case spec.Scope != domain.SecretScopeProject && in.ProjectID != "":
-		return sqlc.Secret{}, invalidArgument("project_id", errors.New("is only for project secrets"))
+		return SecretView{}, invalidArgument("project_id", errors.New("is only for project secrets"))
 	case spec.Scope != domain.SecretScopeTenant && in.AllowedProjectIDs != nil && len(*in.AllowedProjectIDs) > 0:
-		return sqlc.Secret{}, invalidArgument("allowed_project_ids", errors.New("is only for tenant secrets"))
+		return SecretView{}, invalidArgument("allowed_project_ids", errors.New("is only for tenant secrets"))
 	}
-	var out sqlc.Secret
+	var out SecretView
 	err = s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
 		owner := ""
 		if spec.Scope == domain.SecretScopeUser {
@@ -312,13 +306,13 @@ func (s *SecretService) Create(ctx context.Context, in SecretInput) (sqlc.Secret
 		if err != nil {
 			return err
 		}
-		out = SecretView(r)
+		out = newSecretView(r)
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "createSecret", ResourceType: "secret", ResourceID: r.ID, Params: secretParams(r),
 		})
 	})
 	if err != nil {
-		return sqlc.Secret{}, fmt.Errorf("create secret: %w", err)
+		return SecretView{}, fmt.Errorf("create secret: %w", err)
 	}
 	return out, nil
 }
@@ -380,17 +374,17 @@ func secretParams(r sqlc.Secret) map[string]any {
 }
 
 // Update 修改或轮换密钥（提供 value 即轮换）。
-func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (sqlc.Secret, error) {
+func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (SecretView, error) {
 	if in.Value != nil {
 		if err := validValue(*in.Value); err != nil {
-			return sqlc.Secret{}, err
+			return SecretView{}, err
 		}
 	}
 	desc, err := validDescription(in.Description)
 	if err != nil {
-		return sqlc.Secret{}, err
+		return SecretView{}, err
 	}
-	var out sqlc.Secret
+	var out SecretView
 	err = s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
 		cur, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: a.tenantID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(cur)) {
@@ -481,11 +475,11 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 				return err
 			}
 		}
-		out = SecretView(r)
+		out = newSecretView(r)
 		return s.audit.Record(ctx, q, audit.Entry{Action: "updateSecret", ResourceType: "secret", ResourceID: id, Params: changed})
 	})
 	if err != nil {
-		return sqlc.Secret{}, fmt.Errorf("update secret: %w", err)
+		return SecretView{}, fmt.Errorf("update secret: %w", err)
 	}
 	return out, nil
 }
@@ -526,7 +520,7 @@ func (s *SecretService) Delete(ctx context.Context, id string) error {
 
 // SecretBinding 是实例绑定的一个密钥。
 type SecretBinding struct {
-	Secret sqlc.Secret
+	Secret SecretView
 	Usable bool
 }
 
@@ -594,7 +588,7 @@ func instanceBindings(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInsta
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, SecretBinding{Secret: SecretView(r), Usable: ok})
+		out = append(out, SecretBinding{Secret: newSecretView(r), Usable: ok})
 	}
 	return out, nil
 }
