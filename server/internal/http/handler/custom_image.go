@@ -74,14 +74,14 @@ func specDTO(s domain.CustomImageSpec) gen.CustomImageSpec {
 
 func customImageDTO(v service.CustomImageView) gen.CustomImage {
 	scope := gen.CustomImageScope("tenant")
-	if v.ProjectID.Valid {
+	if v.ProjectID != "" {
 		scope = "project"
 	}
 	out := gen.CustomImage{
-		Id: v.ID, Key: v.Key, Name: v.Name, Description: v.Description, Scope: scope, ProjectId: textPtr(v.ProjectID),
+		Id: v.ID, Key: v.Key, Name: v.Name, Description: v.Description, Scope: scope, ProjectId: optString(v.ProjectID),
 		Status: gen.CustomImageStatus(v.Status), LatestRevision: int(v.LatestRevision), PendingRevisions: int(v.PendingRevisions),
-		AutoRebuild: v.AutoRebuild, AllowedProjectIds: v.AllowedProjectIds, CreatedBy: textPtr(v.CreatedBy),
-		CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
+		AutoRebuild: v.AutoRebuild, AllowedProjectIds: v.AllowedProjectIDs, CreatedBy: optString(v.CreatedBy),
+		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 		Verification: gen.CustomImageVerification{
 			ProjectId: optString(v.Verify.ProjectID), OwnerId: optString(v.Verify.OwnerID), InstanceClass: optString(v.Verify.InstanceClass),
 		},
@@ -89,8 +89,8 @@ func customImageDTO(v service.CustomImageView) gen.CustomImage {
 	if out.AllowedProjectIds == nil {
 		out.AllowedProjectIds = []string{}
 	}
-	if v.PublishedRevision.Valid {
-		n := int(v.PublishedRevision.Int32)
+	if v.PublishedRevision != nil {
+		n := int(*v.PublishedRevision)
 		out.PublishedRevision = &n
 	}
 	return out
@@ -100,23 +100,23 @@ func customImageRevisionDTO(v service.CustomImageRevisionView) gen.CustomImageRe
 	return gen.CustomImageRevision{
 		CustomImageId: v.CustomImageID, Revision: int(v.Revision), Spec: specDTO(v.SpecDoc), SpecHash: v.SpecHash,
 		Dockerfile: v.Dockerfile, ApprovalStatus: gen.CustomImageRevisionApprovalStatus(v.ApprovalStatus),
-		ReviewedBy: textPtr(v.ReviewedBy), ReviewedAt: timePtr(v.ReviewedAt), RejectReason: v.RejectReason,
-		CreatedBy: textPtr(v.CreatedBy), CreatedAt: v.CreatedAt.Time.UTC(),
+		ReviewedBy: optString(v.ReviewedBy), ReviewedAt: v.ReviewedAt, RejectReason: v.RejectReason,
+		CreatedBy: optString(v.CreatedBy), CreatedAt: v.CreatedAt,
 	}
 }
 
 func customImageBuildDTO(v service.CustomImageBuildView) gen.CustomImageBuild {
 	return gen.CustomImageBuild{
-		Id: v.ID, CustomImageId: v.CustomImageID, ProjectId: textPtr(v.ProjectID), Revision: int(v.Revision),
+		Id: v.ID, CustomImageId: v.CustomImageID, ProjectId: optString(v.ProjectID), Revision: int(v.Revision),
 		RuntimeVersionId: v.RuntimeVersionID, BaseImageRef: v.BaseImageRef, Platform: gen.CustomImageBuildPlatform(v.Platform),
 		Trigger: gen.CustomImageBuildTrigger(v.Trigger), Status: gen.CustomImageBuildStatus(v.Status),
 		ErrorCode: v.ErrorCode, Error: v.Error, ImageRef: v.ImageRef, AddedBytes: v.AddedBytes,
 		ScanStatus: gen.CustomImageBuildScanStatus(v.ScanStatus), ScanSummary: v.Summary,
 		VerificationStatus: gen.CustomImageBuildVerificationStatus(v.VerificationStatus), StrippedFiles: v.Stripped,
-		LogBytes: v.LogBytes, LogTruncated: v.LogTruncated, BuildSeconds: intPtr(int(v.BuildSeconds)), StartedAt: timePtr(v.StartedAt), FinishedAt: timePtr(v.FinishedAt),
-		CreatedBy: textPtr(v.CreatedBy), CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
-		ScanDbVersion: optString(v.ScanDbVersion), ScannedAt: timePtr(v.ScannedAt), ScanWaiver: scanWaiverDTO(v.Waiver),
-		VerificationId: textPtr(v.VerificationID), SourceBuildId: textPtr(v.SourceBuildID), ImageTag: optString(v.ImageTag),
+		LogBytes: v.LogBytes, LogTruncated: v.LogTruncated, BuildSeconds: intPtr(int(v.BuildSeconds)), StartedAt: v.StartedAt, FinishedAt: v.FinishedAt,
+		CreatedBy: optString(v.CreatedBy), CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+		ScanDbVersion: optString(v.ScanDbVersion), ScannedAt: v.ScannedAt, ScanWaiver: scanWaiverDTO(v.Waiver),
+		VerificationId: optString(v.VerificationID), SourceBuildId: optString(v.SourceBuildID), ImageTag: optString(v.ImageTag),
 	}
 }
 

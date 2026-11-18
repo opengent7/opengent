@@ -50,7 +50,7 @@ func (a *API) GetCustomImageBuildScan(ctx context.Context, req gen.GetCustomImag
 	}
 	out := gen.GetCustomImageBuildScan200JSONResponse{
 		BuildId: r.Build.ID, ScanStatus: gen.CustomImageScanReportScanStatus(r.Build.ScanStatus), ScanDbVersion: r.Build.ScanDbVersion,
-		ScannedAt: timePtr(r.Build.ScannedAt), Summary: r.Summary, Waiver: scanWaiverDTO(r.Waiver),
+		ScannedAt: r.Build.ScannedAt, Summary: r.Summary, Waiver: scanWaiverDTO(r.Waiver),
 		Vulnerabilities: make([]gen.CustomImageVulnerability, 0, len(r.Vulnerabilities)),
 	}
 	if t, ok := r.Summary["total"].(float64); ok {
