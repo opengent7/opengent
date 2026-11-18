@@ -53,7 +53,7 @@ func NewSnapshotService(st Store, rec *audit.Recorder, objects SnapshotObjects) 
 
 // SnapshotPage 是一页快照。
 type SnapshotPage struct {
-	Items         []sqlc.Snapshot
+	Items         []SnapshotView
 	NextPageToken string
 }
 
@@ -90,7 +90,10 @@ func (s *SnapshotService) List(ctx context.Context, instanceID string, pageSize 
 			rows = rows[:size]
 			page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
 		}
-		page.Items = rows
+		page.Items = make([]SnapshotView, 0, len(rows))
+		for _, r := range rows {
+			page.Items = append(page.Items, newSnapshotView(r))
+		}
 		return nil
 	})
 	if err != nil {
@@ -100,26 +103,26 @@ func (s *SnapshotService) List(ctx context.Context, instanceID string, pageSize 
 }
 
 // Get 返回快照详情。
-func (s *SnapshotService) Get(ctx context.Context, instanceID, snapshotID string) (sqlc.Snapshot, error) {
+func (s *SnapshotService) Get(ctx context.Context, instanceID, snapshotID string) (SnapshotView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.Snapshot{}, err
+		return SnapshotView{}, err
 	}
-	var out sqlc.Snapshot
+	var row sqlc.Snapshot
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		if _, err := s.instance(ctx, q, sc.TenantID, instanceID); err != nil {
 			return err
 		}
-		out, err = q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: sc.TenantID, InstanceID: instanceID, ID: snapshotID})
+		row, err = q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: sc.TenantID, InstanceID: instanceID, ID: snapshotID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("snapshot")
 		}
 		return err
 	})
 	if err != nil {
-		return out, fmt.Errorf("get snapshot %s: %w", snapshotID, err)
+		return SnapshotView{}, fmt.Errorf("get snapshot %s: %w", snapshotID, err)
 	}
-	return out, nil
+	return newSnapshotView(row), nil
 }
 
 // Delete 删除快照的密文与记录，释放存储配额。先把状态改为 deleting 并提交，再删除对象，最后删除记录：对象删除失败时
