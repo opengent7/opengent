@@ -12,21 +12,14 @@ func serviceAccountDTO(v service.SAView) gen.ServiceAccount {
 	for _, s := range v.Scopes {
 		scopes = append(scopes, gen.ServiceAccountScopes(s))
 	}
-	projects := v.ProjectIds
+	projects := v.ProjectIDs
 	if projects == nil {
 		projects = []string{}
 	}
 	out := gen.ServiceAccount{
 		Id: v.ID, Name: v.Name, Description: v.Description, Role: gen.ServiceAccountRole(v.Role), ProjectIds: projects,
 		Scopes: scopes, Status: gen.ServiceAccountStatus(v.Status), KeyCount: int(v.KeyCount),
-		CreatedAt: v.CreatedAt.Time, UpdatedAt: v.UpdatedAt.Time,
-	}
-	if v.CreatedBy.Valid {
-		out.CreatedBy = &v.CreatedBy.String
-	}
-	if v.LastUsedAt.Valid {
-		at := v.LastUsedAt.Time
-		out.LastUsedAt = &at
+		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, CreatedBy: optString(v.CreatedBy), LastUsedAt: v.LastUsedAt,
 	}
 	return out
 }

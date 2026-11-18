@@ -31,7 +31,7 @@ type TenantMembership struct {
 
 // Me 是当前用户及其所属租户。
 type Me struct {
-	User    sqlc.User
+	User    MeUser
 	Tenants []TenantMembership
 }
 
@@ -39,10 +39,11 @@ type Me struct {
 func (s *MeService) Get(ctx context.Context, id auth.Identity) (*Me, error) {
 	var me Me
 	err := s.store.WithScope(ctx, store.Scope{UserID: id.UserID}, func(q *sqlc.Queries) error {
-		var err error
-		if me.User, err = q.GetUser(ctx, id.UserID); err != nil {
+		u, err := q.GetUser(ctx, id.UserID)
+		if err != nil {
 			return err
 		}
+		me.User = newMeUser(u)
 		rows, err := q.ListMembershipsForUser(ctx, id.UserID)
 		if err != nil {
 			return err
