@@ -5,15 +5,14 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // SecretService 是密钥与实例绑定接口依赖的用例（G4）。
 type SecretService interface {
-	List(ctx context.Context, scope, projectID string) ([]sqlc.Secret, error)
-	Get(ctx context.Context, id string) (sqlc.Secret, error)
-	Create(ctx context.Context, in service.SecretInput) (sqlc.Secret, error)
-	Update(ctx context.Context, id string, in service.SecretInput) (sqlc.Secret, error)
+	List(ctx context.Context, scope, projectID string) ([]service.SecretView, error)
+	Get(ctx context.Context, id string) (service.SecretView, error)
+	Create(ctx context.Context, in service.SecretInput) (service.SecretView, error)
+	Update(ctx context.Context, id string, in service.SecretInput) (service.SecretView, error)
 	Delete(ctx context.Context, id string) error
 	ListBindings(ctx context.Context, instanceID string) ([]service.SecretBinding, error)
 	SetBindings(ctx context.Context, instanceID string, secretIDs []string) ([]service.SecretBinding, error)
@@ -106,19 +105,13 @@ func (a *API) SetInstanceSecretBindings(ctx context.Context, req gen.SetInstance
 	return gen.SetInstanceSecretBindings200JSONResponse(bindingsDTO(bs)), nil
 }
 
-func secretDTO(r sqlc.Secret) gen.Secret {
-	out := gen.Secret{
+func secretDTO(r service.SecretView) gen.Secret {
+	return gen.Secret{
 		Id: r.ID, Scope: gen.SecretScope(r.Scope), Name: r.Name, Type: gen.SecretType(r.Type), EnvName: r.EnvName,
-		FileName: r.FileName, Description: r.Description, AllowedProjectIds: nonNil(r.AllowedProjectIds), Last4: r.Last4,
-		CreatedBy: r.CreatedBy.String, CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
+		FileName: r.FileName, Description: r.Description, AllowedProjectIds: nonNil(r.AllowedProjectIDs), Last4: r.Last4,
+		CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		ProjectId: optString(r.ProjectID), OwnerId: optString(r.OwnerID),
 	}
-	if r.ProjectID != "" {
-		out.ProjectId = &r.ProjectID
-	}
-	if r.OwnerID != "" {
-		out.OwnerId = &r.OwnerID
-	}
-	return out
 }
 
 func bindingsDTO(bs []service.SecretBinding) gen.InstanceSecretBindingList {
