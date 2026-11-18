@@ -25,7 +25,7 @@ type Pinger interface {
 
 // AuthService 是认证相关接口依赖的用例（*service.AuthService 满足该接口）。
 type AuthService interface {
-	SSORoute(ctx context.Context, email string) (sqlc.GetSSORouteRow, error)
+	SSORoute(ctx context.Context, email string) (service.SSORouteView, error)
 	Login(ctx context.Context, in service.LoginInput) (*service.Tokens, error)
 	Refresh(ctx context.Context, refreshToken string) (*service.Tokens, error)
 	Logout(ctx context.Context, refreshToken string) error
@@ -148,7 +148,7 @@ type MemberService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.MemberPage, error)
 	Invite(ctx context.Context, in service.InviteInput) (*service.InviteResult, error)
 	Update(ctx context.Context, userID string, in service.MemberUpdate) (*service.TenantMember, error)
-	ListInvitations(ctx context.Context) ([]sqlc.TenantInvitation, error)
+	ListInvitations(ctx context.Context) ([]service.InvitationView, error)
 	RevokeInvitation(ctx context.Context, invitationID string) error
 	Preview(ctx context.Context, token string) (*service.InvitationPreview, error)
 	Accept(ctx context.Context, in service.AcceptInput) (*service.AcceptResult, error)
@@ -185,9 +185,9 @@ type NotificationService interface {
 // TenantDomainService is the tenant DNS ownership management boundary.
 type TenantDomainService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.TenantDomainPage, error)
-	Create(ctx context.Context, name string) (sqlc.TenantDomain, error)
-	Verify(ctx context.Context, id string) (sqlc.TenantDomain, error)
-	Update(ctx context.Context, id string, autoJoin, requireSSO *bool) (sqlc.TenantDomain, error)
+	Create(ctx context.Context, name string) (service.TenantDomainView, error)
+	Verify(ctx context.Context, id string) (service.TenantDomainView, error)
+	Update(ctx context.Context, id string, autoJoin, requireSSO *bool) (service.TenantDomainView, error)
 	Delete(ctx context.Context, id string) error
 }
 

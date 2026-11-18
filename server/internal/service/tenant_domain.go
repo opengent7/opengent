@@ -84,7 +84,7 @@ func (s *TenantDomainService) record(ctx context.Context, q *sqlc.Queries, actio
 
 // TenantDomainPage is a cursor page of tenant domains.
 type TenantDomainPage struct {
-	Items         []sqlc.TenantDomain
+	Items         []TenantDomainView
 	NextPageToken string
 }
 
@@ -101,17 +101,21 @@ func (s *TenantDomainService) List(ctx context.Context, pageSize int, pageToken 
 			return err
 		}
 		size := pagination.PageSize(pageSize)
-		out.Items, err = q.ListTenantDomains(ctx, sqlc.ListTenantDomainsParams{
+		rows, err := q.ListTenantDomains(ctx, sqlc.ListTenantDomainsParams{
 			TenantID:       tenantID,
 			AfterCreatedAt: at, AfterID: id, PageLimit: int32(size + 1), //nolint:gosec // bounded by pagination.MaxPageSize
 		})
 		if err != nil {
 			return err
 		}
-		if len(out.Items) > size {
-			out.Items = out.Items[:size]
-			last := out.Items[size-1]
+		if len(rows) > size {
+			rows = rows[:size]
+			last := rows[size-1]
 			out.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.Format(time.RFC3339Nano), ID: last.ID})
+		}
+		out.Items = make([]TenantDomainView, 0, len(rows))
+		for _, r := range rows {
+			out.Items = append(out.Items, newTenantDomainView(r))
 		}
 		return nil
 	})
@@ -119,7 +123,7 @@ func (s *TenantDomainService) List(ctx context.Context, pageSize int, pageToken 
 }
 
 // Create registers a pending domain and a random TXT proof.
-func (s *TenantDomainService) Create(ctx context.Context, name string) (sqlc.TenantDomain, error) {
+func (s *TenantDomainService) Create(ctx context.Context, name string) (TenantDomainView, error) {
 	var out sqlc.TenantDomain
 	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		normalized, err := normalizeTenantDomain(name)
@@ -139,16 +143,16 @@ func (s *TenantDomainService) Create(ctx context.Context, name string) (sqlc.Ten
 		}
 		return s.record(ctx, q, "createTenantDomain", out)
 	})
-	return out, err
+	return newTenantDomainView(out), err
 }
 
-// TenantDomainTXT returns the exact ownership proof instructions.
-func TenantDomainTXT(d sqlc.TenantDomain) (name, value string) {
+// tenantDomainTXT returns the exact ownership proof instructions.
+func tenantDomainTXT(d sqlc.TenantDomain) (name, value string) {
 	return "_opengent-verification." + d.Domain, "opengent-verification=" + d.VerificationToken
 }
 
 // Verify checks TXT ownership before atomically claiming the globally unique domain.
-func (s *TenantDomainService) Verify(ctx context.Context, id string) (sqlc.TenantDomain, error) {
+func (s *TenantDomainService) Verify(ctx context.Context, id string) (TenantDomainView, error) {
 	var out sqlc.TenantDomain
 	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		var err error
@@ -156,10 +160,10 @@ func (s *TenantDomainService) Verify(ctx context.Context, id string) (sqlc.Tenan
 		return err
 	})
 	if err != nil {
-		return out, err
+		return TenantDomainView{}, err
 	}
 	if out.Status != "verified" {
-		name, value := TenantDomainTXT(out)
+		name, value := tenantDomainTXT(out)
 		s.mu.RLock()
 		resolver := s.resolver
 		s.mu.RUnlock()
@@ -174,7 +178,7 @@ func (s *TenantDomainService) Verify(ctx context.Context, id string) (sqlc.Tenan
 			}
 		}
 		if lookupErr != nil || !matched {
-			return out, errs.New(errs.CodeInvalidState, "DNS TXT proof was not found").WithDetails(map[string]any{
+			return TenantDomainView{}, errs.New(errs.CodeInvalidState, "DNS TXT proof was not found").WithDetails(map[string]any{
 				"expected_name": name, "expected_value": value,
 			})
 		}
@@ -187,11 +191,11 @@ func (s *TenantDomainService) Verify(ctx context.Context, id string) (sqlc.Tenan
 		}
 		return s.record(ctx, q, "verifyTenantDomain", out)
 	})
-	return out, err
+	return newTenantDomainView(out), err
 }
 
 // Update sets policy only on a verified domain; SSO enforcement needs an enabled provider.
-func (s *TenantDomainService) Update(ctx context.Context, id string, autoJoin, requireSSO *bool) (sqlc.TenantDomain, error) {
+func (s *TenantDomainService) Update(ctx context.Context, id string, autoJoin, requireSSO *bool) (TenantDomainView, error) {
 	var out sqlc.TenantDomain
 	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		d, err := q.GetTenantDomain(ctx, sqlc.GetTenantDomainParams{TenantID: tenantID, ID: id})
@@ -223,7 +227,7 @@ func (s *TenantDomainService) Update(ctx context.Context, id string, autoJoin, r
 		}
 		return s.record(ctx, q, "updateTenantDomain", out)
 	})
-	return out, err
+	return newTenantDomainView(out), err
 }
 
 // Delete removes the domain and its login policies immediately.
@@ -252,13 +256,16 @@ func lookupSSORoute(ctx context.Context, db Store, email string, requiredOnly bo
 }
 
 // SSORoute discovers an enabled tenant SSO provider with the same IP rate policy as login.
-func (s *AuthService) SSORoute(ctx context.Context, email string) (sqlc.GetSSORouteRow, error) {
+func (s *AuthService) SSORoute(ctx context.Context, email string) (SSORouteView, error) {
 	if ok, retry := s.limiter.Allow("sso-route:ip:" + clientinfo.From(ctx).IP); !ok {
-		return sqlc.GetSSORouteRow{}, rateLimited(retry)
+		return SSORouteView{}, rateLimited(retry)
 	}
 	route, err := lookupSSORoute(ctx, s.store, email, false)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return route, errs.NotFound("sso_route")
+		return SSORouteView{}, errs.NotFound("sso_route")
 	}
-	return route, err
+	if err != nil {
+		return SSORouteView{}, err
+	}
+	return SSORouteView{TenantSlug: route.TenantSlug, RequireSSO: route.RequireSso}, nil
 }

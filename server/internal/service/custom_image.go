@@ -48,28 +48,6 @@ type CustomImageVerification struct {
 	InstanceClass string `json:"instance_class,omitempty"`
 }
 
-// CustomImageView 是镜像与其修订摘要。
-type CustomImageView struct {
-	sqlc.CustomImage
-	LatestRevision   int32
-	PendingRevisions int32
-	Verify           CustomImageVerification
-}
-
-// CustomImageRevisionView 是修订与解析后的规范。
-type CustomImageRevisionView struct {
-	sqlc.CustomImageRevision
-	SpecDoc domain.CustomImageSpec
-}
-
-// CustomImageBuildView 是构建记录与解析后的扫描摘要、去除的文件。
-type CustomImageBuildView struct {
-	sqlc.CustomImageBuild
-	Summary  map[string]any
-	Stripped []string
-	Waiver   *CustomImageScanWaiver
-}
-
 // CustomImageBuildPage 是一页构建记录。
 type CustomImageBuildPage struct {
 	Items         []CustomImageBuildView
@@ -199,7 +177,7 @@ func imageViews(ctx context.Context, q *sqlc.Queries, tenantID string, rows []sq
 	}
 	out := make([]CustomImageView, 0, len(rows))
 	for _, r := range rows {
-		v := CustomImageView{CustomImage: r, LatestRevision: byID[r.ID].LatestRevision, PendingRevisions: byID[r.ID].PendingRevisions}
+		v := newCustomImageView(r, byID[r.ID].LatestRevision, byID[r.ID].PendingRevisions)
 		if len(r.Verification) > 0 {
 			if err := json.Unmarshal(r.Verification, &v.Verify); err != nil {
 				return nil, fmt.Errorf("decode verification of %s: %w", r.ID, err)
@@ -223,11 +201,11 @@ func imageRevisionView(r sqlc.CustomImageRevision) (CustomImageRevisionView, err
 	if err != nil {
 		return CustomImageRevisionView{}, fmt.Errorf("decode spec of %s/%d: %w", r.CustomImageID, r.Revision, err)
 	}
-	return CustomImageRevisionView{CustomImageRevision: r, SpecDoc: spec}, nil
+	return newCustomImageRevisionView(r, spec), nil
 }
 
 func imageBuildView(b sqlc.CustomImageBuild) (CustomImageBuildView, error) {
-	v := CustomImageBuildView{CustomImageBuild: b, Summary: map[string]any{}, Stripped: []string{}, Waiver: scanWaiver(b.ScanWaiver)}
+	v := newCustomImageBuildView(b)
 	if err := json.Unmarshal(b.ScanSummary, &v.Summary); err != nil {
 		return v, fmt.Errorf("decode scan summary of %s: %w", b.ID, err)
 	}
