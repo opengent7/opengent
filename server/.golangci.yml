@@ -72,7 +72,6 @@ linters:
             "!**/internal/http/handler/member.go",
             "!**/internal/http/handler/runtime_verification.go",
             "!**/internal/http/handler/store_compat.go",
-            "!**/internal/http/handler/target.go",
           ]
           deny:
             - pkg: github.com/opengent7/opengent/server/internal/store/sqlc
