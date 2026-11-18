@@ -1,8 +1,8 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
-> 关联代码：scripts/sync-t3code-upstream.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、t3code/、.gitmodules、runtime/Dockerfile
+> 最后核对：2026-11-18（合并上游后同步 TypeScript SDK 副本成为固定步骤；t3code#78 同步了 SDK）。此前 2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
+> 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、t3code/、.gitmodules、runtime/Dockerfile
 
 ## 仓库布局
 
@@ -53,6 +53,8 @@ scripts/sync-t3code-upstream.sh
    解决冲突后逐文件核对 OpenGent 改动没有丢失：对合并前后都存在、且 OpenGent 改过的上游文件，比较 `grep -ci opengent` 的计数，减少的逐个说明（上游删除了该文件、逻辑移到了别处）或补回。比较对象是**上一轮正确合并之前**的 OpenGent 树，而不只是镜像 `main`：v0.1.5 合并（t3code#66）在上游重构过的文件里丢失过 OpenGent 改动，只和 `main` 比较发现不了（D-094）。随后运行 `pnpm typecheck`、`pnpm lint`、`pnpm knip:check`、各包测试以及 Web 的默认构建与 `OPENGENT_REMOTE=1` 构建；失败的测试在纯上游工作树上复跑，区分环境问题和合并回归。运行测试前取消 `OPENGENT_REMOTE`（`env -u OPENGENT_REMOTE …`）：shell 中导出的 `OPENGENT_REMOTE=1` 会让上游测试挂起。上游 `packageManager` 为 pnpm 12，本机的 pnpm 11 会按它自动切换。依赖安装使用 `--registry=https://registry.npmjs.org/`：npmmirror 同步滞后，可能缺少锁文件中的新版本（2026-11-13 缺 `gt@2.27.0`）。根目录的 `pnpm run test`（`vp run -r test`）在第一个失败处停止其余包，需要逐包运行才能看到全部结果（只运行 `apps/*` 与 `packages/*`，`.repos/` 下是上游引入的参考仓库）。macOS 的 APFS 不区分大小写，`apps/desktop` 中断言 `com.t3tools.T3Code.png` 与 `com.t3tools.t3code.png` 同时存在的两个 Linux 图标用例在本机必然失败，属于环境问题。
 
    若当前基线没有 OpenGent 补丁，并且 `git merge-base --is-ancestor <基点> <标签>` 对当前 HEAD、本地 `main` 和 `origin/main` 均成功，可直接 `git switch --detach <标签>`，不需要创建合并提交。任一检查失败时，先审查独有提交并合并，不能跳过本地改动。镜像中必须已有目标标签，确保其他开发者能够获取该 gitlink。
+
+   合并完成后（直接切到标签时也一样），在主仓库执行 `make t3code-sdk`，把 `sdk/typescript` 的当前构建产物同步到子模块的 `packages/opengent-sdk/lib`（成员客户端使用这份副本），并在子模块中随合并一起提交；`make t3code-sdk CHECK=1` 应通过。**每次跟随上游更新都要做这一步**（产品负责人 2026-11-18 要求）：副本不会自动跟随 SDK 的修改，曾经在 SDK 修复幂等重试之后仍保留旧行为（opengent#395、t3code#78）。主仓库的 SDK 有成员客户端需要的修改时，不等上游同步也单独执行一次。
 
 3. 同步修改 `runtime/Dockerfile` 的 `T3_VERSION`，避免源码和实例 Runtime 版本分离。检查 og-init 的启动、配对与会话 CLI，Runtime Agent 的编排协议、活跃度读取和 Provider 设置是否兼容。构建新镜像后运行 `OPENGENT_TEST_RUNTIME_IMAGE=<镜像> go test -tags=integration -run '^TestRealRuntimeImage$' -count=1 ./test/`（在 `server/` 中）。这是 Runtime 冒烟检查；PRD §11.6 的真实实例 Web / Electron 回归仍需单独执行。
 4. 按 PRD §11.6 完成回归后，再合并镜像的 `main` 并推送；主仓库提交 submodule 指针、Runtime 版本和文档。只切换工作区不会更新已提交的 gitlink，也不会改变已部署实例。
