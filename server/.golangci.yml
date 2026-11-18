@@ -79,6 +79,7 @@ linters:
             "!**/internal/http/handler/runtime_verification.go",
             "!**/internal/http/handler/secret.go",
             "!**/internal/http/handler/signup.go",
+            "!**/internal/http/handler/store_compat.go",
             "!**/internal/http/handler/target.go",
             "!**/internal/http/handler/tenant.go",
             "!**/internal/http/handler/tenant_domain.go",

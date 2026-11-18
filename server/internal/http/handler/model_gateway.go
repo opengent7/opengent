@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -425,14 +424,6 @@ func (a *API) CheckModelGatewayProviderManagement(ctx context.Context, req gen.C
 		return nil, err
 	}
 	return gen.CheckModelGatewayProviderManagement200JSONResponse(gatewayProviderDTO(p)), nil
-}
-
-func utcPtr(t pgtype.Timestamptz) *time.Time {
-	if !t.Valid {
-		return nil
-	}
-	v := t.Time.UTC()
-	return &v
 }
 
 func accountLimitsIn(in *gen.ModelGatewayAccountLimits) *domain.AccountLimits {
