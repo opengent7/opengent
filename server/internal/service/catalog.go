@@ -50,24 +50,21 @@ func NewCatalogService(s Store, rec *audit.Recorder, c clock.Clock) *CatalogServ
 var ErrNoDefaultRuntime = errs.New(errs.CodeInvalidState, "no default runtime version is configured")
 
 // ListAgents 返回 Agent 目录。
-func (s *CatalogService) ListAgents(ctx context.Context) ([]sqlc.AgentDefinition, error) {
-	out, err := s.store.Queries().ListAgentDefinitions(ctx)
+func (s *CatalogService) ListAgents(ctx context.Context) ([]AgentView, error) {
+	rows, err := s.store.Queries().ListAgentDefinitions(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)
 	}
-	return out, nil
+	return newAgentViews(rows), nil
 }
 
 // GetAgent 按 key 或 ID 返回 Agent 定义。
-func (s *CatalogService) GetAgent(ctx context.Context, ref string) (sqlc.AgentDefinition, error) {
-	a, err := s.store.Queries().GetAgentDefinition(ctx, ref)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return a, errs.NotFound("agent")
-	}
+func (s *CatalogService) GetAgent(ctx context.Context, ref string) (AgentView, error) {
+	a, err := agentByRef(ctx, s.store.Queries(), ref)
 	if err != nil {
-		return a, fmt.Errorf("get agent %q: %w", ref, err)
+		return AgentView{}, err
 	}
-	return a, nil
+	return newAgentView(a), nil
 }
 
 // AgentUpdate 是 Agent 定义的可修改字段；nil 表示不修改。
@@ -77,14 +74,14 @@ type AgentUpdate struct {
 }
 
 // UpdateAgent 修改 Agent 定义（超级管理员）。
-func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUpdate) (sqlc.AgentDefinition, error) {
+func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUpdate) (AgentView, error) {
 	var out sqlc.AgentDefinition
 	arg := sqlc.UpdateAgentDefinitionParams{}
 	changed := map[string]any{}
 	if in.DisplayName != nil {
 		name, err := domain.NormalizeName(*in.DisplayName)
 		if err != nil {
-			return out, invalidArgument("display_name", err)
+			return AgentView{}, invalidArgument("display_name", err)
 		}
 		arg.DisplayName, changed["display_name"] = text(name), name
 	}
@@ -105,14 +102,10 @@ func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUp
 		}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "updateAgent", ResourceType: "agent", ResourceID: a.ID, Params: changed})
 	})
-	return out, err
-}
-
-// AgentVersionView 是 Agent 版本及其所属 Agent 的 key 与制品（PRD §9.3）。
-type AgentVersionView struct {
-	sqlc.AgentVersion
-	AgentKey  string
-	Artifacts []sqlc.AgentArtifact
+	if err != nil {
+		return AgentView{}, err
+	}
+	return newAgentView(out), nil
 }
 
 // ListAgentVersions 返回 Agent 的版本。
@@ -135,7 +128,11 @@ func (s *CatalogService) ListAgentVersions(ctx context.Context, ref string) ([]A
 	}
 	out := make([]AgentVersionView, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, AgentVersionView{AgentVersion: r, AgentKey: a.Key, Artifacts: byVersion[r.ID]})
+		v, err := newAgentVersionView(r, a.Key, byVersion[r.ID])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *v)
 	}
 	return out, nil
 }
@@ -157,7 +154,10 @@ func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref string, in 
 	if len(in.CompatibleRuntime) > 128 {
 		return nil, invalidArgument("compatible_runtime", errors.New("compatible_runtime is too long"))
 	}
-	var out *AgentVersionView
+	var (
+		created  sqlc.AgentVersion
+		agentKey string
+	)
 	err := s.manage(ctx, func(q *sqlc.Queries) error {
 		a, err := agentByRef(ctx, q, ref)
 		if err != nil {
@@ -187,7 +187,7 @@ func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref string, in 
 		if err != nil {
 			return err
 		}
-		out = &AgentVersionView{AgentVersion: v, AgentKey: a.Key}
+		created, agentKey = v, a.Key
 		params := map[string]any{"agent": a.Key, "version": version}
 		if pkgs.NPM != "" {
 			params["npm"] = pkgs.NPM
@@ -204,7 +204,10 @@ func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref string, in 
 			Action: "createAgentVersion", ResourceType: "agent_version", ResourceID: v.ID, Params: params,
 		})
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return newAgentVersionView(created, agentKey, nil)
 }
 
 // ACPSpecOf 解析 ACP 条目的 acp 列；内置 Agent 返回 nil。
@@ -249,7 +252,11 @@ func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version st
 	if in.Op == "block" && reason == "" {
 		return nil, invalidArgument("reason", domain.ErrBlockReasonRequired)
 	}
-	var out *AgentVersionView
+	var (
+		updated   sqlc.AgentVersion
+		agentKey  string
+		artifacts []sqlc.AgentArtifact
+	)
 	autoFetched := false
 	err := s.manage(ctx, func(q *sqlc.Queries) error {
 		a, err := agentByRef(ctx, q, ref)
@@ -274,7 +281,7 @@ func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version st
 		case "block":
 			arg.BlockedReason = reason
 		}
-		updated, err := q.UpdateAgentVersionStatus(ctx, arg)
+		updated, err = q.UpdateAgentVersionStatus(ctx, arg)
 		if err != nil {
 			return err
 		}
@@ -286,11 +293,10 @@ func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version st
 			}
 			params["auto_fetch_artifacts"] = autoFetched
 		}
-		artifacts, err := q.ListAgentArtifacts(ctx, v.ID)
-		if err != nil {
+		if artifacts, err = q.ListAgentArtifacts(ctx, v.ID); err != nil {
 			return err
 		}
-		out = &AgentVersionView{AgentVersion: updated, AgentKey: a.Key, Artifacts: artifacts}
+		agentKey = a.Key
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: in.Op + "AgentVersion", ResourceType: "agent_version", ResourceID: v.ID, Params: params,
 		})
@@ -300,29 +306,24 @@ func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version st
 			slog.WarnContext(ctx, "enqueue agent artifact fetch", "error", err)
 		}
 	}
-	return out, err
-}
-
-// RuntimeVersionView adds the latest automatic verification to catalog metadata.
-type RuntimeVersionView struct {
-	sqlc.RuntimeVersion
-	LatestVerification *sqlc.RuntimeVerification
+	if err != nil {
+		return nil, err
+	}
+	return newAgentVersionView(updated, agentKey, artifacts)
 }
 
 func (s *CatalogService) runtimeView(ctx context.Context, rv sqlc.RuntimeVersion, err error) (RuntimeVersionView, error) {
-	out := RuntimeVersionView{RuntimeVersion: rv}
 	if err != nil {
-		return out, err
+		return RuntimeVersionView{}, err
 	}
 	v, err := s.store.Queries().GetLatestRuntimeVerification(ctx, rv.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return out, nil
+		return newRuntimeVersionView(rv, nil)
 	}
 	if err != nil {
-		return out, fmt.Errorf("get latest verification of runtime %s: %w", rv.ID, err)
+		return RuntimeVersionView{}, fmt.Errorf("get latest verification of runtime %s: %w", rv.ID, err)
 	}
-	out.LatestVerification = &v
-	return out, nil
+	return newRuntimeVersionView(rv, &v)
 }
 
 // ListRuntimes returns Runtime versions with their latest verification summary.
