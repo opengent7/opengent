@@ -37,7 +37,6 @@ var storeTypeAllowlist = map[string]bool{
 	"service_account.go":      true,
 	"store_compat.go":         true,
 	"target.go":               true,
-	"tenant_domain.go":        true,
 }
 
 // TestHandlerDoesNotUseStoreTypes 要求 handler 只经 service 自有的类型取数据。
