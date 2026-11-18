@@ -29,8 +29,8 @@ type AuthService interface {
 	Login(ctx context.Context, in service.LoginInput) (*service.Tokens, error)
 	Refresh(ctx context.Context, refreshToken string) (*service.Tokens, error)
 	Logout(ctx context.Context, refreshToken string) error
-	CreateAPIToken(ctx context.Context, id auth.Identity, in service.CreateAPITokenInput) (sqlc.ApiToken, string, error)
-	ListAPITokens(ctx context.Context, id auth.Identity) ([]sqlc.ApiToken, error)
+	CreateAPIToken(ctx context.Context, id auth.Identity, in service.CreateAPITokenInput) (service.APITokenView, string, error)
+	ListAPITokens(ctx context.Context, id auth.Identity) ([]service.APITokenView, error)
 	RevokeAPIToken(ctx context.Context, id auth.Identity, tokenID string) error
 	ChangePassword(ctx context.Context, id auth.Identity, current, next string) error
 	ListSessions(ctx context.Context, id auth.Identity) ([]service.Session, error)
@@ -57,8 +57,8 @@ type SAService interface {
 	Get(ctx context.Context, id string) (service.SAView, error)
 	Create(ctx context.Context, in service.SAInput) (service.SAView, error)
 	Update(ctx context.Context, id string, in service.SAInput) (service.SAView, error)
-	ListKeys(ctx context.Context, id string) ([]sqlc.ApiToken, error)
-	CreateKey(ctx context.Context, id string, in service.SAKeyInput) (sqlc.ApiToken, string, error)
+	ListKeys(ctx context.Context, id string) ([]service.APITokenView, error)
+	CreateKey(ctx context.Context, id string, in service.SAKeyInput) (service.APITokenView, string, error)
 	RevokeKey(ctx context.Context, id, keyID string) error
 }
 

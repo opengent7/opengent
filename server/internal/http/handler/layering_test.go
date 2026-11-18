@@ -24,9 +24,7 @@ var storeTypeAllowlist = map[string]bool{
 	"capability.go":       true,
 	"handler.go":          true,
 	"lifecycle_policy.go": true,
-	"me.go":               true,
 	"notification.go":     true,
-	"service_account.go":  true,
 	"store_compat.go":     true,
 	"target.go":           true,
 }
