@@ -122,12 +122,11 @@ func lifecycleValuesDTO(l domain.Lifecycle) gen.LifecycleValues {
 }
 
 func lifecyclePolicyDTO(v *service.LifecyclePolicyView) gen.LifecyclePolicy {
-	p := v.Policy
 	out := gen.LifecyclePolicy{
-		Level: gen.LifecyclePolicyLevel(p.Level), ScopeId: p.ScopeID, Settings: lifecycleSettingsDTO(v.Settings), Bounded: p.Bounded,
+		Level: gen.LifecyclePolicyLevel(v.Level), ScopeId: v.ScopeID, Settings: lifecycleSettingsDTO(v.Settings), Bounded: v.Bounded,
 	}
-	if p.ID != "" {
-		id, by, at := p.ID, p.UpdatedBy, p.UpdatedAt.Time.UTC()
+	if v.ID != "" {
+		id, by, at := v.ID, v.UpdatedBy, v.UpdatedAt
 		out.Id, out.UpdatedBy, out.UpdatedAt = &id, &by, &at
 	}
 	return out

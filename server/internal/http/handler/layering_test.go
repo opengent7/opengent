@@ -19,7 +19,6 @@ var storeTypePkgs = map[string]bool{
 // storeTypeAllowlist 是尚未迁移的文件。depguard 只检查 import，这里还能发现经 service 类型间接用到的行类型
 // （嵌入的行、类型为行或 pgtype 的字段）。迁移一个领域就删掉对应的文件；不要再往列表里添加。
 var storeTypeAllowlist = map[string]bool{
-	"audit_log.go":            true,
 	"branding.go":             true,
 	"break_glass.go":          true,
 	"capability.go":           true,
@@ -31,14 +30,12 @@ var storeTypeAllowlist = map[string]bool{
 	"instance.go":             true,
 	"instance_class.go":       true,
 	"instance_image.go":       true,
-	"lifecycle_policy.go":     true,
 	"me.go":                   true,
 	"member.go":               true,
 	"model_gateway.go":        true,
 	"model_provider.go":       true,
 	"model_route_group.go":    true,
 	"model_virtual_key.go":    true,
-	"notification.go":         true,
 	"platform.go":             true,
 	"pool_grant.go":           true,
 	"relay_settings.go":       true,
