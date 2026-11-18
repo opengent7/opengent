@@ -65,10 +65,8 @@ linters:
             "!$test",
             "!**/internal/http/handler/break_glass.go",
             "!**/internal/http/handler/capability.go",
-            "!**/internal/http/handler/catalog.go",
             "!**/internal/http/handler/handler.go",
             "!**/internal/http/handler/me.go",
-            "!**/internal/http/handler/runtime_verification.go",
             "!**/internal/http/handler/store_compat.go",
             "!**/internal/http/handler/target.go",
           ]

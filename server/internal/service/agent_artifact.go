@@ -90,7 +90,11 @@ func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version s
 	if s.artifactObjects == nil {
 		return nil, errObjectStoreRequired()
 	}
-	var out *AgentVersionView
+	var (
+		row       sqlc.AgentVersion
+		agentKey  string
+		artifacts []sqlc.AgentArtifact
+	)
 	err = s.manage(ctx, func(q *sqlc.Queries) error {
 		a, err := agentByRef(ctx, q, ref)
 		if err != nil {
@@ -122,11 +126,10 @@ func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version s
 				return err
 			}
 		}
-		artifacts, err := q.ListAgentArtifacts(ctx, v.ID)
-		if err != nil {
+		if artifacts, err = q.ListAgentArtifacts(ctx, v.ID); err != nil {
 			return err
 		}
-		out = &AgentVersionView{AgentVersion: v, AgentKey: a.Key, Artifacts: artifacts}
+		row, agentKey = v, a.Key
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "fetchAgentArtifacts", ResourceType: "agent_version", ResourceID: v.ID,
 			Params: map[string]any{"agent": a.Key, "version": version, "platforms": platforms, "force": force},
@@ -141,7 +144,7 @@ func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version s
 			slog.WarnContext(ctx, "enqueue agent artifact fetch", "error", err)
 		}
 	}
-	return out, nil
+	return newAgentVersionView(row, agentKey, artifacts)
 }
 
 // actorUserID 返回调用者的用户 ID（服务账号返回空）。
@@ -154,7 +157,7 @@ func actorUserID(ctx context.Context) string {
 
 // UploadAgentArtifact 保存手动上传的制品（超级管理员，application/gzip，上限 agentartifact.MaxArchiveBytes）：先校验格式、
 // 清单与路径一致，再写入对象存储并登记为就绪。
-func (s *CatalogService) UploadAgentArtifact(ctx context.Context, ref, version, platform string, body io.Reader) (*sqlc.AgentArtifact, error) {
+func (s *CatalogService) UploadAgentArtifact(ctx context.Context, ref, version, platform string, body io.Reader) (*AgentArtifactView, error) {
 	if !agentartifact.ValidPlatform(platform) {
 		return nil, invalidArgument("platform", domain.ErrInvalidArtifactPlatform)
 	}
@@ -219,7 +222,8 @@ func (s *CatalogService) UploadAgentArtifact(ctx context.Context, ref, version, 
 	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+	view := newAgentArtifactView(out)
+	return &view, nil
 }
 
 // checkUploadTarget 在读取请求体之前校验版本存在且可以有制品（短事务内加锁；写入前在事务中再次校验）。

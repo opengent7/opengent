@@ -65,13 +65,6 @@ func NewRuntimeRolloutService(s Store, q *lifecycle.Queue, n *notify.Notifier, r
 	return &RuntimeRolloutService{store: s, queue: q, notifier: n, audit: rec, logger: logger}
 }
 
-// RuntimeRolloutView includes progress and the currently eligible population.
-type RuntimeRolloutView struct {
-	Rollout           sqlc.RuntimeRollout
-	Progress          sqlc.GetRuntimeRolloutProgressRow
-	RemainingEligible int64
-}
-
 // RuntimeRolloutPage is an ID-cursor page of releases.
 type RuntimeRolloutPage struct {
 	Items         []RuntimeRolloutView
@@ -262,24 +255,24 @@ func (s *RuntimeRolloutService) candidates(ctx context.Context, q *sqlc.Queries,
 }
 
 func (s *RuntimeRolloutService) view(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout) (RuntimeRolloutView, error) {
-	v := RuntimeRolloutView{Rollout: r}
-	var err error
-	if v.Progress, err = q.GetRuntimeRolloutProgress(ctx, sqlc.GetRuntimeRolloutProgressParams{RolloutID: r.ID}); err != nil {
-		return v, err
+	progress, err := q.GetRuntimeRolloutProgress(ctx, sqlc.GetRuntimeRolloutProgressParams{RolloutID: r.ID})
+	if err != nil {
+		return RuntimeRolloutView{}, err
 	}
+	var remaining int64
 	after := ""
 	for {
 		rows, err := s.candidates(ctx, q, r, after)
 		if err != nil {
-			return v, err
+			return RuntimeRolloutView{}, err
 		}
 		for _, inst := range rows {
 			if rolloutIncludes(r, inst) {
-				v.RemainingEligible++
+				remaining++
 			}
 		}
 		if len(rows) < runtimeRolloutBatch {
-			return v, nil
+			return newRuntimeRolloutView(r, progress, remaining), nil
 		}
 		after = rows[len(rows)-1].ID
 	}

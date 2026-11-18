@@ -2,12 +2,10 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // ListAgents 返回 Agent 目录。
@@ -54,11 +52,7 @@ func (a *API) ListAgentVersions(ctx context.Context, req gen.ListAgentVersionsRe
 	}
 	resp := gen.ListAgentVersions200JSONResponse{Items: make([]gen.AgentVersion, 0, len(vs))}
 	for _, v := range vs {
-		dto, err := agentVersionDTO(v)
-		if err != nil {
-			return nil, err
-		}
-		resp.Items = append(resp.Items, dto)
+		resp.Items = append(resp.Items, agentVersionDTO(v))
 	}
 	return resp, nil
 }
@@ -74,11 +68,7 @@ func (a *API) CreateAgentVersion(ctx context.Context, req gen.CreateAgentVersion
 	if err != nil {
 		return nil, err
 	}
-	dto, err := agentVersionDTO(*v)
-	if err != nil {
-		return nil, err
-	}
-	return gen.CreateAgentVersion201JSONResponse(dto), nil
+	return gen.CreateAgentVersion201JSONResponse(agentVersionDTO(*v)), nil
 }
 
 // ListTenantAgents 返回租户的 Agent 启用与固定版本。
@@ -117,11 +107,7 @@ func (a *API) VerifyAgentVersion(ctx context.Context, req gen.VerifyAgentVersion
 	if err != nil {
 		return nil, err
 	}
-	dto, err := agentVersionDTO(*v)
-	if err != nil {
-		return nil, err
-	}
-	return gen.VerifyAgentVersion200JSONResponse(dto), nil
+	return gen.VerifyAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
 }
 
 // PublishAgentVersion 发布到通道。
@@ -133,11 +119,7 @@ func (a *API) PublishAgentVersion(ctx context.Context, req gen.PublishAgentVersi
 	if err != nil {
 		return nil, err
 	}
-	dto, err := agentVersionDTO(*v)
-	if err != nil {
-		return nil, err
-	}
-	return gen.PublishAgentVersion200JSONResponse(dto), nil
+	return gen.PublishAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
 }
 
 // DeprecateAgentVersion 弃用版本。
@@ -146,11 +128,7 @@ func (a *API) DeprecateAgentVersion(ctx context.Context, req gen.DeprecateAgentV
 	if err != nil {
 		return nil, err
 	}
-	dto, err := agentVersionDTO(*v)
-	if err != nil {
-		return nil, err
-	}
-	return gen.DeprecateAgentVersion200JSONResponse(dto), nil
+	return gen.DeprecateAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
 }
 
 // BlockAgentVersion 拉黑版本。
@@ -162,11 +140,7 @@ func (a *API) BlockAgentVersion(ctx context.Context, req gen.BlockAgentVersionRe
 	if err != nil {
 		return nil, err
 	}
-	dto, err := agentVersionDTO(*v)
-	if err != nil {
-		return nil, err
-	}
-	return gen.BlockAgentVersion200JSONResponse(dto), nil
+	return gen.BlockAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
 }
 
 // ListRuntimes 返回 Runtime 版本。
@@ -177,11 +151,7 @@ func (a *API) ListRuntimes(ctx context.Context, _ gen.ListRuntimesRequestObject)
 	}
 	resp := gen.ListRuntimes200JSONResponse{Items: make([]gen.RuntimeVersion, 0, len(rs))}
 	for _, r := range rs {
-		dto, err := runtimeDTO(r)
-		if err != nil {
-			return nil, err
-		}
-		resp.Items = append(resp.Items, dto)
+		resp.Items = append(resp.Items, runtimeDTO(r))
 	}
 	return resp, nil
 }
@@ -200,11 +170,7 @@ func (a *API) CreateRuntime(ctx context.Context, req gen.CreateRuntimeRequestObj
 	if err != nil {
 		return nil, err
 	}
-	dto, err := runtimeDTO(r)
-	if err != nil {
-		return nil, err
-	}
-	return gen.CreateRuntime201JSONResponse(dto), nil
+	return gen.CreateRuntime201JSONResponse(runtimeDTO(r)), nil
 }
 
 // PublishRuntime 发布 Runtime 版本。
@@ -255,16 +221,15 @@ func (a *API) changeRuntime(ctx context.Context, ref, op, reason string, force .
 	if err != nil {
 		return gen.RuntimeVersion{}, err
 	}
-	return runtimeDTO(r)
+	return runtimeDTO(r), nil
 }
 
-func agentDTO(a sqlc.AgentDefinition) gen.AgentDefinition {
+func agentDTO(a service.AgentView) gen.AgentDefinition {
 	out := gen.AgentDefinition{
 		Id: a.ID, Key: a.Key, Kind: gen.AgentDefinitionKind(a.Kind), DisplayName: a.DisplayName, T3Provider: a.T3Provider,
 		Executable: a.Executable, EnvRequirements: a.EnvRequirements, AuthMethods: a.AuthMethods, EnabledByDefault: a.EnabledByDefault,
 	}
-	// acp 列由迁移预置，解析失败时不输出（只影响展示），不让整个目录接口失败。
-	if spec, err := service.ACPSpecOf(a); err == nil && spec != nil {
+	if spec := a.ACP; spec != nil {
 		out.Acp = &gen.AgentACPSpec{
 			RegistryId: spec.RegistryID, NpmPackage: optionalString(spec.NPMPackage), Args: append([]string{}, spec.Args...),
 			AuthMethodId: spec.AuthMethodID, ModelProviderType: spec.ModelProviderType, Wrapper: spec.Wrapper,
@@ -278,7 +243,7 @@ func tenantAgentDTO(v service.TenantAgentView) gen.TenantAgent {
 		AgentKey: v.Agent.Key, Kind: gen.TenantAgentKind(v.Agent.Kind), DisplayName: v.Agent.DisplayName, Enabled: v.Enabled,
 		PinnedVersion: optionalString(v.PinnedVersion), EffectiveVersion: optionalString(v.EffectiveVersion),
 		RequiredProviderType: optionalString(v.RequiredProviderType), ProviderAvailable: v.ProviderAvailable,
-		UpdatedAt: timePtr(v.UpdatedAt),
+		UpdatedAt: v.UpdatedAt,
 	}
 	if v.Channel != "" {
 		ch := gen.TenantAgentChannel(v.Channel)
@@ -369,22 +334,15 @@ func packagesDTO(p domain.AgentPackages) *gen.AgentPackages {
 	return out
 }
 
-func agentVersionDTO(v service.AgentVersionView) (gen.AgentVersion, error) {
-	pkgs, err := service.PackagesOf(v.AgentVersion)
-	if err != nil {
-		return gen.AgentVersion{}, err
-	}
+func agentVersionDTO(v service.AgentVersionView) gen.AgentVersion {
 	out := gen.AgentVersion{
 		Id: v.ID, AgentKey: v.AgentKey, Version: v.Version, Status: gen.AgentVersionStatus(v.Status),
-		CompatibleRuntime: v.CompatibleRuntime, BlockedReason: v.BlockedReason, CreatedAt: v.CreatedAt.Time,
-		Packages: packagesDTO(pkgs),
+		CompatibleRuntime: v.CompatibleRuntime, BlockedReason: v.BlockedReason, CreatedAt: v.CreatedAt,
+		Packages: packagesDTO(v.Packages), ReleasedAt: v.ReleasedAt,
 	}
-	if v.Channel.Valid {
-		ch := gen.AgentVersionChannel(v.Channel.String)
+	if v.Channel != "" {
+		ch := gen.AgentVersionChannel(v.Channel)
 		out.Channel = &ch
-	}
-	if v.ReleasedAt.Valid {
-		out.ReleasedAt = &v.ReleasedAt.Time
 	}
 	if len(v.Artifacts) > 0 {
 		items := make([]gen.AgentArtifact, 0, len(v.Artifacts))
@@ -393,19 +351,14 @@ func agentVersionDTO(v service.AgentVersionView) (gen.AgentVersion, error) {
 		}
 		out.Artifacts = &items
 	}
-	return out, nil
+	return out
 }
 
-func agentArtifactDTO(a sqlc.AgentArtifact) gen.AgentArtifact {
-	out := gen.AgentArtifact{
+func agentArtifactDTO(a service.AgentArtifactView) gen.AgentArtifact {
+	return gen.AgentArtifact{
 		Platform: gen.AgentArtifactPlatform(a.Platform), Status: gen.AgentArtifactStatus(a.Status), Source: gen.AgentArtifactSource(a.Source),
-		Sha256: a.Sha256, SizeBytes: a.SizeBytes, Error: a.Error, UpdatedAt: a.UpdatedAt.Time.UTC(),
+		Sha256: a.Sha256, SizeBytes: a.SizeBytes, Error: a.Error, UpdatedAt: a.UpdatedAt, ReadyAt: a.ReadyAt,
 	}
-	if a.ReadyAt.Valid {
-		t := a.ReadyAt.Time.UTC()
-		out.ReadyAt = &t
-	}
-	return out
 }
 
 // FetchAgentArtifacts 拉取制品（需求文档 §9.3）。
@@ -424,11 +377,7 @@ func (a *API) FetchAgentArtifacts(ctx context.Context, req gen.FetchAgentArtifac
 	if err != nil {
 		return nil, err
 	}
-	dto, err := agentVersionDTO(*v)
-	if err != nil {
-		return nil, err
-	}
-	return gen.FetchAgentArtifacts202JSONResponse(dto), nil
+	return gen.FetchAgentArtifacts202JSONResponse(agentVersionDTO(*v)), nil
 }
 
 // UploadAgentArtifact 上传制品（需求文档 §9.3"内网环境支持手动上传"）。
@@ -443,24 +392,20 @@ func (a *API) UploadAgentArtifact(ctx context.Context, req gen.UploadAgentArtifa
 	return gen.UploadAgentArtifact200JSONResponse(agentArtifactDTO(*art)), nil
 }
 
-func runtimeDTO(r service.RuntimeVersionView) (gen.RuntimeVersion, error) {
-	constraints := map[string]string{}
-	if err := json.Unmarshal(r.AgentConstraints, &constraints); err != nil {
-		return gen.RuntimeVersion{}, err
-	}
+func runtimeDTO(r service.RuntimeVersionView) gen.RuntimeVersion {
 	out := gen.RuntimeVersion{
 		Id: r.ID, Version: r.Version, Image: r.ImageRef, T3Version: r.T3Version,
-		RuntimeAgentVersion: r.RuntimeAgentVersion, MinClientVersion: r.MinClientVersion, AgentConstraints: constraints,
-		Status: gen.RuntimeVersionStatus(r.Status), IsDefault: r.IsDefault, BlockedReason: r.BlockedReason, CreatedAt: r.CreatedAt.Time,
+		RuntimeAgentVersion: r.RuntimeAgentVersion, MinClientVersion: r.MinClientVersion, AgentConstraints: r.AgentConstraints,
+		Status: gen.RuntimeVersionStatus(r.Status), IsDefault: r.IsDefault, BlockedReason: r.BlockedReason, CreatedAt: r.CreatedAt,
 		Features: make([]gen.RuntimeFeature, 0, len(r.Features)),
 	}
 	for _, f := range r.Features {
 		out.Features = append(out.Features, gen.RuntimeFeature(f))
 	}
 	if v := r.LatestVerification; v != nil {
-		out.LatestVerification = &gen.RuntimeVerificationSummary{Id: v.ID, Status: gen.RuntimeVerificationSummaryStatus(v.Status), FinishedAt: timePtr(v.FinishedAt)}
+		out.LatestVerification = &gen.RuntimeVerificationSummary{Id: v.ID, Status: gen.RuntimeVerificationSummaryStatus(v.Status), FinishedAt: v.FinishedAt}
 	}
-	return out, nil
+	return out
 }
 
 func runtimeFeatures(in *[]gen.RuntimeFeature) []string {

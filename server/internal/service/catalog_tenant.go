@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -20,7 +21,7 @@ import (
 
 // TenantAgentView 是 Agent 在当前租户的启用状态与版本（M6 A1，D-074）。
 type TenantAgentView struct {
-	Agent   sqlc.AgentDefinition
+	Agent   AgentView
 	Enabled bool
 	// PinnedVersion 是固定的版本号；空表示跟随通道。
 	PinnedVersion string
@@ -32,7 +33,8 @@ type TenantAgentView struct {
 	// RequiredProviderType 是 ACP Agent 所需的模型供应商类型。
 	RequiredProviderType string
 	ProviderAvailable    bool
-	UpdatedAt            pgtype.Timestamptz
+	// UpdatedAt 是租户设置的修改时间；没有设置记录时为 nil。
+	UpdatedAt *time.Time
 }
 
 // TenantAgentUpdate 是租户修改 Agent 设置的参数；nil 表示不修改，PinnedVersion 为空字符串表示取消固定。
@@ -206,7 +208,7 @@ func agentVersionRefs(versions []sqlc.AgentVersion, agentID string) []domain.Age
 
 func tenantAgentView(a sqlc.AgentDefinition, row sqlc.TenantAgent, configured bool, versions []domain.AgentVersionRef, providerTypes []string) (TenantAgentView, error) {
 	out := TenantAgentView{
-		Agent: a, Enabled: domain.TenantAgentEnabled(a.Kind, configured, row.Enabled), ProviderAvailable: true, UpdatedAt: row.UpdatedAt,
+		Agent: newAgentView(a), Enabled: domain.TenantAgentEnabled(a.Kind, configured, row.Enabled), ProviderAvailable: true, UpdatedAt: utcTimePtr(row.UpdatedAt),
 		Channel: "stable",
 	}
 	pinnedID := ""
