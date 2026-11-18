@@ -71,7 +71,7 @@ func classResources(c sqlc.InstanceClass) domain.InstanceClass {
 
 // List 返回租户的实例规格；projectID 非空时只返回该项目可用的规格（调用者须能看到该项目）。
 // 租户管理员可以看到全部规格；其他成员必须指定项目。
-func (s *InstanceClassService) List(ctx context.Context, projectID string) ([]sqlc.InstanceClass, error) {
+func (s *InstanceClassService) List(ctx context.Context, projectID string) ([]InstanceClassView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func (s *InstanceClassService) List(ctx context.Context, projectID string) ([]sq
 	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
 		return nil, err
 	}
-	var out []sqlc.InstanceClass
+	var rows []sqlc.InstanceClass
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		if err := seedInstanceClasses(ctx, q, sc.TenantID); err != nil {
 			return err
@@ -88,19 +88,19 @@ func (s *InstanceClassService) List(ctx context.Context, projectID string) ([]sq
 			if authz.CanTenant(p, authz.InstanceClassManage) != nil {
 				return invalidArgument("project_id", errors.New("project_id is required"))
 			}
-			out, err = q.ListInstanceClasses(ctx, sc.TenantID)
+			rows, err = q.ListInstanceClasses(ctx, sc.TenantID)
 			return err
 		}
 		if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
 			return err
 		}
-		out, err = q.ListInstanceClassesForProject(ctx, sqlc.ListInstanceClassesForProjectParams{TenantID: sc.TenantID, ProjectID: projectID})
+		rows, err = q.ListInstanceClassesForProject(ctx, sqlc.ListInstanceClassesForProjectParams{TenantID: sc.TenantID, ProjectID: projectID})
 		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list instance classes: %w", err)
 	}
-	return out, nil
+	return newInstanceClassViews(rows), nil
 }
 
 // InstanceClassInput 是新建或修改规格的参数。
@@ -190,11 +190,11 @@ func validateClass(ctx context.Context, q *sqlc.Queries, tenantID string, in Ins
 }
 
 // Create 新建规格（租户管理员）。
-func (s *InstanceClassService) Create(ctx context.Context, in InstanceClassInput) (sqlc.InstanceClass, error) {
+func (s *InstanceClassService) Create(ctx context.Context, in InstanceClassInput) (InstanceClassView, error) {
 	if err := in.normalize(); err != nil {
-		return sqlc.InstanceClass{}, err
+		return InstanceClassView{}, err
 	}
-	var out sqlc.InstanceClass
+	var out InstanceClassView
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID string) error {
 		if err := validateClass(ctx, q, tenantID, in); err != nil {
 			return err
@@ -218,7 +218,7 @@ func (s *InstanceClassService) Create(ctx context.Context, in InstanceClassInput
 		if err != nil {
 			return err
 		}
-		out = c
+		out = newInstanceClassView(c)
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "createInstanceClass", ResourceType: "instance_class", ResourceID: c.ID,
 			Params: map[string]any{
@@ -231,11 +231,11 @@ func (s *InstanceClassService) Create(ctx context.Context, in InstanceClassInput
 }
 
 // Update 修改规格（租户管理员）。key 不能修改；已有实例保留创建时的资源。Default 为 true 时设为租户默认规格。
-func (s *InstanceClassService) Update(ctx context.Context, id string, in InstanceClassInput) (sqlc.InstanceClass, error) {
+func (s *InstanceClassService) Update(ctx context.Context, id string, in InstanceClassInput) (InstanceClassView, error) {
 	if err := in.normalize(); err != nil {
-		return sqlc.InstanceClass{}, err
+		return InstanceClassView{}, err
 	}
-	var out sqlc.InstanceClass
+	var out InstanceClassView
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID string) error {
 		cur, err := q.GetInstanceClass(ctx, sqlc.GetInstanceClassParams{TenantID: tenantID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -251,15 +251,16 @@ func (s *InstanceClassService) Update(ctx context.Context, id string, in Instanc
 		if cur.IsDefault && len(in.AllowedProjectIDs) > 0 {
 			return invalidArgument("allowed_project_ids", errors.New("the default instance class must be available to all projects"))
 		}
-		if out, err = q.UpdateInstanceClass(ctx, sqlc.UpdateInstanceClassParams{
+		row, err := q.UpdateInstanceClass(ctx, sqlc.UpdateInstanceClassParams{
 			TenantID: tenantID, ID: id, Name: in.Name, CpuMillis: in.CPUMillis, MemoryBytes: in.MemoryBytes,
 			DiskBytes: in.DiskBytes, SandboxLevel: in.SandboxLevel, AllowedTargetTypes: in.AllowedTargetTypes,
 			AllowedProjectIds: in.AllowedProjectIDs,
-		}); err != nil {
+		})
+		if err != nil {
 			return err
 		}
 		if in.Default && !cur.IsDefault {
-			if len(out.AllowedProjectIds) > 0 {
+			if len(row.AllowedProjectIds) > 0 {
 				return invalidArgument("default", errors.New("the default instance class must be available to all projects"))
 			}
 			if err := q.ClearDefaultInstanceClass(ctx, tenantID); err != nil {
@@ -268,13 +269,14 @@ func (s *InstanceClassService) Update(ctx context.Context, id string, in Instanc
 			if _, err := q.SetDefaultInstanceClass(ctx, sqlc.SetDefaultInstanceClassParams{TenantID: tenantID, ID: id}); err != nil {
 				return err
 			}
-			out.IsDefault = true
+			row.IsDefault = true
 		}
+		out = newInstanceClassView(row)
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateInstanceClass", ResourceType: "instance_class", ResourceID: id,
 			Params: map[string]any{
-				"cpu_millis": out.CpuMillis, "memory_bytes": out.MemoryBytes, "disk_bytes": out.DiskBytes,
-				"sandbox_level": out.SandboxLevel, "allowed_project_ids": out.AllowedProjectIds, "default": out.IsDefault,
+				"cpu_millis": row.CpuMillis, "memory_bytes": row.MemoryBytes, "disk_bytes": row.DiskBytes,
+				"sandbox_level": row.SandboxLevel, "allowed_project_ids": row.AllowedProjectIds, "default": row.IsDefault,
 			},
 		})
 	})

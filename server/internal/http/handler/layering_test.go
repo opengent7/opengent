@@ -30,7 +30,6 @@ var storeTypeAllowlist = map[string]bool{
 	"egress.go":               true,
 	"handler.go":              true,
 	"instance.go":             true,
-	"instance_class.go":       true,
 	"instance_image.go":       true,
 	"lifecycle_policy.go":     true,
 	"me.go":                   true,

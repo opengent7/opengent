@@ -70,7 +70,6 @@ linters:
             "!**/internal/http/handler/desktop_release.go",
             "!**/internal/http/handler/egress.go",
             "!**/internal/http/handler/handler.go",
-            "!**/internal/http/handler/instance_class.go",
             "!**/internal/http/handler/me.go",
             "!**/internal/http/handler/member.go",
             "!**/internal/http/handler/model_gateway.go",
