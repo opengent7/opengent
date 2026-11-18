@@ -44,12 +44,12 @@ func (a *API) ListProjectImages(ctx context.Context, req gen.ListProjectImagesRe
 	out.EffectiveDefault.Source = gen.ProjectImageListEffectiveDefaultSource(v.EffectiveSource)
 	for _, img := range v.Items {
 		scope := gen.ProjectImageScopeTenant
-		if img.ProjectID.Valid {
+		if img.ProjectID != "" {
 			scope = gen.ProjectImageScopeProject
 		}
 		out.Items = append(out.Items, gen.ProjectImage{
 			Id: img.ID, Key: img.Key, Name: img.Name, Description: img.Description, Scope: scope,
-			PublishedRevision: int(img.PublishedRevision.Int32),
+			PublishedRevision: int(img.PublishedRevision),
 		})
 	}
 	return gen.ListProjectImages200JSONResponse(out), nil

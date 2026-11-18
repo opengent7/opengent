@@ -148,7 +148,7 @@ type MemberService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.MemberPage, error)
 	Invite(ctx context.Context, in service.InviteInput) (*service.InviteResult, error)
 	Update(ctx context.Context, userID string, in service.MemberUpdate) (*service.TenantMember, error)
-	ListInvitations(ctx context.Context) ([]sqlc.TenantInvitation, error)
+	ListInvitations(ctx context.Context) ([]service.InvitationView, error)
 	RevokeInvitation(ctx context.Context, invitationID string) error
 	Preview(ctx context.Context, token string) (*service.InvitationPreview, error)
 	Accept(ctx context.Context, in service.AcceptInput) (*service.AcceptResult, error)
