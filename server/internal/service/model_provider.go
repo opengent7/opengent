@@ -106,29 +106,20 @@ func (s *ModelProviderService) WithModelGateway(enabled bool) *ModelProviderServ
 	return s
 }
 
-// ModelProvider 是供应商（不含密钥）。
-type ModelProvider struct {
-	sqlc.ModelProvider
-	Models []domain.ProviderModel
-	// KeyLast4 是引用的密钥的末 4 位。
-	KeyLast4 string
-}
-
 func providerView(ctx context.Context, q *sqlc.Queries, p sqlc.ModelProvider) (*ModelProvider, error) {
 	var models []domain.ProviderModel
 	if err := json.Unmarshal(p.Models, &models); err != nil {
 		return nil, fmt.Errorf("decode models of %s: %w", p.ID, err)
 	}
-	v := &ModelProvider{ModelProvider: p, Models: models, KeyLast4: p.ApiKeyLast4}
-	v.ApiKeyEnc = nil
+	keyLast4 := p.ApiKeyLast4
 	if p.SecretID.Valid {
 		sec, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: p.TenantID, ID: p.SecretID.String})
 		if err != nil {
 			return nil, fmt.Errorf("load secret of %s: %w", p.ID, err)
 		}
-		v.KeyLast4 = sec.Last4
+		keyLast4 = sec.Last4
 	}
-	return v, nil
+	return newModelProvider(p, models, keyLast4), nil
 }
 
 // legacyKeyPurpose 是 G4 之前供应商自己保存 API Key 时的加密用途（只用于迁移旧数据）。

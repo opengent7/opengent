@@ -62,7 +62,15 @@ func capabilityUnavailable(reason string) error {
 // RotateInferenceKey 请求托管轮换连接的推理 Key（租户管理员，`:rotate-inference-key`）：连接必须具备 tokens.issue（否则
 // MODEL_GATEWAY_CAPABILITY_UNAVAILABLE，details.reason 为能力不可用的原因或 shared_backend），同一连接同时只有一个进行中的操作
 // （OPERATION_IN_PROGRESS）。写入操作、放入任务并写审计，返回 pending 的操作。
-func (s *ModelGatewayService) RotateInferenceKey(ctx context.Context, id string) (sqlc.ModelGatewayOperation, error) {
+func (s *ModelGatewayService) RotateInferenceKey(ctx context.Context, id string) (GatewayOperationView, error) {
+	op, err := s.rotateInferenceKey(ctx, id)
+	if err != nil {
+		return GatewayOperationView{}, err
+	}
+	return newGatewayOperationView(op), nil
+}
+
+func (s *ModelGatewayService) rotateInferenceKey(ctx context.Context, id string) (sqlc.ModelGatewayOperation, error) {
 	sc, pr, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return sqlc.ModelGatewayOperation{}, err
@@ -144,7 +152,7 @@ func (s *ModelGatewayService) RotateInferenceKey(ctx context.Context, id string)
 }
 
 // GetOperation 返回模型网关的一个操作（租户管理员）；不在本租户为 404。
-func (s *ModelGatewayService) GetOperation(ctx context.Context, id string) (sqlc.ModelGatewayOperation, error) {
+func (s *ModelGatewayService) GetOperation(ctx context.Context, id string) (GatewayOperationView, error) {
 	var op sqlc.ModelGatewayOperation
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		var err error
@@ -154,16 +162,19 @@ func (s *ModelGatewayService) GetOperation(ctx context.Context, id string) (sqlc
 		}
 		return err
 	})
-	return op, err
+	if err != nil {
+		return GatewayOperationView{}, err
+	}
+	return newGatewayOperationView(op), nil
 }
 
 // ListProviderOperations 列出连接的操作（租户管理员），最近的在前，游标分页。
-func (s *ModelGatewayService) ListProviderOperations(ctx context.Context, providerID string, pageSize int, pageToken string) (*Page[sqlc.ModelGatewayOperation], error) {
+func (s *ModelGatewayService) ListProviderOperations(ctx context.Context, providerID string, pageSize int, pageToken string) (*Page[GatewayOperationView], error) {
 	at, after, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	out := &Page[sqlc.ModelGatewayOperation]{}
+	out := &Page[GatewayOperationView]{}
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		if _, err := loadGatewayProvider(ctx, q, tenantID, providerID, false); err != nil {
 			return err
@@ -174,7 +185,11 @@ func (s *ModelGatewayService) ListProviderOperations(ctx context.Context, provid
 		if err != nil {
 			return err
 		}
-		out.Items, out.NextPageToken = paginate(rows, size, func(r sqlc.ModelGatewayOperation) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ModelGatewayOperation) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+		out.Items = make([]GatewayOperationView, 0, len(rows))
+		for _, r := range rows {
+			out.Items = append(out.Items, newGatewayOperationView(r))
+		}
 		return nil
 	})
 	return out, err
