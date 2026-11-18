@@ -22,7 +22,7 @@ make admin-password   # initial super admin password
 make help             # every make target
 ```
 
-Where to go next: [`CONTRIBUTING.md`](CONTRIBUTING.md) for the change workflow, [`AGENTS.md`](AGENTS.md) for engineering conventions, [`server/internal/config/REFERENCE.md`](server/internal/config/REFERENCE.md) for every setting, [`server/api/openapi.yaml`](server/api/openapi.yaml) for the API, and [`SECURITY.md`](SECURITY.md) to report vulnerabilities. OpenGent is licensed under the [GNU AGPL v3.0](LICENSE). Design and runtime documents under [`docs/`](docs/README.md) are written in Chinese.
+Where to go next: [`CONTRIBUTING.md`](CONTRIBUTING.md) for the change workflow, [`AGENTS.md`](AGENTS.md) for engineering conventions, [`server/internal/config/REFERENCE.md`](server/internal/config/REFERENCE.md) for every setting, [`server/api/openapi.yaml`](server/api/openapi.yaml) for the API, and [`SECURITY.md`](SECURITY.md) to report vulnerabilities. OpenGent is licensed under the [GNU AGPL v3.0](LICENSE); the SDKs under `sdk/` are licensed under Apache-2.0. Design and runtime documents under [`docs/`](docs/README.md) are written in Chinese.
 
 ## 能力概览
 
@@ -143,6 +143,8 @@ rm /安全路径/node.token
 
 ## 许可证
 
-OpenGent 以 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）授权，三种 SDK 相同。以网络服务形式提供修改后的版本时，需要向其用户提供对应的源代码（AGPL 第 13 条）。
+OpenGent 以 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）授权。以网络服务形式提供修改后的版本时，需要向其用户提供对应的源代码（AGPL 第 13 条）。
+
+`sdk/` 下的三种 SDK（Go、Python、TypeScript）以 [Apache License 2.0](sdk/go/LICENSE)（`Apache-2.0`）授权，各自目录中有许可证文本：对接方的程序使用 SDK 不受 AGPL 约束。
 
 `t3code/` 子模块与 `server/internal/modelgateway` 中迁入的 Magpie 代码保留各自的 MIT 许可证（见 `t3code/LICENSE` 与 [`server/internal/modelgateway/LICENSE.magpie`](server/internal/modelgateway/LICENSE.magpie)）。
