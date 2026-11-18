@@ -21,7 +21,6 @@ var storeTypePkgs = map[string]bool{
 var storeTypeAllowlist = map[string]bool{
 	"audit_log.go":        true,
 	"break_glass.go":      true,
-	"capability.go":       true,
 	"handler.go":          true,
 	"lifecycle_policy.go": true,
 	"notification.go":     true,
