@@ -27,7 +27,6 @@ var storeTypeAllowlist = map[string]bool{
 	"instance.go":             true,
 	"lifecycle_policy.go":     true,
 	"me.go":                   true,
-	"member.go":               true,
 	"notification.go":         true,
 	"runtime_rollout.go":      true,
 	"runtime_verification.go": true,
