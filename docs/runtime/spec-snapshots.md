@@ -1,7 +1,7 @@
 # 实例快照
 
 > 状态：有效
-> 最后核对：2026-10-24（被拒绝的重建保存在实例的 `rebuild_warning` 上（t3code#57，迁移 `20261024190000`）；`RebuildInstanceRequest.skip_snapshot` 不再写 `default`，SDK 类型中可选；同日重建回退到历史快照可要求确认（`rebuild_snapshot_fallback`、`rebuild_fallback_allowed`））。此前 2026-10-22（D-079：沙箱重建的数据保护与新卷恢复）
+> 最后核对：2026-11-18（删除快照的审计动作改为 operationId `deleteInstanceSnapshot`）。此前 2026-10-24（被拒绝的重建保存在实例的 `rebuild_warning` 上（t3code#57，迁移 `20261024190000`）；`RebuildInstanceRequest.skip_snapshot` 不再写 `default`，SDK 类型中可选；同日重建回退到历史快照可要求确认（`rebuild_snapshot_fallback`、`rebuild_fallback_allowed`））。此前 2026-10-22（D-079：沙箱重建的数据保护与新卷恢复）
 > 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/store/migrations/20261018120000_snapshot_v2.sql、server/internal/store/migrations/20261019170000_snapshot_pack_gc.sql、server/internal/snapshot/cdc.go、server/internal/snapshot/v2.go、server/internal/lifecycle/snapshot.go、server/internal/lifecycle/recovery.go、server/internal/lifecycle/rebuild_protection.go、server/internal/domain/rebuild_protection.go、server/internal/store/migrations/20261022200000_instance_data_generation.sql、server/internal/store/migrations/20261024190000_instance_rebuild_warning.sql、server/internal/store/migrations/20261020020000_instance_recovery_sources.sql、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/snapshot_schedule.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、server/cmd/runtime-agent/main.go、server/cmd/og-init（snapshot-pack / snapshot-unpack）
 
 需求来源：PRD §5.3.7；数据驻留规则见 D-017、D-047。接口以 `openapi.yaml` 的 `snapshots` 标签为准，表结构以迁移为准。本文只写语义。实例侧的打包、加密与直传（S3）见下文"实例侧格式与流程"；`:snapshot`、`:rebuild` 的生命周期操作（S4）见"快照与重建操作"。
@@ -83,7 +83,7 @@
 
 ## 权限
 
-与实例生命周期相同（`authz.CanInstance`）：实例所有者（仍是项目成员时）、所在项目的项目管理员、租户管理员可以查看与删除；同项目的其他成员、审计员与其他租户一律 `404`，不泄露实例或快照是否存在。已清除（`purged`）实例留下的快照仍可查看与删除。删除写审计 `deleteSnapshot`（参数：实例、类型、大小）。
+与实例生命周期相同（`authz.CanInstance`）：实例所有者（仍是项目成员时）、所在项目的项目管理员、租户管理员可以查看与删除；同项目的其他成员、审计员与其他租户一律 `404`，不泄露实例或快照是否存在。已清除（`purged`）实例留下的快照仍可查看与删除。删除写审计 `deleteInstanceSnapshot`（与接口的 operationId 相同；参数：实例、类型、大小）；系统删除（归档保留期到期、实例清除后的回收快照）记同一动作，执行者为 `system`，参数另有原因。2026-11-18 之前的记录动作名为 `deleteSnapshot`（审计日志只追加，旧记录不改写）。
 
 ## 删除
 

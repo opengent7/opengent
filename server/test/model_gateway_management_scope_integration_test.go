@@ -324,7 +324,7 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	}
 	var probes int
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND action = 'probeModelGatewayProviderManagement'
+		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND action = 'checkModelGatewayProviderManagement'
 			AND params_digest ? 'result' AND params_digest ? 'management_scope'`, w.tenantA).Scan(&probes)
 	}); err != nil {
 		t.Fatal(err)

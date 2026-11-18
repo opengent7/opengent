@@ -167,8 +167,8 @@ func TestSnapshots(t *testing.T) {
 			t.Fatalf("storage after delete = %v, want %v", got, want)
 		}
 		for _, id := range []string{snaps["plain"], snaps["failed"]} {
-			if n := auditCount(t, "deleteSnapshot", id, "success"); n != 1 {
-				t.Errorf("deleteSnapshot audits for %s: %d", id, n)
+			if n := auditCount(t, "deleteInstanceSnapshot", id, "success"); n != 1 {
+				t.Errorf("deleteInstanceSnapshot audits for %s: %d", id, n)
 			}
 		}
 		// 带对象的快照：本测试未配置对象存储，删除对象失败时返回 UNAVAILABLE，记录保持 deleting，可以重试。
