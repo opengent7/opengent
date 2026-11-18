@@ -69,11 +69,7 @@ func (a *API) UpdatePlan(ctx context.Context, req gen.UpdatePlanRequestObject) (
 	if err != nil {
 		return nil, err
 	}
-	dto, err := planDTO(p)
-	if err != nil {
-		return nil, err
-	}
-	return gen.UpdatePlan200JSONResponse(dto), nil
+	return gen.UpdatePlan200JSONResponse(planDTO(p)), nil
 }
 
 // ListPlatformProjects 跨租户列出项目。

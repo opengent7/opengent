@@ -279,7 +279,7 @@ func (s *SignupService) provision(ctx context.Context, q *sqlc.Queries, r sqlc.S
 
 // SignupPage 是一页申请。
 type SignupPage struct {
-	Items         []sqlc.SignupRequest
+	Items         []SignupRequestView
 	NextPageToken string
 }
 
@@ -306,23 +306,35 @@ func (s *SignupService) List(ctx context.Context, status string, pageSize int, p
 	}); err != nil {
 		return nil, fmt.Errorf("list signup requests: %w", err)
 	}
-	page := &SignupPage{Items: rows}
+	page := &SignupPage{}
 	if len(rows) > size {
-		page.Items = rows[:size]
-		last := page.Items[size-1]
+		rows = rows[:size]
+		last := rows[size-1]
 		page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
+	}
+	page.Items = make([]SignupRequestView, 0, len(rows))
+	for _, r := range rows {
+		page.Items = append(page.Items, newSignupRequestView(r))
 	}
 	return page, nil
 }
 
 // Approve 批准待审批的申请并创建租户（超级管理员），邮件通知申请人。
-func (s *SignupService) Approve(ctx context.Context, requestID string) (sqlc.SignupRequest, error) {
-	return s.decide(ctx, requestID, true, "")
+func (s *SignupService) Approve(ctx context.Context, requestID string) (SignupRequestView, error) {
+	r, err := s.decide(ctx, requestID, true, "")
+	if err != nil {
+		return SignupRequestView{}, err
+	}
+	return newSignupRequestView(r), nil
 }
 
 // Reject 拒绝待审批的申请（超级管理员），邮件通知申请人。
-func (s *SignupService) Reject(ctx context.Context, requestID, reason string) (sqlc.SignupRequest, error) {
-	return s.decide(ctx, requestID, false, strings.TrimSpace(reason))
+func (s *SignupService) Reject(ctx context.Context, requestID, reason string) (SignupRequestView, error) {
+	r, err := s.decide(ctx, requestID, false, strings.TrimSpace(reason))
+	if err != nil {
+		return SignupRequestView{}, err
+	}
+	return newSignupRequestView(r), nil
 }
 
 func (s *SignupService) decide(ctx context.Context, requestID string, approve bool, reason string) (sqlc.SignupRequest, error) {

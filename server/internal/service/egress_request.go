@@ -416,8 +416,8 @@ func (s *EgressService) NotifyEgressExpiry(ctx context.Context, tenantID, ruleID
 			if err != nil {
 				return err
 			}
-			locale := i18n.Resolve(u.Locale.String, view.Tenant.DefaultLocale)
-			tz := view.Tenant.DefaultTimezone
+			locale := i18n.Resolve(u.Locale.String, view.DefaultLocale)
+			tz := view.DefaultTimezone
 			if u.Timezone.Valid && u.Timezone.String != "" {
 				tz = u.Timezone.String
 			}
