@@ -33,7 +33,6 @@ var storeTypeAllowlist = map[string]bool{
 	"instance_image.go":       true,
 	"lifecycle_policy.go":     true,
 	"me.go":                   true,
-	"member.go":               true,
 	"model_gateway.go":        true,
 	"model_provider.go":       true,
 	"model_route_group.go":    true,
