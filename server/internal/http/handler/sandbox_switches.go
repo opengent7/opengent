@@ -73,9 +73,8 @@ func withSandboxSwitches(out gen.Instance, t service.InstanceTimes) gen.Instance
 }
 
 // egressWarningDTO 返回实例的出站策略警告（没有或无法解析时为 nil）。
-func egressWarningDTO(raw []byte) *gen.InstanceEgressWarning {
-	w, err := domain.ParseEgressWarning(raw)
-	if err != nil || w == nil {
+func egressWarningDTO(w *domain.InstanceEgressWarning) *gen.InstanceEgressWarning {
+	if w == nil {
 		return nil
 	}
 	out := &gen.InstanceEgressWarning{Code: gen.InstanceEgressWarningCode(w.Code), Reason: w.Reason, OccurredAt: w.OccurredAt.UTC()}

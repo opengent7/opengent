@@ -65,7 +65,7 @@ func (s *InstanceService) Archive(ctx context.Context, instanceID, reason, idemp
 		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
 			return err
 		}
-		out = &InstanceOp{Instance: inst, Operation: op}
+		out = &InstanceOp{Instance: newInstanceView(inst), Operation: newOperationView(op)}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "archiveInstance", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{
@@ -82,13 +82,13 @@ func (s *InstanceService) Archive(ctx context.Context, instanceID, reason, idemp
 
 // Transfer 把实例转给同一项目的其他成员（需求文档 §5.3.5；M4 O2），只有租户管理员可以操作。原所有者立即失去访问
 // （Gateway 按所有者授权），实例中的 T3 会话在下次启动前清除，原所有者的个人密钥绑定解除，快照随实例转移。
-func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID string) (sqlc.AgentInstance, error) {
+func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID string) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.AgentInstance{}, err
+		return InstanceView{}, err
 	}
 	if strings.TrimSpace(ownerID) == "" {
-		return sqlc.AgentInstance{}, invalidArgument("owner_id", errors.New("owner_id is required"))
+		return InstanceView{}, invalidArgument("owner_id", errors.New("owner_id is required"))
 	}
 	var out sqlc.AgentInstance
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -140,7 +140,7 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 		})
 	})
 	if err != nil {
-		return sqlc.AgentInstance{}, fmt.Errorf("transfer instance %s: %w", instanceID, instanceErr(err))
+		return InstanceView{}, fmt.Errorf("transfer instance %s: %w", instanceID, instanceErr(err))
 	}
-	return out, nil
+	return newInstanceView(out), nil
 }

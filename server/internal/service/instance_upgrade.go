@@ -20,8 +20,8 @@ import (
 // UpgradeResult 是 :upgrade 的结果：运行中的实例以重启立即生效（Operation 非 nil）；休眠或停止的实例只记录待生效版本，
 // 下次启动时生效（Operation 为 nil）。WaitingImage 表示镜像在目标版本上的构建尚未就绪，变更已记为待生效（第 76 项）。
 type UpgradeResult struct {
-	Instance     sqlc.AgentInstance
-	Operation    *sqlc.Operation
+	Instance     InstanceView
+	Operation    *OperationView
 	WaitingImage bool
 }
 
@@ -142,7 +142,7 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 			}
 			params["from_custom_image_id"], params["custom_image_id"] = inst.CustomImageID.String, target
 		}
-		out = &UpgradeResult{Instance: inst, WaitingImage: waiting}
+		out = &UpgradeResult{Instance: newInstanceView(inst), WaitingImage: waiting}
 		if inst.State == string(domain.StateRunning) && !waiting {
 			// 沙箱目标上租户要求升级在下一次启动时重建（第 145 项）：改为受保护的重建，否则重启。
 			actor := lifecycle.Actor{UserID: p.UserID}
@@ -156,7 +156,8 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 					return err
 				}
 			}
-			out.Instance, out.Operation = cur, &op
+			opView := newOperationView(op)
+			out.Instance, out.Operation = newInstanceView(cur), &opView
 			params["operation_id"] = op.ID
 			if rebuilt {
 				params["rebuild"] = true

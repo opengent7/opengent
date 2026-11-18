@@ -44,7 +44,7 @@ type InstanceEventPage struct {
 
 // OperationPage 是一页操作记录。
 type OperationPage struct {
-	Items         []sqlc.Operation
+	Items         []OperationView
 	NextPageToken string
 }
 
@@ -141,7 +141,7 @@ func (s *InstanceService) ListOperations(ctx context.Context, instanceID string,
 		return nil, err
 	}
 	size := pagination.PageSize(pageSize)
-	page := &OperationPage{Items: []sqlc.Operation{}}
+	page := &OperationPage{Items: []OperationView{}}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
 		if _, err := visibleInstance(ctx, q, sc.TenantID, instanceID); err != nil {
 			return err
@@ -158,7 +158,7 @@ func (s *InstanceService) ListOperations(ctx context.Context, instanceID string,
 			rows = rows[:size]
 			page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
 		}
-		page.Items = rows
+		page.Items = newOperationViews(rows)
 		return nil
 	})
 	if err != nil {
