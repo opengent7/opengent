@@ -338,7 +338,7 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (Pro
 		if err != nil {
 			return err
 		}
-		plan, err := q.GetPlan(ctx, v.Tenant.PlanID)
+		plan, err := q.GetPlan(ctx, v.PlanID)
 		if err != nil {
 			return err
 		}

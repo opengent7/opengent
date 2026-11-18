@@ -8,7 +8,6 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 type planUpdateCapture struct {
@@ -17,9 +16,9 @@ type planUpdateCapture struct {
 	err   error
 }
 
-func (s *planUpdateCapture) UpdatePlan(_ context.Context, _ string, in service.PlanUpdate) (sqlc.Plan, error) {
+func (s *planUpdateCapture) UpdatePlan(_ context.Context, _ string, in service.PlanUpdate) (service.PlanView, error) {
 	s.input = in
-	return sqlc.Plan{}, s.err
+	return service.PlanView{}, s.err
 }
 
 func TestUpdatePlanMaxProjectsDoesNotWrap(t *testing.T) {

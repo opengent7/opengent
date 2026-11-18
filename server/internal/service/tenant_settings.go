@@ -315,7 +315,7 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 	if s.notifier.MailEnabled() {
 		for _, m := range mails {
 			if err := s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data); err != nil {
-				s.logger.WarnContext(ctx, "tenant policy notification mail not sent", "tenant_id", v.Tenant.ID, "error", err)
+				s.logger.WarnContext(ctx, "tenant policy notification mail not sent", "tenant_id", v.ID, "error", err)
 			}
 		}
 	}
@@ -400,7 +400,7 @@ type BrandAsset struct {
 	ContentType string
 	SizeBytes   int64
 	SHA256      string
-	CreatedAt   pgtype.Timestamptz
+	CreatedAt   time.Time
 }
 
 // CreateBrandAsset 为当前租户上传品牌图片（租户管理员）。
@@ -441,7 +441,7 @@ func insertBrandAsset(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder,
 	}); err != nil {
 		return nil, err
 	}
-	return &BrandAsset{ID: row.ID, ContentType: row.ContentType, SizeBytes: row.SizeBytes, SHA256: row.Sha256, CreatedAt: row.CreatedAt}, nil
+	return &BrandAsset{ID: row.ID, ContentType: row.ContentType, SizeBytes: row.SizeBytes, SHA256: row.Sha256, CreatedAt: row.CreatedAt.Time.UTC()}, nil
 }
 
 // BrandAssetService 公开读取品牌素材。
@@ -453,13 +453,13 @@ type BrandAssetService struct {
 func NewBrandAssetService(s Store) *BrandAssetService { return &BrandAssetService{store: s} }
 
 // Get 返回素材内容。素材公开（RLS 对读取不限制），不需要认证。
-func (s *BrandAssetService) Get(ctx context.Context, id string) (sqlc.BrandAsset, error) {
+func (s *BrandAssetService) Get(ctx context.Context, id string) (BrandAssetContent, error) {
 	a, err := s.store.Queries().GetBrandAsset(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return a, errs.NotFound("brand_asset")
+		return BrandAssetContent{}, errs.NotFound("brand_asset")
 	}
 	if err != nil {
-		return a, fmt.Errorf("get brand asset %s: %w", id, err)
+		return BrandAssetContent{}, fmt.Errorf("get brand asset %s: %w", id, err)
 	}
-	return a, nil
+	return BrandAssetContent{ContentType: a.ContentType, Data: a.Data}, nil
 }
