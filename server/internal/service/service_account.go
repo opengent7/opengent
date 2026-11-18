@@ -58,9 +58,6 @@ func NewSAService(s *store.Store, a *audit.Recorder, c clock.Clock) *SAService {
 	return &SAService{store: s, audit: a, clock: c}
 }
 
-// SAView 是服务账号及其项目范围、Key 统计。
-type SAView = sqlc.ListServiceAccountsRow
-
 // SAInput 是创建与修改服务账号的参数；修改时 nil 字段保持不变。
 type SAInput struct {
 	Name        *string
@@ -103,9 +100,15 @@ func (s *SAService) manage(ctx context.Context, write bool, fn func(q *sqlc.Quer
 func (s *SAService) List(ctx context.Context) ([]SAView, error) {
 	var out []SAView
 	err := s.manage(ctx, false, func(q *sqlc.Queries, sc tenantScope) error {
-		var err error
-		out, err = q.ListServiceAccounts(ctx, sqlc.ListServiceAccountsParams{Now: ts(s.clock.Now()), TenantID: sc.tenantID})
-		return err
+		rows, err := q.ListServiceAccounts(ctx, sqlc.ListServiceAccountsParams{Now: ts(s.clock.Now()), TenantID: sc.tenantID})
+		if err != nil {
+			return err
+		}
+		out = make([]SAView, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, newSAView(r))
+		}
+		return nil
 	})
 	return out, err
 }
@@ -129,7 +132,7 @@ func (s *SAService) view(ctx context.Context, q *sqlc.Queries, tenantID, id stri
 	if len(rows) == 0 {
 		return SAView{}, errs.NotFound("service account")
 	}
-	return rows[0], nil
+	return newSAView(rows[0]), nil
 }
 
 // normalized 是校验后的服务账号配置。
@@ -289,7 +292,7 @@ func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, 
 		}
 		cfg, err := normalizeServiceAccount(normalized{
 			name: cur.Name, description: cur.Description, role: cur.Role, status: cur.Status,
-			projectIDs: cur.ProjectIds, scopes: cur.Scopes,
+			projectIDs: cur.ProjectIDs, scopes: cur.Scopes,
 		}, in)
 		if err != nil {
 			return err
@@ -357,7 +360,7 @@ func revokeServiceAccountModelKeys(ctx context.Context, q *sqlc.Queries, sc tena
 		return RevokeModelVirtualKeysFor(ctx, q, sc.tenantID, "", id, reason, sc.userID)
 	}
 	total := 0
-	for _, p := range cur.ProjectIds {
+	for _, p := range cur.ProjectIDs {
 		if slices.Contains(cfg.projectIDs, p) {
 			continue
 		}
@@ -396,38 +399,41 @@ func setProjects(ctx context.Context, q *sqlc.Queries, sc tenantScope, userID, r
 }
 
 // ListKeys 返回服务账号有效的 API Key。
-func (s *SAService) ListKeys(ctx context.Context, id string) ([]sqlc.ApiToken, error) {
-	var out []sqlc.ApiToken
+func (s *SAService) ListKeys(ctx context.Context, id string) ([]APITokenView, error) {
+	var out []APITokenView
 	err := s.manage(ctx, false, func(q *sqlc.Queries, sc tenantScope) error {
 		if _, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: sc.tenantID, ID: id}); err != nil {
 			return notFoundIfNoRows(err)
 		}
-		var err error
-		out, err = q.ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: id, Now: ts(s.clock.Now())})
-		return err
+		rows, err := q.ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: id, Now: ts(s.clock.Now())})
+		if err != nil {
+			return err
+		}
+		out = newAPITokenViews(rows)
+		return nil
 	})
 	return out, err
 }
 
 // CreateKey 生成 API Key（只在返回值中出现一次）；RotateFrom 非空时旧 Key 在重叠期后失效。
-func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (sqlc.ApiToken, string, error) {
+func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (APITokenView, string, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 {
-		return sqlc.ApiToken{}, "", invalidArgument("name", errors.New("name must be 1-100 characters"))
+		return APITokenView{}, "", invalidArgument("name", errors.New("name must be 1-100 characters"))
 	}
 	if in.ExpiresInDays < 1 || in.ExpiresInDays > maxAPITokenDays {
-		return sqlc.ApiToken{}, "", invalidArgument("expires_in_days", fmt.Errorf("expires_in_days must be between 1 and %d", maxAPITokenDays))
+		return APITokenView{}, "", invalidArgument("expires_in_days", fmt.Errorf("expires_in_days must be between 1 and %d", maxAPITokenDays))
 	}
 	overlap := defaultKeyOverlap
 	if in.OverlapHours != nil {
 		if *in.OverlapHours < 0 || *in.OverlapHours > maxKeyOverlapHours {
-			return sqlc.ApiToken{}, "", invalidArgument("overlap_hours", fmt.Errorf("overlap_hours must be between 0 and %d", maxKeyOverlapHours))
+			return APITokenView{}, "", invalidArgument("overlap_hours", fmt.Errorf("overlap_hours must be between 0 and %d", maxKeyOverlapHours))
 		}
 		overlap = time.Duration(*in.OverlapHours) * time.Hour
 	}
 	token, hash, err := auth.NewOpaqueToken(ServiceAccountKeyPrefix)
 	if err != nil {
-		return sqlc.ApiToken{}, "", err
+		return APITokenView{}, "", err
 	}
 	now := s.clock.Now()
 	var rec sqlc.ApiToken
@@ -469,9 +475,9 @@ func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (sq
 		})
 	})
 	if err != nil {
-		return sqlc.ApiToken{}, "", err
+		return APITokenView{}, "", err
 	}
-	return rec, token, nil
+	return newAPITokenView(rec), token, nil
 }
 
 // RevokeKey 立即吊销服务账号的一个 API Key。

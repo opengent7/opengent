@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // GetMe 返回当前用户与所属租户。
@@ -52,19 +51,12 @@ func meDTO(me *service.Me) gen.Me {
 		User: gen.User{
 			Id: u.ID, Email: u.Email, Name: u.Name,
 			IsSuperAdmin: u.IsSuperAdmin, MustChangePassword: u.MustChangePassword,
+			Locale: optString(u.Locale), Timezone: optString(u.Timezone), PreferencesUpdatedAt: u.PreferencesUpdatedAt,
 		},
-		Tenants: make([]gen.TenantMembership, 0, len(me.Tenants)),
+		LastTenantId: optString(u.LastTenantID),
+		Tenants:      make([]gen.TenantMembership, 0, len(me.Tenants)),
 	}
-	if u.Locale.Valid {
-		resp.User.Locale = &u.Locale.String
-	}
-	if u.Timezone.Valid {
-		resp.User.Timezone = &u.Timezone.String
-	}
-	if u.LastTenantID.Valid {
-		resp.LastTenantId = &u.LastTenantID.String
-	}
-	if prefs, err := domain.ParsePreferences(u.Preferences); err == nil { // 无法解析时视为未设置
+	if prefs := u.Preferences; prefs != nil { // 无法解析时视为未设置
 		dto := gen.UserPreferences{}
 		if prefs.Theme != "" {
 			th := gen.UserPreferencesTheme(prefs.Theme)
@@ -75,10 +67,6 @@ func meDTO(me *service.Me) gen.Me {
 			dto.ColorTheme = &ct
 		}
 		resp.User.Preferences = &dto
-	}
-	if u.PreferencesUpdatedAt.Valid {
-		at := u.PreferencesUpdatedAt.Time.UTC()
-		resp.User.PreferencesUpdatedAt = &at
 	}
 	for _, t := range me.Tenants {
 		resp.Tenants = append(resp.Tenants, gen.TenantMembership{
@@ -136,18 +124,14 @@ func (a *API) RevokeMySession(ctx context.Context, req gen.RevokeMySessionReques
 	return gen.RevokeMySession204Response{}, nil
 }
 
-func apiTokenDTO(t sqlc.ApiToken) gen.ApiToken {
+func apiTokenDTO(t service.APITokenView) gen.ApiToken {
 	scopes := make([]gen.ApiTokenScopes, 0, len(t.Scopes))
 	for _, s := range t.Scopes {
 		scopes = append(scopes, gen.ApiTokenScopes(s))
 	}
 	out := gen.ApiToken{
 		Id: t.ID, Name: t.Name, Prefix: t.Prefix, Last4: t.Last4, Scopes: scopes,
-		ExpiresAt: t.ExpiresAt.Time, CreatedAt: t.CreatedAt.Time,
-	}
-	if t.LastUsedAt.Valid {
-		at := t.LastUsedAt.Time
-		out.LastUsedAt = &at
+		ExpiresAt: t.ExpiresAt, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt,
 	}
 	return out
 }
@@ -191,7 +175,7 @@ func (a *API) CreateMyAPIToken(ctx context.Context, req gen.CreateMyAPITokenRequ
 	return gen.CreateMyAPIToken201JSONResponse(createdAPIToken(rec, token)), nil
 }
 
-func createdAPIToken(rec sqlc.ApiToken, token string) gen.CreatedApiToken {
+func createdAPIToken(rec service.APITokenView, token string) gen.CreatedApiToken {
 	dto := apiTokenDTO(rec)
 	created := make([]gen.CreatedApiTokenScopes, 0, len(dto.Scopes))
 	for _, s := range dto.Scopes {

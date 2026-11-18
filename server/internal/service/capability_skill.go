@@ -16,13 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SkillView 是 Skill 与其下发方式、当前版本号。
-type SkillView struct {
-	sqlc.Skill
-	Mode           string
-	CurrentVersion int32
-}
-
 func skillEntry(r sqlc.Skill) domain.CapabilityEntry {
 	return domain.CapabilityEntry{Type: domain.CapabilitySkill, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: r.CurrentVersionID.Valid}
 }
@@ -38,7 +31,7 @@ func skillViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string
 	}
 	out := make([]SkillView, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SkillView{Skill: r, Mode: ownMode(skillEntry(r), projectID, modes[capKey(domain.CapabilitySkill, r.ID)]), CurrentVersion: versions[r.ID]})
+		out = append(out, newSkillView(r, ownMode(skillEntry(r), projectID, modes[capKey(domain.CapabilitySkill, r.ID)]), versions[r.ID]))
 	}
 	return out, nil
 }
@@ -264,25 +257,33 @@ func (s *CapabilityService) DeleteSkill(ctx context.Context, id string) error {
 }
 
 // ListSkillVersions 返回 Skill 的版本（不含包内容）。
-func (s *CapabilityService) ListSkillVersions(ctx context.Context, id string) ([]sqlc.ListSkillVersionsRow, error) {
-	var out []sqlc.ListSkillVersionsRow
+func (s *CapabilityService) ListSkillVersions(ctx context.Context, id string) ([]SkillVersionView, error) {
+	var rows []sqlc.ListSkillVersionsRow
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 		if _, err := loadSkill(ctx, q, a, id, false); err != nil {
 			return err
 		}
 		var err error
-		out, err = q.ListSkillVersions(ctx, sqlc.ListSkillVersionsParams{TenantID: a.tenantID, SkillID: id})
+		rows, err = q.ListSkillVersions(ctx, sqlc.ListSkillVersionsParams{TenantID: a.tenantID, SkillID: id})
 		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list skill versions: %w", err)
+	}
+	out := make([]SkillVersionView, 0, len(rows))
+	for _, r := range rows {
+		v, err := newSkillVersionView(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
 
 // CreateSkillVersion 登记新版本：读取上传的 zip 或拉取 Git（在事务之外），要求根目录有 SKILL.md，
 // 生成确定性的包与 SHA-256，成为当前版本。
-func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, in PackageInput) (sqlc.CreateSkillVersionRow, error) {
+func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, in PackageInput) (SkillVersionView, error) {
 	var token string
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadSkill(ctx, q, a, id, true)
@@ -294,18 +295,18 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 		}
 		return err
 	}); err != nil {
-		return sqlc.CreateSkillVersionRow{}, fmt.Errorf("create skill version: %w", err)
+		return SkillVersionView{}, fmt.Errorf("create skill version: %w", err)
 	}
 	files, src, commit, err := s.loadPackage(ctx, in, token, "", "SKILL.md")
 	if err != nil {
-		return sqlc.CreateSkillVersionRow{}, err
+		return SkillVersionView{}, err
 	}
 	if !files.Has("SKILL.md") {
-		return sqlc.CreateSkillVersionRow{}, invalidArgument("package", errors.New("SKILL.md must be at the root of the package"))
+		return SkillVersionView{}, invalidArgument("package", errors.New("SKILL.md must be at the root of the package"))
 	}
 	content, sum, err := files.Zip()
 	if err != nil {
-		return sqlc.CreateSkillVersionRow{}, packageErr(err)
+		return SkillVersionView{}, packageErr(err)
 	}
 	srcJSON, _ := json.Marshal(src)
 	var out sqlc.CreateSkillVersionRow
@@ -334,7 +335,7 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 		return s.audit.Record(ctx, q, audit.Entry{Action: "createSkillVersion", ResourceType: "skill", ResourceID: id, Params: params})
 	})
 	if err != nil {
-		return sqlc.CreateSkillVersionRow{}, fmt.Errorf("create skill version: %w", err)
+		return SkillVersionView{}, fmt.Errorf("create skill version: %w", err)
 	}
-	return out, nil
+	return newSkillVersionView(sqlc.ListSkillVersionsRow(out))
 }

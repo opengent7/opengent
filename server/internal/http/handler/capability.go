@@ -4,18 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // CapabilityService 是 Skill、MCP 与 Agent 插件接口依赖的用例（M1b S1）。
@@ -25,8 +21,8 @@ type CapabilityService interface {
 	GetSkill(ctx context.Context, id string) (service.SkillView, error)
 	UpdateSkill(ctx context.Context, id string, in service.SkillInput) (service.SkillView, error)
 	DeleteSkill(ctx context.Context, id string) error
-	ListSkillVersions(ctx context.Context, id string) ([]sqlc.ListSkillVersionsRow, error)
-	CreateSkillVersion(ctx context.Context, id string, in service.PackageInput) (sqlc.CreateSkillVersionRow, error)
+	ListSkillVersions(ctx context.Context, id string) ([]service.SkillVersionView, error)
+	CreateSkillVersion(ctx context.Context, id string, in service.PackageInput) (service.SkillVersionView, error)
 
 	ListMcpServers(ctx context.Context, projectID string) ([]service.McpView, error)
 	CreateMcpServer(ctx context.Context, in service.McpInput) (service.McpView, error)
@@ -122,12 +118,11 @@ func readPackage(zipBody io.Reader, git *gen.GitPackageSource) (service.PackageI
 	return service.PackageInput{Zip: b}, nil
 }
 
-func packageSourceDTO(raw []byte) (gen.PackageSource, error) {
-	var out gen.PackageSource
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return out, fmt.Errorf("decode package source: %w", err)
+func packageSourceDTO(s service.PackageSourceView) gen.PackageSource {
+	return gen.PackageSource{
+		Type: gen.PackageSourceType(s.Type), Url: optional(s.URL), Ref: optional(s.Ref), Commit: optional(s.Commit),
+		Path: optional(s.Path), Plugin: optional(s.Plugin),
 	}
-	return out, nil
 }
 
 // --- Skill ---
@@ -136,7 +131,7 @@ func skillDTO(v service.SkillView) gen.Skill {
 	return gen.Skill{
 		Id: v.ID, Scope: gen.SkillScope(v.Scope), ProjectId: optional(v.ProjectID), Name: v.Name, Description: v.Description,
 		ApplicableAgents: agentKinds(v.ApplicableAgents), Status: gen.SkillStatus(v.Status), Mode: gen.SkillMode(v.Mode),
-		CurrentVersion: int(v.CurrentVersion), CreatedBy: v.CreatedBy.String, CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
+		CurrentVersion: int(v.CurrentVersion), CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
 
@@ -201,27 +196,22 @@ func (a *API) DeleteSkill(ctx context.Context, req gen.DeleteSkillRequestObject)
 	return gen.DeleteSkill204Response{}, nil
 }
 
-func skillVersionDTO(id string, version int32, sha string, size int64, source []byte, commit string, createdBy string, createdAt pgtype.Timestamptz) (gen.SkillVersion, error) {
-	src, err := packageSourceDTO(source)
+func skillVersionDTO(v service.SkillVersionView) gen.SkillVersion {
 	return gen.SkillVersion{
-		Id: id, Version: int(version), Sha256: sha, SizeBytes: size, Source: src, GitCommit: commit, CreatedBy: createdBy,
-		CreatedAt: createdAt.Time.UTC(),
-	}, err
+		Id: v.ID, Version: int(v.Version), Sha256: v.Sha256, SizeBytes: v.SizeBytes, Source: packageSourceDTO(v.Source),
+		GitCommit: v.GitCommit, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt,
+	}
 }
 
 // ListSkillVersions 返回 Skill 的版本。
 func (a *API) ListSkillVersions(ctx context.Context, req gen.ListSkillVersionsRequestObject) (gen.ListSkillVersionsResponseObject, error) {
-	rows, err := a.Capabilities.ListSkillVersions(ctx, req.Skill)
+	vs, err := a.Capabilities.ListSkillVersions(ctx, req.Skill)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListSkillVersions200JSONResponse{Items: make([]gen.SkillVersion, 0, len(rows))}
-	for _, r := range rows {
-		v, err := skillVersionDTO(r.ID, r.Version, r.Sha256, r.SizeBytes, r.Source, r.GitCommit, r.CreatedBy.String, r.CreatedAt)
-		if err != nil {
-			return nil, err
-		}
-		resp.Items = append(resp.Items, v)
+	resp := gen.ListSkillVersions200JSONResponse{Items: make([]gen.SkillVersion, 0, len(vs))}
+	for _, v := range vs {
+		resp.Items = append(resp.Items, skillVersionDTO(v))
 	}
 	return resp, nil
 }
@@ -232,15 +222,11 @@ func (a *API) CreateSkillVersion(ctx context.Context, req gen.CreateSkillVersion
 	if err != nil {
 		return nil, err
 	}
-	r, err := a.Capabilities.CreateSkillVersion(ctx, req.Skill, in)
+	v, err := a.Capabilities.CreateSkillVersion(ctx, req.Skill, in)
 	if err != nil {
 		return nil, err
 	}
-	v, err := skillVersionDTO(r.ID, r.Version, r.Sha256, r.SizeBytes, r.Source, r.GitCommit, r.CreatedBy.String, r.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return gen.CreateSkillVersion201JSONResponse(v), nil
+	return gen.CreateSkillVersion201JSONResponse(skillVersionDTO(v)), nil
 }
 
 // --- MCP Server ---
@@ -249,9 +235,9 @@ func mcpDTO(v service.McpView) (gen.McpServer, error) {
 	out := gen.McpServer{
 		Id: v.ID, Scope: gen.McpServerScope(v.Scope), ProjectId: optional(v.ProjectID), Name: v.Name, Description: v.Description,
 		Kind: gen.McpServerKind(v.Kind), ApplicableAgents: agentKinds(v.ApplicableAgents), Status: gen.McpServerStatus(v.Status),
-		Mode: gen.McpServerMode(v.Mode), ConfigVersion: int(v.ConfigVersion), CreatedBy: v.CreatedBy.String,
+		Mode: gen.McpServerMode(v.Mode), ConfigVersion: int(v.ConfigVersion), CreatedBy: v.CreatedBy,
 		UncoveredDomains: optionalList(v.UncoveredDomains),
-		CreatedAt:        v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
+		CreatedAt:        v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 	if v.Config.Stdio != nil {
 		s, err := recast[gen.McpStdio](v.Config.Stdio)
@@ -384,28 +370,23 @@ func pluginDTO(v service.PluginView) gen.AgentPlugin {
 	}
 	return gen.AgentPlugin{
 		Id: v.ID, Name: v.Name, Description: v.Description, Agent: gen.AgentPluginAgent(v.Agent), Status: gen.AgentPluginStatus(v.Status),
-		Mode: gen.AgentPluginMode(v.Mode), CurrentVersion: int(v.CurrentVersion), SecretRefs: refs, CreatedBy: v.CreatedBy.String,
-		CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
+		Mode: gen.AgentPluginMode(v.Mode), CurrentVersion: int(v.CurrentVersion), SecretRefs: refs, CreatedBy: v.CreatedBy,
+		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
 
 func pluginVersionDTO(v service.PluginVersionView) (gen.AgentPluginVersion, error) {
-	src, err := packageSourceDTO(v.Source)
-	if err != nil {
-		return gen.AgentPluginVersion{}, err
-	}
 	manifest, err := recast[gen.PluginManifest](v.Manifest)
 	if err != nil {
 		return gen.AgentPluginVersion{}, err
 	}
 	out := gen.AgentPluginVersion{
-		Id: v.ID, Version: int(v.Version), Sha256: v.Sha256, SizeBytes: v.SizeBytes, Source: src, GitCommit: v.GitCommit,
-		Manifest: manifest, Approved: v.ApprovedAt.Valid, CreatedBy: v.CreatedBy.String, CreatedAt: v.CreatedAt.Time.UTC(),
+		Id: v.ID, Version: int(v.Version), Sha256: v.Sha256, SizeBytes: v.SizeBytes, Source: packageSourceDTO(v.Source), GitCommit: v.GitCommit,
+		Manifest: manifest, Approved: v.ApprovedAt != nil, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt,
 		UncoveredDomains: optionalList(v.UncoveredDomains),
 	}
-	if v.ApprovedAt.Valid {
-		at := v.ApprovedAt.Time.UTC()
-		out.ApprovedAt, out.ApprovedBy = &at, optional(v.ApprovedBy.String)
+	if v.ApprovedAt != nil {
+		out.ApprovedAt, out.ApprovedBy = v.ApprovedAt, optional(v.ApprovedBy)
 	}
 	return out, nil
 }
