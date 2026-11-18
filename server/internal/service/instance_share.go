@@ -17,18 +17,18 @@ import (
 
 // CreateShare 由实例所有者把实例限时只读分享给同项目的有效成员（M6 S1）：立即生效，不需要审批，通知被分享人。
 // 管理员不能代所有者创建分享；进入他人实例仍然只走受控访问。
-func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, req domain.ShareRequest) (sqlc.BreakGlassGrant, error) {
+func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, req domain.ShareRequest) (BreakGlassGrantView, error) {
 	req, err := req.Normalize()
 	if err != nil {
 		field := "note"
 		if errors.Is(err, domain.ErrShareDuration) {
 			field = "duration_minutes"
 		}
-		return sqlc.BreakGlassGrant{}, invalidArgument(field, err)
+		return BreakGlassGrantView{}, invalidArgument(field, err)
 	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.BreakGlassGrant{}, err
+		return BreakGlassGrantView{}, err
 	}
 	var (
 		out    sqlc.BreakGlassGrant
@@ -80,10 +80,10 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 		})
 	})
 	if err != nil {
-		return sqlc.BreakGlassGrant{}, fmt.Errorf("share %s: %w", instanceID, err)
+		return BreakGlassGrantView{}, fmt.Errorf("share %s: %w", instanceID, err)
 	}
 	s.sendMail(ctx, notice)
-	return out, nil
+	return newBreakGlassGrantView(out), nil
 }
 
 // checkShareGrantee 要求被分享人是实例所在项目的成员，且租户成员关系与账号都有效。
