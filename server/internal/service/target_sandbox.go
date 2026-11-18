@@ -36,13 +36,24 @@ func (s *TargetService) SetSandboxDrivers(drivers map[string]SandboxDriver) {
 	s.sandboxDrivers = drivers
 }
 
-// SandboxTargetView 是沙箱目标的配置摘要（不含 API Key）。
+// SandboxTargetView 是沙箱目标的配置摘要（不含 API Key，只有末 4 位）。SandboxURL 为空表示驱动的默认地址。
 type SandboxTargetView struct {
-	sqlc.TargetSandboxConfig
-	RunningInstances int64
-	Check            *provider.SandboxCheck
+	Driver                 string
+	Hosting                string
+	Endpoint               string
+	Region                 string
+	DataProcessor          string
+	MaxConcurrency         int32
+	KeyLast4               string
+	SandboxURL             string
+	EgressPolicy           string
+	EgressMode             string
+	PlatformEntry          string
+	PlatformEntryMigration string
+	RunningInstances       int64
+	Check                  *provider.SandboxCheck
 	// Templates 是目标上的模板构建记录（需要模板的驱动，M2 U7）。
-	Templates []sqlc.SandboxTemplate
+	Templates []SandboxTemplateView
 	// RelayAvailable 表示部署配置了公网中继地址，目标可以选择 platform_entry=relay（D-080）。
 	RelayAvailable bool
 	// InstancesOnOtherEntry 是仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）。
@@ -310,7 +321,7 @@ func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
 
 // fillSandbox 为沙箱目标加载配置、并发占用与状态（没有节点，按凭据健康判断）。
 func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *TargetView) error {
-	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: v.TenantID, TargetID: v.ID})
+	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: v.row.TenantID, TargetID: v.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		v.Status = domain.TargetNotReady
 		return nil
@@ -318,25 +329,25 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	if err != nil {
 		return err
 	}
-	running, err := q.CountTargetInstances(ctx, sqlc.CountTargetInstancesParams{TenantID: v.TenantID, TargetID: text(v.ID), States: domain.RunningStates()})
+	running, err := q.CountTargetInstances(ctx, sqlc.CountTargetInstancesParams{TenantID: v.row.TenantID, TargetID: text(v.ID), States: domain.RunningStates()})
 	if err != nil {
 		return err
 	}
-	templates, err := q.ListSandboxTemplates(ctx, sqlc.ListSandboxTemplatesParams{TenantID: v.TenantID, TargetID: v.ID})
+	templates, err := q.ListSandboxTemplates(ctx, sqlc.ListSandboxTemplatesParams{TenantID: v.row.TenantID, TargetID: v.ID})
 	if err != nil {
 		return err
 	}
 	other, err := q.CountTargetInstancesOnOtherEntry(ctx, sqlc.CountTargetInstancesOnOtherEntryParams{
-		TenantID: v.TenantID, TargetID: text(v.ID), PlatformEntry: cfg.PlatformEntry,
+		TenantID: v.row.TenantID, TargetID: text(v.ID), PlatformEntry: cfg.PlatformEntry,
 	})
 	if err != nil {
 		return err
 	}
-	pending, err := q.CountTargetPlatformEgressPending(ctx, sqlc.CountTargetPlatformEgressPendingParams{TenantID: v.TenantID, TargetID: v.ID})
+	pending, err := q.CountTargetPlatformEgressPending(ctx, sqlc.CountTargetPlatformEgressPendingParams{TenantID: v.row.TenantID, TargetID: v.ID})
 	if err != nil {
 		return err
 	}
-	editable, selectable, err := s.entryChoices(ctx, q, v.TenantID)
+	editable, selectable, err := s.entryChoices(ctx, q, v.row.TenantID)
 	if err != nil {
 		return err
 	}
@@ -347,7 +358,10 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	d, st := s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")
 	sv := &SandboxTargetView{
 		PlatformEntryEditable: editable, RelaySelectable: selectable,
-		TargetSandboxConfig: cfg, RunningInstances: running, Templates: templates, RelayAvailable: s.install.RelayAvailable(),
+		Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint, Region: cfg.Region, DataProcessor: cfg.DataProcessor,
+		MaxConcurrency: cfg.MaxConcurrency, KeyLast4: cfg.KeyLast4, SandboxURL: cfg.SandboxUrl, EgressPolicy: cfg.EgressPolicy,
+		EgressMode: cfg.EgressMode, PlatformEntry: cfg.PlatformEntry, PlatformEntryMigration: cfg.PlatformEntryMigration,
+		RunningInstances: running, Templates: newSandboxTemplateViews(templates), RelayAvailable: s.install.RelayAvailable(),
 		InstancesOnOtherEntry: other, Options: st.Options, Capabilities: sandbox.CapabilitiesFor(d, st),
 		Limits: sandbox.LimitsFor(d, st, checkedLimits(cfg.CheckResult)), EgressModes: s.egressModes(cfg.Driver), EgressPending: pending,
 		Settings: domain.ParseSandboxTargetSettings(cfg.Settings), DriverOffered: offering.Offered(cfg.Driver),

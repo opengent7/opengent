@@ -89,26 +89,12 @@ func NewTargetService(s Store, rec *audit.Recorder, c clock.Clock, install Insta
 	return &TargetService{store: s, audit: rec, clock: c, install: install, queue: queue}
 }
 
-// NodeInfo 是节点及其按心跳计算的状态。
-type NodeInfo struct {
-	sqlc.TargetNode
-	Status string
-}
-
-// TargetView 是目标、可见范围、节点与汇总状态。
-type TargetView struct {
-	sqlc.ExecutionTarget
-	ProjectIDs []string
-	Nodes      []NodeInfo
-	Status     string
-	// Sandbox 是沙箱平台目标的配置摘要（其他类型为 nil）。
-	Sandbox *SandboxTargetView
-	// Pool 表示平台资源池的机器（M6 R）。
-	Pool bool
-}
-
 func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget) (*TargetView, error) {
-	v := &TargetView{ExecutionTarget: t, ProjectIDs: []string{}, Pool: t.TenantID == ids.PoolTenant}
+	v, err := newTargetView(t)
+	if err != nil {
+		return nil, err
+	}
+	v.Pool = t.TenantID == ids.PoolTenant
 	nodes, err := q.ListTargetNodes(ctx, sqlc.ListTargetNodesParams{TenantID: t.TenantID, TargetID: t.ID})
 	if err != nil {
 		return nil, err
@@ -117,8 +103,7 @@ func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.Execut
 	if sc, ok := tenant.FromContext(ctx); v.Pool && (!ok || sc.TenantID != ids.PoolTenant) {
 		// 使用资源池的租户只看到资源池标记、名称与状态，看不到节点（主机名、地址与容量）与标签（§6.8.7）。
 		v.Nodes = []NodeInfo{}
-		v.Labels = []byte("{}")
-		v.CreatedBy = pgtype.Text{}
+		v.Labels = map[string]string{}
 		return v, nil
 	}
 	if t.AccessMode == AccessModeAPI {
@@ -147,7 +132,7 @@ func (s *TargetService) fillNodes(v *TargetView, nodes []sqlc.TargetNode) {
 	v.Nodes = make([]NodeInfo, 0, len(nodes))
 	for _, n := range nodes {
 		st := domain.NodeStatus(timePtr(n.LastHeartbeatAt), now)
-		v.Nodes = append(v.Nodes, NodeInfo{TargetNode: n, Status: st})
+		v.Nodes = append(v.Nodes, newNodeInfo(n, st))
 		views = append(views, domain.NodeView{Status: st, Cordoned: n.Cordoned})
 	}
 	v.Status = domain.TargetStatus(views)
@@ -797,7 +782,8 @@ func (s *TargetService) SetNodeScheduling(ctx context.Context, targetID, nodeID,
 				drained++
 			}
 		}
-		out = &NodeInfo{TargetNode: n, Status: domain.NodeStatus(timePtr(n.LastHeartbeatAt), s.clock.Now())}
+		node := newNodeInfo(n, domain.NodeStatus(timePtr(n.LastHeartbeatAt), s.clock.Now()))
+		out = &node
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: op + "Node", ResourceType: "node", ResourceID: nodeID, Params: map[string]any{"target_id": targetID, "instances_started": drained},
 		})

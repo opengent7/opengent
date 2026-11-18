@@ -22,7 +22,6 @@ var storeTypeAllowlist = map[string]bool{
 	"break_glass.go":  true,
 	"handler.go":      true,
 	"store_compat.go": true,
-	"target.go":       true,
 }
 
 // TestHandlerDoesNotUseStoreTypes 要求 handler 只经 service 自有的类型取数据。
