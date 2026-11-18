@@ -93,9 +93,9 @@ func (a *API) PromoteRuntimeRollout(ctx context.Context, req gen.PromoteRuntimeR
 }
 
 func runtimeRolloutDTO(v service.RuntimeRolloutView) gen.RuntimeRollout {
-	r, p := v.Rollout, v.Progress
+	p := v.Progress
 	return gen.RuntimeRollout{
-		Id: r.ID, RuntimeVersionId: r.RuntimeVersionID, Strategy: gen.RuntimeRolloutStrategy(r.Strategy), CanaryPercent: int(r.CanaryPercent), FailureThresholdPercent: int(r.FailureThresholdPercent), Status: gen.RuntimeRolloutStatus(r.Status), PauseReason: r.PauseReason, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
+		Id: v.ID, RuntimeVersionId: v.RuntimeVersionID, Strategy: gen.RuntimeRolloutStrategy(v.Strategy), CanaryPercent: v.CanaryPercent, FailureThresholdPercent: v.FailureThresholdPercent, Status: gen.RuntimeRolloutStatus(v.Status), PauseReason: v.PauseReason, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 		Progress: gen.RuntimeRolloutProgress{Pending: p.Pending, WaitingImage: &p.WaitingImage, Upgrading: p.Upgrading, Applied: p.Applied, Failed: p.Failed, RemainingEligible: v.RemainingEligible},
 	}
 }
