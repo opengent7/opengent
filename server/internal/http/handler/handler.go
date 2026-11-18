@@ -95,7 +95,7 @@ type PlatformService interface {
 	GetSandboxDriverSettings(ctx context.Context) (service.SandboxDriverSettingsView, error)
 	UpdateSandboxDriverSettings(ctx context.Context, in domain.SandboxDriverSettings) (service.SandboxDriverSettingsView, error)
 	ListRelayCertRenewals(ctx context.Context, openOnly bool, pageSize int, pageToken string) (*service.RelayCertRenewalPage, error)
-	DecideRelayCertRenewal(ctx context.Context, id string, approve bool) (sqlc.RelayCertRenewal, error)
+	DecideRelayCertRenewal(ctx context.Context, id string, approve bool) (service.RelayCertRenewalView, error)
 	PublicBranding(ctx context.Context) (domain.Branding, string, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
 	UpdatePlan(ctx context.Context, planID string, in service.PlanUpdate) (service.PlanView, error)
@@ -104,7 +104,7 @@ type PlatformService interface {
 	ListImageBuilds(ctx context.Context, f service.PlatformImageBuildFilter, pageSize int, pageToken string) (*service.PlatformImageBuildPage, error)
 	EnterTenantView(ctx context.Context) error
 	ListDesktopReleases(ctx context.Context, channel string, pageSize int, pageToken string) (*service.DesktopReleasePage, error)
-	CreateDesktopRelease(ctx context.Context, in domain.DesktopRelease) (sqlc.DesktopRelease, error)
+	CreateDesktopRelease(ctx context.Context, in domain.DesktopRelease) (service.DesktopReleaseView, error)
 	DesktopReleasePolicy(ctx context.Context) ([]service.DesktopPolicyView, error)
 	UpdateDesktopReleasePolicy(ctx context.Context, channel string, in domain.DesktopChannelPolicy) (service.DesktopPolicyView, error)
 	ListPoolGrants(ctx context.Context, targetID string) ([]service.PoolGrant, error)
