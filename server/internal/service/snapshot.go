@@ -167,7 +167,7 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
 	}
 	return s.remove(ctx, scope, snap, audit.Entry{
-		Action: "deleteSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
+		Action: "deleteInstanceSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
 		Params: map[string]any{"instance_id": instanceID, "type": snap.Type, "size_bytes": snap.SizeBytes},
 	})
 }
@@ -208,7 +208,7 @@ func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID
 	}
 	return s.remove(ctx, scope, snap, audit.Entry{
 		TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "system",
-		Action: "deleteSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
+		Action: "deleteInstanceSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
 		Params: map[string]any{"instance_id": snap.InstanceID, "type": snap.Type, "size_bytes": snap.SizeBytes, "reason": reason},
 	})
 }

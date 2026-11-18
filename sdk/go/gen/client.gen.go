@@ -22257,7 +22257,7 @@ type ClientInterface interface {
 	// 租户管理员。保存管理凭据、管理地址、`external_scope_ref` 或管理级别时会自动探测；本接口在后端一侧修复后（例如重新启用用户）手动再探测一次。
 	// 经 Gateway 的内部端点用管理凭据读取凭据所属的后端身份（New API `GET /api/user/self`，只取用户 ID、用户名与角色），与 `external_scope_ref`
 	// 比对，写入 `management_result`、`management_identity`（用户 ID）与 `management_checked_at`；只有 `ok` 时连接具备申请的级别。探测成功会
-	// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `probeModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
+	// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `checkModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
 	// `INVALID_STATE`；部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`（结果不变）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、
 	// `INVALID_STATE`、`UNAVAILABLE`。
 	//
@@ -30105,7 +30105,7 @@ func (c *Client) ListModelGatewayProviderUpstreamModels(ctx context.Context, pro
 // 租户管理员。保存管理凭据、管理地址、`external_scope_ref` 或管理级别时会自动探测；本接口在后端一侧修复后（例如重新启用用户）手动再探测一次。
 // 经 Gateway 的内部端点用管理凭据读取凭据所属的后端身份（New API `GET /api/user/self`，只取用户 ID、用户名与角色），与 `external_scope_ref`
 // 比对，写入 `management_result`、`management_identity`（用户 ID）与 `management_checked_at`；只有 `ok` 时连接具备申请的级别。探测成功会
-// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `probeModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
+// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `checkModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
 // `INVALID_STATE`；部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`（结果不变）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、
 // `INVALID_STATE`、`UNAVAILABLE`。
 //
@@ -61059,7 +61059,7 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。保存管理凭据、管理地址、`external_scope_ref` 或管理级别时会自动探测；本接口在后端一侧修复后（例如重新启用用户）手动再探测一次。
 	// 经 Gateway 的内部端点用管理凭据读取凭据所属的后端身份（New API `GET /api/user/self`，只取用户 ID、用户名与角色），与 `external_scope_ref`
 	// 比对，写入 `management_result`、`management_identity`（用户 ID）与 `management_checked_at`；只有 `ok` 时连接具备申请的级别。探测成功会
-	// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `probeModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
+	// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `checkModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
 	// `INVALID_STATE`；部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`（结果不变）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、
 	// `INVALID_STATE`、`UNAVAILABLE`。
 	//
@@ -93698,7 +93698,7 @@ func (c *ClientWithResponses) ListModelGatewayProviderUpstreamModelsWithResponse
 // 租户管理员。保存管理凭据、管理地址、`external_scope_ref` 或管理级别时会自动探测；本接口在后端一侧修复后（例如重新启用用户）手动再探测一次。
 // 经 Gateway 的内部端点用管理凭据读取凭据所属的后端身份（New API `GET /api/user/self`，只取用户 ID、用户名与角色），与 `external_scope_ref`
 // 比对，写入 `management_result`、`management_identity`（用户 ID）与 `management_checked_at`；只有 `ok` 时连接具备申请的级别。探测成功会
-// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `probeModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
+// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `checkModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
 // `INVALID_STATE`；部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`（结果不变）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、
 // `INVALID_STATE`、`UNAVAILABLE`。
 //

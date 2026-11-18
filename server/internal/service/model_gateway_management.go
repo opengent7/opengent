@@ -550,7 +550,7 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "probeModelGatewayProviderManagement", ResourceType: "model_gateway_provider", ResourceID: id,
+			Action: "checkModelGatewayProviderManagement", ResourceType: "model_gateway_provider", ResourceID: id,
 			Params: map[string]any{"management_scope": snap.ManagementScope, "result": result, "grants": grants},
 		})
 	})
