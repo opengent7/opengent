@@ -80,7 +80,6 @@ linters:
             "!**/internal/http/handler/store_compat.go",
             "!**/internal/http/handler/target.go",
             "!**/internal/http/handler/tenant.go",
-            "!**/internal/http/handler/tenant_domain.go",
           ]
           deny:
             - pkg: github.com/opengent7/opengent/server/internal/store/sqlc
