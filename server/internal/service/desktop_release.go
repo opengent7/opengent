@@ -16,7 +16,7 @@ import (
 
 // DesktopReleasePage 是按登记时间倒序的一页桌面端版本。
 type DesktopReleasePage struct {
-	Items         []sqlc.DesktopRelease
+	Items         []DesktopReleaseView
 	NextPageToken string
 }
 
@@ -44,14 +44,21 @@ func (s *PlatformService) ListDesktopReleases(ctx context.Context, channel strin
 			rows = rows[:size]
 			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
 		}
-		page.Items = rows
+		page.Items = make([]DesktopReleaseView, 0, len(rows))
+		for _, r := range rows {
+			v, err := newDesktopReleaseView(r)
+			if err != nil {
+				return err
+			}
+			page.Items = append(page.Items, v)
+		}
 		return nil
 	})
 	return page, err
 }
 
 // CreateDesktopRelease 登记版本并在同一事务内写审计（超级管理员）。
-func (s *PlatformService) CreateDesktopRelease(ctx context.Context, in domain.DesktopRelease) (sqlc.DesktopRelease, error) {
+func (s *PlatformService) CreateDesktopRelease(ctx context.Context, in domain.DesktopRelease) (DesktopReleaseView, error) {
 	var out sqlc.DesktopRelease
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, userID string) error {
 		if err := in.Validate(); err != nil {
@@ -77,7 +84,10 @@ func (s *PlatformService) CreateDesktopRelease(ctx context.Context, in domain.De
 			Params: map[string]any{"version": in.Version, "channel": in.Channel, "platform": in.Platform, "arch": in.Arch, "staging_percentage": in.StagingPercentage},
 		})
 	})
-	return out, err
+	if err != nil {
+		return DesktopReleaseView{}, err
+	}
+	return newDesktopReleaseView(out)
 }
 
 // DesktopPolicyView 是公开的通道策略与 generic provider 更新地址。

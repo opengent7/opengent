@@ -163,7 +163,7 @@ func (s *PlatformService) UpdateRelaySettings(ctx context.Context, in domain.Rel
 
 // RelayCertRenewalPage 是一页中继证书续期申请。
 type RelayCertRenewalPage struct {
-	Items         []sqlc.RelayCertRenewal
+	Items         []RelayCertRenewalView
 	NextPageToken string
 }
 
@@ -173,7 +173,7 @@ func (s *PlatformService) ListRelayCertRenewals(ctx context.Context, openOnly bo
 	if err != nil {
 		return nil, err
 	}
-	page := &RelayCertRenewalPage{Items: []sqlc.RelayCertRenewal{}}
+	page := &RelayCertRenewalPage{Items: []RelayCertRenewalView{}}
 	err = s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		rows, err := q.ListRelayCertRenewals(ctx, sqlc.ListRelayCertRenewalsParams{
 			OpenOnly: openOnly, BeforeCreatedAt: beforeAt, BeforeID: beforeID,
@@ -186,7 +186,9 @@ func (s *PlatformService) ListRelayCertRenewals(ctx context.Context, openOnly bo
 			rows = rows[:size]
 			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
 		}
-		page.Items = rows
+		for _, r := range rows {
+			page.Items = append(page.Items, newRelayCertRenewalView(r))
+		}
 		return nil
 	})
 	if err != nil {
@@ -196,7 +198,7 @@ func (s *PlatformService) ListRelayCertRenewals(ctx context.Context, openOnly bo
 }
 
 // DecideRelayCertRenewal 批准或驳回待确认的续期申请（超级管理员），写审计。批准后中继下一次请求续期时由 Gateway 签发。
-func (s *PlatformService) DecideRelayCertRenewal(ctx context.Context, id string, approve bool) (sqlc.RelayCertRenewal, error) {
+func (s *PlatformService) DecideRelayCertRenewal(ctx context.Context, id string, approve bool) (RelayCertRenewalView, error) {
 	status, action := "rejected", "rejectRelayCertRenewal"
 	if approve {
 		status, action = "approved", "approveRelayCertRenewal"
@@ -226,9 +228,9 @@ func (s *PlatformService) DecideRelayCertRenewal(ctx context.Context, id string,
 		})
 	})
 	if err != nil {
-		return sqlc.RelayCertRenewal{}, fmt.Errorf("decide relay certificate renewal %s: %w", id, err)
+		return RelayCertRenewalView{}, fmt.Errorf("decide relay certificate renewal %s: %w", id, err)
 	}
-	return out, nil
+	return newRelayCertRenewalView(out), nil
 }
 
 // RelayRenewalGate 是 Gateway 中继连接器的续期授权（确认事项 49）：cert_renewal=auto 时直接放行；manual 时登记或更新该中继
