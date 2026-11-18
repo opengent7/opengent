@@ -43,7 +43,7 @@ type ProjectPage struct {
 
 // ProjectListItem 是项目列表项及其当前成员、实例计数。
 type ProjectListItem struct {
-	Project       sqlc.Project
+	Project       ProjectView
 	MemberCount   int64
 	InstanceCount int64
 }
@@ -84,11 +84,10 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 			})
 			err = listErr
 			for _, r := range listed {
-				rows = append(rows, ProjectListItem{Project: sqlc.Project{
+				rows = append(rows, ProjectListItem{Project: newProjectView(sqlc.Project{
 					ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
-					Status: r.Status, QuotaOverrides: r.QuotaOverrides, AllowedInstanceClasses: r.AllowedInstanceClasses,
-					CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-				}, MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
+					Status: r.Status, CreatedAt: r.CreatedAt,
+				}), MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
 			}
 		} else {
 			listed, listErr := q.ListProjectsForMemberPage(ctx, sqlc.ListProjectsForMemberPageParams{
@@ -96,11 +95,10 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 			})
 			err = listErr
 			for _, r := range listed {
-				rows = append(rows, ProjectListItem{Project: sqlc.Project{
+				rows = append(rows, ProjectListItem{Project: newProjectView(sqlc.Project{
 					ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
-					Status: r.Status, QuotaOverrides: r.QuotaOverrides, AllowedInstanceClasses: r.AllowedInstanceClasses,
-					CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-				}, MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
+					Status: r.Status, CreatedAt: r.CreatedAt,
+				}), MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
 			}
 		}
 		return err
@@ -113,7 +111,7 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 		page.Items = rows[:size]
 		last := page.Items[size-1].Project
 		page.NextPageToken = pagination.Encode(pagination.Cursor{
-			CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
+			CreatedAt: last.CreatedAt.Format(time.RFC3339Nano), ID: last.ID,
 		})
 	}
 	return page, nil
@@ -133,11 +131,11 @@ func (s *ProjectService) Stats(ctx context.Context, projectID string) (int64, in
 }
 
 // Get 返回项目；看不到该项目时返回 NOT_FOUND。
-func (s *ProjectService) Get(ctx context.Context, projectID string) (sqlc.Project, string, error) {
-	var out sqlc.Project
+func (s *ProjectService) Get(ctx context.Context, projectID string) (ProjectView, string, error) {
+	var out ProjectView
 	var role string
 	err := s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
-		out = p
+		out = newProjectView(p)
 		var err error
 		role, err = projectRole(ctx, q, p.TenantID, p.ID, currentUserID(ctx))
 		return err
@@ -160,19 +158,19 @@ type ProjectUpdate struct {
 }
 
 // Update 修改项目（项目管理员或租户管理员）。
-func (s *ProjectService) Update(ctx context.Context, projectID string, in ProjectUpdate) (sqlc.Project, error) {
+func (s *ProjectService) Update(ctx context.Context, projectID string, in ProjectUpdate) (ProjectView, error) {
 	arg := sqlc.UpdateProjectParams{ID: projectID}
 	changed := map[string]any{}
 	if in.Name != nil {
 		name, err := domain.NormalizeName(*in.Name)
 		if err != nil {
-			return sqlc.Project{}, invalidArgument("name", err)
+			return ProjectView{}, invalidArgument("name", err)
 		}
 		arg.Name, changed["name"] = text(name), name
 	}
 	if in.Description != nil {
 		if err := domain.ValidateDescription(*in.Description); err != nil {
-			return sqlc.Project{}, invalidArgument("description", err)
+			return ProjectView{}, invalidArgument("description", err)
 		}
 		arg.Description, changed["description_changed"] = text(*in.Description), true
 	}
@@ -222,7 +220,7 @@ func (s *ProjectService) Update(ctx context.Context, projectID string, in Projec
 			Action: "updateProject", ResourceType: "project", ResourceID: p.ID, Params: changed,
 		})
 	})
-	return out, err
+	return newProjectView(out), err
 }
 
 // checkModelKeyIssuers 校验项目的签发人范围覆盖（D-084 第 151 项）：项目管理员只能收紧（project_admins）或回到租户策略
@@ -313,23 +311,23 @@ type CreateProjectInput struct {
 }
 
 // Create 在当前租户中创建项目（租户管理员），项目数受套餐 max_projects 限制。
-func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (sqlc.Project, error) {
+func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (ProjectView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.Project{}, err
+		return ProjectView{}, err
 	}
 	if err := authz.CanTenant(p, authz.ProjectCreate); err != nil {
-		return sqlc.Project{}, err
+		return ProjectView{}, err
 	}
 	name, err := domain.NormalizeName(in.Name)
 	if err != nil {
-		return sqlc.Project{}, invalidArgument("name", err)
+		return ProjectView{}, invalidArgument("name", err)
 	}
 	if err := domain.ValidateProjectSlug(in.Slug); err != nil {
-		return sqlc.Project{}, invalidArgument("slug", err)
+		return ProjectView{}, invalidArgument("slug", err)
 	}
 	if err := domain.ValidateDescription(in.Description); err != nil {
-		return sqlc.Project{}, invalidArgument("description", err)
+		return ProjectView{}, invalidArgument("description", err)
 	}
 	var out sqlc.Project
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
@@ -340,7 +338,7 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (sql
 		if err != nil {
 			return err
 		}
-		plan, err := q.GetPlan(ctx, v.Tenant.PlanID)
+		plan, err := q.GetPlan(ctx, v.PlanID)
 		if err != nil {
 			return err
 		}
@@ -370,14 +368,14 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (sql
 		})
 	})
 	if err != nil {
-		return sqlc.Project{}, fmt.Errorf("create project %q: %w", in.Slug, err)
+		return ProjectView{}, fmt.Errorf("create project %q: %w", in.Slug, err)
 	}
-	return out, nil
+	return newProjectView(out), nil
 }
 
 // ChangeStatus 归档（op = "archive"）或恢复（op = "unarchive"）项目（租户管理员）。
 // 归档时在同一事务中请求停止项目实例；归档项目不能新建实例。
-func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string) (sqlc.Project, error) {
+func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string) (ProjectView, error) {
 	var out sqlc.Project
 	err := s.withProjectTx(ctx, projectID, authz.ProjectArchive, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
 		next, err := domain.NextProjectStatus(p.Status, op)
@@ -404,7 +402,7 @@ func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string)
 			Params: map[string]any{"from": p.Status, "to": next, "instances_stopping": stopped, "model_keys_revoked": keys},
 		})
 	})
-	return out, err
+	return newProjectView(out), err
 }
 
 // Delete 删除项目（租户管理员）。项目内仍有实例（已清除的除外）时拒绝删除（需求文档 §6.8.5）。

@@ -76,11 +76,11 @@ type TenantService interface {
 	Create(ctx context.Context, in service.CreateTenantInput) (*service.CreateTenantResult, error)
 	ChangeStatus(ctx context.Context, op, reason string) (*service.TenantView, error)
 	SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*service.TenantView, error)
-	ListPlans(ctx context.Context) ([]sqlc.Plan, error)
+	ListPlans(ctx context.Context) ([]service.PlanView, error)
 	SetBranding(ctx context.Context, b domain.Branding) (*service.TenantView, error)
 	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, opt service.SecurityPolicyOptions) (*service.TenantView, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
-	SelfServicePlans(ctx context.Context) ([]sqlc.Plan, error)
+	SelfServicePlans(ctx context.Context) ([]service.PlanView, error)
 	ChangePlan(ctx context.Context, planID string) (*service.TenantView, error)
 }
 
@@ -98,7 +98,7 @@ type PlatformService interface {
 	DecideRelayCertRenewal(ctx context.Context, id string, approve bool) (sqlc.RelayCertRenewal, error)
 	PublicBranding(ctx context.Context) (domain.Branding, string, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
-	UpdatePlan(ctx context.Context, planID string, in service.PlanUpdate) (sqlc.Plan, error)
+	UpdatePlan(ctx context.Context, planID string, in service.PlanUpdate) (service.PlanView, error)
 	ListProjects(ctx context.Context, tenantID, query string, pageSize int, pageToken string) (*service.PlatformProjectPage, error)
 	ListUsers(ctx context.Context, query string, pageSize int, pageToken string) (*service.PlatformUserPage, error)
 	ListImageBuilds(ctx context.Context, f service.PlatformImageBuildFilter, pageSize int, pageToken string) (*service.PlatformImageBuildPage, error)
@@ -125,17 +125,17 @@ type PlatformService interface {
 
 // BrandAssetService 是公开读取品牌素材的用例。
 type BrandAssetService interface {
-	Get(ctx context.Context, id string) (sqlc.BrandAsset, error)
+	Get(ctx context.Context, id string) (service.BrandAssetContent, error)
 }
 
 // ProjectService 是项目接口依赖的用例。
 type ProjectService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.ProjectPage, error)
 	Stats(ctx context.Context, projectID string) (memberCount, instanceCount int64, err error)
-	Get(ctx context.Context, projectID string) (sqlc.Project, string, error)
-	Update(ctx context.Context, projectID string, in service.ProjectUpdate) (sqlc.Project, error)
-	Create(ctx context.Context, in service.CreateProjectInput) (sqlc.Project, error)
-	ChangeStatus(ctx context.Context, projectID, op string) (sqlc.Project, error)
+	Get(ctx context.Context, projectID string) (service.ProjectView, string, error)
+	Update(ctx context.Context, projectID string, in service.ProjectUpdate) (service.ProjectView, error)
+	Create(ctx context.Context, in service.CreateProjectInput) (service.ProjectView, error)
+	ChangeStatus(ctx context.Context, projectID, op string) (service.ProjectView, error)
 	Delete(ctx context.Context, projectID string) error
 	ListMembers(ctx context.Context, projectID string) ([]service.ProjectMember, error)
 	AddMember(ctx context.Context, projectID, userID, role string) (*service.ProjectMember, error)

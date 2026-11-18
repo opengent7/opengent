@@ -181,18 +181,6 @@ type Page[T any] struct {
 	NextPageToken string
 }
 
-// GatewayProvider 是供应商配置或外部连接（不含凭据，只有末 4 位）。
-type GatewayProvider struct {
-	sqlc.ModelGatewayProvider
-	InferenceKeyLast4, ManagementKeyLast4 string
-}
-
-// GatewayAccount 是账户（不含凭据，只有末 4 位）。
-type GatewayAccount struct {
-	sqlc.ModelGatewayAccount
-	CredentialLast4 string
-}
-
 // gatewayFieldErr 把领域校验错误映射为 INVALID_ARGUMENT（带字段）。
 func gatewayFieldErr(err error) error {
 	var fe *domain.GatewayFieldError
@@ -332,15 +320,15 @@ func secretLast4(ctx context.Context, q *sqlc.Queries, tenantID string, id pgtyp
 }
 
 func gatewayProviderView(ctx context.Context, q *sqlc.Queries, p sqlc.ModelGatewayProvider) (*GatewayProvider, error) {
-	v := &GatewayProvider{ModelGatewayProvider: p}
-	var err error
-	if v.InferenceKeyLast4, err = secretLast4(ctx, q, p.TenantID, p.InferenceSecretID); err != nil {
+	inference, err := secretLast4(ctx, q, p.TenantID, p.InferenceSecretID)
+	if err != nil {
 		return nil, err
 	}
-	if v.ManagementKeyLast4, err = secretLast4(ctx, q, p.TenantID, p.ManagementSecretID); err != nil {
+	management, err := secretLast4(ctx, q, p.TenantID, p.ManagementSecretID)
+	if err != nil {
 		return nil, err
 	}
-	return v, nil
+	return newGatewayProvider(p, inference, management), nil
 }
 
 func loadGatewayProvider(ctx context.Context, q *sqlc.Queries, tenantID, id string, forUpdate bool) (sqlc.ModelGatewayProvider, error) {
@@ -1170,11 +1158,6 @@ type GatewayAccountInput struct {
 	Limits       *domain.AccountLimits
 }
 
-// Limits 返回账户的调度限制；其中为 nil 的字段使用配置的默认值。
-func (a *GatewayAccount) Limits() domain.AccountLimits {
-	return domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)}
-}
-
 func int4Ptr(v pgtype.Int4) *int32 {
 	if !v.Valid {
 		return nil
@@ -1202,7 +1185,7 @@ func loadGatewayAccount(ctx context.Context, q *sqlc.Queries, tenantID, provider
 	if err != nil {
 		return nil, fmt.Errorf("load model gateway account %s: %w", id, err)
 	}
-	return &GatewayAccount{ModelGatewayAccount: r.ModelGatewayAccount, CredentialLast4: r.CredentialLast4}, nil
+	return newGatewayAccount(r.ModelGatewayAccount, r.CredentialLast4), nil
 }
 
 // ListAccounts 返回供应商配置的账户。
@@ -1227,7 +1210,7 @@ func (s *ModelGatewayService) ListAccounts(ctx context.Context, providerID strin
 		})
 		out.Items = make([]*GatewayAccount, 0, len(rows))
 		for _, r := range rows {
-			out.Items = append(out.Items, &GatewayAccount{ModelGatewayAccount: r.ModelGatewayAccount, CredentialLast4: r.CredentialLast4})
+			out.Items = append(out.Items, newGatewayAccount(r.ModelGatewayAccount, r.CredentialLast4))
 		}
 		return nil
 	})
@@ -1303,7 +1286,7 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		}); err != nil {
 			return err
 		}
-		out = &GatewayAccount{ModelGatewayAccount: a, CredentialLast4: secret.Last4(*in.APIKey)}
+		out = newGatewayAccount(a, secret.Last4(*in.APIKey))
 		return nil
 	})
 	return out, err
@@ -1345,10 +1328,10 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 			return err
 		}
 		if in.APIKey != nil {
-			if !cur.SecretID.Valid {
+			if !cur.row.SecretID.Valid {
 				return invalidArgument("api_key", errors.New("this account has no OpenGent-managed credential"))
 			}
-			if err := s.rotateGatewaySecret(ctx, q, tenantID, cur.SecretID.String, domain.SecretPurposeUpstreamCredential, *in.APIKey); err != nil {
+			if err := s.rotateGatewaySecret(ctx, q, tenantID, cur.row.SecretID.String, domain.SecretPurposeUpstreamCredential, *in.APIKey); err != nil {
 				return err
 			}
 			changed["value_rotated"] = true
@@ -1380,7 +1363,7 @@ func (s *ModelGatewayService) DeleteAccount(ctx context.Context, providerID, id 
 		if _, err := q.DeleteModelGatewayAccount(ctx, sqlc.DeleteModelGatewayAccountParams{TenantID: tenantID, ProviderID: providerID, ID: id}); err != nil {
 			return err
 		}
-		if err := s.deleteGatewaySecrets(ctx, q, tenantID, cur.SecretID.String); err != nil {
+		if err := s.deleteGatewaySecrets(ctx, q, tenantID, cur.row.SecretID.String); err != nil {
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
@@ -1432,12 +1415,12 @@ func contextTokens(n int64) pgtype.Int4 {
 }
 
 // ListCatalogEntries 返回供应商配置的模型目录。
-func (s *ModelGatewayService) ListCatalogEntries(ctx context.Context, providerID string, pageSize int, pageToken string) (*Page[sqlc.ModelCatalogEntry], error) {
+func (s *ModelGatewayService) ListCatalogEntries(ctx context.Context, providerID string, pageSize int, pageToken string) (*Page[CatalogEntryView], error) {
 	at, after, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	out := &Page[sqlc.ModelCatalogEntry]{}
+	out := &Page[CatalogEntryView]{}
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		if _, err := loadGatewayProvider(ctx, q, tenantID, providerID, false); err != nil {
 			return err
@@ -1448,25 +1431,32 @@ func (s *ModelGatewayService) ListCatalogEntries(ctx context.Context, providerID
 		if err != nil {
 			return err
 		}
-		out.Items, out.NextPageToken = paginate(rows, size, func(r sqlc.ModelCatalogEntry) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ModelCatalogEntry) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+		out.Items = make([]CatalogEntryView, 0, len(rows))
+		for _, r := range rows {
+			out.Items = append(out.Items, newCatalogEntryView(r))
+		}
 		return nil
 	})
 	return out, err
 }
 
 // GetCatalogEntry 返回模型目录条目。
-func (s *ModelGatewayService) GetCatalogEntry(ctx context.Context, providerID, id string) (sqlc.ModelCatalogEntry, error) {
+func (s *ModelGatewayService) GetCatalogEntry(ctx context.Context, providerID, id string) (CatalogEntryView, error) {
 	var out sqlc.ModelCatalogEntry
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		var err error
 		out, err = loadCatalogEntry(ctx, q, tenantID, providerID, id)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return CatalogEntryView{}, err
+	}
+	return newCatalogEntryView(out), nil
 }
 
 // CreateCatalogEntry 由管理员将后端模型发布到模型目录；上游发现与同步不会自动发布条目。
-func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID string, in CatalogEntryInput) (sqlc.ModelCatalogEntry, error) {
+func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID string, in CatalogEntryInput) (CatalogEntryView, error) {
 	spec := domain.CatalogEntrySpec{BackendModel: in.BackendModel, BackendRouteRef: in.BackendRouteRef}
 	assign(&spec.ModelSlug, in.ModelSlug)
 	assign(&spec.DisplayName, in.DisplayName)
@@ -1482,7 +1472,7 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 	}
 	price, priceRaw, err := catalogPrice(in.Price)
 	if err != nil {
-		return sqlc.ModelCatalogEntry{}, err
+		return CatalogEntryView{}, err
 	}
 	var out sqlc.ModelCatalogEntry
 	err = s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
@@ -1513,17 +1503,20 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 			},
 		})
 	})
-	return out, err
+	if err != nil {
+		return CatalogEntryView{}, err
+	}
+	return newCatalogEntryView(out), nil
 }
 
 // UpdateCatalogEntry 修改模型目录条目。后端模型与后端路由是条目的身份，不能修改。
-func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID, id string, in CatalogEntryInput) (sqlc.ModelCatalogEntry, error) {
+func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID, id string, in CatalogEntryInput) (CatalogEntryView, error) {
 	if in.ClearPrice && in.Price != nil {
-		return sqlc.ModelCatalogEntry{}, invalidArgument("clear_price", errors.New("clear_price cannot be combined with price"))
+		return CatalogEntryView{}, invalidArgument("clear_price", errors.New("clear_price cannot be combined with price"))
 	}
 	price, priceRaw, err := catalogPrice(in.Price)
 	if err != nil {
-		return sqlc.ModelCatalogEntry{}, err
+		return CatalogEntryView{}, err
 	}
 	var out sqlc.ModelCatalogEntry
 	err = s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -1596,7 +1589,10 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 			Action: "updateModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: id, Params: changed,
 		})
 	})
-	return out, err
+	if err != nil {
+		return CatalogEntryView{}, err
+	}
+	return newCatalogEntryView(out), nil
 }
 
 // DeleteCatalogEntry 删除模型目录条目；被路由组草稿或当前发布版本引用时返回 CONFLICT。
