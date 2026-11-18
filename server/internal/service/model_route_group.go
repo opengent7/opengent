@@ -36,21 +36,6 @@ func NewModelRouteGroupService(s Store, rec *audit.Recorder, c clock.Clock) *Mod
 	return &ModelRouteGroupService{store: s, audit: rec, clock: c}
 }
 
-// RouteGroup 是路由组与其草稿成员。
-type RouteGroup struct {
-	sqlc.ModelRouteGroup
-	Members []domain.RouteMember
-}
-
-// RouteRevision 是路由组的一个发布版本。
-type RouteRevision struct {
-	sqlc.ModelRouteRevision
-	Strategy string
-	Members  []domain.RouteMember
-	// ActiveContinuations 是仍有效、绑定到这个版本的 continuation 数（第 189 项）；为 nil 时不返回（发布接口）。
-	ActiveContinuations *int64
-}
-
 // withActiveContinuations 为发布版本填入仍有效的 continuation 绑定数（第 189 项，只有计数：不含响应 ID、成员或实例）。
 func withActiveContinuations(ctx context.Context, q *sqlc.Queries, tenantID, groupID string, now time.Time, revs []*RouteRevision) error {
 	if len(revs) == 0 {
@@ -123,27 +108,26 @@ func routeGroupView(ctx context.Context, q *sqlc.Queries, g sqlc.ModelRouteGroup
 	if err != nil {
 		return nil, fmt.Errorf("load members of %s: %w", g.ID, err)
 	}
-	v := &RouteGroup{ModelRouteGroup: g, Members: make([]domain.RouteMember, 0, len(rows))}
+	members := make([]domain.RouteMember, 0, len(rows))
 	for _, r := range rows {
-		v.Members = append(v.Members, domain.RouteMember{
+		members = append(members, domain.RouteMember{
 			ProviderID: r.ProviderID, BackendModel: r.BackendModel, BackendRouteRef: r.BackendRouteRef, Protocol: r.Protocol,
 			Priority: r.Priority, Weight: r.Weight,
 		})
 	}
-	return v, nil
+	return newRouteGroup(g, members), nil
 }
 
 func revisionView(r sqlc.ModelRouteRevision) (*RouteRevision, error) {
-	v := &RouteRevision{ModelRouteRevision: r}
 	var strategy domain.RouteStrategySnapshot
 	if err := json.Unmarshal(r.StrategySnapshot, &strategy); err != nil {
 		return nil, fmt.Errorf("decode strategy of %s: %w", r.ID, err)
 	}
-	if err := json.Unmarshal(r.MembersSnapshot, &v.Members); err != nil {
+	var members []domain.RouteMember
+	if err := json.Unmarshal(r.MembersSnapshot, &members); err != nil {
 		return nil, fmt.Errorf("decode members of %s: %w", r.ID, err)
 	}
-	v.Strategy = strategy.Strategy
-	return v, nil
+	return newRouteRevision(r, strategy.Strategy, members), nil
 }
 
 // lookupCatalog 查找成员引用的连接与目录条目；不存在的连接视为无效参数（不区分其他租户的连接）。

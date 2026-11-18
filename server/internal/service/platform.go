@@ -208,26 +208,26 @@ type PlanUpdate struct {
 }
 
 // UpdatePlan 修改套餐（超级管理员），对使用该套餐的租户立即生效。
-func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in PlanUpdate) (sqlc.Plan, error) {
+func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in PlanUpdate) (PlanView, error) {
 	arg := sqlc.UpdatePlanParams{ID: planID}
 	changed := map[string]any{}
 	if in.Name != nil {
 		name, err := domain.NormalizeName(*in.Name)
 		if err != nil {
-			return sqlc.Plan{}, invalidArgument("name", err)
+			return PlanView{}, invalidArgument("name", err)
 		}
 		arg.Name, changed["name"] = text(name), name
 	}
 	if in.DefaultQuotas != nil {
 		if err := in.DefaultQuotas.Validate(); err != nil {
-			return sqlc.Plan{}, invalidArgument("default_quotas", err)
+			return PlanView{}, invalidArgument("default_quotas", err)
 		}
 		arg.DefaultQuotas, arg.ImageQuotas = in.DefaultQuotas.PlanColumns()
 		changed["default_quotas"] = json.RawMessage(in.DefaultQuotas.JSON())
 	}
 	if in.MaxProjects != nil {
 		if *in.MaxProjects < 0 {
-			return sqlc.Plan{}, invalidArgument("max_projects", errors.New("max_projects must not be negative"))
+			return PlanView{}, invalidArgument("max_projects", errors.New("max_projects must not be negative"))
 		}
 		arg.MaxProjects, changed["max_projects"] = pgtype.Int4{Int32: *in.MaxProjects, Valid: true}, *in.MaxProjects
 	}
@@ -255,9 +255,9 @@ func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in Plan
 		})
 	})
 	if err != nil {
-		return sqlc.Plan{}, fmt.Errorf("update plan %s: %w", planID, err)
+		return PlanView{}, fmt.Errorf("update plan %s: %w", planID, err)
 	}
-	return out, nil
+	return newPlanView(out)
 }
 
 // PlatformProjectPage 是一页跨租户项目。

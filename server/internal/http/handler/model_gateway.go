@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // ModelGatewayService 是模型网关供应商配置、外部连接、账户与模型目录接口依赖的用例（M6 L 阶段 1）。
@@ -35,19 +34,19 @@ type ModelGatewayService interface {
 	// 外部后端上报的实际费用（第 202 项）。
 	SyncBackendCosts(ctx context.Context, id string, from, to *time.Time) (*service.BackendCostSync, error)
 	ListBackendCosts(ctx context.Context, from, to *time.Time, providerID string, pageSize int, pageToken string) (*service.BackendCostList, error)
-	RotateInferenceKey(ctx context.Context, id string) (sqlc.ModelGatewayOperation, error)
-	GetOperation(ctx context.Context, id string) (sqlc.ModelGatewayOperation, error)
-	ListProviderOperations(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[sqlc.ModelGatewayOperation], error)
+	RotateInferenceKey(ctx context.Context, id string) (service.GatewayOperationView, error)
+	GetOperation(ctx context.Context, id string) (service.GatewayOperationView, error)
+	ListProviderOperations(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[service.GatewayOperationView], error)
 	CheckManagement(ctx context.Context, id string) (*service.GatewayProvider, error)
 	ListAccounts(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[*service.GatewayAccount], error)
 	GetAccount(ctx context.Context, providerID, id string) (*service.GatewayAccount, error)
 	CreateAccount(ctx context.Context, providerID string, in service.GatewayAccountInput) (*service.GatewayAccount, error)
 	UpdateAccount(ctx context.Context, providerID, id string, in service.GatewayAccountInput) (*service.GatewayAccount, error)
 	DeleteAccount(ctx context.Context, providerID, id string) error
-	ListCatalogEntries(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[sqlc.ModelCatalogEntry], error)
-	GetCatalogEntry(ctx context.Context, providerID, id string) (sqlc.ModelCatalogEntry, error)
-	CreateCatalogEntry(ctx context.Context, providerID string, in service.CatalogEntryInput) (sqlc.ModelCatalogEntry, error)
-	UpdateCatalogEntry(ctx context.Context, providerID, id string, in service.CatalogEntryInput) (sqlc.ModelCatalogEntry, error)
+	ListCatalogEntries(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[service.CatalogEntryView], error)
+	GetCatalogEntry(ctx context.Context, providerID, id string) (service.CatalogEntryView, error)
+	CreateCatalogEntry(ctx context.Context, providerID string, in service.CatalogEntryInput) (service.CatalogEntryView, error)
+	UpdateCatalogEntry(ctx context.Context, providerID, id string, in service.CatalogEntryInput) (service.CatalogEntryView, error)
 	DeleteCatalogEntry(ctx context.Context, providerID, id string) error
 }
 
@@ -390,18 +389,18 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 	return gen.ModelGatewayProvider{
 		Id: p.ID, PluginKey: gen.ModelGatewayProviderPluginKey(p.PluginKey), ProviderKind: gen.ModelGatewayProviderProviderKind(p.ProviderKind),
 		PluginVersion: p.PluginVersion, Name: p.Name, Conversion: gen.ModelGatewayProviderConversion(p.Conversion), UpstreamProvider: gen.ModelGatewayProviderUpstreamProvider(p.UpstreamProvider),
-		UpstreamBaseUrl: p.UpstreamBaseUrl, BackendVersion: p.BackendVersion, InferenceBaseUrl: p.InferenceBaseUrl,
-		InferenceKeyLast4: p.InferenceKeyLast4, ManagementBaseUrl: p.ManagementBaseUrl, ManagementKeyLast4: p.ManagementKeyLast4,
+		UpstreamBaseUrl: p.UpstreamBaseURL, BackendVersion: p.BackendVersion, InferenceBaseUrl: p.InferenceBaseURL,
+		InferenceKeyLast4: p.InferenceKeyLast4, ManagementBaseUrl: p.ManagementBaseURL, ManagementKeyLast4: p.ManagementKeyLast4,
 		ExternalScopeRef: p.ExternalScopeRef, Status: gen.ModelGatewayProviderStatus(p.Status),
-		AllowedProjectIds: nonNil(p.AllowedProjectIds), CreatedAt: p.CreatedAt.Time.UTC(), UpdatedAt: p.UpdatedAt.Time.UTC(),
+		AllowedProjectIds: nonNil(p.AllowedProjectIDs), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 		ModelSync: gen.ModelGatewayProviderModelSync(p.ModelSync), AutoDisableMissing: p.AutoDisableMissing,
 		DisableOnEmptyList: p.DisableOnEmptyList, NotifyEmail: p.NotifyEmail,
-		LastSyncedAt: utcPtr(p.LastSyncedAt), LastSyncResult: syncResult(p.LastSyncResult),
+		LastSyncedAt: p.LastSyncedAt, LastSyncResult: syncResult(p.LastSyncResult),
 		EffortRounding:     enumPtr(gen.ModelGatewayProviderEffortRounding(p.EffortRounding)),
 		ManagementScope:    gen.ModelGatewayManagementScope(p.ManagementScope),
 		ManagementIdentity: p.ManagementIdentity, ManagementResult: probeResult(p.ManagementResult),
-		ManagementCheckedAt: utcPtr(p.ManagementCheckedAt),
-		DedicatedAttestedAt: utcPtr(p.DedicatedAttestedAt), DedicatedAttestedBy: optStr(p.DedicatedAttestedBy.String),
+		ManagementCheckedAt: p.ManagementCheckedAt,
+		DedicatedAttestedAt: p.DedicatedAttestedAt, DedicatedAttestedBy: optStr(p.DedicatedAttestedBy),
 		ReconcileQuotaPerUnit: &p.ReconcileQuotaPerUnit, ReconcileScope: enumPtr(gen.ModelGatewayProviderReconcileScope(p.ReconcileScope)),
 		RotationDeleteOriginalKey: &p.RotationDeleteOriginalKey,
 		SingleUpstreamAccount:     &p.SingleUpstreamAccount,
@@ -434,42 +433,29 @@ func accountLimitsIn(in *gen.ModelGatewayAccountLimits) *domain.AccountLimits {
 }
 
 func gatewayAccountDTO(v *service.GatewayAccount) gen.ModelGatewayAccount {
-	limits := v.Limits()
-	out := gen.ModelGatewayAccount{
+	return gen.ModelGatewayAccount{
 		Id: v.ID, ProviderId: v.ProviderID, AccountLabel: v.AccountLabel, AuthKind: gen.ModelGatewayAccountAuthKind(v.AuthKind),
 		Status: gen.ModelGatewayAccountStatus(v.Status), CredentialLast4: v.CredentialLast4, ExternalAccountRef: v.ExternalAccountRef,
-		Limits:    gen.ModelGatewayAccountLimits{MaxConcurrency: limits.MaxConcurrency, MaxRpm: limits.MaxRPM},
-		CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
+		Limits:    gen.ModelGatewayAccountLimits{MaxConcurrency: v.Limits.MaxConcurrency, MaxRpm: v.Limits.MaxRPM},
+		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, ObservedAt: v.ObservedAt,
 	}
-	if v.ObservedAt.Valid {
-		t := v.ObservedAt.Time.UTC()
-		out.ObservedAt = &t
-	}
-	return out
 }
 
-func catalogEntryDTO(e sqlc.ModelCatalogEntry) gen.ModelCatalogEntry {
+func catalogEntryDTO(e service.CatalogEntryView) gen.ModelCatalogEntry {
 	out := gen.ModelCatalogEntry{
 		Id: e.ID, ProviderId: e.ProviderID, BackendModel: e.BackendModel, BackendRouteRef: e.BackendRouteRef, ModelSlug: e.ModelSlug,
-		DisplayName: e.DisplayName, Protocols: typed[gen.ModelCatalogEntryProtocols](e.Protocols),
-		Source: gen.ModelCatalogEntrySource(e.Source), Enabled: e.Enabled, CreatedAt: e.CreatedAt.Time.UTC(), UpdatedAt: e.UpdatedAt.Time.UTC(),
+		DisplayName: e.DisplayName, Protocols: typed[gen.ModelCatalogEntryProtocols](e.Protocols), ContextTokens: e.ContextTokens,
+		Source: gen.ModelCatalogEntrySource(e.Source), Enabled: e.Enabled, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 	}
-	if e.DisabledReason != "" && !e.Enabled {
+	if e.DisabledReason != "" {
 		reason := gen.ModelCatalogEntryDisabledReason(e.DisabledReason)
-		out.DisabledReason, out.DisabledAt = &reason, utcPtr(e.DisabledAt)
+		out.DisabledReason, out.DisabledAt = &reason, e.DisabledAt
 	}
-	if e.ContextTokens.Valid {
-		n := int64(e.ContextTokens.Int32)
-		out.ContextTokens = &n
-	}
-	if len(e.PriceSnapshot) > 0 {
-		var p domain.ModelPrice
-		if err := json.Unmarshal(e.PriceSnapshot, &p); err == nil {
-			currency := gen.ModelPriceCurrency(p.Currency)
-			out.Price = &gen.ModelPrice{
-				Currency: &currency, InputPerMtok: p.InputPerMTok, OutputPerMtok: p.OutputPerMTok,
-				CacheReadPerMtok: optStr(p.CacheReadPerMTok), CacheWritePerMtok: optStr(p.CacheWritePerMTok),
-			}
+	if p := e.Price; p != nil {
+		currency := gen.ModelPriceCurrency(p.Currency)
+		out.Price = &gen.ModelPrice{
+			Currency: &currency, InputPerMtok: p.InputPerMTok, OutputPerMtok: p.OutputPerMTok,
+			CacheReadPerMtok: optStr(p.CacheReadPerMTok), CacheWritePerMtok: optStr(p.CacheWritePerMTok),
 		}
 	}
 	return out
@@ -719,21 +705,14 @@ func reconcileFigures(f *domain.ReconcileFigures) *gen.ModelGatewayReconciliatio
 	}
 }
 
-func gatewayOperationView(op sqlc.ModelGatewayOperation) gen.ModelGatewayOperation {
+func gatewayOperationView(op service.GatewayOperationView) gen.ModelGatewayOperation {
 	out := gen.ModelGatewayOperation{
 		Id: op.ID, ProviderId: op.ProviderID, Type: gen.ModelGatewayOperationType(op.Type), Status: gen.ModelGatewayOperationStatus(op.Status),
-		ErrorCode: op.ErrorCode, CreatedAt: op.CreatedAt.Time.UTC(), Warnings: make([]gen.ModelGatewayOperationWarnings, 0, len(op.Warnings)),
+		ErrorCode: op.ErrorCode, CreatedAt: op.CreatedAt, Warnings: make([]gen.ModelGatewayOperationWarnings, 0, len(op.Warnings)),
+		StartedAt: op.StartedAt, FinishedAt: op.FinishedAt,
 	}
 	for _, w := range op.Warnings {
 		out.Warnings = append(out.Warnings, gen.ModelGatewayOperationWarnings(w))
-	}
-	if op.StartedAt.Valid {
-		t := op.StartedAt.Time.UTC()
-		out.StartedAt = &t
-	}
-	if op.FinishedAt.Valid {
-		t := op.FinishedAt.Time.UTC()
-		out.FinishedAt = &t
 	}
 	return out
 }

@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // SignupService 是租户自助注册接口依赖的用例（*service.SignupService 满足该接口）。
@@ -15,8 +14,8 @@ type SignupService interface {
 	Request(ctx context.Context, in service.SignupInput) error
 	Verify(ctx context.Context, token string) (*service.SignupResult, error)
 	List(ctx context.Context, status string, pageSize int, pageToken string) (*service.SignupPage, error)
-	Approve(ctx context.Context, requestID string) (sqlc.SignupRequest, error)
-	Reject(ctx context.Context, requestID, reason string) (sqlc.SignupRequest, error)
+	Approve(ctx context.Context, requestID string) (service.SignupRequestView, error)
+	Reject(ctx context.Context, requestID, reason string) (service.SignupRequestView, error)
 }
 
 // GetSignupOptions 返回自助注册方式（公开）。
@@ -113,11 +112,7 @@ func (a *API) ListAvailablePlans(ctx context.Context, _ gen.ListAvailablePlansRe
 	}
 	out := gen.ListAvailablePlans200JSONResponse{Items: make([]gen.Plan, 0, len(plans))}
 	for _, p := range plans {
-		item, err := planDTO(p)
-		if err != nil {
-			return nil, err
-		}
-		out.Items = append(out.Items, item)
+		out.Items = append(out.Items, planDTO(p))
 	}
 	return out, nil
 }
@@ -134,14 +129,11 @@ func (a *API) ChangeTenantPlan(ctx context.Context, req gen.ChangeTenantPlanRequ
 	return gen.ChangeTenantPlan200JSONResponse(tenantDTO(v)), nil
 }
 
-func signupDTO(r sqlc.SignupRequest) gen.SignupRequestRecord {
-	out := gen.SignupRequestRecord{
+func signupDTO(r service.SignupRequestView) gen.SignupRequestRecord {
+	return gen.SignupRequestRecord{
 		Id: r.ID, Email: r.Email, Name: r.Name, TenantName: r.TenantName, TenantSlug: r.TenantSlug,
-		Status: gen.SignupRequestRecordStatus(r.Status), CreatedAt: r.CreatedAt.Time,
-		VerifiedAt: timePtr(r.VerifiedAt), DecidedAt: timePtr(r.DecidedAt), DecidedBy: textPtr(r.DecidedBy), TenantId: textPtr(r.TenantID),
+		Status: gen.SignupRequestRecordStatus(r.Status), CreatedAt: r.CreatedAt,
+		VerifiedAt: r.VerifiedAt, DecidedAt: r.DecidedAt, DecidedBy: optString(r.DecidedBy), TenantId: optString(r.TenantID),
+		RejectReason: optString(r.RejectReason),
 	}
-	if r.RejectReason != "" {
-		out.RejectReason = &r.RejectReason
-	}
-	return out
 }
