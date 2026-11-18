@@ -16,10 +16,3 @@ func timePtr(t pgtype.Timestamptz) *time.Time {
 	v := t.Time.UTC()
 	return &v
 }
-
-func textPtr(t pgtype.Text) *string {
-	if !t.Valid {
-		return nil
-	}
-	return &t.String
-}
