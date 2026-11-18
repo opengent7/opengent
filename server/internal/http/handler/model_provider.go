@@ -49,14 +49,13 @@ func modelProviderSettingsDTO(s service.ModelProviderSettings) gen.ModelProvider
 
 // modelProviderLastTestDTO 返回保存的最近一次测试结果（第 233 项）；没有保存时为 nil。
 func modelProviderLastTestDTO(p *service.ModelProvider) *gen.ModelProviderLastTest {
-	if !p.LastTestedAt.Valid {
+	t := p.LastTest
+	if t == nil {
 		return nil
 	}
-	out := &gen.ModelProviderLastTest{
-		Ok: p.LastTestOk.Bool, LatencyMs: p.LastTestLatencyMs, CheckedAt: p.LastTestedAt.Time.UTC(), Automatic: p.LastTestAutomatic,
-	}
-	if !out.Ok && p.LastTestErrorClass != "" {
-		class := p.LastTestErrorClass
+	out := &gen.ModelProviderLastTest{Ok: t.OK, LatencyMs: t.LatencyMS, CheckedAt: t.CheckedAt, Automatic: t.Automatic}
+	if !out.Ok && t.ErrorClass != "" {
+		class := t.ErrorClass
 		out.ErrorClass = &class
 	}
 	return out
@@ -157,9 +156,9 @@ func modelProviderDTO(p *service.ModelProvider) gen.ModelProvider {
 		models = append(models, gm)
 	}
 	return gen.ModelProvider{
-		Id: p.ID, Type: gen.ModelProviderType(p.Type), Name: p.Name, BaseUrl: p.BaseUrl, Models: models,
-		SecretId: p.SecretID.String, ApiKeyLast4: p.KeyLast4, AllowedProjectIds: nonNil(p.AllowedProjectIds),
+		Id: p.ID, Type: gen.ModelProviderType(p.Type), Name: p.Name, BaseUrl: p.BaseURL, Models: models,
+		SecretId: p.SecretID, ApiKeyLast4: p.KeyLast4, AllowedProjectIds: nonNil(p.AllowedProjectIDs),
 		CredentialMode: gen.ModelProviderCredentialMode(p.CredentialMode), LastTest: modelProviderLastTestDTO(p),
-		CreatedAt: p.CreatedAt.Time.UTC(), UpdatedAt: p.UpdatedAt.Time.UTC(),
+		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 }

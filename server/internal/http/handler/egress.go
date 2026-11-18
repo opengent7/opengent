@@ -6,13 +6,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // EgressService 是出站网络接口依赖的用例。
 type EgressService interface {
-	ListRules(ctx context.Context, projectID string) ([]sqlc.EgressRule, error)
-	CreateRule(ctx context.Context, in service.EgressRuleInput) (sqlc.EgressRule, error)
+	ListRules(ctx context.Context, projectID string) ([]service.EgressRuleView, error)
+	CreateRule(ctx context.Context, in service.EgressRuleInput) (service.EgressRuleView, error)
 	DeleteRule(ctx context.Context, ruleID string) error
 	ListPresets(ctx context.Context) ([]service.EgressPresetView, error)
 	SetPreset(ctx context.Context, key string, enabled bool) ([]service.EgressPresetView, error)
@@ -77,21 +76,12 @@ func (a *API) SetEgressPreset(ctx context.Context, req gen.SetEgressPresetReques
 	return gen.SetEgressPreset200JSONResponse(egressPresetsDTO(views)), nil
 }
 
-func egressRuleDTO(r sqlc.EgressRule) gen.EgressRule {
-	rule := domain.EgressRule{Domain: r.Domain, CIDR: r.Cidr, Ports: r.Ports, Action: r.Action}
-	out := gen.EgressRule{
-		Id: r.ID, Domain: r.Domain, Cidr: r.Cidr, Ports: append([]int32{}, r.Ports...), Action: gen.EgressRuleAction(r.Action),
-		Description: r.Description, Source: gen.EgressRuleSource(r.Source), Private: rule.Private(), CreatedBy: r.CreatedBy,
-		CreatedAt: r.CreatedAt.Time.UTC(),
+func egressRuleDTO(r service.EgressRuleView) gen.EgressRule {
+	return gen.EgressRule{
+		Id: r.ID, ProjectId: optString(r.ProjectID), Domain: r.Domain, Cidr: r.CIDR, Ports: r.Ports,
+		Action: gen.EgressRuleAction(r.Action), Description: r.Description, Source: gen.EgressRuleSource(r.Source),
+		Private: r.Private, CreatedBy: r.CreatedBy, ExpiresAt: r.ExpiresAt, CreatedAt: r.CreatedAt,
 	}
-	if r.ProjectID.Valid {
-		out.ProjectId = &r.ProjectID.String
-	}
-	if r.ExpiresAt.Valid {
-		at := r.ExpiresAt.Time.UTC()
-		out.ExpiresAt = &at
-	}
-	return out
 }
 
 func egressPresetsDTO(views []service.EgressPresetView) gen.EgressPresetList {
@@ -108,10 +98,10 @@ func egressPresetsDTO(views []service.EgressPresetView) gen.EgressPresetList {
 
 // EgressRequestService 是出站放行申请接口依赖的用例。
 type EgressRequestService interface {
-	CreateRequest(ctx context.Context, in service.EgressRequestInput) (sqlc.EgressRuleRequest, error)
-	ListRequests(ctx context.Context, projectID, status string) ([]sqlc.EgressRuleRequest, error)
-	Approve(ctx context.Context, requestID string, d service.EgressDecision) (sqlc.EgressRuleRequest, error)
-	Reject(ctx context.Context, requestID, reason string) (sqlc.EgressRuleRequest, error)
+	CreateRequest(ctx context.Context, in service.EgressRequestInput) (service.EgressRuleRequestView, error)
+	ListRequests(ctx context.Context, projectID, status string) ([]service.EgressRuleRequestView, error)
+	Approve(ctx context.Context, requestID string, d service.EgressDecision) (service.EgressRuleRequestView, error)
+	Reject(ctx context.Context, requestID, reason string) (service.EgressRuleRequestView, error)
 }
 
 // ListEgressRuleRequests 返回出站放行申请。
@@ -176,28 +166,13 @@ func (a *API) RejectEgressRuleRequest(ctx context.Context, req gen.RejectEgressR
 	return gen.RejectEgressRuleRequest200JSONResponse(egressRequestDTO(r)), nil
 }
 
-func egressRequestDTO(r sqlc.EgressRuleRequest) gen.EgressRuleRequest {
-	rule := domain.EgressRule{Domain: r.Domain, CIDR: r.Cidr, Ports: r.Ports, Action: "allow"}
-	out := gen.EgressRuleRequest{
-		Id: r.ID, ProjectId: r.ProjectID, RequestedBy: r.RequestedBy, Domain: r.Domain, Cidr: r.Cidr,
-		Ports: append([]int32{}, r.Ports...), Reason: r.Reason, Status: gen.EgressRuleRequestStatus(r.Status),
-		Private: rule.Private(), DecisionReason: r.DecisionReason, CreatedAt: r.CreatedAt.Time.UTC(),
+func egressRequestDTO(r service.EgressRuleRequestView) gen.EgressRuleRequest {
+	return gen.EgressRuleRequest{
+		Id: r.ID, ProjectId: r.ProjectID, RequestedBy: r.RequestedBy, Domain: r.Domain, Cidr: r.CIDR,
+		Ports: r.Ports, Reason: r.Reason, Status: gen.EgressRuleRequestStatus(r.Status),
+		Private: r.Private, DecisionReason: r.DecisionReason, CreatedAt: r.CreatedAt,
+		ExpiresAt: r.ExpiresAt, DecidedBy: optString(r.DecidedBy), DecidedAt: r.DecidedAt, RuleId: optString(r.RuleID),
 	}
-	if r.ExpiresAt.Valid {
-		at := r.ExpiresAt.Time.UTC()
-		out.ExpiresAt = &at
-	}
-	if r.DecidedBy.Valid {
-		out.DecidedBy = &r.DecidedBy.String
-	}
-	if r.DecidedAt.Valid {
-		at := r.DecidedAt.Time.UTC()
-		out.DecidedAt = &at
-	}
-	if r.RuleID.Valid {
-		out.RuleId = &r.RuleID.String
-	}
-	return out
 }
 
 // EgressBlockService 是拦截记录接口依赖的用例。
@@ -218,7 +193,7 @@ func (a *API) ListEgressBlocks(ctx context.Context, req gen.ListEgressBlocksRequ
 	for _, b := range page.Items {
 		resp.Items = append(resp.Items, gen.EgressBlock{
 			Id: b.ID, InstanceId: b.InstanceID, ProjectId: b.ProjectID, Host: b.Host, Addr: b.Addr, Port: int(b.Port),
-			Reason: b.Reason, Count: int(b.Count), FirstSeenAt: b.FirstSeenAt.Time.UTC(), LastSeenAt: b.LastSeenAt.Time.UTC(),
+			Reason: b.Reason, Count: int(b.Count), FirstSeenAt: b.FirstSeenAt, LastSeenAt: b.LastSeenAt,
 		})
 	}
 	if page.NextPageToken != "" {

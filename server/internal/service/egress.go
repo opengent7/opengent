@@ -110,17 +110,17 @@ func tenantAllowRules(ctx context.Context, q *sqlc.Queries, tenantID string) ([]
 
 // CreateRule 新增出站规则：租户级只允许租户管理员；项目级由项目管理员或租户管理员添加，项目管理员添加的放行规则
 // 必须已被租户白名单覆盖，否则返回 EGRESS_APPROVAL_REQUIRED（改为提交申请，N4）。
-func (s *EgressService) CreateRule(ctx context.Context, in EgressRuleInput) (sqlc.EgressRule, error) {
+func (s *EgressService) CreateRule(ctx context.Context, in EgressRuleInput) (EgressRuleView, error) {
 	rule, err := in.Rule.Normalize()
 	if err != nil {
-		return sqlc.EgressRule{}, egressRuleErr(err)
+		return EgressRuleView{}, egressRuleErr(err)
 	}
 	if err := domain.ValidateEgressRuleDescription(in.Description); err != nil {
-		return sqlc.EgressRule{}, egressRuleErr(err)
+		return EgressRuleView{}, egressRuleErr(err)
 	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.EgressRule{}, err
+		return EgressRuleView{}, err
 	}
 	var out sqlc.EgressRule
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -142,9 +142,9 @@ func (s *EgressService) CreateRule(ctx context.Context, in EgressRuleInput) (sql
 		})
 	})
 	if err != nil {
-		return sqlc.EgressRule{}, fmt.Errorf("create egress rule: %w", err)
+		return EgressRuleView{}, fmt.Errorf("create egress rule: %w", err)
 	}
-	return out, nil
+	return newEgressRuleView(out), nil
 }
 
 func ruleParams(projectID string, r domain.EgressRule) map[string]any {
@@ -253,7 +253,7 @@ func (s *EgressService) DeleteRule(ctx context.Context, ruleID string) error {
 
 // ListRules 返回出站规则：projectID 为空时只有租户管理员可以查看（租户级与全部项目级）；否则为该项目适用的规则
 // （租户级 + 该项目），项目成员可以查看。
-func (s *EgressService) ListRules(ctx context.Context, projectID string) ([]sqlc.EgressRule, error) {
+func (s *EgressService) ListRules(ctx context.Context, projectID string) ([]EgressRuleView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -285,7 +285,7 @@ func (s *EgressService) ListRules(ctx context.Context, projectID string) ([]sqlc
 	if err != nil {
 		return nil, fmt.Errorf("list egress rules: %w", err)
 	}
-	return out, nil
+	return newEgressRuleViews(out), nil
 }
 
 // hideTenantEgressRules 读取租户安全策略 hide_tenant_egress_rules（第 197 项）。

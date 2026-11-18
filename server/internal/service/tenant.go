@@ -61,43 +61,6 @@ func NewTenantService(s Store, rec *audit.Recorder, h PasswordHasher, stops Inst
 	return &TenantService{store: s, audit: rec, hasher: h, stops: stops}
 }
 
-// TenantView 是租户及其生效配额。
-type TenantView struct {
-	Tenant    sqlc.Tenant
-	Overrides domain.Quotas
-	// Quotas 是套餐默认值叠加租户覆盖后的生效配额。
-	Quotas            domain.Quotas
-	Branding          domain.Branding
-	SecurityPolicy    domain.SecurityPolicy
-	MaintenanceWindow *domain.MaintenanceWindow
-}
-
-func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
-	defaults, err := domain.ParsePlanQuotas(plan.DefaultQuotas, plan.ImageQuotas)
-	if err != nil {
-		return nil, fmt.Errorf("plan %s default quotas: %w", plan.ID, err)
-	}
-	overrides, err := domain.ParseQuotas(t.QuotaOverrides)
-	if err != nil {
-		return nil, fmt.Errorf("tenant %s quota overrides: %w", t.ID, err)
-	}
-	branding, err := domain.ParseBranding(t.Branding)
-	if err != nil {
-		return nil, fmt.Errorf("tenant %s: %w", t.ID, err)
-	}
-	policy, err := domain.ParseSecurityPolicy(t.SecurityPolicy)
-	if err != nil {
-		return nil, fmt.Errorf("tenant %s: %w", t.ID, err)
-	}
-	window, err := domain.ParseMaintenanceWindow(t.MaintenanceWindow)
-	if err != nil {
-		return nil, fmt.Errorf("tenant %s maintenance window: %w", t.ID, err)
-	}
-	return &TenantView{
-		Tenant: t, Overrides: overrides, Quotas: defaults.Overlay(overrides), Branding: branding, SecurityPolicy: policy, MaintenanceWindow: window,
-	}, nil
-}
-
 // loadView 在查询对象上读取租户与其套餐。
 func loadView(ctx context.Context, q *sqlc.Queries, tenantID string) (*TenantView, error) {
 	t, err := q.GetTenant(ctx, tenantID)
@@ -370,7 +333,7 @@ func (s *TenantService) SetPlan(ctx context.Context, planID string, overrides do
 }
 
 // ListPlans 返回全部套餐（超级管理员）。
-func (s *TenantService) ListPlans(ctx context.Context) ([]sqlc.Plan, error) {
+func (s *TenantService) ListPlans(ctx context.Context) ([]PlanView, error) {
 	if err := s.platform(ctx, authz.PlatformListPlans); err != nil {
 		return nil, err
 	}
@@ -378,7 +341,7 @@ func (s *TenantService) ListPlans(ctx context.Context) ([]sqlc.Plan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list plans: %w", err)
 	}
-	return plans, nil
+	return newPlanViews(plans)
 }
 
 // TenantPage 是一页租户。
