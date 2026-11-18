@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // ListTargets 返回调用者可见的机器。
@@ -185,18 +184,13 @@ func (a *API) GetSSHInstall(ctx context.Context, req gen.GetSSHInstallRequestObj
 	return gen.GetSSHInstall200JSONResponse(sshInstallDTO(rec)), nil
 }
 
-func sshInstallDTO(r sqlc.TargetSshInstall) gen.SSHInstall {
-	out := gen.SSHInstall{
+func sshInstallDTO(r service.SSHInstallView) gen.SSHInstall {
+	return gen.SSHInstall{
 		Id: r.ID, TargetId: r.TargetID, Host: r.Host, Port: int(r.Port), Username: r.Username,
 		AuthMethod: gen.SSHInstallAuthMethod(r.AuthMethod), Status: gen.SSHInstallStatus(r.Status),
 		HostKeyFingerprint: r.HostKeyFingerprint, KeepCredential: r.KeepCredential, Error: r.Error, Output: r.Output,
-		CreatedAt: r.CreatedAt.Time,
+		CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt,
 	}
-	if r.FinishedAt.Valid {
-		t := r.FinishedAt.Time
-		out.FinishedAt = &t
-	}
-	return out
 }
 
 // CreateRegistrationToken 生成注册令牌与安装命令。
@@ -269,10 +263,6 @@ func (a *API) nodeOp(ctx context.Context, target, node, op string) (gen.Node, er
 }
 
 func targetDTO(v *service.TargetView) (gen.Target, error) {
-	labels := map[string]string{}
-	if err := json.Unmarshal(v.Labels, &labels); err != nil {
-		return gen.Target{}, err
-	}
 	ready := 0
 	for _, n := range v.Nodes {
 		if n.Status == domain.NodeReady {
@@ -282,8 +272,8 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 	role := gen.TargetRole(v.Role)
 	out := gen.Target{
 		Id: v.ID, Name: v.Name, Type: gen.TargetType(v.Type), AccessMode: gen.TargetAccessMode(v.AccessMode), Visibility: gen.TargetVisibility(v.Visibility),
-		ProjectIds: v.ProjectIDs, MinSandboxLevel: gen.TargetMinSandboxLevel(v.MinSandboxLevel), Labels: labels,
-		Status: gen.TargetStatus(v.Status), NodesTotal: len(v.Nodes), NodesReady: ready, Pool: v.Pool, CreatedAt: v.CreatedAt.Time,
+		ProjectIds: v.ProjectIDs, MinSandboxLevel: gen.TargetMinSandboxLevel(v.MinSandboxLevel), Labels: v.Labels,
+		Status: gen.TargetStatus(v.Status), NodesTotal: len(v.Nodes), NodesReady: ready, Pool: v.Pool, CreatedAt: v.CreatedAt,
 		Role: &role, BuildEnabled: &v.BuildEnabled,
 	}
 	if sb := v.Sandbox; sb != nil {
@@ -303,15 +293,15 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			c := sandboxCheckDTO(*sb.Check)
 			cfg.Check = &c
 		}
-		if sb.SandboxUrl != "" {
-			cfg.SandboxUrl = &sb.SandboxUrl
+		if sb.SandboxURL != "" {
+			cfg.SandboxUrl = &sb.SandboxURL
 		}
 		if len(sb.Templates) > 0 {
 			tpls := make([]gen.SandboxTemplate, 0, len(sb.Templates))
 			for _, tp := range sb.Templates {
 				tpls = append(tpls, gen.SandboxTemplate{
-					Name: tp.Name, Image: tp.Image, CpuCount: int(tp.CpuCount), MemoryMb: int(tp.MemoryMb),
-					Status: gen.SandboxTemplateStatus(tp.Status), Error: tp.Error, UpdatedAt: tp.UpdatedAt.Time,
+					Name: tp.Name, Image: tp.Image, CpuCount: int(tp.CPUCount), MemoryMb: int(tp.MemoryMB),
+					Status: gen.SandboxTemplateStatus(tp.Status), Error: tp.Error, UpdatedAt: tp.UpdatedAt,
 				})
 			}
 			cfg.Templates = &tpls
@@ -479,13 +469,10 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 	}
 	out := gen.Node{
 		Id: n.ID, Hostname: n.Hostname, Status: gen.NodeStatus(n.Status), AgentVersion: n.AgentVersion,
-		Os: n.Os, Arch: n.Arch, Kernel: n.Kernel, FormFactor: n.FormFactor, Kvm: n.Kvm, SandboxRuntimes: n.SandboxRuntimes,
+		Os: n.OS, Arch: n.Arch, Kernel: n.Kernel, FormFactor: n.FormFactor, Kvm: n.KVM, SandboxRuntimes: n.SandboxRuntimes,
 		CgroupVersion: n.CgroupVersion, Capacity: capacity, Used: used, RunningInstances: int(n.RunningInstances),
-		Cordoned: n.Cordoned, Draining: n.Draining, CreatedAt: n.CreatedAt.Time,
+		Cordoned: n.Cordoned, Draining: n.Draining, CreatedAt: n.CreatedAt, LastHeartbeatAt: n.LastHeartbeatAt,
 		FirewallHealthy: n.FirewallHealthy, FirewallStatus: gen.NodeFirewallStatus(n.FirewallStatus),
-	}
-	if n.LastHeartbeatAt.Valid {
-		out.LastHeartbeatAt = &n.LastHeartbeatAt.Time
 	}
 	if len(n.Cluster) > 2 { // Docker 节点为 {}
 		var cluster gen.ClusterInfo

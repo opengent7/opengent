@@ -114,12 +114,12 @@ func (in *SSHInstallInput) validate() error {
 
 // StartSSHInstall 用管理员提供的 SSH 凭据登录 SSH 主机，预检后执行安装（异步）。凭据以主密钥加密保存到安装结束；
 // 一次性注册令牌只在内存中，经 SSH 会话的标准输入交给远端 shell。
-func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in SSHInstallInput) (sqlc.TargetSshInstall, error) {
+func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in SSHInstallInput) (SSHInstallView, error) {
 	if err := in.validate(); err != nil {
-		return sqlc.TargetSshInstall{}, err
+		return SSHInstallView{}, err
 	}
 	if s.install.CAFingerprint == "" || s.box == nil {
-		return sqlc.TargetSshInstall{}, errs.New(errs.CodeUnavailable, "node enrollment and secrets.master_key must be configured")
+		return SSHInstallView{}, errs.New(errs.CodeUnavailable, "node enrollment and secrets.master_key must be configured")
 	}
 	var (
 		rec   sqlc.TargetSshInstall
@@ -184,15 +184,15 @@ func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in
 		})
 	})
 	if err != nil {
-		return sqlc.TargetSshInstall{}, err
+		return SSHInstallView{}, err
 	}
 	// 安装在请求结束后继续（最长 sshInstallTimeout），不随请求的 ctx 取消。
 	go s.runSSHInstall(context.WithoutCancel(ctx), rec, in, token.Token, t.Type)
-	return rec, nil
+	return newSSHInstallView(rec), nil
 }
 
 // GetSSHInstall 返回安装记录（超过时限仍未结束的先标记为失败）。
-func (s *TargetService) GetSSHInstall(ctx context.Context, targetID, installID string) (sqlc.TargetSshInstall, error) {
+func (s *TargetService) GetSSHInstall(ctx context.Context, targetID, installID string) (SSHInstallView, error) {
 	_ = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		return q.FailStaleSSHInstalls(ctx, ts(s.clock.Now().Add(-sshInstallStale)))
 	})
@@ -205,7 +205,10 @@ func (s *TargetService) GetSSHInstall(ctx context.Context, targetID, installID s
 		}
 		return err
 	})
-	return out, err
+	if err != nil {
+		return SSHInstallView{}, err
+	}
+	return newSSHInstallView(out), nil
 }
 
 // runSSHInstall 执行预检与安装并记录结果。输出中的令牌被替换，只保存末尾。
