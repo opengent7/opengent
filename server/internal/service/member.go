@@ -129,7 +129,7 @@ type InviteInput struct {
 type InviteResult struct {
 	Joined     bool
 	UserID     string
-	Invitation *sqlc.TenantInvitation
+	Invitation *InvitationView
 	token      string
 	EmailSent  bool
 }
@@ -217,7 +217,8 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 		if err != nil {
 			return err
 		}
-		res.Invitation, res.token = &inv, token
+		v := newInvitationView(inv)
+		res.Invitation, res.token = &v, token
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "inviteTenantMember", ResourceType: "invitation", ResourceID: inv.ID,
 			Params: map[string]any{"email": email, "role": in.Role, "project_ids": projectIDs, "result": "invited"},
@@ -237,7 +238,7 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 		mailErr = s.notifier.SendInvitation(ctx, notify.Invitation{
 			To: email, Locale: i18n.Resolve(ic.tenant.DefaultLocale), TenantName: ic.tenant.Name,
 			InviterName: ic.inviterName, Role: in.Role, Token: res.token,
-			ExpiresAt: res.Invitation.ExpiresAt.Time, Timezone: ic.tenant.DefaultTimezone,
+			ExpiresAt: res.Invitation.ExpiresAt, Timezone: ic.tenant.DefaultTimezone,
 		})
 	}
 	res.EmailSent = mailErr == nil
@@ -399,7 +400,7 @@ func actionForMemberUpdate(ctx context.Context) string {
 }
 
 // ListInvitations 返回当前租户待接受的邀请（租户管理员）。
-func (s *MemberService) ListInvitations(ctx context.Context) ([]sqlc.TenantInvitation, error) {
+func (s *MemberService) ListInvitations(ctx context.Context) ([]InvitationView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -407,10 +408,17 @@ func (s *MemberService) ListInvitations(ctx context.Context) ([]sqlc.TenantInvit
 	if err := authz.CanTenant(p, authz.MemberManage); err != nil {
 		return nil, err
 	}
-	var out []sqlc.TenantInvitation
+	var out []InvitationView
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		out, err = q.ListPendingInvitations(ctx, sqlc.ListPendingInvitationsParams{TenantID: sc.TenantID, Now: ts(s.clock.Now())})
-		return err
+		rows, err := q.ListPendingInvitations(ctx, sqlc.ListPendingInvitationsParams{TenantID: sc.TenantID, Now: ts(s.clock.Now())})
+		if err != nil {
+			return err
+		}
+		out = make([]InvitationView, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, newInvitationView(r))
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list invitations of %s: %w", sc.TenantID, err)

@@ -5,7 +5,6 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // ListTenantMembers 返回租户成员目录。
@@ -131,9 +130,9 @@ func tenantMemberDTO(m service.TenantMember) gen.TenantMember {
 	}
 }
 
-func invitationDTO(inv sqlc.TenantInvitation) gen.Invitation {
+func invitationDTO(inv service.InvitationView) gen.Invitation {
 	return gen.Invitation{
-		Id: inv.ID, Email: inv.Email, Role: gen.InvitationRole(inv.Role), ProjectIds: inv.ProjectIds,
-		ExpiresAt: inv.ExpiresAt.Time, CreatedAt: inv.CreatedAt.Time,
+		Id: inv.ID, Email: inv.Email, Role: gen.InvitationRole(inv.Role), ProjectIds: inv.ProjectIDs,
+		ExpiresAt: inv.ExpiresAt, CreatedAt: inv.CreatedAt,
 	}
 }
