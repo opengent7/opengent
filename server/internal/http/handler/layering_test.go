@@ -27,7 +27,6 @@ var storeTypeAllowlist = map[string]bool{
 	"custom_image.go":         true,
 	"custom_image_scan.go":    true,
 	"desktop_release.go":      true,
-	"egress.go":               true,
 	"handler.go":              true,
 	"instance.go":             true,
 	"instance_class.go":       true,

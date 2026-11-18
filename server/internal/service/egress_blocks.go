@@ -22,7 +22,7 @@ type EgressBlockFilter struct {
 
 // EgressBlockPage 是一页拦截记录（按最近一次出现倒序）。
 type EgressBlockPage struct {
-	Items         []sqlc.EgressBlock
+	Items         []EgressBlockView
 	NextPageToken string
 }
 
@@ -65,12 +65,13 @@ func (s *EgressService) ListBlocks(ctx context.Context, f EgressBlockFilter, pag
 	if err != nil {
 		return nil, fmt.Errorf("list egress blocks: %w", err)
 	}
-	page := &EgressBlockPage{Items: rows}
+	page := &EgressBlockPage{}
 	if len(rows) > size {
-		page.Items = rows[:size]
-		last := page.Items[size-1]
+		rows = rows[:size]
+		last := rows[size-1]
 		page.NextPageToken = nextToken(last.LastSeenAt, last.ID)
 	}
+	page.Items = newEgressBlockViews(rows)
 	return page, nil
 }
 
