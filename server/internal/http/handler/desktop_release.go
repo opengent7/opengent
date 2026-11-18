@@ -2,13 +2,10 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // ListDesktopReleases 列出已登记的桌面端版本。
@@ -18,12 +15,8 @@ func (a *API) ListDesktopReleases(ctx context.Context, req gen.ListDesktopReleas
 		return nil, err
 	}
 	out := gen.ListDesktopReleases200JSONResponse{Items: make([]gen.DesktopRelease, 0, len(page.Items))}
-	for _, row := range page.Items {
-		r, err := desktopReleaseDTO(row)
-		if err != nil {
-			return nil, err
-		}
-		out.Items = append(out.Items, r)
+	for _, r := range page.Items {
+		out.Items = append(out.Items, desktopReleaseDTO(r))
 	}
 	if page.NextPageToken != "" {
 		out.NextPageToken = &page.NextPageToken
@@ -48,12 +41,11 @@ func (a *API) CreateDesktopRelease(ctx context.Context, req gen.CreateDesktopRel
 	for _, f := range b.Files {
 		in.Files = append(in.Files, domain.DesktopReleaseFile{Name: f.Name, Size: f.Size, SHA512: f.Sha512})
 	}
-	row, err := a.Platform.CreateDesktopRelease(ctx, in)
+	r, err := a.Platform.CreateDesktopRelease(ctx, in)
 	if err != nil {
 		return nil, err
 	}
-	out, err := desktopReleaseDTO(row)
-	return gen.CreateDesktopRelease201JSONResponse(out), err
+	return gen.CreateDesktopRelease201JSONResponse(desktopReleaseDTO(r)), nil
 }
 
 // GetDesktopReleasePolicy 公开返回更新策略。
@@ -83,16 +75,19 @@ func (a *API) UpdateDesktopReleasePolicy(ctx context.Context, req gen.UpdateDesk
 	return gen.UpdateDesktopReleasePolicy200JSONResponse(desktopPolicyDTO(row)), nil
 }
 
-func desktopReleaseDTO(row sqlc.DesktopRelease) (gen.DesktopRelease, error) {
+func desktopReleaseDTO(r service.DesktopReleaseView) gen.DesktopRelease {
 	var files []gen.DesktopReleaseFile
-	if err := json.Unmarshal(row.Files, &files); err != nil {
-		return gen.DesktopRelease{}, fmt.Errorf("decode desktop release files: %w", err)
+	if r.Files != nil {
+		files = make([]gen.DesktopReleaseFile, 0, len(r.Files))
+		for _, f := range r.Files {
+			files = append(files, gen.DesktopReleaseFile{Name: f.Name, Size: f.Size, Sha512: f.SHA512})
+		}
 	}
 	return gen.DesktopRelease{
-		Id: row.ID, Version: row.Version, Channel: gen.DesktopChannel(row.Channel), Platform: gen.DesktopReleasePlatform(row.Platform),
-		Arch: row.Arch, Files: files, Sha256: row.Sha256, StagingPercentage: int(row.StagingPercentage), CreatedBy: row.CreatedBy,
-		CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(),
-	}, nil
+		Id: r.ID, Version: r.Version, Channel: gen.DesktopChannel(r.Channel), Platform: gen.DesktopReleasePlatform(r.Platform),
+		Arch: r.Arch, Files: files, Sha256: r.SHA256, StagingPercentage: int(r.StagingPercentage), CreatedBy: r.CreatedBy,
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}
 }
 
 func desktopPolicyDTO(row service.DesktopPolicyView) gen.DesktopChannelPolicy {

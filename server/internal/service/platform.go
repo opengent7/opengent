@@ -262,7 +262,7 @@ func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in Plan
 
 // PlatformProjectPage 是一页跨租户项目。
 type PlatformProjectPage struct {
-	Items         []sqlc.ListPlatformProjectsRow
+	Items         []PlatformProjectView
 	NextPageToken string
 }
 
@@ -285,7 +285,9 @@ func (s *PlatformService) ListProjects(ctx context.Context, tenantID, query stri
 			rows = rows[:size]
 			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
 		}
-		page.Items = rows
+		for _, r := range rows {
+			page.Items = append(page.Items, newPlatformProjectView(r))
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "listPlatformProjects", ResourceType: "project",
 			Params: map[string]any{"tenant_id": tenantID, "q": query},
@@ -297,10 +299,16 @@ func (s *PlatformService) ListProjects(ctx context.Context, tenantID, query stri
 	return page, nil
 }
 
-// PlatformUser 是跨租户用户列表中的一项。
+// PlatformUser 是跨租户用户列表中的一项。时间为 UTC，LastLoginAt 没有登录过时为 nil。
 type PlatformUser struct {
-	sqlc.ListPlatformUsersRow
-	Memberships []PlatformUserTenant
+	ID           string
+	Email        string
+	Name         string
+	Status       string
+	IsSuperAdmin bool
+	LastLoginAt  *time.Time
+	CreatedAt    time.Time
+	Memberships  []PlatformUserTenant
 }
 
 // PlatformUserTenant 是用户所属的租户。
@@ -336,9 +344,9 @@ func (s *PlatformService) ListUsers(ctx context.Context, query string, pageSize 
 			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
 		}
 		for _, r := range rows {
-			u := PlatformUser{ListPlatformUsersRow: r}
-			if err := json.Unmarshal(r.Tenants, &u.Memberships); err != nil {
-				return fmt.Errorf("decode memberships of %s: %w", r.ID, err)
+			u, err := newPlatformUser(r)
+			if err != nil {
+				return err
 			}
 			page.Items = append(page.Items, u)
 		}
@@ -361,7 +369,7 @@ type PlatformImageBuildFilter struct {
 
 // PlatformImageBuildPage 是一页跨租户构建。
 type PlatformImageBuildPage struct {
-	Items         []sqlc.ListPlatformImageBuildsRow
+	Items         []PlatformImageBuildView
 	NextPageToken string
 }
 
@@ -388,7 +396,7 @@ func (s *PlatformService) ListImageBuilds(ctx context.Context, f PlatformImageBu
 	if len(f.Statuses) > 0 {
 		arg.Statuses = f.Statuses
 	}
-	page := &PlatformImageBuildPage{Items: []sqlc.ListPlatformImageBuildsRow{}}
+	page := &PlatformImageBuildPage{Items: []PlatformImageBuildView{}}
 	err = s.platform(ctx, authz.PlatformListAll, func(q *sqlc.Queries, _ string) error {
 		rows, err := q.ListPlatformImageBuilds(ctx, arg)
 		if err != nil {
@@ -398,7 +406,9 @@ func (s *PlatformService) ListImageBuilds(ctx context.Context, f PlatformImageBu
 			rows = rows[:size]
 			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
 		}
-		page.Items = rows
+		for _, r := range rows {
+			page.Items = append(page.Items, newPlatformImageBuildView(r))
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "listPlatformImageBuilds", ResourceType: "custom_image_build",
 			Params: map[string]any{"status": f.Statuses, "tenant_id": f.TenantID, "builder_target_id": f.BuilderTargetID},

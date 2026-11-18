@@ -25,22 +25,17 @@ var storeTypeAllowlist = map[string]bool{
 	"catalog.go":              true,
 	"custom_image.go":         true,
 	"custom_image_scan.go":    true,
-	"desktop_release.go":      true,
 	"handler.go":              true,
 	"instance.go":             true,
 	"instance_image.go":       true,
 	"lifecycle_policy.go":     true,
 	"me.go":                   true,
 	"notification.go":         true,
-	"platform.go":             true,
-	"pool_grant.go":           true,
-	"relay_settings.go":       true,
 	"runtime_rollout.go":      true,
 	"runtime_verification.go": true,
 	"service_account.go":      true,
 	"store_compat.go":         true,
 	"target.go":               true,
-	"tenant_domain.go":        true,
 }
 
 // TestHandlerDoesNotUseStoreTypes 要求 handler 只经 service 自有的类型取数据。

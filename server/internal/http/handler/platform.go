@@ -84,7 +84,7 @@ func (a *API) ListPlatformProjects(ctx context.Context, req gen.ListPlatformProj
 		resp.Items = append(resp.Items, gen.PlatformProject{
 			Id: r.ID, TenantId: r.TenantID, TenantSlug: r.TenantSlug, TenantName: r.TenantName, Slug: r.Slug, Name: r.Name,
 			Status: gen.PlatformProjectStatus(r.Status), MemberCount: int(r.MemberCount), InstanceCount: int(r.InstanceCount),
-			CreatedAt: r.CreatedAt.Time.UTC(),
+			CreatedAt: r.CreatedAt,
 		})
 	}
 	if page.NextPageToken != "" {
@@ -104,14 +104,10 @@ func (a *API) ListPlatformUsers(ctx context.Context, req gen.ListPlatformUsersRe
 	for _, u := range page.Items {
 		item := gen.PlatformUser{
 			Id: u.ID, Email: u.Email, Name: u.Name, Status: gen.PlatformUserStatus(u.Status), IsSuperAdmin: u.IsSuperAdmin,
-			Tenants: make([]gen.PlatformUserTenant, 0, len(u.Memberships)), CreatedAt: u.CreatedAt.Time.UTC(),
+			Tenants: make([]gen.PlatformUserTenant, 0, len(u.Memberships)), CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
 		}
 		for _, m := range u.Memberships {
 			item.Tenants = append(item.Tenants, gen.PlatformUserTenant{Id: m.ID, Slug: m.Slug, Role: gen.PlatformUserTenantRole(m.Role)})
-		}
-		if u.LastLoginAt.Valid {
-			at := u.LastLoginAt.Time.UTC()
-			item.LastLoginAt = &at
 		}
 		resp.Items = append(resp.Items, item)
 	}
@@ -137,14 +133,14 @@ func (a *API) ListPlatformImageBuilds(ctx context.Context, req gen.ListPlatformI
 	resp := gen.ListPlatformImageBuilds200JSONResponse{Items: make([]gen.PlatformImageBuild, 0, len(page.Items))}
 	for _, r := range page.Items {
 		resp.Items = append(resp.Items, gen.PlatformImageBuild{
-			Id: r.ID, TenantId: r.TenantID, TenantSlug: r.TenantSlug, TenantName: r.TenantName, ProjectId: textPtr(r.ProjectID),
+			Id: r.ID, TenantId: r.TenantID, TenantSlug: r.TenantSlug, TenantName: r.TenantName, ProjectId: optString(r.ProjectID),
 			CustomImageId: r.CustomImageID, CustomImageKey: r.CustomImageKey, CustomImageName: r.CustomImageName, Revision: int(r.Revision),
 			RuntimeVersionId: r.RuntimeVersionID, RuntimeVersion: r.RuntimeVersion, Platform: gen.PlatformImageBuildPlatform(r.Platform),
 			Trigger: gen.PlatformImageBuildTrigger(r.Trigger), Status: gen.PlatformImageBuildStatus(r.Status), ErrorCode: r.ErrorCode,
 			ScanStatus: gen.PlatformImageBuildScanStatus(r.ScanStatus), VerificationStatus: gen.PlatformImageBuildVerificationStatus(r.VerificationStatus),
-			BuilderTargetId: textPtr(r.BuilderTargetID), BuilderTargetName: optString(r.BuilderTargetName), BuilderNodeId: textPtr(r.BuilderNodeID),
-			AddedBytes: r.AddedBytes, BuildSeconds: int(r.BuildSeconds), StartedAt: timePtr(r.StartedAt), FinishedAt: timePtr(r.FinishedAt),
-			CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
+			BuilderTargetId: optString(r.BuilderTargetID), BuilderTargetName: optString(r.BuilderTargetName), BuilderNodeId: optString(r.BuilderNodeID),
+			AddedBytes: r.AddedBytes, BuildSeconds: int(r.BuildSeconds), StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
+			CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		})
 	}
 	if page.NextPageToken != "" {
