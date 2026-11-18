@@ -99,7 +99,7 @@ func NewRuntimeVerificationService(s Store, rec *audit.Recorder, instances *Inst
 }
 
 // Create starts a verification, serialized against runtime status/default changes.
-func (s *RuntimeVerificationService) Create(ctx context.Context, ref string) (sqlc.RuntimeVerification, error) {
+func (s *RuntimeVerificationService) Create(ctx context.Context, ref string) (RuntimeVerificationView, error) {
 	var out sqlc.RuntimeVerification
 	platform := NewPlatformService(s.store, s.audit, DeploymentInfo{})
 	err := platform.platform(ctx, authz.PlatformManageCatalog, func(q *sqlc.Queries, userID string) error {
@@ -137,18 +137,22 @@ func (s *RuntimeVerificationService) Create(ctx context.Context, ref string) (sq
 		}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "verifyRuntime", ResourceType: "runtime_verification", ResourceID: out.ID, Params: map[string]any{"runtime_version_id": rv.ID}})
 	})
-	return out, err
+	if err != nil {
+		return RuntimeVerificationView{}, err
+	}
+	return newRuntimeVerificationView(out)
 }
 
 // RuntimeVerificationPage lists reports latest first.
 type RuntimeVerificationPage struct {
-	Items         []sqlc.RuntimeVerification
+	Items         []RuntimeVerificationView
 	NextPageToken string
 }
 
 // List returns verification history to super administrators.
 func (s *RuntimeVerificationService) List(ctx context.Context, ref string, size int, token string) (RuntimeVerificationPage, error) {
-	out := RuntimeVerificationPage{Items: []sqlc.RuntimeVerification{}}
+	out := RuntimeVerificationPage{Items: []RuntimeVerificationView{}}
+	var rows []sqlc.RuntimeVerification
 	platform := NewPlatformService(s.store, s.audit, DeploymentInfo{})
 	err := platform.platform(ctx, authz.PlatformManageCatalog, func(q *sqlc.Queries, _ string) error {
 		rv, err := q.GetRuntimeVersion(ctx, ref)
@@ -162,7 +166,7 @@ func (s *RuntimeVerificationService) List(ctx context.Context, ref string, size 
 		if err != nil {
 			return err
 		}
-		rows, err := q.ListRuntimeVerifications(ctx, sqlc.ListRuntimeVerificationsParams{RuntimeVersionID: rv.ID, BeforeAt: at, BeforeID: id, MaxRows: int32(n + 1)}) //nolint:gosec // page size capped at 200
+		rows, err = q.ListRuntimeVerifications(ctx, sqlc.ListRuntimeVerificationsParams{RuntimeVersionID: rv.ID, BeforeAt: at, BeforeID: id, MaxRows: int32(n + 1)}) //nolint:gosec // page size capped at 200
 		if err != nil {
 			return err
 		}
@@ -170,10 +174,19 @@ func (s *RuntimeVerificationService) List(ctx context.Context, ref string, size 
 			out.NextPageToken = nextToken(rows[n-1].CreatedAt, rows[n-1].ID)
 			rows = rows[:n]
 		}
-		out.Items = rows
 		return s.audit.Record(ctx, q, audit.Entry{Action: "listRuntimeVerifications", ResourceType: "runtime_version", ResourceID: rv.ID})
 	})
-	return out, err
+	if err != nil {
+		return RuntimeVerificationPage{}, err
+	}
+	for _, r := range rows {
+		v, err := newRuntimeVerificationView(r)
+		if err != nil {
+			return RuntimeVerificationPage{}, err
+		}
+		out.Items = append(out.Items, v)
+	}
+	return out, nil
 }
 
 // SweepVerifications advances each record once; completed rows remain candidates until cleanup finishes.

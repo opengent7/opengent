@@ -67,32 +67,32 @@ type CreateAPITokenInput struct {
 }
 
 // CreateAPIToken 为当前用户创建个人 API Token，返回记录与令牌（只在这里出现一次）。以 API Token 调用时拒绝。
-func (s *AuthService) CreateAPIToken(ctx context.Context, id auth.Identity, in CreateAPITokenInput) (sqlc.ApiToken, string, error) {
+func (s *AuthService) CreateAPIToken(ctx context.Context, id auth.Identity, in CreateAPITokenInput) (APITokenView, string, error) {
 	if id.TokenID != "" {
-		return sqlc.ApiToken{}, "", errTokenNotAllowed
+		return APITokenView{}, "", errTokenNotAllowed
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 {
-		return sqlc.ApiToken{}, "", invalidArgument("name", errors.New("name must be 1-100 characters"))
+		return APITokenView{}, "", invalidArgument("name", errors.New("name must be 1-100 characters"))
 	}
 	if in.ExpiresInDays < 1 || in.ExpiresInDays > maxAPITokenDays {
-		return sqlc.ApiToken{}, "", invalidArgument("expires_in_days", fmt.Errorf("expires_in_days must be between 1 and %d", maxAPITokenDays))
+		return APITokenView{}, "", invalidArgument("expires_in_days", fmt.Errorf("expires_in_days must be between 1 and %d", maxAPITokenDays))
 	}
 	scopes := []string{}
 	for _, sc := range in.Scopes {
 		if sc != ScopeRead && sc != ScopeWrite {
-			return sqlc.ApiToken{}, "", invalidArgument("scopes", errors.New("scopes must be read or write"))
+			return APITokenView{}, "", invalidArgument("scopes", errors.New("scopes must be read or write"))
 		}
 		if !slices.Contains(scopes, sc) {
 			scopes = append(scopes, sc)
 		}
 	}
 	if len(scopes) == 0 {
-		return sqlc.ApiToken{}, "", invalidArgument("scopes", errors.New("at least one scope is required"))
+		return APITokenView{}, "", invalidArgument("scopes", errors.New("at least one scope is required"))
 	}
 	token, hash, err := auth.NewOpaqueToken(APITokenPrefix)
 	if err != nil {
-		return sqlc.ApiToken{}, "", err
+		return APITokenView{}, "", err
 	}
 	now := s.clock.Now()
 	var rec sqlc.ApiToken
@@ -118,14 +118,18 @@ func (s *AuthService) CreateAPIToken(ctx context.Context, id auth.Identity, in C
 		})
 	})
 	if err != nil {
-		return sqlc.ApiToken{}, "", fmt.Errorf("create API token: %w", err)
+		return APITokenView{}, "", fmt.Errorf("create API token: %w", err)
 	}
-	return rec, token, nil
+	return newAPITokenView(rec), token, nil
 }
 
 // ListAPITokens 返回当前用户有效的 API Token。
-func (s *AuthService) ListAPITokens(ctx context.Context, id auth.Identity) ([]sqlc.ApiToken, error) {
-	return s.store.Queries().ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: id.UserID, Now: ts(s.clock.Now())})
+func (s *AuthService) ListAPITokens(ctx context.Context, id auth.Identity) ([]APITokenView, error) {
+	rows, err := s.store.Queries().ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: id.UserID, Now: ts(s.clock.Now())})
+	if err != nil {
+		return nil, err
+	}
+	return newAPITokenViews(rows), nil
 }
 
 // RevokeAPIToken 吊销当前用户的一个 API Token；不属于该用户时 NOT_FOUND。以 API Token 调用时拒绝。

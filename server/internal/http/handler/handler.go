@@ -29,8 +29,8 @@ type AuthService interface {
 	Login(ctx context.Context, in service.LoginInput) (*service.Tokens, error)
 	Refresh(ctx context.Context, refreshToken string) (*service.Tokens, error)
 	Logout(ctx context.Context, refreshToken string) error
-	CreateAPIToken(ctx context.Context, id auth.Identity, in service.CreateAPITokenInput) (sqlc.ApiToken, string, error)
-	ListAPITokens(ctx context.Context, id auth.Identity) ([]sqlc.ApiToken, error)
+	CreateAPIToken(ctx context.Context, id auth.Identity, in service.CreateAPITokenInput) (service.APITokenView, string, error)
+	ListAPITokens(ctx context.Context, id auth.Identity) ([]service.APITokenView, error)
 	RevokeAPIToken(ctx context.Context, id auth.Identity, tokenID string) error
 	ChangePassword(ctx context.Context, id auth.Identity, current, next string) error
 	ListSessions(ctx context.Context, id auth.Identity) ([]service.Session, error)
@@ -57,8 +57,8 @@ type SAService interface {
 	Get(ctx context.Context, id string) (service.SAView, error)
 	Create(ctx context.Context, in service.SAInput) (service.SAView, error)
 	Update(ctx context.Context, id string, in service.SAInput) (service.SAView, error)
-	ListKeys(ctx context.Context, id string) ([]sqlc.ApiToken, error)
-	CreateKey(ctx context.Context, id string, in service.SAKeyInput) (sqlc.ApiToken, string, error)
+	ListKeys(ctx context.Context, id string) ([]service.APITokenView, error)
+	CreateKey(ctx context.Context, id string, in service.SAKeyInput) (service.APITokenView, string, error)
 	RevokeKey(ctx context.Context, id, keyID string) error
 }
 
@@ -148,7 +148,7 @@ type MemberService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.MemberPage, error)
 	Invite(ctx context.Context, in service.InviteInput) (*service.InviteResult, error)
 	Update(ctx context.Context, userID string, in service.MemberUpdate) (*service.TenantMember, error)
-	ListInvitations(ctx context.Context) ([]sqlc.TenantInvitation, error)
+	ListInvitations(ctx context.Context) ([]service.InvitationView, error)
 	RevokeInvitation(ctx context.Context, invitationID string) error
 	Preview(ctx context.Context, token string) (*service.InvitationPreview, error)
 	Accept(ctx context.Context, in service.AcceptInput) (*service.AcceptResult, error)
@@ -156,16 +156,16 @@ type MemberService interface {
 
 // CatalogService 是 Agent 目录与 Runtime 版本接口依赖的用例。
 type CatalogService interface {
-	ListAgents(ctx context.Context) ([]sqlc.AgentDefinition, error)
-	GetAgent(ctx context.Context, ref string) (sqlc.AgentDefinition, error)
-	UpdateAgent(ctx context.Context, ref string, in service.AgentUpdate) (sqlc.AgentDefinition, error)
+	ListAgents(ctx context.Context) ([]service.AgentView, error)
+	GetAgent(ctx context.Context, ref string) (service.AgentView, error)
+	UpdateAgent(ctx context.Context, ref string, in service.AgentUpdate) (service.AgentView, error)
 	ListAgentVersions(ctx context.Context, ref string) ([]service.AgentVersionView, error)
 	CreateAgentVersion(ctx context.Context, ref string, in service.CreateAgentVersionInput) (*service.AgentVersionView, error)
 	ListTenantAgents(ctx context.Context) ([]service.TenantAgentView, error)
 	UpdateTenantAgent(ctx context.Context, ref string, in service.TenantAgentUpdate) (service.TenantAgentView, error)
 	ChangeAgentVersion(ctx context.Context, ref, version string, in service.AgentVersionOp) (*service.AgentVersionView, error)
 	FetchAgentArtifacts(ctx context.Context, ref, version string, platforms []string, force bool) (*service.AgentVersionView, error)
-	UploadAgentArtifact(ctx context.Context, ref, version, platform string, body io.Reader) (*sqlc.AgentArtifact, error)
+	UploadAgentArtifact(ctx context.Context, ref, version, platform string, body io.Reader) (*service.AgentArtifactView, error)
 	GetAgentPackageSettings(ctx context.Context) (service.AgentPackageSettingsView, error)
 	UpdateAgentPackageSettings(ctx context.Context, in domain.AgentPackageSettingsUpdate) (service.AgentPackageSettingsView, error)
 	GetTenantAgentPackagePolicy(ctx context.Context) (service.TenantAgentPackagePolicyView, error)
