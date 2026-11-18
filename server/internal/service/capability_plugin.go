@@ -25,22 +25,6 @@ type PluginSecretRef struct {
 	SecretID string `json:"secret_id"`
 }
 
-// PluginView 是 Agent 插件与其下发方式、已发布的版本号、密钥选择。
-type PluginView struct {
-	sqlc.AgentPlugin
-	Mode           string
-	CurrentVersion int32
-	SecretRefs     []PluginSecretRef
-}
-
-// PluginVersionView 是插件版本与解析出的审查摘要。
-type PluginVersionView struct {
-	sqlc.ListAgentPluginVersionsRow
-	Manifest capability.Manifest
-	// UncoveredDomains 是该版本需要但尚未放行的域名（S3）。
-	UncoveredDomains []string
-}
-
 func pluginEntry(r sqlc.AgentPlugin) domain.CapabilityEntry {
 	return domain.CapabilityEntry{Type: domain.CapabilityPlugin, Scope: "tenant", Status: r.Status, Published: r.CurrentVersionID.Valid}
 }
@@ -56,14 +40,11 @@ func pluginViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID strin
 	}
 	out := make([]PluginView, 0, len(rows))
 	for _, r := range rows {
-		refs := []PluginSecretRef{}
-		if err := json.Unmarshal(r.SecretRefs, &refs); err != nil {
-			return nil, fmt.Errorf("decode secret refs of %s: %w", r.ID, err)
+		v, err := newPluginView(r, ownMode(pluginEntry(r), projectID, modes[capKey(domain.CapabilityPlugin, r.ID)]), versions[r.ID])
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, PluginView{
-			AgentPlugin: r, Mode: ownMode(pluginEntry(r), projectID, modes[capKey(domain.CapabilityPlugin, r.ID)]),
-			CurrentVersion: versions[r.ID], SecretRefs: refs,
-		})
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -270,11 +251,11 @@ func (s *CapabilityService) UpdateAgentPlugin(ctx context.Context, id string, in
 				if err != nil {
 					return err
 				}
-				v, err := pluginVersionView(sqlc.ListAgentPluginVersionsRow(version))
+				manifest, err := parsePluginManifest(version.ID, version.Manifest)
 				if err != nil {
 					return err
 				}
-				if err := checkRequiredPluginSecrets(v.Manifest.Env, *in.SecretRefs); err != nil {
+				if err := checkRequiredPluginSecrets(manifest.Env, *in.SecretRefs); err != nil {
 					return err
 				}
 			}
@@ -328,14 +309,6 @@ func (s *CapabilityService) DeleteAgentPlugin(ctx context.Context, id string) er
 	return nil
 }
 
-func pluginVersionView(r sqlc.ListAgentPluginVersionsRow) (PluginVersionView, error) {
-	v := PluginVersionView{ListAgentPluginVersionsRow: r}
-	if err := json.Unmarshal(r.Manifest, &v.Manifest); err != nil {
-		return v, fmt.Errorf("decode manifest of %s: %w", r.ID, err)
-	}
-	return v, nil
-}
-
 // ListAgentPluginVersions 返回插件的版本与审查摘要（租户管理员）。
 func (s *CapabilityService) ListAgentPluginVersions(ctx context.Context, id string) ([]PluginVersionView, error) {
 	var out []PluginVersionView
@@ -348,7 +321,7 @@ func (s *CapabilityService) ListAgentPluginVersions(ctx context.Context, id stri
 			return err
 		}
 		for _, r := range rows {
-			v, err := pluginVersionView(r)
+			v, err := newPluginVersionView(r)
 			if err != nil {
 				return err
 			}
@@ -399,7 +372,7 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 	if err != nil {
 		return PluginVersionView{}, err
 	}
-	var out PluginVersionView
+	var row sqlc.CreateAgentPluginVersionRow
 	err = s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 		if _, err := loadPlugin(ctx, q, a, id, true); err != nil {
 			return err
@@ -408,7 +381,7 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 		if err != nil {
 			return err
 		}
-		r, err := q.CreateAgentPluginVersion(ctx, sqlc.CreateAgentPluginVersionParams{
+		row, err = q.CreateAgentPluginVersion(ctx, sqlc.CreateAgentPluginVersionParams{
 			ID: ids.New(ids.AgentPluginVersion), TenantID: a.tenantID, PluginID: id, Version: next, Sha256: sum,
 			SizeBytes: int64(len(content)), Source: srcJSON, GitCommit: commit, Manifest: manifestJSON, Content: content,
 			CreatedBy: text(a.p.UserID),
@@ -416,7 +389,6 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 		if err != nil {
 			return err
 		}
-		out = PluginVersionView{ListAgentPluginVersionsRow: sqlc.ListAgentPluginVersionsRow(r), Manifest: manifest}
 		params := map[string]any{
 			"version": next, "sha256": sum, "source": src, "git_commit": commit,
 			"hooks": len(manifest.Hooks), "mcp_servers": len(manifest.MCPServers), "env": manifest.Env, "domains": manifest.Domains,
@@ -429,6 +401,11 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 	if err != nil {
 		return PluginVersionView{}, fmt.Errorf("create agent plugin version: %w", err)
 	}
+	out, err := newPluginVersionView(sqlc.ListAgentPluginVersionsRow(row))
+	if err != nil {
+		return PluginVersionView{}, err
+	}
+	out.Manifest = manifest
 	out.UncoveredDomains = s.uncovered(ctx, "", manifestTargets(out.Manifest))
 	return out, nil
 }
@@ -457,11 +434,11 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 		if err != nil {
 			return err
 		}
-		v, err := pluginVersionView(sqlc.ListAgentPluginVersionsRow(row))
+		manifest, err := parsePluginManifest(row.ID, row.Manifest)
 		if err != nil {
 			return err
 		}
-		targets, err := selectTargets(manifestTargets(v.Manifest), allowDomains)
+		targets, err := selectTargets(manifestTargets(manifest), allowDomains)
 		if err != nil {
 			return err // 在发布前校验要一并放行的域名
 		}
@@ -472,7 +449,7 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 		if _, err := checkPluginSecrets(ctx, q, a.tenantID, refs); err != nil {
 			return err
 		}
-		if err := checkRequiredPluginSecrets(v.Manifest.Env, refs); err != nil {
+		if err := checkRequiredPluginSecrets(manifest.Env, refs); err != nil {
 			return err
 		}
 		if err := q.ApproveAgentPluginVersion(ctx, sqlc.ApproveAgentPluginVersionParams{TenantID: a.tenantID, ID: versionID, ApprovedBy: text(a.p.UserID)}); err != nil {
@@ -498,8 +475,8 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "approveAgentPluginVersion", ResourceType: "agent_plugin", ResourceID: pluginID,
 			Params: map[string]any{
-				"version_id": versionID, "version": v.Version, "sha256": v.Sha256, "hooks": len(v.Manifest.Hooks),
-				"domains": v.Manifest.Domains,
+				"version_id": versionID, "version": row.Version, "sha256": row.Sha256, "hooks": len(manifest.Hooks),
+				"domains": manifest.Domains,
 			},
 		})
 	})
