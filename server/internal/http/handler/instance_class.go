@@ -5,14 +5,13 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // InstanceClassService 是实例规格接口依赖的用例。
 type InstanceClassService interface {
-	List(ctx context.Context, projectID string) ([]sqlc.InstanceClass, error)
-	Create(ctx context.Context, in service.InstanceClassInput) (sqlc.InstanceClass, error)
-	Update(ctx context.Context, id string, in service.InstanceClassInput) (sqlc.InstanceClass, error)
+	List(ctx context.Context, projectID string) ([]service.InstanceClassView, error)
+	Create(ctx context.Context, in service.InstanceClassInput) (service.InstanceClassView, error)
+	Update(ctx context.Context, id string, in service.InstanceClassInput) (service.InstanceClassView, error)
 	Delete(ctx context.Context, id string) error
 }
 
@@ -77,10 +76,10 @@ func instanceClassInput(b gen.InstanceClassInput) service.InstanceClassInput {
 	return in
 }
 
-func instanceClassDTO(c sqlc.InstanceClass) gen.InstanceClass {
+func instanceClassDTO(c service.InstanceClassView) gen.InstanceClass {
 	return gen.InstanceClass{
-		Id: c.ID, Key: c.Key, Name: c.Name, CpuMillis: c.CpuMillis, MemoryBytes: c.MemoryBytes, DiskBytes: c.DiskBytes,
+		Id: c.ID, Key: c.Key, Name: c.Name, CpuMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes, DiskBytes: c.DiskBytes,
 		SandboxLevel: gen.InstanceClassSandboxLevel(c.SandboxLevel), AllowedTargetTypes: c.AllowedTargetTypes,
-		AllowedProjectIds: c.AllowedProjectIds, Default: c.IsDefault,
+		AllowedProjectIds: c.AllowedProjectIDs, Default: c.Default,
 	}
 }
