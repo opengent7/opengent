@@ -45,7 +45,6 @@ var storeTypeAllowlist = map[string]bool{
 	"relay_settings.go":       true,
 	"runtime_rollout.go":      true,
 	"runtime_verification.go": true,
-	"secret.go":               true,
 	"service_account.go":      true,
 	"signup.go":               true,
 	"store_compat.go":         true,
