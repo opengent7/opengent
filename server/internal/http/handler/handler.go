@@ -132,10 +132,10 @@ type BrandAssetService interface {
 type ProjectService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.ProjectPage, error)
 	Stats(ctx context.Context, projectID string) (memberCount, instanceCount int64, err error)
-	Get(ctx context.Context, projectID string) (sqlc.Project, string, error)
-	Update(ctx context.Context, projectID string, in service.ProjectUpdate) (sqlc.Project, error)
-	Create(ctx context.Context, in service.CreateProjectInput) (sqlc.Project, error)
-	ChangeStatus(ctx context.Context, projectID, op string) (sqlc.Project, error)
+	Get(ctx context.Context, projectID string) (service.ProjectView, string, error)
+	Update(ctx context.Context, projectID string, in service.ProjectUpdate) (service.ProjectView, error)
+	Create(ctx context.Context, in service.CreateProjectInput) (service.ProjectView, error)
+	ChangeStatus(ctx context.Context, projectID, op string) (service.ProjectView, error)
 	Delete(ctx context.Context, projectID string) error
 	ListMembers(ctx context.Context, projectID string) ([]service.ProjectMember, error)
 	AddMember(ctx context.Context, projectID, userID, role string) (*service.ProjectMember, error)

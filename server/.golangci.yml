@@ -74,7 +74,6 @@ linters:
             "!**/internal/http/handler/me.go",
             "!**/internal/http/handler/member.go",
             "!**/internal/http/handler/model_gateway.go",
-            "!**/internal/http/handler/project.go",
             "!**/internal/http/handler/relay_settings.go",
             "!**/internal/http/handler/runtime_verification.go",
             "!**/internal/http/handler/secret.go",
