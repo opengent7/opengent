@@ -156,16 +156,16 @@ type MemberService interface {
 
 // CatalogService 是 Agent 目录与 Runtime 版本接口依赖的用例。
 type CatalogService interface {
-	ListAgents(ctx context.Context) ([]sqlc.AgentDefinition, error)
-	GetAgent(ctx context.Context, ref string) (sqlc.AgentDefinition, error)
-	UpdateAgent(ctx context.Context, ref string, in service.AgentUpdate) (sqlc.AgentDefinition, error)
+	ListAgents(ctx context.Context) ([]service.AgentView, error)
+	GetAgent(ctx context.Context, ref string) (service.AgentView, error)
+	UpdateAgent(ctx context.Context, ref string, in service.AgentUpdate) (service.AgentView, error)
 	ListAgentVersions(ctx context.Context, ref string) ([]service.AgentVersionView, error)
 	CreateAgentVersion(ctx context.Context, ref string, in service.CreateAgentVersionInput) (*service.AgentVersionView, error)
 	ListTenantAgents(ctx context.Context) ([]service.TenantAgentView, error)
 	UpdateTenantAgent(ctx context.Context, ref string, in service.TenantAgentUpdate) (service.TenantAgentView, error)
 	ChangeAgentVersion(ctx context.Context, ref, version string, in service.AgentVersionOp) (*service.AgentVersionView, error)
 	FetchAgentArtifacts(ctx context.Context, ref, version string, platforms []string, force bool) (*service.AgentVersionView, error)
-	UploadAgentArtifact(ctx context.Context, ref, version, platform string, body io.Reader) (*sqlc.AgentArtifact, error)
+	UploadAgentArtifact(ctx context.Context, ref, version, platform string, body io.Reader) (*service.AgentArtifactView, error)
 	GetAgentPackageSettings(ctx context.Context) (service.AgentPackageSettingsView, error)
 	UpdateAgentPackageSettings(ctx context.Context, in domain.AgentPackageSettingsUpdate) (service.AgentPackageSettingsView, error)
 	GetTenantAgentPackagePolicy(ctx context.Context) (service.TenantAgentPackagePolicyView, error)

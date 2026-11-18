@@ -439,7 +439,7 @@ func (a *API) GetInstanceAgentVersions(ctx context.Context, req gen.GetInstanceA
 				ch = "stable"
 			}
 			o.Versions = append(o.Versions, gen.InstanceAgentVersionOption{
-				Version: v.Version, Channel: gen.InstanceAgentVersionOptionChannel(ch), Ready: v.Ready, ReleasedAt: timePtr(v.ReleasedAt),
+				Version: v.Version, Channel: gen.InstanceAgentVersionOptionChannel(ch), Ready: v.Ready, ReleasedAt: v.ReleasedAt,
 			})
 		}
 		out.Agents = append(out.Agents, o)

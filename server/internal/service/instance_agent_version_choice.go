@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -41,7 +41,8 @@ type AgentVersionChoiceAgent struct {
 // AgentVersionChoiceOption 是一个可选的版本。
 type AgentVersionChoiceOption struct {
 	Version, Channel string
-	ReleasedAt       pgtype.Timestamptz
+	// ReleasedAt 是发布时间（UTC）；没有发布过时为 nil。
+	ReleasedAt *time.Time
 	// Ready 表示已有就绪的制品。
 	Ready bool
 }
@@ -188,7 +189,7 @@ func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Querie
 		}
 		for _, v := range p.options {
 			ag.Versions = append(ag.Versions, AgentVersionChoiceOption{
-				Version: v.Version, Channel: v.Channel, ReleasedAt: byID[v.ID].ReleasedAt, Ready: ready[v.ID],
+				Version: v.Version, Channel: v.Channel, ReleasedAt: utcTimePtr(byID[v.ID].ReleasedAt), Ready: ready[v.ID],
 			})
 		}
 		out.Agents = append(out.Agents, ag)
