@@ -478,7 +478,8 @@ func (s *CustomImageService) Deprecate(ctx context.Context, id string) (CustomIm
 
 // CustomImageScanReport 是构建的漏洞扫描报告。
 type CustomImageScanReport struct {
-	Build           sqlc.CustomImageBuild
+	// Build 只有构建记录的列（扫描摘要见 Summary）。
+	Build           CustomImageBuildView
 	Summary         map[string]any
 	Waiver          *CustomImageScanWaiver
 	Vulnerabilities []domain.Vulnerability
@@ -514,7 +515,7 @@ func (s *CustomImageService) GetScan(ctx context.Context, buildID, severity, lay
 		if err := json.Unmarshal(b.ScanFindings, &all); err != nil {
 			return err
 		}
-		out = CustomImageScanReport{Build: b, Summary: map[string]any{}, Waiver: scanWaiver(b.ScanWaiver), Vulnerabilities: []domain.Vulnerability{}}
+		out = CustomImageScanReport{Build: newCustomImageBuildView(b), Summary: map[string]any{}, Waiver: scanWaiver(b.ScanWaiver), Vulnerabilities: []domain.Vulnerability{}}
 		if err := json.Unmarshal(b.ScanSummary, &out.Summary); err != nil {
 			return err
 		}

@@ -350,7 +350,7 @@ func upgradeImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, inst 
 
 // ProjectImages 是 GET /projects/{project}/images 的结果。
 type ProjectImages struct {
-	Items []sqlc.CustomImage
+	Items []ProjectImageView
 	// ProjectDefault / TenantDefault 是配置的默认镜像（可能已不可选）；EffectiveDefault 是不显式选择时实际使用的镜像
 	// （空为平台标准镜像），EffectiveSource 是其来源。
 	ProjectDefault, TenantDefault     string
@@ -381,10 +381,10 @@ func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID st
 		if err != nil {
 			return err
 		}
-		out.Items = []sqlc.CustomImage{}
+		out.Items = []ProjectImageView{}
 		for _, r := range rows {
 			if imageOption(r, project.ID).Unselectable() == "" {
-				out.Items = append(out.Items, r)
+				out.Items = append(out.Items, newProjectImageView(r))
 			}
 		}
 		defaults, err := q.ListTenantImageDefaults(ctx, sqlc.ListTenantImageDefaultsParams{TenantID: a.tenantID, ProjectID: project.ID})
