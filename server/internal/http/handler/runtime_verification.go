@@ -2,10 +2,9 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/service"
 )
 
 // VerifyRuntime starts automatic verification in the configured project.
@@ -14,11 +13,7 @@ func (a *API) VerifyRuntime(ctx context.Context, req gen.VerifyRuntimeRequestObj
 	if err != nil {
 		return nil, err
 	}
-	dto, err := runtimeVerificationDTO(v)
-	if err != nil {
-		return nil, err
-	}
-	return gen.VerifyRuntime202JSONResponse(dto), nil
+	return gen.VerifyRuntime202JSONResponse(runtimeVerificationDTO(v)), nil
 }
 
 // ListRuntimeVerifications returns the latest reports first.
@@ -29,20 +24,24 @@ func (a *API) ListRuntimeVerifications(ctx context.Context, req gen.ListRuntimeV
 	}
 	out := gen.ListRuntimeVerifications200JSONResponse{Items: make([]gen.RuntimeVerification, 0, len(page.Items)), NextPageToken: &page.NextPageToken}
 	for _, v := range page.Items {
-		dto, err := runtimeVerificationDTO(v)
-		if err != nil {
-			return nil, err
-		}
-		out.Items = append(out.Items, dto)
+		out.Items = append(out.Items, runtimeVerificationDTO(v))
 	}
 	return out, nil
 }
 
-func runtimeVerificationDTO(v sqlc.RuntimeVerification) (gen.RuntimeVerification, error) {
-	out := gen.RuntimeVerification{Id: v.ID, RuntimeVersionId: v.RuntimeVersionID, Status: gen.RuntimeVerificationStatus(v.Status), TenantId: v.TenantID, Error: v.Error, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt.Time, UpdatedAt: v.UpdatedAt.Time, FinishedAt: timePtr(v.FinishedAt)}
-	if v.InstanceID.Valid {
-		out.InstanceId = &v.InstanceID.String
+func runtimeVerificationDTO(v service.RuntimeVerificationView) gen.RuntimeVerification {
+	out := gen.RuntimeVerification{
+		Id: v.ID, RuntimeVersionId: v.RuntimeVersionID, Status: gen.RuntimeVerificationStatus(v.Status), TenantId: v.TenantID,
+		InstanceId: optString(v.InstanceID), Error: v.Error, CreatedBy: v.CreatedBy,
+		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, FinishedAt: v.FinishedAt,
+		Report: gen.RuntimeVerificationReport{StartedAt: v.Report.StartedAt, DurationMs: v.Report.DurationMS},
 	}
-	err := json.Unmarshal(v.Report, &out.Report)
-	return out, err
+	// 报告中没有 checks 时保持输出 null（与直接解码报告时一致）。
+	if v.Report.Checks != nil {
+		out.Report.Checks = make([]gen.RuntimeVerificationCheck, 0, len(v.Report.Checks))
+		for _, c := range v.Report.Checks {
+			out.Report.Checks = append(out.Report.Checks, gen.RuntimeVerificationCheck{Name: c.Name, Status: gen.RuntimeVerificationCheckStatus(c.Status), Detail: c.Detail})
+		}
+	}
+	return out
 }
