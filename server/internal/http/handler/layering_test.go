@@ -20,7 +20,6 @@ var storeTypePkgs = map[string]bool{
 // （嵌入的行、类型为行或 pgtype 的字段）。迁移一个领域就删掉对应的文件；不要再往列表里添加。
 var storeTypeAllowlist = map[string]bool{
 	"break_glass.go":  true,
-	"capability.go":   true,
 	"handler.go":      true,
 	"store_compat.go": true,
 	"target.go":       true,
