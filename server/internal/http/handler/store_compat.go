@@ -17,8 +17,6 @@ func timePtr(t pgtype.Timestamptz) *time.Time {
 	return &v
 }
 
-func utcPtr(t pgtype.Timestamptz) *time.Time { return timePtr(t) }
-
 func textPtr(t pgtype.Text) *string {
 	if !t.Valid {
 		return nil

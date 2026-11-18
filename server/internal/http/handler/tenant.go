@@ -9,7 +9,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // GetTenant 返回租户详情。租户由租户中间件按路径参数解析，handler 不再读取 req.Tenant。
@@ -121,26 +120,18 @@ func (a *API) ListPlans(ctx context.Context, _ gen.ListPlansRequestObject) (gen.
 	}
 	resp := gen.ListPlans200JSONResponse{Items: make([]gen.Plan, 0, len(plans))}
 	for _, p := range plans {
-		item, err := planDTO(p)
-		if err != nil {
-			return nil, err
-		}
-		resp.Items = append(resp.Items, item)
+		resp.Items = append(resp.Items, planDTO(p))
 	}
 	return resp, nil
 }
 
-func planDTO(p sqlc.Plan) (gen.Plan, error) {
-	q, err := domain.ParsePlanQuotas(p.DefaultQuotas, p.ImageQuotas)
-	if err != nil {
-		return gen.Plan{}, err
-	}
-	item := gen.Plan{Id: p.ID, Key: p.Key, Name: p.Name, DefaultQuotas: quotasDTO(q), IsDefault: p.IsDefault, AllowSaasSandbox: &p.AllowSaasSandbox, SelfService: &p.SelfService, AllowRelay: &p.AllowRelay}
-	if p.MaxProjects.Valid {
-		n := int(p.MaxProjects.Int32)
+func planDTO(p service.PlanView) gen.Plan {
+	item := gen.Plan{Id: p.ID, Key: p.Key, Name: p.Name, DefaultQuotas: quotasDTO(p.DefaultQuotas), IsDefault: p.IsDefault, AllowSaasSandbox: &p.AllowSaaSSandbox, SelfService: &p.SelfService, AllowRelay: &p.AllowRelay}
+	if p.MaxProjects != nil {
+		n := int(*p.MaxProjects)
 		item.MaxProjects = &n
 	}
-	return item, nil
+	return item
 }
 
 func statusReason(b *gen.TenantStatusChange) string {
@@ -151,16 +142,15 @@ func statusReason(b *gen.TenantStatusChange) string {
 }
 
 func tenantDTO(v *service.TenantView) gen.Tenant {
-	t := v.Tenant
 	var window *gen.MaintenanceWindow
 	if w := v.MaintenanceWindow; w != nil {
 		window = &gen.MaintenanceWindow{Days: w.Days, Start: w.Start, DurationMinutes: w.DurationMinutes}
 	}
 	return gen.Tenant{
 		MaintenanceWindow: window,
-		Id:                t.ID, Slug: t.Slug, Name: t.Name, Status: gen.TenantStatus(t.Status), PlanId: t.PlanID,
-		DefaultLocale: gen.TenantDefaultLocale(t.DefaultLocale), DefaultTimezone: t.DefaultTimezone,
-		QuotaOverrides: quotasDTO(v.Overrides), Quotas: quotasDTO(v.Quotas), CreatedAt: t.CreatedAt.Time,
+		Id:                v.ID, Slug: v.Slug, Name: v.Name, Status: gen.TenantStatus(v.Status), PlanId: v.PlanID,
+		DefaultLocale: gen.TenantDefaultLocale(v.DefaultLocale), DefaultTimezone: v.DefaultTimezone,
+		QuotaOverrides: quotasDTO(v.Overrides), Quotas: quotasDTO(v.Quotas), CreatedAt: v.CreatedAt,
 		Branding: brandingDTO(v.Branding),
 		SecurityPolicy: withBackendCostSwitches(withVisibilitySwitches(withRestartSwitches(withContinuationSwitches(withModelKeySwitches(withRuntimeSwitches(gen.TenantSecurityPolicy{
 			MinSandboxLevel:           gen.TenantSecurityPolicyMinSandboxLevel(v.SecurityPolicy.MinSandboxLevel),
@@ -174,7 +164,7 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 		}, v.SecurityPolicy.RuntimeSwitches, v.SecurityPolicy.SandboxSwitches), v.SecurityPolicy.ModelKeySwitches),
 			v.SecurityPolicy.ModelContinuationSwitches), v.SecurityPolicy.ModelRestartSwitches), v.SecurityPolicy.VisibilitySwitches),
 			v.SecurityPolicy.BackendCostSwitches),
-		DeleteAfter: timePtr(t.DeleteAfter), DefaultCustomImageId: optString(t.DefaultCustomImageID.String),
+		DeleteAfter: v.DeleteAfter, DefaultCustomImageId: optString(v.DefaultCustomImageID),
 	}
 }
 

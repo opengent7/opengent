@@ -377,7 +377,7 @@ func (s *CustomImageService) newRevision(ctx context.Context, q *sqlc.Queries, a
 	if err != nil {
 		return sqlc.CustomImageRevision{}, err
 	}
-	policy, err := domain.ParseImagePolicy(view.Tenant.ImagePolicy)
+	policy, err := domain.ParseImagePolicy(view.row.ImagePolicy)
 	if err != nil {
 		return sqlc.CustomImageRevision{}, err
 	}

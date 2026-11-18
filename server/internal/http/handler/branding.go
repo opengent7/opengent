@@ -98,7 +98,7 @@ func brandingDTO(b domain.Branding) gen.Branding {
 func brandAssetDTO(a *service.BrandAsset) gen.BrandAsset {
 	return gen.BrandAsset{
 		Id: a.ID, ContentType: a.ContentType, SizeBytes: a.SizeBytes, Sha256: a.SHA256,
-		Url: "/api/v1/brand-assets/" + a.ID, CreatedAt: a.CreatedAt.Time.UTC(),
+		Url: "/api/v1/brand-assets/" + a.ID, CreatedAt: a.CreatedAt,
 	}
 }
 

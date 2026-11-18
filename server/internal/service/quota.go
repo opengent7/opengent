@@ -41,11 +41,11 @@ func loadLimits(ctx context.Context, q *sqlc.Queries, project sqlc.Project, owne
 
 // memberLimits 返回成员的生效配额：套餐默认值 < 租户管理员设置的成员默认值 < 该成员的单独配额。
 func memberLimits(ctx context.Context, q *sqlc.Queries, view *TenantView, userID string) (domain.Limits, error) {
-	defaults, err := domain.ParseLimits(view.Tenant.MemberQuotaDefaults)
+	defaults, err := domain.ParseLimits(view.row.MemberQuotaDefaults)
 	if err != nil {
-		return domain.Limits{}, fmt.Errorf("tenant %s member defaults: %w", view.Tenant.ID, err)
+		return domain.Limits{}, fmt.Errorf("tenant %s member defaults: %w", view.ID, err)
 	}
-	raw, err := q.GetMembershipQuota(ctx, sqlc.GetMembershipQuotaParams{TenantID: view.Tenant.ID, UserID: userID})
+	raw, err := q.GetMembershipQuota(ctx, sqlc.GetMembershipQuotaParams{TenantID: view.ID, UserID: userID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return domain.Limits{}, err
 	}
@@ -164,7 +164,7 @@ func (s *QuotaService) Tenant(ctx context.Context) (*TenantQuota, error) {
 		if err != nil {
 			return err
 		}
-		admin, err := domain.ParseLimits(view.Tenant.MemberQuotaDefaults)
+		admin, err := domain.ParseLimits(view.row.MemberQuotaDefaults)
 		if err != nil {
 			return err
 		}
