@@ -15,9 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// PoolGrant 是平台资源池机器的一条分配（M6 R）。
-type PoolGrant = sqlc.ListPoolGrantsRow
-
 // CreatePoolGrantInput 是分配参数：TenantID 与 PlanID 二选一。
 type CreatePoolGrantInput struct {
 	TargetID, TenantID, PlanID string
@@ -25,18 +22,22 @@ type CreatePoolGrantInput struct {
 
 // ListPoolGrants 列出资源池分配（超级管理员）；targetID 非空时只列这台机器的。
 func (s *PlatformService) ListPoolGrants(ctx context.Context, targetID string) ([]PoolGrant, error) {
-	var out []PoolGrant
+	var rows []sqlc.ListPoolGrantsRow
 	err := s.platform(ctx, authz.PlatformManagePool, func(q *sqlc.Queries, _ string) error {
 		arg := pgtype.Text{}
 		if targetID != "" {
 			arg = text(targetID)
 		}
 		var err error
-		out, err = q.ListPoolGrants(ctx, arg)
+		rows, err = q.ListPoolGrants(ctx, arg)
 		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list pool grants: %w", err)
+	}
+	out := make([]PoolGrant, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, newPoolGrant(r))
 	}
 	return out, nil
 }
@@ -88,9 +89,10 @@ func (s *PlatformService) CreatePoolGrant(ctx context.Context, in CreatePoolGran
 		if err != nil {
 			return err
 		}
-		for i := range rows {
-			if rows[i].ID == g.ID {
-				out = &rows[i]
+		for _, r := range rows {
+			if r.ID == g.ID {
+				v := newPoolGrant(r)
+				out = &v
 			}
 		}
 		if out == nil {

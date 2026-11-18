@@ -43,12 +43,12 @@ func (a *API) DeletePoolGrant(ctx context.Context, req gen.DeletePoolGrantReques
 }
 
 func poolGrantDTO(g *service.PoolGrant) gen.PoolGrant {
-	out := gen.PoolGrant{Id: g.ID, TargetId: g.TargetID, TargetName: g.TargetName, CreatedAt: g.CreatedAt.Time}
-	if g.TenantID.Valid {
-		out.TenantId, out.TenantName = &g.TenantID.String, &g.TenantName
+	out := gen.PoolGrant{Id: g.ID, TargetId: g.TargetID, TargetName: g.TargetName, CreatedAt: g.CreatedAt}
+	if g.TenantID != "" {
+		out.TenantId, out.TenantName = &g.TenantID, &g.TenantName
 	}
-	if g.PlanID.Valid {
-		out.PlanId, out.PlanName = &g.PlanID.String, &g.PlanName
+	if g.PlanID != "" {
+		out.PlanId, out.PlanName = &g.PlanID, &g.PlanName
 	}
 	return out
 }
