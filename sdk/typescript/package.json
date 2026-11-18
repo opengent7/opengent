@@ -2,7 +2,7 @@
   "name": "@opengent/sdk",
   "version": "0.1.7",
   "description": "OpenGent Platform API client",
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "sideEffects": false,
   "main": "./dist/index.cjs",

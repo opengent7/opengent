@@ -48,3 +48,7 @@ make test-int                      # 涉及 store、service、provider 时（需
 ## 安全问题
 
 请不要在公开 Issue 中报告安全漏洞，流程见 [`SECURITY.md`](SECURITY.md)。
+
+## 许可证
+
+提交到本仓库的贡献以与项目相同的 [AGPL-3.0-only](LICENSE) 授权。`t3code/` 子模块的修改遵循其自身的 MIT 许可证。
