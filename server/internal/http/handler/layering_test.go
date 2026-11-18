@@ -42,7 +42,6 @@ var storeTypeAllowlist = map[string]bool{
 	"notification.go":         true,
 	"platform.go":             true,
 	"pool_grant.go":           true,
-	"project.go":              true,
 	"relay_settings.go":       true,
 	"runtime_rollout.go":      true,
 	"runtime_verification.go": true,

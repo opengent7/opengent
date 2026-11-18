@@ -5,7 +5,6 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // ListProjects 返回调用者可见的项目。
@@ -69,15 +68,13 @@ func (a *API) UpdateProject(ctx context.Context, req gen.UpdateProjectRequestObj
 }
 
 // projectDTO 转换项目；role 是调用者在项目中的角色（空表示不是成员）。
-func projectDTO(p sqlc.Project, role string, memberCount, instanceCount int64) gen.Project {
+func projectDTO(p service.ProjectView, role string, memberCount, instanceCount int64) gen.Project {
 	out := gen.Project{
 		Id: p.ID, Slug: p.Slug, Name: p.Name, Description: p.Description,
-		Status: gen.ProjectStatus(p.Status), CreatedAt: p.CreatedAt.Time,
+		Status: gen.ProjectStatus(p.Status), CreatedAt: p.CreatedAt,
 		MemberCount: memberCount, InstanceCount: instanceCount, MemberImageChoice: &p.MemberImageChoice,
 		StandardImageChoice: &p.StandardImageChoice, ModelKeyIssuers: enumPtr(gen.ProjectModelKeyIssuers(p.ModelKeyIssuers)),
-	}
-	if p.DefaultCustomImageID.Valid {
-		out.DefaultCustomImageId = &p.DefaultCustomImageID.String
+		DefaultCustomImageId: optString(p.DefaultCustomImageID),
 	}
 	if role != "" {
 		r := gen.ProjectMyRole(role)
