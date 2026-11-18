@@ -71,19 +71,19 @@ func portsText(ports []int32) string {
 
 // CreateRequest 提交放行申请（项目管理员）：申请的必须是放行规则，云元数据地址不接受；已被租户白名单覆盖的不需要申请。
 // 通知本租户的租户管理员（站内信 + 邮件）。
-func (s *EgressService) CreateRequest(ctx context.Context, in EgressRequestInput) (sqlc.EgressRuleRequest, error) {
+func (s *EgressService) CreateRequest(ctx context.Context, in EgressRequestInput) (EgressRuleRequestView, error) {
 	in.Reason = strings.TrimSpace(in.Reason)
 	if in.Reason == "" || utf8.RuneCountInString(in.Reason) > 1000 {
-		return sqlc.EgressRuleRequest{}, invalidArgument("reason", errors.New("reason is required (at most 1000 characters)"))
+		return EgressRuleRequestView{}, invalidArgument("reason", errors.New("reason is required (at most 1000 characters)"))
 	}
 	in.Rule.Action = "allow"
 	rule, err := in.Rule.Normalize()
 	if err != nil {
-		return sqlc.EgressRuleRequest{}, egressRuleErr(err)
+		return EgressRuleRequestView{}, egressRuleErr(err)
 	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.EgressRuleRequest{}, err
+		return EgressRuleRequestView{}, err
 	}
 	var (
 		out   sqlc.EgressRuleRequest
@@ -136,10 +136,10 @@ func (s *EgressService) CreateRequest(ctx context.Context, in EgressRequestInput
 		})
 	})
 	if err != nil {
-		return sqlc.EgressRuleRequest{}, fmt.Errorf("create egress request: %w", err)
+		return EgressRuleRequestView{}, fmt.Errorf("create egress request: %w", err)
 	}
 	s.sendMails(ctx, mails)
-	return out, nil
+	return newEgressRuleRequestView(out), nil
 }
 
 // notifyAdmins 为每位租户管理员写站内信（同一事务），返回提交后要发送的邮件。
@@ -199,7 +199,7 @@ func (s *EgressService) sendMails(ctx context.Context, mails []pendingMail) {
 }
 
 // ListRequests 返回申请：不指定项目时只有租户管理员可以查看全部；指定项目时项目成员可以查看。
-func (s *EgressService) ListRequests(ctx context.Context, projectID, status string) ([]sqlc.EgressRuleRequest, error) {
+func (s *EgressService) ListRequests(ctx context.Context, projectID, status string) ([]EgressRuleRequestView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -222,7 +222,7 @@ func (s *EgressService) ListRequests(ctx context.Context, projectID, status stri
 	if err != nil {
 		return nil, fmt.Errorf("list egress requests: %w", err)
 	}
-	return out, nil
+	return newEgressRuleRequestViews(out), nil
 }
 
 // hideTenantRuleIDs 在隐藏租户级出站规则（第 197 项）时去掉申请上指向租户级规则（或已不存在的规则）的 rule_id（第 332 项）：不能管理
@@ -255,26 +255,26 @@ func hideTenantRuleIDs(ctx context.Context, q *sqlc.Queries, tenantID string, re
 }
 
 // Approve 批准申请（租户管理员）：按申请（或批准时修改后）的范围创建规则，可升级为租户级；60 秒内下发。通知申请人。
-func (s *EgressService) Approve(ctx context.Context, requestID string, d EgressDecision) (sqlc.EgressRuleRequest, error) {
+func (s *EgressService) Approve(ctx context.Context, requestID string, d EgressDecision) (EgressRuleRequestView, error) {
 	return s.decide(ctx, requestID, "approved", "", &d)
 }
 
 // Reject 拒绝申请（租户管理员），必须填写原因。通知申请人。
-func (s *EgressService) Reject(ctx context.Context, requestID, reason string) (sqlc.EgressRuleRequest, error) {
+func (s *EgressService) Reject(ctx context.Context, requestID, reason string) (EgressRuleRequestView, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || utf8.RuneCountInString(reason) > 1000 {
-		return sqlc.EgressRuleRequest{}, invalidArgument("reason", errors.New("a rejection reason is required (at most 1000 characters)"))
+		return EgressRuleRequestView{}, invalidArgument("reason", errors.New("a rejection reason is required (at most 1000 characters)"))
 	}
 	return s.decide(ctx, requestID, "rejected", reason, nil)
 }
 
-func (s *EgressService) decide(ctx context.Context, requestID, status, reason string, d *EgressDecision) (sqlc.EgressRuleRequest, error) {
+func (s *EgressService) decide(ctx context.Context, requestID, status, reason string, d *EgressDecision) (EgressRuleRequestView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.EgressRuleRequest{}, err
+		return EgressRuleRequestView{}, err
 	}
 	if err := authz.CanTenant(p, authz.EgressManage); err != nil {
-		return sqlc.EgressRuleRequest{}, err
+		return EgressRuleRequestView{}, err
 	}
 	var (
 		out   sqlc.EgressRuleRequest
@@ -339,10 +339,10 @@ func (s *EgressService) decide(ctx context.Context, requestID, status, reason st
 		return s.audit.Record(ctx, q, audit.Entry{Action: action, ResourceType: "egress_rule_request", ResourceID: r.ID, Params: params})
 	})
 	if err != nil {
-		return sqlc.EgressRuleRequest{}, fmt.Errorf("%s egress request %s: %w", status, requestID, err)
+		return EgressRuleRequestView{}, fmt.Errorf("%s egress request %s: %w", status, requestID, err)
 	}
 	s.sendMails(ctx, mails)
-	return out, nil
+	return newEgressRuleRequestView(out), nil
 }
 
 func (s *EgressService) notifyRequester(ctx context.Context, q *sqlc.Queries, r sqlc.EgressRuleRequest, rule domain.EgressRule, approved bool, reason string) ([]pendingMail, error) {
