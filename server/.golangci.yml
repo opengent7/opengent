@@ -66,14 +66,11 @@ linters:
             "!**/internal/http/handler/audit_log.go",
             "!**/internal/http/handler/break_glass.go",
             "!**/internal/http/handler/capability.go",
-            "!**/internal/http/handler/desktop_release.go",
             "!**/internal/http/handler/handler.go",
             "!**/internal/http/handler/me.go",
             "!**/internal/http/handler/member.go",
-            "!**/internal/http/handler/relay_settings.go",
             "!**/internal/http/handler/store_compat.go",
             "!**/internal/http/handler/target.go",
-            "!**/internal/http/handler/tenant_domain.go",
           ]
           deny:
             - pkg: github.com/opengent7/opengent/server/internal/store/sqlc

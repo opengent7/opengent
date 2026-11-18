@@ -5,16 +5,14 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-func tenantDomainDTO(d sqlc.TenantDomain) gen.TenantDomain {
-	name, value := service.TenantDomainTXT(d)
+func tenantDomainDTO(d service.TenantDomainView) gen.TenantDomain {
 	return gen.TenantDomain{
 		Id: d.ID, TenantId: d.TenantID, Domain: d.Domain,
-		VerificationToken: d.VerificationToken, Status: gen.TenantDomainStatus(d.Status), AutoJoin: d.AutoJoin, RequireSso: d.RequireSso,
-		VerifiedAt: timePtr(d.VerifiedAt), CreatedBy: d.CreatedBy,
-		CreatedAt: d.CreatedAt.Time, UpdatedAt: d.UpdatedAt.Time, TxtRecordName: name, TxtRecordValue: value,
+		VerificationToken: d.VerificationToken, Status: gen.TenantDomainStatus(d.Status), AutoJoin: d.AutoJoin, RequireSso: d.RequireSSO,
+		VerifiedAt: d.VerifiedAt, CreatedBy: d.CreatedBy,
+		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, TxtRecordName: d.TXTRecordName, TxtRecordValue: d.TXTRecordValue,
 	}
 }
 
@@ -81,5 +79,5 @@ func (a *API) GetSSORoute(ctx context.Context, req gen.GetSSORouteRequestObject)
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetSSORoute200JSONResponse{TenantSlug: route.TenantSlug, RequireSso: route.RequireSso}, nil
+	return gen.GetSSORoute200JSONResponse{TenantSlug: route.TenantSlug, RequireSso: route.RequireSSO}, nil
 }
