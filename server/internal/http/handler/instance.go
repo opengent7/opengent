@@ -9,23 +9,22 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // InstanceService 是实例接口依赖的用例。
 type InstanceService interface {
 	Upgrade(ctx context.Context, instanceID string, in service.UpgradeInput, idempotencyKey string) (*service.UpgradeResult, error)
-	LifecycleTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]service.InstanceTimes, error)
+	LifecycleTimes(ctx context.Context, insts []service.InstanceView) (map[string]service.InstanceTimes, error)
 	List(ctx context.Context, f service.InstanceFilter, pageSize int, pageToken string) (*service.InstancePage, error)
-	Get(ctx context.Context, instanceID string) (sqlc.AgentInstance, error)
-	GetOperation(ctx context.Context, operationID string) (sqlc.Operation, error)
+	Get(ctx context.Context, instanceID string) (service.InstanceView, error)
+	GetOperation(ctx context.Context, operationID string) (service.OperationView, error)
 	Create(ctx context.Context, in service.CreateInstanceInput) (*service.InstanceOp, error)
 	Act(ctx context.Context, instanceID string, action domain.InstanceAction, opts service.ActionOptions) (*service.InstanceOp, error)
 	Snapshot(ctx context.Context, instanceID, idempotencyKey string) (*service.InstanceOp, error)
 	Rebuild(ctx context.Context, instanceID string, in service.RebuildInput) (*service.InstanceOp, error)
 	Restore(ctx context.Context, instanceID string, in service.RestoreInput) (*service.InstanceOp, error)
 	Archive(ctx context.Context, instanceID, reason, idempotencyKey string) (*service.InstanceOp, error)
-	Transfer(ctx context.Context, instanceID, ownerID string) (sqlc.AgentInstance, error)
+	Transfer(ctx context.Context, instanceID, ownerID string) (service.InstanceView, error)
 	Connect(ctx context.Context, instanceID string) (*service.ConnectResult, error)
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
 	OpenPreview(ctx context.Context, instanceID string, port int) (*service.InstancePreview, error)
@@ -35,12 +34,12 @@ type InstanceService interface {
 	ListOperations(ctx context.Context, instanceID string, pageSize int, pageToken string) (*service.OperationPage, error)
 	Logs(ctx context.Context, instanceID string, tail *int) (*service.InstanceLogs, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
-	SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error)
+	SetPinned(ctx context.Context, instanceID string, pinned bool) (service.InstanceView, error)
 	// SetAgentVersions 设置成员为实例选择的 Agent 版本（第 249 项）。
-	SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (sqlc.AgentInstance, error)
+	SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (service.InstanceView, error)
 	// AgentVersionChoice 返回实例可选的 Agent 版本（第 249、321 项）。
 	AgentVersionChoice(ctx context.Context, instanceID string) (service.AgentVersionChoice, error)
-	Rename(ctx context.Context, instanceID, name string) (sqlc.AgentInstance, error)
+	Rename(ctx context.Context, instanceID, name string) (service.InstanceView, error)
 }
 
 // ConnectInstance 签发配对凭据（只有所有者）。
@@ -160,7 +159,7 @@ func (a *API) GetInstance(ctx context.Context, req gen.GetInstanceRequestObject)
 	if err != nil {
 		return nil, err
 	}
-	times, err := a.Instances.LifecycleTimes(ctx, []sqlc.AgentInstance{inst})
+	times, err := a.Instances.LifecycleTimes(ctx, []service.InstanceView{inst})
 	if err != nil {
 		return nil, err
 	}
@@ -245,67 +244,38 @@ func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes
 	return withSandboxSwitches(out, t)
 }
 
-func instanceDTO(i sqlc.AgentInstance) gen.Instance {
+func instanceDTO(i service.InstanceView) gen.Instance {
 	out := gen.Instance{
 		Id: i.ID, ProjectId: i.ProjectID, OwnerId: i.OwnerID, Name: i.Name,
 		State: gen.InstanceState(i.State), DesiredState: gen.InstanceDesiredState(i.DesiredState),
 		InstanceClass:    i.InstanceClass,
-		Resources:        gen.InstanceResources{CpuMillis: i.CpuMillis, MemoryBytes: i.MemoryBytes, DiskBytes: i.DiskBytes},
+		Resources:        gen.InstanceResources{CpuMillis: i.CPUMillis, MemoryBytes: i.MemoryBytes, DiskBytes: i.DiskBytes},
 		RuntimeVersionId: i.RuntimeVersionID, StatusReason: i.StatusReason, StatusMessage: i.StatusMessage,
-		CreatedAt: i.CreatedAt.Time.UTC(), UpdatedAt: i.UpdatedAt.Time.UTC(),
+		PendingRuntimeVersionId: optString(i.PendingRuntimeVersionID),
+		CustomImageId:           optString(i.CustomImageID), CustomImageBuildId: optString(i.CustomImageBuildID),
+		TargetId: optString(i.TargetID), NodeId: optString(i.NodeID), Pinned: i.Pinned,
+		ArchiveExpiresAt: i.ArchiveExpiresAt, DeleteAfter: i.DeleteAfter, KeepAwakeUntil: i.KeepAwakeUntil, LastActiveAt: i.LastActiveAt,
+		CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
+		EgressWarning: egressWarningDTO(i.EgressWarning), RebuildWarning: rebuildWarningDTO(i.RebuildWarning),
 	}
-	if i.PendingRuntimeVersionID.Valid {
-		out.PendingRuntimeVersionId = &i.PendingRuntimeVersionID.String
-	}
-	if v := domain.ParseMemberAgentVersions(i.AgentVersions); len(v) > 0 {
-		av := gen.InstanceAgentVersions(v)
+	if len(i.AgentVersions) > 0 {
+		av := gen.InstanceAgentVersions(i.AgentVersions)
 		out.AgentVersions = &av
 	}
-	if i.CustomImageID.Valid {
-		out.CustomImageId = &i.CustomImageID.String
-	}
-	if i.CustomImageBuildID.Valid {
-		out.CustomImageBuildId = &i.CustomImageBuildID.String
-	}
-	if p, err := domain.ParsePendingImage(i.PendingImage); err == nil && p != nil {
+	if p := i.PendingImage; p != nil {
 		raw, _ := json.Marshal(p.CustomImageID)
 		out.PendingImage = &gen.PendingInstanceImage{CustomImageId: raw}
 		if p.WhenIdle {
 			out.PendingImage.WhenIdle = &p.WhenIdle
 		}
 	}
-	if w, err := domain.ParseImageWarning(i.ImageWarning); err == nil && w != nil {
+	if w := i.ImageWarning; w != nil {
 		out.ImageWarning = &gen.InstanceImageWarning{
 			Code: gen.InstanceImageWarningCode(w.Code), CustomImageId: w.CustomImageID, Reason: w.Reason, OccurredAt: w.OccurredAt.UTC(),
 		}
 		if w.RuntimeVersionID != "" {
 			out.ImageWarning.RuntimeVersionId = &w.RuntimeVersionID
 		}
-	}
-	out.EgressWarning = egressWarningDTO(i.EgressWarning)
-	out.RebuildWarning = rebuildWarningDTO(i.RebuildWarning)
-	if i.TargetID.Valid {
-		out.TargetId = &i.TargetID.String
-	}
-	if i.NodeID.Valid {
-		out.NodeId = &i.NodeID.String
-	}
-	out.Pinned = i.Pinned
-	if i.ArchiveExpiresAt.Valid && i.State == string(domain.StateArchived) {
-		t := i.ArchiveExpiresAt.Time.UTC()
-		out.ArchiveExpiresAt = &t
-	}
-	if i.DeleteAfter.Valid && i.State == string(domain.StateDeletePending) {
-		t := i.DeleteAfter.Time.UTC()
-		out.DeleteAfter = &t
-	}
-	if i.KeepAwakeUntil.Valid {
-		t := i.KeepAwakeUntil.Time.UTC()
-		out.KeepAwakeUntil = &t
-	}
-	if i.LastActiveAt.Valid {
-		t := i.LastActiveAt.Time.UTC()
-		out.LastActiveAt = &t
 	}
 	return out
 }
@@ -493,31 +463,16 @@ func (a *API) UnpinInstance(ctx context.Context, req gen.UnpinInstanceRequestObj
 	return gen.UnpinInstance200JSONResponse(instanceDTO(inst)), nil
 }
 
-func operationDTO(o sqlc.Operation) gen.Operation {
+func operationDTO(o service.OperationView) gen.Operation {
 	out := gen.Operation{
 		Id: o.ID, InstanceId: o.InstanceID, Type: gen.OperationType(o.Type), Status: gen.OperationStatus(o.Status),
-		ErrorCode: o.ErrorCode, ErrorMessage: o.ErrorMessage, CreatedAt: o.CreatedAt.Time.UTC(),
-	}
-	if o.StartedAt.Valid {
-		t := o.StartedAt.Time.UTC()
-		out.StartedAt = &t
-	}
-	if o.FinishedAt.Valid {
-		t := o.FinishedAt.Time.UTC()
-		out.FinishedAt = &t
-	}
-	if o.SnapshotID.Valid {
-		out.SnapshotId = &o.SnapshotID.String
-	}
-	if o.RestoreSnapshotID.Valid {
-		out.RestoreSnapshotId = &o.RestoreSnapshotID.String
+		ErrorCode: o.ErrorCode, ErrorMessage: o.ErrorMessage, CreatedAt: o.CreatedAt,
+		StartedAt: o.StartedAt, FinishedAt: o.FinishedAt,
+		SnapshotId: optString(o.SnapshotID), RestoreSnapshotId: optString(o.RestoreSnapshotID), RequestedBy: optString(o.RequestedBy),
 	}
 	if o.ActorType != "" {
 		at := gen.OperationActorType(o.ActorType)
 		out.ActorType = &at
-	}
-	if o.RequestedBy.Valid {
-		out.RequestedBy = &o.RequestedBy.String
 	}
 	return out
 }
@@ -555,10 +510,9 @@ func (a *API) UpgradeInstance(ctx context.Context, req gen.UpgradeInstanceReques
 	return gen.UpgradeInstance202JSONResponse(resp), nil
 }
 
-// rebuildWarningDTO 返回实例上保存的重建保护结果（t3code#57；没有或无法解析时为 nil）。
-func rebuildWarningDTO(raw []byte) *gen.InstanceRebuildWarning {
-	w, err := domain.ParseRebuildWarning(raw)
-	if err != nil || w == nil {
+// rebuildWarningDTO 返回实例上保存的重建保护结果（t3code#57；没有时为 nil）。
+func rebuildWarningDTO(w *domain.InstanceRebuildWarning) *gen.InstanceRebuildWarning {
+	if w == nil {
 		return nil
 	}
 	out := &gen.InstanceRebuildWarning{Code: gen.InstanceRebuildWarningCode(w.Code), Reason: w.Reason, OccurredAt: w.OccurredAt.UTC()}

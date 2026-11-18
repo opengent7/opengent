@@ -162,7 +162,7 @@ func (s *InstanceService) Snapshot(ctx context.Context, instanceID, idempotencyK
 		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
 			return err
 		}
-		out = &InstanceOp{Instance: inst, Operation: op}
+		out = &InstanceOp{Instance: newInstanceView(inst), Operation: newOperationView(op)}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "snapshotInstance", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{"operation_id": op.ID, "snapshot_id": snap.ID},
@@ -397,7 +397,7 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
 			return err
 		}
-		out = &InstanceOp{Instance: inst, Operation: op}
+		out = &InstanceOp{Instance: newInstanceView(inst), Operation: newOperationView(op)}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "rebuildInstance", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{
@@ -686,7 +686,7 @@ func (s *InstanceService) Restore(ctx context.Context, instanceID string, in Res
 			return err
 		}
 		inst.ArchiveSnapshotID, inst.ArchiveExpiresAt = pgtype.Text{}, pgtype.Timestamptz{}
-		out = &InstanceOp{Instance: inst, Operation: op}
+		out = &InstanceOp{Instance: newInstanceView(inst), Operation: newOperationView(op)}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "restoreInstance", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{"operation_id": op.ID, "snapshot_id": snap.ID, "target_id": in.TargetID},

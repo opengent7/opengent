@@ -114,13 +114,13 @@ func NewInstanceService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycl
 
 // InstanceOp 是实例与本次操作。
 type InstanceOp struct {
-	Instance  sqlc.AgentInstance
-	Operation sqlc.Operation
+	Instance  InstanceView
+	Operation OperationView
 }
 
 // InstancePage 是一页实例。
 type InstancePage struct {
-	Items         []sqlc.AgentInstance
+	Items         []InstanceView
 	NextPageToken string
 }
 
@@ -212,14 +212,15 @@ func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize i
 	if err != nil {
 		return nil, fmt.Errorf("list instances in %s: %w", sc.TenantID, err)
 	}
-	page := &InstancePage{Items: rows}
+	page := &InstancePage{}
 	if len(rows) > size {
-		page.Items = rows[:size]
-		last := page.Items[size-1]
+		rows = rows[:size]
+		last := rows[size-1]
 		page.NextPageToken = pagination.Encode(pagination.Cursor{
 			CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
 		})
 	}
+	page.Items = newInstanceViews(rows)
 	return page, nil
 }
 
@@ -235,10 +236,10 @@ func instanceAccess(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstanc
 }
 
 // Get 返回实例详情。
-func (s *InstanceService) Get(ctx context.Context, instanceID string) (sqlc.AgentInstance, error) {
+func (s *InstanceService) Get(ctx context.Context, instanceID string) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.AgentInstance{}, err
+		return InstanceView{}, err
 	}
 	var out sqlc.AgentInstance
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
@@ -256,16 +257,16 @@ func (s *InstanceService) Get(ctx context.Context, instanceID string) (sqlc.Agen
 		return nil
 	})
 	if err != nil {
-		return out, fmt.Errorf("get instance %s: %w", instanceID, err)
+		return InstanceView{}, fmt.Errorf("get instance %s: %w", instanceID, err)
 	}
-	return out, nil
+	return newInstanceView(out), nil
 }
 
 // GetOperation 返回操作进度；调用者须能看到对应实例（含已清除的实例）。
-func (s *InstanceService) GetOperation(ctx context.Context, operationID string) (sqlc.Operation, error) {
+func (s *InstanceService) GetOperation(ctx context.Context, operationID string) (OperationView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.Operation{}, err
+		return OperationView{}, err
 	}
 	var out sqlc.Operation
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
@@ -291,9 +292,9 @@ func (s *InstanceService) GetOperation(ctx context.Context, operationID string) 
 		return nil
 	})
 	if err != nil {
-		return out, fmt.Errorf("get operation %s: %w", operationID, err)
+		return OperationView{}, fmt.Errorf("get operation %s: %w", operationID, err)
 	}
-	return out, nil
+	return newOperationView(out), nil
 }
 
 // CreateInstanceInput 是创建实例的参数。
@@ -505,7 +506,7 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
 			return err
 		}
-		out = &InstanceOp{Instance: inst, Operation: op}
+		out = &InstanceOp{Instance: newInstanceView(inst), Operation: newOperationView(op)}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: auditActions[action], ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{"operation_id": op.ID, "force": action == domain.ActionForceDelete},
@@ -615,7 +616,7 @@ func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d ti
 		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
 			return err
 		}
-		out = &InstanceOp{Instance: inst, Operation: op}
+		out = &InstanceOp{Instance: newInstanceView(inst), Operation: newOperationView(op)}
 		params := map[string]any{"operation_id": op.ID, "hours": int(d.Hours())}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "keepInstanceAwake", ResourceType: "instance", ResourceID: inst.ID, Params: params})
 	})
@@ -627,10 +628,10 @@ func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d ti
 
 // SetPinned 钉住或取消钉住实例（需求文档 §5.3.4，豁免长期未用回收）。项目管理员、租户管理员可以操作；
 // 生命周期策略允许时（member_pin_allowed）所有者也可以操作。
-func (s *InstanceService) SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error) {
+func (s *InstanceService) SetPinned(ctx context.Context, instanceID string, pinned bool) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.AgentInstance{}, err
+		return InstanceView{}, err
 	}
 	action, auditAction := domain.ActionPin, "pinInstance"
 	if !pinned {
@@ -668,21 +669,21 @@ func (s *InstanceService) SetPinned(ctx context.Context, instanceID string, pinn
 		return s.audit.Record(ctx, q, audit.Entry{Action: auditAction, ResourceType: "instance", ResourceID: inst.ID})
 	})
 	if err != nil {
-		return sqlc.AgentInstance{}, fmt.Errorf("%s instance %s: %w", action, instanceID, instanceErr(err))
+		return InstanceView{}, fmt.Errorf("%s instance %s: %w", action, instanceID, instanceErr(err))
 	}
-	return out, nil
+	return newInstanceView(out), nil
 }
 
 // Rename 修改实例名称（需求文档 §11.4.2）。所有者与管理员可以修改；名称在同一项目内同一所有者的实例中唯一，
 // 重名返回 CONFLICT；删除中与已清除的实例返回 INVALID_STATE。
-func (s *InstanceService) Rename(ctx context.Context, instanceID, name string) (sqlc.AgentInstance, error) {
+func (s *InstanceService) Rename(ctx context.Context, instanceID, name string) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.AgentInstance{}, err
+		return InstanceView{}, err
 	}
 	name, err = domain.NormalizeName(name)
 	if err != nil {
-		return sqlc.AgentInstance{}, invalidArgument("name", err)
+		return InstanceView{}, invalidArgument("name", err)
 	}
 	var out sqlc.AgentInstance
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
@@ -718,9 +719,9 @@ func (s *InstanceService) Rename(ctx context.Context, instanceID, name string) (
 		})
 	})
 	if err != nil {
-		return sqlc.AgentInstance{}, fmt.Errorf("rename instance %s: %w", instanceID, instanceErr(err))
+		return InstanceView{}, fmt.Errorf("rename instance %s: %w", instanceID, instanceErr(err))
 	}
-	return out, nil
+	return newInstanceView(out), nil
 }
 
 // delete 释放计算资源并进入删除宽限期（需求文档 §5.3.5）；force 时宽限期为零，释放后立即清除。
@@ -788,7 +789,7 @@ func (s *InstanceService) replay(ctx context.Context, q *sqlc.Queries, tenantID,
 	if err != nil {
 		return nil, err
 	}
-	return &InstanceOp{Instance: inst, Operation: op}, nil
+	return &InstanceOp{Instance: newInstanceView(inst), Operation: newOperationView(op)}, nil
 }
 
 func (s *InstanceService) bindIdempotency(ctx context.Context, q *sqlc.Queries, op sqlc.Operation, fingerprint string) error {
@@ -919,7 +920,11 @@ type InstanceTimes struct {
 
 // LifecycleTimes 返回实例按生效策略预计的休眠与回收时间、沙箱会话上限与计划内重启时间，以及沙箱目标上的唤醒方式。休眠与
 // 回收只对运行中、休眠或停止的实例计算；同一请求内缓存规格与目标能力的查找。
-func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]InstanceTimes, error) {
+func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceView) (map[string]InstanceTimes, error) {
+	insts := make([]sqlc.AgentInstance, 0, len(views))
+	for _, v := range views {
+		insts = append(insts, v.row)
+	}
 	out := map[string]InstanceTimes{}
 	for _, inst := range insts {
 		if d, p, f := SessionTimes(inst, s.sessionPolicy); d != nil {
@@ -1148,7 +1153,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 	if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
 		return err
 	}
-	*out = &InstanceOp{Instance: inst, Operation: op}
+	*out = &InstanceOp{Instance: newInstanceView(inst), Operation: newOperationView(op)}
 	entry := audit.Entry{
 		TenantID: sc.TenantID, Action: "createInstance", ResourceType: "instance", ResourceID: inst.ID,
 		Params: map[string]any{

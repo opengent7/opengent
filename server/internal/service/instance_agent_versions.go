@@ -73,10 +73,10 @@ func memberAgentVersionsJSON(m map[string]string) []byte {
 
 // SetAgentVersions 设置成员为实例选择的 Agent 版本（整体替换，第 249 项）。所有者与管理员可以修改；空映射清除选择（总是允许）。
 // 在实例下次启动、唤醒或重启时生效。写审计。
-func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (sqlc.AgentInstance, error) {
+func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.AgentInstance{}, err
+		return InstanceView{}, err
 	}
 	var out sqlc.AgentInstance
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
@@ -109,7 +109,7 @@ func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID strin
 		})
 	})
 	if err != nil {
-		return sqlc.AgentInstance{}, fmt.Errorf("set agent versions of instance %s: %w", instanceID, instanceErr(err))
+		return InstanceView{}, fmt.Errorf("set agent versions of instance %s: %w", instanceID, instanceErr(err))
 	}
-	return out, nil
+	return newInstanceView(out), nil
 }
