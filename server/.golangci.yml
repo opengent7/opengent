@@ -76,7 +76,6 @@ linters:
             "!**/internal/http/handler/model_gateway.go",
             "!**/internal/http/handler/relay_settings.go",
             "!**/internal/http/handler/runtime_verification.go",
-            "!**/internal/http/handler/secret.go",
             "!**/internal/http/handler/signup.go",
             "!**/internal/http/handler/store_compat.go",
             "!**/internal/http/handler/target.go",
