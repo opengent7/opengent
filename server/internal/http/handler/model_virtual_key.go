@@ -21,10 +21,10 @@ type ModelVirtualKeyService interface {
 func modelVirtualKeyDTO(v service.ModelVirtualKeyView) gen.ModelVirtualKey {
 	out := gen.ModelVirtualKey{
 		Id: v.ID, Name: v.Name, ProjectId: v.ProjectID, ProjectName: v.ProjectName, UserId: v.UserID,
-		UserEmail: optString(v.UserEmail), UserName: optString(v.UserName), InstanceId: optString(v.InstanceID.String),
-		RouteGroupIds: v.RouteGroupIds, ModelPatterns: v.ModelPatterns, Last4: v.Last4,
-		Status: gen.ModelVirtualKeyStatus(v.Status), ExpiresAt: v.ExpiresAt.Time, RevokedAt: timePtr(v.RevokedAt),
-		RotatedAt: timePtr(v.RotatedAt), LastUsedAt: timePtr(v.LastUsedAt), CreatedAt: v.CreatedAt.Time,
+		UserEmail: optString(v.UserEmail), UserName: optString(v.UserName), InstanceId: optString(v.InstanceID),
+		RouteGroupIds: v.RouteGroupIDs, ModelPatterns: v.ModelPatterns, Last4: v.Last4,
+		Status: gen.ModelVirtualKeyStatus(v.Status), ExpiresAt: v.ExpiresAt, RevokedAt: v.RevokedAt,
+		RotatedAt: v.RotatedAt, LastUsedAt: v.LastUsedAt, CreatedAt: v.CreatedAt,
 	}
 	if out.RouteGroupIds == nil {
 		out.RouteGroupIds = []string{}
@@ -32,8 +32,8 @@ func modelVirtualKeyDTO(v service.ModelVirtualKeyView) gen.ModelVirtualKey {
 	if out.ModelPatterns == nil {
 		out.ModelPatterns = []string{}
 	}
-	if v.RevokedReason.Valid {
-		r := gen.ModelVirtualKeyRevokedReason(v.RevokedReason.String)
+	if v.RevokedReason != "" {
+		r := gen.ModelVirtualKeyRevokedReason(v.RevokedReason)
 		out.RevokedReason = &r
 	}
 	return out

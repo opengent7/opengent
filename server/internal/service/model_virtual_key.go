@@ -43,12 +43,6 @@ func NewModelVirtualKeyService(s Store, rec *audit.Recorder, c clock.Clock, gate
 	return &ModelVirtualKeyService{store: s, audit: rec, clock: c, gatewayEnabled: gatewayEnabled, publicURL: publicURL}
 }
 
-// ModelVirtualKeyView 是虚拟 Key 的视图（不含哈希）与在 now 时的状态。
-type ModelVirtualKeyView struct {
-	sqlc.ListModelVirtualKeysRow
-	Status string
-}
-
 // ModelVirtualKeyPolicy 是签发策略与推理入口。
 type ModelVirtualKeyPolicy struct {
 	Enabled        bool
@@ -252,10 +246,6 @@ func (s *ModelVirtualKeyService) list(ctx context.Context, tenantID, userID stri
 		return nil, fmt.Errorf("list model virtual keys: %w", err)
 	}
 	return out, nil
-}
-
-func keyView(r sqlc.ListModelVirtualKeysRow, now time.Time) ModelVirtualKeyView {
-	return ModelVirtualKeyView{ListModelVirtualKeysRow: r, Status: domain.VirtualKeyStatusAt(r.ExpiresAt.Time, r.RevokedAt.Valid, now)}
 }
 
 func getKeyView(ctx context.Context, q *sqlc.Queries, tenantID, id string, now time.Time) (ModelVirtualKeyView, error) {
