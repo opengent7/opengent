@@ -150,11 +150,10 @@ func routeGroupDTO(g *service.RouteGroup) gen.ModelRouteGroup {
 	out := gen.ModelRouteGroup{
 		Id: g.ID, Name: g.Name, ModelSlug: g.ModelSlug, Description: g.Description, Strategy: gen.ModelRouteGroupStrategy(g.Strategy),
 		Status: gen.ModelRouteGroupStatus(g.Status), DraftVersion: g.DraftVersion, Members: routeMembersDTO(g.Members),
-		AllowedProjectIds: nonNil(g.AllowedProjectIds), CreatedAt: g.CreatedAt.Time.UTC(), UpdatedAt: g.UpdatedAt.Time.UTC(),
+		AllowedProjectIds: nonNil(g.AllowedProjectIDs), CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
 	}
-	if g.PublishedRevisionID.Valid {
-		id, at := g.PublishedRevisionID.String, g.PublishedAt.Time.UTC()
-		out.PublishedRevisionId, out.PublishedAt = &id, &at
+	if g.PublishedRevisionID != "" {
+		out.PublishedRevisionId, out.PublishedAt = optStr(g.PublishedRevisionID), g.PublishedAt
 	}
 	return out
 }
@@ -162,7 +161,7 @@ func routeGroupDTO(g *service.RouteGroup) gen.ModelRouteGroup {
 func routeRevisionDTO(r *service.RouteRevision) gen.ModelRouteRevision {
 	return gen.ModelRouteRevision{
 		Id: r.ID, RouteGroupId: r.RouteGroupID, RevisionNo: r.RevisionNo, Strategy: gen.ModelRouteRevisionStrategy(r.Strategy),
-		Members: routeMembersDTO(r.Members), PublishedBy: r.PublishedBy.String, PublishedAt: r.PublishedAt.Time.UTC(),
+		Members: routeMembersDTO(r.Members), PublishedBy: r.PublishedBy, PublishedAt: r.PublishedAt,
 		ActiveContinuations: r.ActiveContinuations,
 	}
 }

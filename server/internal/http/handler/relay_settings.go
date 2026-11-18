@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // 公网中继的平台开关与证书续期申请（确认事项 34/53、49）。
@@ -42,17 +41,13 @@ func (a *API) UpdateRelaySettings(ctx context.Context, req gen.UpdateRelaySettin
 	return gen.UpdateRelaySettings200JSONResponse(relaySettingsDTO(v)), nil
 }
 
-func relayCertRenewalDTO(r sqlc.RelayCertRenewal) gen.RelayCertRenewal {
-	out := gen.RelayCertRenewal{
+func relayCertRenewalDTO(r service.RelayCertRenewalView) gen.RelayCertRenewal {
+	return gen.RelayCertRenewal{
 		Id: r.ID, RelayName: r.RelayName, SpkiSha256: r.SpkiSha256, Status: gen.RelayCertRenewalStatus(r.Status),
-		CurrentNotAfter: timePtr(r.CurrentNotAfter), RequestCount: int(r.RequestCount), LastRequestedAt: r.LastRequestedAt.Time,
-		RequestedBy: r.RequestedBy, DecidedAt: timePtr(r.DecidedAt), IssuedSerial: r.IssuedSerial,
-		IssuedNotAfter: timePtr(r.IssuedNotAfter), CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
+		CurrentNotAfter: r.CurrentNotAfter, RequestCount: int(r.RequestCount), LastRequestedAt: r.LastRequestedAt,
+		RequestedBy: r.RequestedBy, DecidedAt: r.DecidedAt, DecidedBy: optString(r.DecidedBy), IssuedSerial: r.IssuedSerial,
+		IssuedNotAfter: r.IssuedNotAfter, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
-	if r.DecidedBy.Valid {
-		out.DecidedBy = &r.DecidedBy.String
-	}
-	return out
 }
 
 // ListRelayCertRenewals 列出中继证书续期申请。
