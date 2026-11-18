@@ -49,6 +49,7 @@ var storeTypeAllowlist = map[string]bool{
 	"secret.go":               true,
 	"service_account.go":      true,
 	"signup.go":               true,
+	"store_compat.go":         true,
 	"target.go":               true,
 	"tenant.go":               true,
 	"tenant_domain.go":        true,
