@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-11-18（合并上游后同步 TypeScript SDK 副本成为固定步骤；t3code#78 同步了 SDK）。此前 2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
+> 最后核对：2026-11-19（基线更新到上游 main `6fd14f46d6`，D-104）。此前 2026-11-18（合并上游后同步 TypeScript SDK 副本成为固定步骤；t3code#78 同步了 SDK）。此前 2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、t3code/、.gitmodules、runtime/Dockerfile
 
 ## 仓库布局
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前基线为上游正式标签 `v0.1.10`（`7d32075e3757ded707914e2450c3e392a9665765`，2026-11-16，D-102 基线 `afff0d3efe` 之后 1078 个提交），经 t3code#76 合并进镜像 `main`，主仓库锁定其后包含 t3code#77（Gateway 套接字票据修复）的 `4b42f1cb7f`（D-103）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.10`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
+当前基线为上游 `main` 的 `6fd14f46d667ff4db712478e8c877a1de80a80fe`（2026-11-18，正式标签 `v0.1.10` 之后 366 个提交，尚无更新的正式标签），经 t3code#79（`fb8ce2923f`）合并进镜像 `main`；主仓库锁定其后包含 t3code#80（macOS 启动器 UUID 与完整签名修复）的 `22ffebfdcb`（D-104）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.10`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
