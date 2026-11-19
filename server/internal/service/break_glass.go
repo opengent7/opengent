@@ -85,7 +85,7 @@ type BreakGlassFilter struct {
 
 // BreakGlassPage 是一页授权。
 type BreakGlassPage struct {
-	Items         []sqlc.BreakGlassGrant
+	Items         []BreakGlassGrantView
 	NextPageToken string
 }
 
@@ -103,18 +103,18 @@ func timePtrTS(t *time.Time) pgtype.Timestamptz {
 }
 
 // Create 申请受控访问：租户管理员或实例所在项目的项目管理员，所有者本人不需要。
-func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req domain.BreakGlassRequest) (sqlc.BreakGlassGrant, error) {
+func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req domain.BreakGlassRequest) (BreakGlassGrantView, error) {
 	req, err := req.Normalize()
 	if err != nil {
 		field := "reason"
 		if errors.Is(err, domain.ErrBreakGlassDuration) {
 			field = "duration_minutes"
 		}
-		return sqlc.BreakGlassGrant{}, invalidArgument(field, err)
+		return BreakGlassGrantView{}, invalidArgument(field, err)
 	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.BreakGlassGrant{}, err
+		return BreakGlassGrantView{}, err
 	}
 	var (
 		out    sqlc.BreakGlassGrant
@@ -177,10 +177,10 @@ func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req d
 		})
 	})
 	if err != nil {
-		return sqlc.BreakGlassGrant{}, fmt.Errorf("break-glass for %s: %w", instanceID, err)
+		return BreakGlassGrantView{}, fmt.Errorf("break-glass for %s: %w", instanceID, err)
 	}
 	s.sendMail(ctx, notice)
-	return out, nil
+	return newBreakGlassGrantView(out), nil
 }
 
 // visibility 是调用者能看到的授权范围。
@@ -259,20 +259,24 @@ func (s *BreakGlassService) List(ctx context.Context, f BreakGlassFilter, pageSi
 	if err != nil {
 		return nil, fmt.Errorf("list break-glass grants: %w", err)
 	}
-	page := &BreakGlassPage{Items: rows}
+	page := &BreakGlassPage{}
 	if len(rows) > size {
-		page.Items = rows[:size]
-		last := page.Items[size-1]
+		rows = rows[:size]
+		last := rows[size-1]
 		page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
+	}
+	page.Items = make([]BreakGlassGrantView, 0, len(rows))
+	for _, g := range rows {
+		page.Items = append(page.Items, newBreakGlassGrantView(g))
 	}
 	return page, nil
 }
 
 // Get 返回一个授权；看不到时 NOT_FOUND。
-func (s *BreakGlassService) Get(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error) {
+func (s *BreakGlassService) Get(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.BreakGlassGrant{}, err
+		return BreakGlassGrantView{}, err
 	}
 	var out sqlc.BreakGlassGrant
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
@@ -280,7 +284,10 @@ func (s *BreakGlassService) Get(ctx context.Context, grantID string) (sqlc.Break
 		out, err = s.load(ctx, q, sc.TenantID, grantID, p, false)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return BreakGlassGrantView{}, err
+	}
+	return newBreakGlassGrantView(out), nil
 }
 
 func (s *BreakGlassService) load(ctx context.Context, q *sqlc.Queries, tenantID, grantID string, p authz.Principal, lock bool) (sqlc.BreakGlassGrant, error) {
@@ -310,19 +317,19 @@ func (s *BreakGlassService) load(ctx context.Context, q *sqlc.Queries, tenantID,
 }
 
 // Approve 由实例所有者批准待审批的申请，授权立即生效。
-func (s *BreakGlassService) Approve(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error) {
+func (s *BreakGlassService) Approve(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
 	return s.decide(ctx, grantID, true)
 }
 
 // Deny 由实例所有者拒绝待审批的申请。
-func (s *BreakGlassService) Deny(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error) {
+func (s *BreakGlassService) Deny(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
 	return s.decide(ctx, grantID, false)
 }
 
-func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve bool) (sqlc.BreakGlassGrant, error) {
+func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve bool) (BreakGlassGrantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.BreakGlassGrant{}, err
+		return BreakGlassGrantView{}, err
 	}
 	now := s.clock.Now()
 	var (
@@ -364,17 +371,17 @@ func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve 
 		})
 	})
 	if err != nil {
-		return sqlc.BreakGlassGrant{}, fmt.Errorf("decide break-glass grant %s: %w", grantID, err)
+		return BreakGlassGrantView{}, fmt.Errorf("decide break-glass grant %s: %w", grantID, err)
 	}
 	s.sendMail(ctx, notice)
-	return out, nil
+	return newBreakGlassGrantView(out), nil
 }
 
 // Revoke 吊销待审批或生效中的授权：所有者、申请人或租户管理员。Gateway 立即拒绝，实例内的会话随后吊销。
-func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error) {
+func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.BreakGlassGrant{}, err
+		return BreakGlassGrantView{}, err
 	}
 	now := s.clock.Now()
 	var (
@@ -413,13 +420,13 @@ func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (sqlc.Br
 		})
 	})
 	if err != nil {
-		return sqlc.BreakGlassGrant{}, fmt.Errorf("revoke break-glass grant %s: %w", grantID, err)
+		return BreakGlassGrantView{}, fmt.Errorf("revoke break-glass grant %s: %w", grantID, err)
 	}
 	s.sendMail(ctx, notice)
 	if out.ActivatedAt.Valid {
 		s.revokeSessions(ctx, out, inst)
 	}
-	return out, nil
+	return newBreakGlassGrantView(out), nil
 }
 
 // Connect 为申请人签发只读配对凭据，返回与 :connect 相同的连接信息。

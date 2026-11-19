@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // Pinger 用于健康检查。
@@ -41,13 +40,13 @@ type AuthService interface {
 
 // BreakGlassService 是受控访问接口依赖的用例（*service.BreakGlassService 满足该接口）。
 type BreakGlassService interface {
-	Create(ctx context.Context, instanceID string, req domain.BreakGlassRequest) (sqlc.BreakGlassGrant, error)
-	CreateShare(ctx context.Context, instanceID string, req domain.ShareRequest) (sqlc.BreakGlassGrant, error)
+	Create(ctx context.Context, instanceID string, req domain.BreakGlassRequest) (service.BreakGlassGrantView, error)
+	CreateShare(ctx context.Context, instanceID string, req domain.ShareRequest) (service.BreakGlassGrantView, error)
 	List(ctx context.Context, f service.BreakGlassFilter, pageSize int, pageToken string) (*service.BreakGlassPage, error)
-	Get(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error)
-	Approve(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error)
-	Deny(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error)
-	Revoke(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error)
+	Get(ctx context.Context, grantID string) (service.BreakGlassGrantView, error)
+	Approve(ctx context.Context, grantID string) (service.BreakGlassGrantView, error)
+	Deny(ctx context.Context, grantID string) (service.BreakGlassGrantView, error)
+	Revoke(ctx context.Context, grantID string) (service.BreakGlassGrantView, error)
 	Connect(ctx context.Context, grantID string) (*service.ConnectResult, error)
 }
 

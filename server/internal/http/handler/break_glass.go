@@ -6,17 +6,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-func breakGlassDTO(g sqlc.BreakGlassGrant) gen.BreakGlassGrant {
+func breakGlassDTO(g service.BreakGlassGrantView) gen.BreakGlassGrant {
 	return gen.BreakGlassGrant{
 		Id: g.ID, Kind: gen.BreakGlassGrantKind(g.Kind), InstanceId: g.InstanceID, ProjectId: g.ProjectID, OwnerId: g.OwnerID, RequesterId: g.RequesterID,
 		Reason: g.Reason, DurationMinutes: int(g.DurationMinutes), IncludeFilesystem: g.IncludeFilesystem,
 		ApprovalMode: gen.BreakGlassGrantApprovalMode(g.ApprovalMode), Status: gen.BreakGlassGrantStatus(g.Status),
-		ApprovalDeadline: timePtr(g.ApprovalDeadline), ActivatedAt: timePtr(g.ActivatedAt), ExpiresAt: timePtr(g.ExpiresAt),
-		DecidedAt: timePtr(g.DecidedAt), DecidedBy: textPtr(g.DecidedBy), RevokedAt: timePtr(g.RevokedAt),
-		RevokedBy: textPtr(g.RevokedBy), CreatedAt: g.CreatedAt.Time.UTC(),
+		ApprovalDeadline: g.ApprovalDeadline, ActivatedAt: g.ActivatedAt, ExpiresAt: g.ExpiresAt,
+		DecidedAt: g.DecidedAt, DecidedBy: optString(g.DecidedBy), RevokedAt: g.RevokedAt,
+		RevokedBy: optString(g.RevokedBy), CreatedAt: g.CreatedAt,
 	}
 }
 
