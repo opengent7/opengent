@@ -20,10 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       - name: Package
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
