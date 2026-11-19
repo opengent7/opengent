@@ -1,10 +1,29 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-11-17（D-103：T3 Code 基线更新到上游正式标签 `v0.1.10`）。此前 2026-11-13（D-102：T3 Code 基线更新到上游 main `afff0d3efe`；同日 D-101 落地：v0.1.7 已发布，发布后 SSH 节点地址复核完成）。此前 2026-11-07（D-101：版本号跟随 T3 Code 基线，首个发布 v0.1.7；同日 D-100：M6 收尾）。此前 2026-11-06（D-099：ChatGPT 订阅账户暂缓；同日 D-098：取消成员自助 SSH 机器，本地模式经模型 API Key 使用平台模型；同日 D-097：CI 提速；同日 D-096：模型网关的第一个订阅供应商是 ChatGPT）。此前 2026-11-05（D-095：模型网关首版只支持 API Key 供应商，验收后默认开启）。此前 2026-11-05（D-094：T3 Code 基线更新到上游 main `bb4afa5425`）。此前 2026-11-04（D-093：平台不为成员代为连接 SSH 主机；同日 D-092：成员 SSH 机器的连接信息只在客户端本地、停用冻结与删除即清理、规格开关）。此前 2026-11-02（D-091：成员自助 SSH 机器的所有权与冻结语义）。此前 2026-10-30（D-090：Perplexity SPACE 的 Runtime 镜像发布到 Docker Hub 公开仓库）。此前 2026-10-29（D-089：Vercel 不作为 M7 验收项）。此前 2026-10-28（D-088：E2B 云不启用 egress=platform）。此前 2026-10-26（基线提交 3fe1e41f；D-087：桌面自签名方案完成；其余决策保留原核对记录）。此前 2026-10-26（D-086：隔离 domain 的 HTTP 传递依赖）。此前 2026-10-25（D-085：有状态 continuation 的绑定与 D-076 白名单的扩展）。此前 2026-10-24（D-084：第 90–155 项按 D-083 实施；同日 D-083：有替代做法的行为做成管理员开关；同日 D-082：模型网关插件目录）。此前 2026-10-23（D-081：自定义镜像的构建方案、仓库与规范形式）
+> 最后核对：2026-11-19（D-104：T3 Code 基线更新到上游 main `6fd14f46d6`；同时带入 macOS 启动器 UUID 与完整签名修复）。此前 2026-11-17（D-103：T3 Code 基线更新到上游正式标签 `v0.1.10`）。此前 2026-11-13（D-102：T3 Code 基线更新到上游 main `afff0d3efe`；同日 D-101 落地：v0.1.7 已发布，发布后 SSH 节点地址复核完成）。此前 2026-11-07（D-101：版本号跟随 T3 Code 基线，首个发布 v0.1.7；同日 D-100：M6 收尾）。此前 2026-11-06（D-099：ChatGPT 订阅账户暂缓；同日 D-098：取消成员自助 SSH 机器，本地模式经模型 API Key 使用平台模型；同日 D-097：CI 提速；同日 D-096：模型网关的第一个订阅供应商是 ChatGPT）。此前 2026-11-05（D-095：模型网关首版只支持 API Key 供应商，验收后默认开启）。此前 2026-11-05（D-094：T3 Code 基线更新到上游 main `bb4afa5425`）。此前 2026-11-04（D-093：平台不为成员代为连接 SSH 主机；同日 D-092：成员 SSH 机器的连接信息只在客户端本地、停用冻结与删除即清理、规格开关）。此前 2026-11-02（D-091：成员自助 SSH 机器的所有权与冻结语义）。此前 2026-10-30（D-090：Perplexity SPACE 的 Runtime 镜像发布到 Docker Hub 公开仓库）。此前 2026-10-29（D-089：Vercel 不作为 M7 验收项）。此前 2026-10-28（D-088：E2B 云不启用 egress=platform）。此前 2026-10-26（基线提交 3fe1e41f；D-087：桌面自签名方案完成；其余决策保留原核对记录）。此前 2026-10-26（D-086：隔离 domain 的 HTTP 传递依赖）。此前 2026-10-25（D-085：有状态 continuation 的绑定与 D-076 白名单的扩展）。此前 2026-10-24（D-084：第 90–155 项按 D-083 实施；同日 D-083：有替代做法的行为做成管理员开关；同日 D-082：模型网关插件目录）。此前 2026-10-23（D-081：自定义镜像的构建方案、仓库与规范形式）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-104 T3 Code 基线更新到上游 main `6fd14f46d6`（v0.1.10 之后 366 个提交，2026-11-19，有效）
+
+- 背景：上游 main 已到 `6fd14f46d667ff4db712478e8c877a1de80a80fe`（2026-11-18，`apps/server` 版本 0.1.10，正式标签 `v0.1.10` 之后 366 个提交，尚无更新的正式标签）。镜像 `main` 此前停在 D-103 基线之后的 `f59d589119`。上游 `engines.node` 仍为 26.13.1，`packageManager` 仍为 pnpm 12.14.0。
+- 决策：没有更新的正式标签，按同步手册以上游 main 的固定提交为基线，在镜像 `main` 上做真实合并（t3code#79，`fb8ce2923f`），逐文件比较 `grep -ci opengent` 计数，确认 OpenGent 改动均保留。同时带入 macOS 启动器修复（t3code#80，`22ffebfdcb`）：afterPack 重写主程序与各 Electron Helper 的 Mach-O `LC_UUID`，再以 `OPENGENT_MAC_SIGN_IDENTITY` 完整签名，并校验应用标识，避免局域网权限按原版 Electron / T3 Code 的 UUID 归属（见 `docs/runtime/ops-desktop-release.md`）。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.10`，构建 Dockerfile 的 Node 版本不变。
+- 合并要点：27 个冲突文件均以上游新结构为准，并补回 OpenGent 改动。
+  - 上游 gt-i18n 包装保留在 OpenGent 平台分支外层；两条 OpenGent 新文案补齐了全部 Web / 移动端语言。
+  - 供应商状态文案改为上游的 `getProviderStatusMessage(status, resolve, providerSetupAvailable)` 签名。
+  - Web 运行时的 Gateway fetch / WebSocket 层接到上游中继遥测的 `isEnabled`。
+  - 服务端设置限制放在上游的 simlock 令牌剥离之后。
+  - OpenGent 的剪贴板目标改用 `namedClipboardTarget`；测试替身移入上游的共享辅助模块。
+  - `pnpm-lock.yaml` 以上游锁文件为基础，用 pnpm 12.14 重新生成。
+- 验证：
+  - 通过：typecheck、lint、fmt、`i18n:check`、knip、Web 单元测试（5980 个），以及服务端相关子集和桌面端测试。
+  - 本机失败：桌面端 `DesktopLinuxUrlHandler` 2 个用例（APFS 不区分大小写）、浏览器 `ChatMarkdown.permissions` 键盘用例和 `renders` 项目。这些失败在合并前的镜像 `origin/main` 上同样出现。
+  - 测试使用 Node 26.12.1。
+  - 已构建 macOS arm64 DMG `OpenGent-0.1.10-arm64.dmg`，签名身份为 OpenGent Dev Signing（`com.opengent.desktop`）。deep / strict 与标识要求校验通过，主程序 UUID 与原版 Electron 44.10.1 不同。
+  - 局域网权限仍需安装后实测。`TestRealRuntimeImage` 与 PRD §11.6 回归在本次更新中未运行。
+- 影响：桌面端与平台版本仍为 0.1.10。重写 UUID 后，macOS 可能重新请求局域网授权。
 
 ## D-103 T3 Code 基线更新到上游正式标签 `v0.1.10`（2026-11-17，有效）
 

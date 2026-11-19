@@ -1,8 +1,8 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-11-13（v0.1.7 三平台产物、更新源登记与下载验证完成）。此前 2026-11-07（v0.1.7 Windows 构建：密码登录才能签名、Node 24 与 electron-builder 镜像、t3code#72 恢复 Windows 自签名）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087：主仓库 main `3fe1e41f`；镜像 main `bc33db4c05`；其余内容保留原核对记录）
-> 关联代码：server/internal/gateway/downloads.go、server/internal/app/gateway.go、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts、t3code/scripts/lib/opengent-nsis.nsh
+> 最后核对：2026-11-19（基线：主仓库 `d4df4ed6`、镜像 `22ffebfdcb`，即 t3code#80；修复 macOS launcher UUID 冲突与签名流程，局域网授权仍需安装后实测）。此前 2026-11-13（v0.1.7 三平台产物、更新源登记与下载验证完成）。此前 2026-11-07（v0.1.7 Windows 构建：密码登录才能签名、Node 24 与 electron-builder 镜像、t3code#72 恢复 Windows 自签名）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087）
+> 关联代码：server/internal/gateway/downloads.go、server/internal/app/gateway.go、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts、t3code/scripts/lib/opengent-mac-after-pack.ts、t3code/scripts/lib/opengent-mac-uuid.ts、t3code/scripts/lib/opengent-nsis.nsh
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，当前决策见 D-087；D-037 保留为历史记录。
 
@@ -19,7 +19,7 @@ v0.1.7 的三平台产物、更新源登记和下载验证记录已归档到 [re
 
 ## 打包
 
-在 `t3code/` 中执行（Node.js 24、pnpm 11 与上游工具链，见 `t3code/AGENTS.md`；macOS 先按下文配置自签身份）：
+在 `t3code/` 中执行（工具链版本以 `t3code/package.json` 为准，当前 Node.js 26.13.1、pnpm 12.14.0；macOS 先按下文配置自签身份）：
 
 ```bash
 OPENGENT_REMOTE=1 pnpm dist:desktop:dmg:arm64     # macOS arm64 dmg + zip
@@ -57,19 +57,27 @@ eval "$(scripts/desktop-dev-signing.sh env)"   # OPENGENT_MAC_SIGN_IDENTITY / OP
 cd t3code && OPENGENT_REMOTE=1 pnpm dist:desktop:dmg:arm64
 ```
 
-macOS 默认构建（不带 `--signed`）的 afterPack 钩子用 `OPENGENT_MAC_SIGN_IDENTITY` 签名整个应用；没有设置时退回 ad-hoc 签名。核对：
+macOS 默认构建（不带 `--signed`）的 afterPack 钩子先生成服务端编译缓存，再重写主程序与所有 Electron Helper 的 Mach-O `LC_UUID`，最后用 `OPENGENT_MAC_SIGN_IDENTITY` 签名整个应用并验证完整性及应用标识。UUID 按应用 ID、可执行文件名和 CPU 类型 / 子类型确定，区分 OpenGent、各 Helper 与原版 Electron / T3 Code；支持 arm64、x64 与 universal 的每个 slice，不修改 Electron Framework 的 UUID。后续构建器的签名发现与 DMG 签名被关闭，避免覆盖该身份。没有配置身份时仍可生成 ad-hoc 调试包，但这不能代替稳定自签名的发布验收。核对：
 
 ```bash
 codesign -dv --verbose=2 /Applications/OpenGent.app 2>&1 | grep Authority   # Authority=OpenGent Dev Signing
 codesign --verify --deep --strict /Applications/OpenGent.app
+codesign --verify --strict -R='identifier "com.opengent.desktop"' /Applications/OpenGent.app
+xcrun dwarfdump --uuid /Applications/OpenGent.app/Contents/MacOS/OpenGent
 ```
 
 自签名提供稳定的签名身份；后续构建应复用同一身份，并实际验证更新后的钥匙串访问与系统权限。首次打开可能需要在“系统设置 → 隐私与安全性”中对该应用选择“仍要打开”，见[成员安装说明](guide-member-client.md#桌面端安装)。
 
+### macOS：局域网权限归属异常
+
+如果已经允许 OpenGent 访问局域网，却仍出现 `EHOSTUNREACH` / `No route to host`，先检查上面的签名与 UUID。`CFBundleIdentifier=com.opengent.desktop` 但签名为 `Identifier=Electron`、`Info.plist=not bound`，或整包校验失败，均不能视为正确签名。主程序 UUID 不应与同架构的 T3 Code / 原版 Electron 相同。Apple [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy#Build-time-considerations) 明确要求唯一主程序 UUID 与可识别的代码签名；上游 [T3 Code 问题记录](https://github.com/pingdotgg/t3code/issues/18221) 和 [electron-builder 跟踪](https://github.com/electron-userland/electron-builder/issues/10297) 尚未提供可直接采用的上游修复。
+
+退出旧版后安装重新构建、完整签名的应用，保留原有用户数据。在 Finder / Dock 中打开应用，通过应用实际使用的终端 / Agent 或远程环境连接重试同一局域网设备，并只为 OpenGent 授权；不要以从 Terminal 启动的应用测试代替权限验收，命令行父进程会影响权限归属。重写 UUID 后可能重新弹出授权提示。核对系统不再按 Electron / T3 Code UUID 归属本次连接，同时验证允许后可连接、拒绝后被阻止。不要通过给其他 Electron 应用授权、全局重置隐私数据库或关闭系统保护绕过问题。构建脚本不会安装应用或修改用户权限，签名校验通过也不代表这项实机测试已经通过。
+
 ### macOS x64：Apple Silicon 交叉打包与启动
 
 ```bash
-export PATH="$HOME/.local/share/mise/installs/node/24.18.1/bin:$PATH"
+export PATH="$HOME/.local/share/mise/installs/node/26.12.1/bin:$PATH"
 export HTTPS_PROXY=http://127.0.0.1:6152 NODE_USE_ENV_PROXY=1
 export CARGO_HTTP_PROXY="$HTTPS_PROXY"
 rustup target add x86_64-apple-darwin
@@ -96,7 +104,7 @@ T3CODE_HOME="$(mktemp -d)" arch -x86_64 "$app/Contents/MacOS/OpenGent"
 (cd t3code && OPENGENT_REMOTE=1 OPENGENT_MAC_SKIP_SIGNING=1 pnpm dist:desktop:dmg:x64 --keep-stage)
 ```
 
-`OPENGENT_MAC_SKIP_SIGNING=1` 仅允许 OpenGent 的 macOS 未指定 `--signed` 构建：省略 afterPack 签名钩子，设置 `mac.identity=null`、`mac.notarize=false`、`dmg.sign=false`，不执行 ad-hoc 签名。与 `--signed`、自签身份/钥匙串或 CSC 签名配置并用会报错，不会静默忽略签名意图。此模式只用于先产出文件、再在沙箱外签名；不能作为自签名验收通过。
+`OPENGENT_MAC_SKIP_SIGNING=1` 仅允许 OpenGent 的 macOS 未指定 `--signed` 构建：afterPack 仍准备编译缓存并重写 UUID，但省略签名，设置 `mac.identity=null`、`mac.notarize=false`、`dmg.sign=false`，不执行 ad-hoc 签名。与 `--signed`、自签身份/钥匙串或 CSC 签名配置并用会报错，不会静默忽略签名意图。此模式只用于先产出文件、再在沙箱外签名；不能作为自签名验收通过。指定 `--signed` 的 Developer ID 路径也在 afterPack 中重写 UUID，再交给正常签名流程。
 
 此前执行记录（2026-10-26，rebase 前镜像 `1bdb9bcbba888546b47cc39b3c6ad05824d12ee7`）：以下保留当时的构建与检查结果，114 项测试等未在 rebase 后提交上重跑。当前 macOS x64 的 D1 状态已按产品负责人确认成功；本次确认没有新增构建或运行记录。
 
