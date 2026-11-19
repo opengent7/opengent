@@ -49,9 +49,7 @@ import { RouteGroupDialog } from "~/features/model-gateway/components/RouteGroup
 import { RouteGroupProjectsCard } from "~/features/model-gateway/components/RouteGroupProjectsCard";
 import { RouteMemberTable } from "~/features/model-gateway/components/RouteMemberTable";
 import { useApiMutation } from "~/hooks/useApiMutation";
-
-export const ROUTE_GROUP_TABS = ["members", "projects", "revisions"] as const;
-export type RouteGroupTab = (typeof ROUTE_GROUP_TABS)[number];
+import { ROUTE_GROUP_TABS, type RouteGroupTab } from "~/features/model-gateway/search";
 
 /** 与服务端 domain.MaxRouteMembers 一致。 */
 const MAX_MEMBERS = 20;

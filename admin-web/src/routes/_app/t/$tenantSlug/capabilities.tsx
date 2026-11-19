@@ -2,10 +2,8 @@ import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
-import {
-  CAPABILITY_TABS,
-  CapabilitiesPage,
-} from "~/features/capabilities/components/CapabilitiesPage";
+import { CapabilitiesPage } from "~/features/capabilities/components/CapabilitiesPage";
+import { CAPABILITY_TABS } from "~/features/capabilities/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/capabilities")({
   validateSearch: z.object({ tab: z.enum(CAPABILITY_TABS).catch("skills").default("skills") }),

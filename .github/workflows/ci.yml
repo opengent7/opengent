@@ -126,6 +126,42 @@ jobs:
       - name: tests (shard ${{ matrix.shard }} of 6)
         run: scripts/ci/go-test-shard.sh 6 ${{ matrix.shard }}
 
+  # 竞态检测只跑单元测试：-race 下耗时是平时的数倍，集成测试已经分 6 片，不再加一遍。隧道、Gateway 与中继是并发密集的
+  # 代码；Fuzz 目标的种子语料也随单元测试运行。缓存键多带一个文件，不与 go-test 的非 -race 缓存互相覆盖。
+  go-race:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            sdk/go/go.sum
+            scripts/go-fuzz.sh
+      - name: unit tests with the race detector
+        run: make test-race
+
+  # govulncheck 只报告代码实际调用到的已知漏洞（server 与 Go SDK）。漏洞库随时间更新：与改动无关的拉取请求也可能因为
+  # 新公布的漏洞失败，这时升级受影响的依赖或 Go 版本，不要跳过本任务。
+  go-vuln:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            sdk/go/go.sum
+            Makefile
+      - name: known vulnerabilities reachable from the code
+        run: make vuln
+
   # Admin Web 构建一次（同时检查路由树），产物交给 Playwright 分片，不在每个分片重复构建。
   web-build:
     needs: changes
@@ -316,7 +352,7 @@ jobs:
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:
     if: always()
-    needs: [changes, docs, gen, go-lint, go-test, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b]
+    needs: [changes, docs, gen, go-lint, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b]
     runs-on: ubuntu-latest
     steps:
       - name: all required jobs passed or were skipped

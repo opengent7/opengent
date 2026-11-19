@@ -3,6 +3,8 @@ import ICU from "i18next-icu";
 import { initReactI18next } from "react-i18next";
 import { z } from "zod";
 
+import type { LocaleMessages } from "./bundles/namespaces";
+
 export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = "zh-CN";
@@ -11,18 +13,41 @@ export const DEFAULT_LOCALE: Locale = "zh-CN";
 export const LOCALE_STORAGE_KEY = "opengent:locale";
 
 /**
- * 每个 `locales/<语言>/<命名空间>.json` 自动成为该语言的一个命名空间：新增命名空间或语言只需添加文件（AGENTS.md §5）。
+ * 每个 `locales/<语言>/<命名空间>.json` 自动成为该语言的一个命名空间：新增命名空间只需添加文件（AGENTS.md §5）。
  * 文案键的类型取自 zh-CN，在 `i18next.d.ts` 中登记；`scripts/check-i18n.mjs` 检查各语言的文件与键一致。
+ *
+ * 每种语言是一个按需加载的分包（`bundles/<语言>.ts`）：首屏只下载当前语言，切换语言时再下载另一种。各语言的键一致，
+ * 所以不为回退再加载默认语言。新增语言时在这里加上它的分包，否则类型检查失败。
  */
-const localeFiles = import.meta.glob<Record<string, unknown>>("./locales/*/*.json", {
-  eager: true,
-  import: "default",
-});
+const LOCALE_BUNDLES: Record<Locale, () => Promise<{ default: LocaleMessages }>> = {
+  "zh-CN": () => import("./bundles/zh-CN"),
+  "en-US": () => import("./bundles/en-US"),
+};
 
-export const resources: Record<string, Record<string, Record<string, unknown>>> = {};
-for (const [path, messages] of Object.entries(localeFiles)) {
-  const [, , locale = "", file = ""] = path.split("/");
-  (resources[locale] ??= {})[file.replace(/\.json$/, "")] = messages;
+const fetching = new Map<Locale, Promise<LocaleMessages>>();
+
+/** 下载一种语言的文案；重复调用只下载一次，失败后下次调用会重试。 */
+function fetchMessages(locale: Locale): Promise<LocaleMessages> {
+  let pending = fetching.get(locale);
+  if (!pending) {
+    pending = LOCALE_BUNDLES[locale]().then(
+      (bundle) => bundle.default,
+      (err: unknown) => {
+        fetching.delete(locale);
+        throw err;
+      },
+    );
+    fetching.set(locale, pending);
+  }
+  return pending;
+}
+
+/** 下载一种语言的文案并登记到 i18next（在 initI18n 之后调用）。当前语言由 initI18n 加载，其余语言在切换时加载。 */
+export async function loadLocale(locale: Locale): Promise<void> {
+  const messages = await fetchMessages(locale);
+  for (const [ns, content] of Object.entries(messages)) {
+    if (!i18n.hasResourceBundle(locale, ns)) i18n.addResourceBundle(locale, ns, content);
+  }
 }
 
 /**
@@ -70,6 +95,8 @@ export function detectLocale(opts: { user?: string; tenant?: string } = {}): Loc
 }
 
 export async function setLocale(locale: Locale, remember = true): Promise<void> {
+  // 先下载文案：下载失败时抛出错误，界面语言与保存的选择都保持原样。
+  await loadLocale(locale);
   if (remember) {
     try {
       localStorage.setItem(LOCALE_STORAGE_KEY, locale);
@@ -94,19 +121,21 @@ export function onUserLocaleChange(listener: (locale: Locale) => void): () => vo
   return () => userLocaleListeners.delete(listener);
 }
 
-export function initI18n(locale: Locale = detectLocale()) {
+/** 下载当前语言的文案并初始化 i18next；界面在它完成后才渲染。 */
+export async function initI18n(locale: Locale = detectLocale()) {
+  const messages = await fetchMessages(locale);
   applyZodLocale(locale);
   i18n.on("languageChanged", applyZodLocale);
-  void i18n
+  await i18n
     .use(ICU)
     .use(initReactI18next)
     .init({
-      resources,
+      resources: { [locale]: messages },
       lng: locale,
       fallbackLng: DEFAULT_LOCALE,
       supportedLngs: LOCALES,
       defaultNS: "common",
-      ns: Object.keys(resources[DEFAULT_LOCALE] ?? {}),
+      ns: Object.keys(messages),
       interpolation: { escapeValue: false },
       returnNull: false,
     });

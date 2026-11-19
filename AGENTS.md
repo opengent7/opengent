@@ -105,7 +105,7 @@ opengent/
 | 校验 | Gin binding（`go-playground/validator/v10`）+ 领域层二次校验 |
 | 认证 | JWT（`golang-jwt/jwt/v5`）+ 不透明 Refresh Token；密码 Argon2id（`x/crypto/argon2`）；OIDC 用 `coreos/go-oidc/v3` |
 | 内部 RPC | gRPC over mTLS（`proto/`，`buf` 生成） |
-| 可观测 | Prometheus（`/metrics`）、OpenTelemetry（`otelgin`、`otelpgx`） |
+| 可观测 | Prometheus（`prometheus/client_golang`）：已提供 `/metrics` 的是模型网关、中继及其连接器、Operator，控制面等其余组件尚未提供。OpenTelemetry 链路追踪**尚未实现**，`otelgin`、`otelpgx` 是届时的选型而不是现状（D-105） |
 | 测试 | 标准 `testing` + `testify`；集成测试用 `testcontainers-go` 起真实 PostgreSQL |
 | Lint | `golangci-lint`（gofumpt、goimports、errcheck、govet、staticcheck、revive、gosec） |
 
@@ -402,7 +402,10 @@ make dev            # docker compose 启动 postgres(+redis/minio 可选) 并运
 make gen            # oapi-codegen + sqlc + buf + 三种 SDK 的生成代码
 make migrate        # goose up
 make test           # go test ./... + admin-web vp test
+make test-race      # go test -race ./...（server 与 sdk/go 的单元测试加竞态检测）
 make test-int       # go test -tags=integration ./...（testcontainers）
+make fuzz           # 逐个运行 server 的 Fuzz 目标（FUZZTIME=20s）
+make vuln           # govulncheck（server 与 sdk/go）
 make e2e            # admin-web Playwright 用例
 make sdk            # 生成并测试三种 SDK（含契约测试）
 make lint           # golangci-lint run + admin-web vp lint + i18n key 检查

@@ -1,7 +1,7 @@
 # 版本与发布
 
 > 状态：有效
-> 最后核对：2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
+> 最后核对：2026-11-19（发布前检查加入 `make test-race`，`govulncheck` 改为 `make vuln`，D-105）。此前 2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
 > 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、deploy/docker/docker-bake.hcl、scripts/build-image-binaries.sh、scripts/package-charts.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、sdk/go/version.go、sdk/python/pyproject.toml、sdk/typescript/package.json、deploy/helm/*/Chart.yaml
 
 ## 版本号
@@ -23,10 +23,10 @@ OpenGent 的版本号跟随 t3code 子模块的基线版本（D-101）：发布�
 在发布提交上全部通过后才打标签：
 
 1. 工作区干净，`make gen` 之后没有 diff。
-2. `make lint`、`make test`、`make test-int`（需要 Docker 的集成测试在 Linux 上运行）、`make sdk`、`make e2e`。
+2. `make lint`、`make test`、`make test-race`、`make test-int`（需要 Docker 的集成测试在 Linux 上运行）、`make sdk`、`make e2e`。
 3. 两种架构的镜像都能构建（`docker buildx bake -f deploy/docker/docker-bake.hcl`）；t3code 子模块提交的 Runtime 制品已发布（`make t3-fetch` 能取到）。
 4. 干净环境验收：Compose 部署跑通 `scripts/e2e-m1a.sh` 的主流程与 `admin-web` 的 `e2e:live`；Helm 部署（K3s）跑通主流程；SSH 机器与一个沙箱平台目标各创建一个实例并完成真实回合。
-5. 安全检查：`govulncheck ./...`（server 与 sdk/go）、前端依赖审计（`pnpm audit --prod`）、仓库密钥扫描，没有未处理的高危项。
+5. 安全检查：`make vuln`（`govulncheck`，server 与 sdk/go；CI 的 `go-vuln` 任务同样运行，D-105）、前端依赖审计（`pnpm audit --prod`）、仓库密钥扫描，没有未处理的高危项。
 
 ## 发布
 

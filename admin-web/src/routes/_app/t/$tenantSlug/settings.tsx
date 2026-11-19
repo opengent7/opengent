@@ -2,10 +2,8 @@ import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
-import {
-  SETTINGS_TABS,
-  TenantSettingsPage,
-} from "~/features/settings/components/TenantSettingsPage";
+import { TenantSettingsPage } from "~/features/settings/components/TenantSettingsPage";
+import { SETTINGS_TABS } from "~/features/settings/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/settings")({
   validateSearch: z.object({ tab: z.enum(SETTINGS_TABS).catch("general").default("general") }),

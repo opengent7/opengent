@@ -61,6 +61,11 @@ func embeddedIPv4(a netip.Addr) (netip.Addr, bool) {
 func ForbiddenHost(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	// zone 不改变地址本身，先去掉再判断：以点或空白结尾的 zone（fe80::1%.、"::% "）会被上面的清理截成无法解析的
+	// 字面量，从而被当作普通域名放行；拨号器（netip.ParseAddr）仍把它当作带 zone 的地址。
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
 	if host == "" {
 		return true
 	}

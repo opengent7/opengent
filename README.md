@@ -37,6 +37,16 @@ Where to go next: [`CONTRIBUTING.md`](CONTRIBUTING.md) for the change workflow, 
 - **安全边界**：PostgreSQL RLS 租户隔离、成员私有、密钥信封加密、只追加的审计日志、节点 mTLS 隧道、实例出站代理与沙箱约束。
 - **客户端与 SDK**：Admin Web、基于 T3 Code 的成员 Web 与桌面端；Go、Python、TypeScript SDK 由 OpenAPI 生成。
 
+## 界面
+
+Admin Web 的概览页（截图数据为示例数据）：
+
+![Admin Web 概览页](.github/assets/admin-web-dashboard.zh-CN.png)
+
+| 实例列表（深色模式） | 用量 |
+| --- | --- |
+| ![Admin Web 实例列表](.github/assets/admin-web-instances.zh-CN.png) | ![Admin Web 用量页](.github/assets/admin-web-usage.zh-CN.png) |
+
 ## 架构
 
 ```text
@@ -109,6 +119,9 @@ rm /安全路径/node.token
 | `make build` | 构建全部 Go 组件到 `bin/` |
 | `make test` | 运行单元测试（Go 与 Admin Web） |
 | `make test-int` | 使用 testcontainers 运行集成测试 |
+| `make test-race` | 带竞态检测运行 Go 单元测试 |
+| `make fuzz` | 短时间运行全部 Go fuzz 测试（`FUZZTIME` 调整每个目标的时长） |
+| `make vuln` | 用 govulncheck 检查 Go 依赖中可达的已知漏洞 |
 | `make e2e-m1b` | 运行 Compose 端到端流程（含 M1a 流程与 Admin Web 走查） |
 | `make e2e` | 运行 Admin Web 的 Playwright 用例 |
 | `make lint` | 运行 golangci-lint 与 Admin Web 检查 |
@@ -132,7 +145,7 @@ rm /安全路径/node.token
 
 ## 参与贡献
 
-提交流程见 [`CONTRIBUTING.md`](CONTRIBUTING.md)，工程约定见 [`AGENTS.md`](AGENTS.md)。安全问题请按 [`SECURITY.md`](SECURITY.md) 私密报告。
+提交流程见 [`CONTRIBUTING.md`](CONTRIBUTING.md)，工程约定见 [`AGENTS.md`](AGENTS.md)。安全问题请按 [`SECURITY.md`](SECURITY.md) 私密报告。参与讨论与贡献请遵守[行为准则](CODE_OF_CONDUCT.md)。
 
 - 先修改 OpenAPI 契约，再生成服务端类型和客户端代码。
 - 不要手改生成目录：`server/internal/store/sqlc/`、`server/internal/http/gen/`、`server/proto/gen/` 等。

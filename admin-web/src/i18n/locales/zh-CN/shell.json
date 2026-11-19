@@ -1,6 +1,7 @@
 {
   "tenantSwitcher": {
     "label": "切换租户",
+    "labelCurrent": "{name}，切换租户",
     "myTenants": "我的租户",
     "allTenants": "其他租户",
     "platform": "平台管理",

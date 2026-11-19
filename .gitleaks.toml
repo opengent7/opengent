@@ -1,0 +1,23 @@
+# gitleaks 配置（`gitleaks dir .` / `gitleaks git .` 自动读取；CI 见 .github/workflows/security.yml）。
+# 在默认规则之上只排除两类已知的非机密内容；其余路径出现命中都要处理，不要在这里按文件逐个放行。
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "测试夹具：测试代码、testdata 与 Playwright 用例中的固定凭据都是假值"
+paths = [
+  '''_test\.go$''',
+  '''\.test\.tsx?$''',
+  '''(^|/)testdata/''',
+  '''(^|/)admin-web/e2e(-live)?/''',
+]
+
+[[allowlists]]
+description = "OpenAPI 契约中的示例值，以及由它生成的服务端代码与 SDK"
+paths = [
+  '''(^|/)server/api/openapi\.yaml$''',
+  '''(^|/)server/internal/http/gen/''',
+  '''(^|/)sdk/go/gen/''',
+  '''(^|/)sdk/python/opengent/_gen/''',
+  '''(^|/)sdk/typescript/src/gen/''',
+]

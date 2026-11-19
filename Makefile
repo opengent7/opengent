@@ -7,13 +7,17 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: help api-compat dev deps down admin-password node-up build image-binaries gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: help api-compat dev deps down admin-password node-up build image-binaries gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
 
 # 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
 # 生成工具默认按 server/go.mod 的 tool 段固定版本运行；CI 换成同版本的预编译二进制（scripts/ci/install-go-tools.sh），不现场编译。
 SQLC ?= go tool sqlc
 BUF ?= go tool buf
 CONTROLLER_GEN ?= go tool controller-gen
+# govulncheck 用 go run 按固定版本运行，不放进 server/go.mod 的 tool 段：它要求的 golang.org/x/* 版本会经最小版本选择抬高
+# server 自己的依赖（crypto、net、sys 等），扫描工具不应改变被扫描模块的依赖。
+GOVULNCHECK ?= go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
+FUZZTIME ?= 20s
 
 T3_ARTIFACT ?= registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(shell git ls-tree HEAD t3code | awk '{print substr($$3, 1, 10)}')
 
@@ -82,6 +86,17 @@ NO_PNPM := ; else echo "pnpm 不可用，跳过 admin-web"; fi
 test: ## 单元测试：go test + admin-web vp test
 	cd $(SERVER_DIR) && go test ./...
 	$(WEB) test && pnpm test:dependency-security $(NO_PNPM)
+
+test-race: ## 单元测试加竞态检测（go test -race，server 与 sdk/go；不含集成测试）
+	cd $(SERVER_DIR) && go test -race ./...
+	cd sdk/go && go test -race ./...
+
+fuzz: ## 模糊测试：server 中每个 Fuzz 目标各运行 FUZZTIME（默认 20s）；种子语料平时随 make test 运行
+	./scripts/go-fuzz.sh $(FUZZTIME)
+
+vuln: ## 已知漏洞检查：govulncheck 扫描 server 与 sdk/go（只报告代码实际调用到的漏洞）
+	cd $(SERVER_DIR) && $(GOVULNCHECK) ./...
+	cd sdk/go && $(GOVULNCHECK) ./...
 
 test-int: ## 集成测试（testcontainers + 本机 Docker）
 	@# -p 1：多个包同时创建 / 删除 Docker 网络时，macOS 上（OrbStack / Docker Desktop）到新网络的路由会滞后，

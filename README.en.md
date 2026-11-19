@@ -19,6 +19,16 @@ OpenGent is a multi-tenant control platform for remote coding agents. It keeps e
 - **Security boundaries**: PostgreSQL RLS tenant isolation, owner-private instances, envelope-encrypted secrets, append-only audit logs, mTLS node tunnels, an instance egress proxy and sandbox constraints.
 - **Clients and SDKs**: Admin Web, plus member web and desktop clients based on T3 Code. Go, Python and TypeScript SDKs are generated from OpenAPI.
 
+## Screenshots
+
+The Admin Web overview page (all screenshots use sample data):
+
+![Admin Web overview](.github/assets/admin-web-dashboard.en-US.png)
+
+| Instances (dark mode) | Usage |
+| --- | --- |
+| ![Admin Web instance list](.github/assets/admin-web-instances.en-US.png) | ![Admin Web usage page](.github/assets/admin-web-usage.en-US.png) |
+
 ## Architecture
 
 ```text
@@ -91,6 +101,9 @@ For the full first-run setup, runtime images, instance access and end-to-end flo
 | `make build` | Build all Go components into `bin/` |
 | `make test` | Run unit tests (Go and Admin Web) |
 | `make test-int` | Run integration tests with testcontainers |
+| `make test-race` | Run the Go unit tests with the race detector |
+| `make fuzz` | Run every Go fuzz test briefly (`FUZZTIME` sets the time per target) |
+| `make vuln` | Check Go dependencies for reachable known vulnerabilities with govulncheck |
 | `make e2e-m1b` | Run the Compose end-to-end flow (includes the M1a flow and an Admin Web walkthrough) |
 | `make e2e` | Run the Admin Web Playwright tests |
 | `make lint` | Run golangci-lint and the Admin Web checks |
@@ -114,7 +127,7 @@ The API contract is [`server/api/openapi.yaml`](server/api/openapi.yaml), and th
 
 ## Contributing
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the contribution workflow and [`AGENTS.md`](AGENTS.md) for engineering conventions. Report security issues privately as described in [`SECURITY.md`](SECURITY.md).
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the contribution workflow and [`AGENTS.md`](AGENTS.md) for engineering conventions. Report security issues privately as described in [`SECURITY.md`](SECURITY.md). Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md) (Contributor Covenant, in Chinese).
 
 - Change the OpenAPI contract first, then generate the server types and client code.
 - Do not edit generated directories by hand: `server/internal/store/sqlc/`, `server/internal/http/gen/`, `server/proto/gen/` and so on.
