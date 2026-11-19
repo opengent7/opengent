@@ -12,7 +12,7 @@ ARG T3_ARTIFACT=no-t3-artifact
 ARG GO_BINARIES=go-build
 
 # Admin Web 构建产物，由 Gateway 在 /admin/ 下提供。NPM_CONFIG_REGISTRY 可按网络环境覆盖。
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS web
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS web
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
 ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY}
 RUN corepack enable

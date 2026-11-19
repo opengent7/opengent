@@ -106,16 +106,16 @@ test-int: ## 集成测试（testcontainers + 本机 Docker）
 e2e-m1a: ## M1a 端到端流程：Compose 启动平台、注册本机为 Docker 机器、走完整流程并检查安全矩阵（需要 Docker）
 	./scripts/e2e-m1a.sh
 
-e2e-m1b: ## M1b 端到端流程：在 e2e-m1a 之上检查 Admin Web、作用域、出站规则与审批、伪造 SNI / Host、休眠唤醒，并对真实环境运行 Admin Web 走查（需要 Docker、Node.js 24 与 Playwright Chromium）
+e2e-m1b: ## M1b 端到端流程：在 e2e-m1a 之上检查 Admin Web、作用域、出站规则与审批、伪造 SNI / Host、休眠唤醒，并对真实环境运行 Admin Web 走查（需要 Docker、Node.js 26 与 Playwright Chromium）
 	E2E_M1B=1 ./scripts/e2e-m1a.sh
 
-e2e-m3: ## M3 成员 Web 端到端检查（需要真实 E2E_RUNTIME_IMAGE、T3_ARTIFACT、Docker、Node.js 24 与 Playwright Chromium）
+e2e-m3: ## M3 成员 Web 端到端检查（需要真实 E2E_RUNTIME_IMAGE、T3_ARTIFACT、Docker、Node.js 26 与 Playwright Chromium）
 	E2E_M3=1 T3_ARTIFACT=$(T3_ARTIFACT) ./scripts/e2e-m1a.sh
 
-e2e-m2: ## M2 端到端检查（E1）：K8s 集群（E2E_KUBECONTEXT，一次性集群）上的成员 Web、出站负向、快照 / 重建往返与休眠唤醒（需要真实 E2E_RUNTIME_IMAGE、T3_ARTIFACT、kubectl、helm、Node.js 24 与 Playwright Chromium）
+e2e-m2: ## M2 端到端检查（E1）：K8s 集群（E2E_KUBECONTEXT，一次性集群）上的成员 Web、出站负向、快照 / 重建往返与休眠唤醒（需要真实 E2E_RUNTIME_IMAGE、T3_ARTIFACT、kubectl、helm、Node.js 26 与 Playwright Chromium）
 	E2E_M2=1 E2E_M3=1 E2E_TARGET=k8s T3_ARTIFACT=$(T3_ARTIFACT) ./scripts/e2e-m1a.sh
 
-e2e-m4: ## M4 端到端检查（SSH 目标）：E2E_SSH_HOST 上以 ssh 模式接入，成员 Web、出站负向、重建往返与休眠唤醒（需要 E2E_K8S_PLATFORM_HOST、真实 E2E_RUNTIME_IMAGE、T3_ARTIFACT、Node.js 24 与 Playwright Chromium）；回收与归档由集成测试 TestInstanceReclaim / TestInstanceArchiveAndTransfer 覆盖
+e2e-m4: ## M4 端到端检查（SSH 目标）：E2E_SSH_HOST 上以 ssh 模式接入，成员 Web、出站负向、重建往返与休眠唤醒（需要 E2E_K8S_PLATFORM_HOST、真实 E2E_RUNTIME_IMAGE、T3_ARTIFACT、Node.js 26 与 Playwright Chromium）；回收与归档由集成测试 TestInstanceReclaim / TestInstanceArchiveAndTransfer 覆盖
 	E2E_M2=1 E2E_M3=1 E2E_TARGET=ssh T3_ARTIFACT=$(T3_ARTIFACT) ./scripts/e2e-m1a.sh
 
 sdk-contract: ## 三种 SDK 的契约测试（M5 K4）：起一个 Compose 平台，准备租户与账号后运行 sdk/testdata 中的用例（需要 Docker、Go、pnpm 与 uv）

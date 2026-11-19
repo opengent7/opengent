@@ -1,7 +1,7 @@
 # @opengent/sdk
 
 OpenGent 平台 API 的 TypeScript 客户端（AGENTS.md §7）。生成层来自 `server/api/openapi.yaml`（`src/gen/`，不要手改）；
-封装层提供认证与令牌刷新、租户头、错误类型、重试、分页、等待操作完成与事件流重连。浏览器与 Node.js 24 均可使用。
+封装层提供认证与令牌刷新、租户头、错误类型、重试、分页、等待操作完成与事件流重连。浏览器与 Node.js 26 均可使用。
 
 下面是用法概览；同样的流程以可类型检查的代码保存在 [`examples/usage.ts`](examples/usage.ts)，`pnpm typecheck` 会检查它与 API 一致。
 

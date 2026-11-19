@@ -8,7 +8,7 @@
 
 - Go：版本以 `server/go.mod` 的 `toolchain` 为准（当前 go1.27.2，`GOTOOLCHAIN=auto` 自动下载）。sqlc、goose、oapi-codegen、golangci-lint、buf 都以 Go `tool` 指令固定版本，不需要单独安装。
 - Docker ≥ 28（Engine API ≥ 1.48，含 Compose v2）：默认路由出站模式需要固定代理的默认网关；集成测试（testcontainers）、Compose 部署与端到端检查都需要 Docker。
-- Node.js 26（可以使用 `nvm use v26.13.1`；`package.json` 的 `engines` 下限仍是 24，CI 用 24）+ pnpm 11（`corepack enable`；`package.json` 的 `packageManager` 固定版本）：Admin Web 与 TypeScript SDK。仓库根目录 `pnpm install` 安装两者。
+- Node.js 26（可以使用 `nvm use v26.13.1`；`package.json` 的 `engines` 与 CI 一致）+ pnpm 11（`corepack enable`；`package.json` 的 `packageManager` 固定版本）：Admin Web 与 TypeScript SDK。仓库根目录 `pnpm install` 安装两者。
 - 国内网络：`go env -w GOPROXY=https://goproxy.cn,direct`；构建镜像时在 `deploy/compose/.env` 中设置同名变量。
 
 ## 常用命令
