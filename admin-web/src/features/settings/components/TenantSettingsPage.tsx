@@ -22,9 +22,8 @@ import { SecurityCard } from "~/features/settings/components/SecurityCard";
 import { SSOCard } from "~/features/settings/components/SSOCard";
 import { tenantQuery } from "~/features/tenants/api";
 import { SelfServicePlansCard } from "~/features/settings/components/SelfServicePlansCard";
+import { SETTINGS_TABS, type SettingsTab } from "~/features/settings/search";
 
-export const SETTINGS_TABS = ["general", "branding", "sso", "security", "images", "plan"] as const;
-export type SettingsTab = (typeof SETTINGS_TABS)[number];
 type TenantSettingsPageProps = { tenant: string; tab: SettingsTab };
 type PlanCardProps = { tenant: string; planId: string };
 

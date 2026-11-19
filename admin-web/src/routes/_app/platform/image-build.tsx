@@ -1,7 +1,8 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { IMAGE_BUILD_TABS, ImageBuildPage } from "~/features/platform/components/ImageBuildPage";
+import { ImageBuildPage } from "~/features/platform/components/ImageBuildPage";
+import { IMAGE_BUILD_TABS } from "~/features/platform/search";
 import { BUILD_STATUS_FILTERS } from "~/features/platform/imageBuild";
 
 export const Route = createFileRoute("/_app/platform/image-build")({

@@ -1,10 +1,8 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
 import { z } from "zod";
 
-import {
-  PROVIDER_TABS,
-  ProviderDetailPage,
-} from "~/features/model-gateway/components/ProviderDetailPage";
+import { ProviderDetailPage } from "~/features/model-gateway/components/ProviderDetailPage";
+import { PROVIDER_TABS } from "~/features/model-gateway/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-gateway/$providerId")({
   validateSearch: z.object({

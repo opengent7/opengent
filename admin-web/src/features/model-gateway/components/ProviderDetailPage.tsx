@@ -33,9 +33,7 @@ import { BackendCostSyncCard } from "~/features/model-gateway/components/Backend
 import { ReconciliationCard } from "~/features/model-gateway/components/ReconciliationCard";
 import { SINGLE_ACCOUNT_PLUGINS } from "~/features/model-gateway/components/SingleUpstreamAccountField";
 import { tenantProjectsQuery } from "~/features/tenants/api";
-
-export const PROVIDER_TABS = ["accounts", "models", "externalAccounts", "reconciliation"] as const;
-export type ProviderTab = (typeof PROVIDER_TABS)[number];
+import { PROVIDER_TABS, type ProviderTab } from "~/features/model-gateway/search";
 
 type ProviderDetailPageProps = {
   tenant: string;

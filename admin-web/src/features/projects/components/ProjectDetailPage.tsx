@@ -20,20 +20,7 @@ import { ProjectMachinesTab } from "~/features/projects/components/ProjectMachin
 import { ProjectQuotaTab } from "~/features/projects/components/ProjectQuotaTab";
 import { ProjectMembersTab } from "~/features/projects/components/ProjectMembersTab";
 import { ProjectOverviewTab } from "~/features/projects/components/ProjectOverviewTab";
-
-export const PROJECT_TABS = [
-  "overview",
-  "members",
-  "machines",
-  "instances",
-  "quota",
-  "lifecycle",
-  "secrets",
-  "egress",
-  "capabilities",
-  "images",
-] as const;
-export type ProjectTab = (typeof PROJECT_TABS)[number];
+import { PROJECT_TABS, type ProjectTab } from "~/features/projects/search";
 
 type ProjectDetailPageProps = {
   tenant: string;

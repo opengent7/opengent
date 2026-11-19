@@ -1,7 +1,7 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-11-19（`make test-race`、`make fuzz`、`make vuln`，D-105）。此前 2026-10-25（`make runtime-image-multiarch`）。此前 2026-10-16（桌面端开发模式的来源）
+> 最后核对：2026-11-19（`make test-race`、`make fuzz`、`make vuln`，D-105；Admin Web 的 axe 检查与 README 截图，D-106）。此前 2026-10-25（`make runtime-image-multiarch`）。此前 2026-10-16（桌面端开发模式的来源）
 > 关联代码：Makefile、scripts/go-fuzz.sh、server/go.mod、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链
@@ -42,6 +42,7 @@ make e2e
 
 - 加组件用 shadcn CLI（`pnpm dlx shadcn@latest add <组件>`，在 `admin-web/` 下执行；devDependencies 中的 `shadcn` 只用于引入 `shadcn/tailwind.css` 提供的 Base UI 状态变体，本地执行它的 CLI 会报 `ERR_PACKAGE_PATH_NOT_EXPORTED`），生成到 `src/components/ui/`；参考 `.agents/skills/shadcn`。注册表的依赖声明里有一个错误的 `cn` 包，加完组件后把 `from "cn"` 改回 `from "~/lib/utils"` 并从 `package.json` 删除 `cn`。
 - 路由树 `src/routeTree.gen.ts` 由构建（或 dev）生成并入库，CI 检查构建后无 diff。
+- `e2e/a11y.spec.ts` 用 axe（`@axe-core/playwright`）按 WCAG 2.1 AA 检查主要页面渲染后的结果，浅色与深色各一次，随 `make e2e` 运行；新页面加进它的 `PAGES`。根目录 README 的界面截图由 `e2e/readme-screenshots.spec.ts` 生成（默认跳过，做法见 `admin-web/README.md`）。
 - Playwright 用例用 `e2e/mockApi.ts` 模拟平台 API，不需要后端；对真实控制面调试时 `OPENGENT_API_URL=http://127.0.0.1:8081 pnpm -C admin-web dev`（开发模式控制面的初始超级管理员密码输出在日志中，首次登录强制修改）。
 
 ## 桌面端（从源码运行）

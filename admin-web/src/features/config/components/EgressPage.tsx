@@ -31,9 +31,8 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
+import { EGRESS_TABS, type EgressTab } from "~/features/config/search";
 
-export const EGRESS_TABS = ["rules", "presets", "requests", "blocks"] as const;
-export type EgressTab = (typeof EGRESS_TABS)[number];
 export type EgressSearch = {
   tab: EgressTab;
   status: RequestStatus;

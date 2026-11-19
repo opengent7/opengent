@@ -19,6 +19,16 @@ OpenGent is a multi-tenant control platform for remote coding agents. It keeps e
 - **Security boundaries**: PostgreSQL RLS tenant isolation, owner-private instances, envelope-encrypted secrets, append-only audit logs, mTLS node tunnels, an instance egress proxy and sandbox constraints.
 - **Clients and SDKs**: Admin Web, plus member web and desktop clients based on T3 Code. Go, Python and TypeScript SDKs are generated from OpenAPI.
 
+## Screenshots
+
+The Admin Web overview page (all screenshots use sample data):
+
+![Admin Web overview](.github/assets/admin-web-dashboard.en-US.png)
+
+| Instances (dark mode) | Usage |
+| --- | --- |
+| ![Admin Web instance list](.github/assets/admin-web-instances.en-US.png) | ![Admin Web usage page](.github/assets/admin-web-usage.en-US.png) |
+
 ## Architecture
 
 ```text

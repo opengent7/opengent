@@ -1,6 +1,7 @@
 {
   "tenantSwitcher": {
     "label": "Switch tenant",
+    "labelCurrent": "{name}, switch tenant",
     "myTenants": "My tenants",
     "allTenants": "Other tenants",
     "platform": "Platform admin",

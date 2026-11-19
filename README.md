@@ -37,6 +37,16 @@ Where to go next: [`CONTRIBUTING.md`](CONTRIBUTING.md) for the change workflow, 
 - **安全边界**：PostgreSQL RLS 租户隔离、成员私有、密钥信封加密、只追加的审计日志、节点 mTLS 隧道、实例出站代理与沙箱约束。
 - **客户端与 SDK**：Admin Web、基于 T3 Code 的成员 Web 与桌面端；Go、Python、TypeScript SDK 由 OpenAPI 生成。
 
+## 界面
+
+Admin Web 的概览页（截图数据为示例数据）：
+
+![Admin Web 概览页](.github/assets/admin-web-dashboard.zh-CN.png)
+
+| 实例列表（深色模式） | 用量 |
+| --- | --- |
+| ![Admin Web 实例列表](.github/assets/admin-web-instances.zh-CN.png) | ![Admin Web 用量页](.github/assets/admin-web-usage.zh-CN.png) |
+
 ## 架构
 
 ```text

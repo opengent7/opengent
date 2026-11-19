@@ -33,9 +33,8 @@ export function TenantSwitcher() {
 
   const go = (slug: string) =>
     void navigate({ to: tenantSection(pathname), params: { tenantSlug: slug } });
-  const label = platform
-    ? t("tenantSwitcher.platform")
-    : (tenant?.name ?? t("tenantSwitcher.label"));
+  const current = platform ? t("tenantSwitcher.platform") : tenant?.name;
+  const label = current ?? t("tenantSwitcher.label");
 
   return (
     <DropdownMenu>
@@ -44,7 +43,8 @@ export function TenantSwitcher() {
           <Button
             variant="ghost"
             className="max-w-64 gap-1.5"
-            aria-label={t("tenantSwitcher.label")}
+            // 可访问名称要包含按钮上显示的文字（WCAG 2.5.3），否则语音输入念出看到的名称时找不到这个按钮。
+            aria-label={current ? t("tenantSwitcher.labelCurrent", { name: current }) : label}
           />
         }
       >

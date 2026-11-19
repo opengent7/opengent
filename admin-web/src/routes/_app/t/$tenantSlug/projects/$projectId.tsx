@@ -2,7 +2,8 @@ import { createFileRoute, redirect, stripSearchParams } from "@tanstack/react-ro
 import { z } from "zod";
 
 import { can } from "~/features/access/permissions";
-import { PROJECT_TABS, ProjectDetailPage } from "~/features/projects/components/ProjectDetailPage";
+import { ProjectDetailPage } from "~/features/projects/components/ProjectDetailPage";
+import { PROJECT_TABS } from "~/features/projects/search";
 import { instanceSearch } from "~/features/instances/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")({

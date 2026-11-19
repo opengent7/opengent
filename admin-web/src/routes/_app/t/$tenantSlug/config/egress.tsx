@@ -2,7 +2,8 @@ import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
-import { EGRESS_TABS, EgressPage } from "~/features/config/components/EgressPage";
+import { EgressPage } from "~/features/config/components/EgressPage";
+import { EGRESS_TABS } from "~/features/config/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/egress")({
   validateSearch: z.object({

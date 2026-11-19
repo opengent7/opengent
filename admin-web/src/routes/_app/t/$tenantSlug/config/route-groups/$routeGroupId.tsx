@@ -1,10 +1,8 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
 import { z } from "zod";
 
-import {
-  ROUTE_GROUP_TABS,
-  RouteGroupDetailPage,
-} from "~/features/model-gateway/components/RouteGroupDetailPage";
+import { RouteGroupDetailPage } from "~/features/model-gateway/components/RouteGroupDetailPage";
+import { ROUTE_GROUP_TABS } from "~/features/model-gateway/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/route-groups/$routeGroupId")({
   validateSearch: z.object({

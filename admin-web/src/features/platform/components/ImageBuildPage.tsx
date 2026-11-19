@@ -7,9 +7,8 @@ import {
   type ImageBuildQueueSearch,
 } from "~/features/platform/components/ImageBuildQueue";
 import { ImageBuildSettings } from "~/features/platform/components/ImageBuildSettings";
+import { IMAGE_BUILD_TABS, type ImageBuildTab } from "~/features/platform/search";
 
-export const IMAGE_BUILD_TABS = ["settings", "queue"] as const;
-export type ImageBuildTab = (typeof IMAGE_BUILD_TABS)[number];
 export type ImageBuildPageSearch = ImageBuildQueueSearch & { tab: ImageBuildTab };
 
 type ImageBuildPageProps = {

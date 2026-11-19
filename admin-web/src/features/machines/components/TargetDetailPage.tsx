@@ -46,10 +46,9 @@ import {
 } from "~/features/machines/pool";
 import { useCurrentAccess } from "~/features/shell/context";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { TARGET_TABS, type TargetTab } from "~/features/machines/search";
 
 type Target = components["schemas"]["Target"];
-export const TARGET_TABS = ["nodes", "access", "settings"] as const;
-export type TargetTab = (typeof TARGET_TABS)[number];
 
 /** 资源池租户下没有可见范围（由分配取代），只有节点与设置两个标签页。 */
 const POOL_TARGET_TABS: readonly TargetTab[] = ["nodes", "settings"];

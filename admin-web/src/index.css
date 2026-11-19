@@ -76,7 +76,8 @@
   --secondary: oklch(0.967 0.001 286.375);
   --secondary-foreground: oklch(0.21 0.006 285.885);
   --muted: oklch(0.967 0.001 286.375);
-  --muted-foreground: oklch(0.552 0.016 285.938);
+  /* 比 zinc-500（0.552）略深：次要文字在 --muted 底色上（标签页、快捷键、头像）的对比度要达到 WCAG AA 的 4.5:1。 */
+  --muted-foreground: oklch(0.53 0.016 285.938);
   --accent: oklch(0.967 0.001 286.375);
   --accent-foreground: oklch(0.21 0.006 285.885);
   --error: oklch(0.577 0.245 27.325);

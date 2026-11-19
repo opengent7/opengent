@@ -1,0 +1,132 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { api, ApiError } from "~/api/client";
+import { toast } from "~/components/ui/toast";
+import { userKeys } from "~/features/users/api";
+import { InviteMemberDialog } from "~/features/users/components/InviteMemberDialog";
+
+type Project = Awaited<ReturnType<typeof api.projects.list>>["items"][number];
+type InviteResult = Awaited<ReturnType<typeof api.members.inviteTenant>>;
+
+afterEach(() => vi.restoreAllMocks());
+
+const PROJECTS = [
+  { id: "prj_web", name: "Web", status: "active" },
+  { id: "prj_old", name: "Legacy", status: "archived" },
+] as Project[];
+
+function setup(result: InviteResult = { status: "joined", email_sent: false }, open = true) {
+  const projects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: PROJECTS });
+  const invite = vi.spyOn(api.members, "inviteTenant").mockResolvedValue(result);
+  const add = vi.spyOn(toast, "add");
+  const onOpenChange = vi.fn();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  render(
+    <QueryClientProvider client={client}>
+      <InviteMemberDialog tenant="acme" open={open} onOpenChange={onOpenChange} />
+    </QueryClientProvider>,
+  );
+  return { projects, invite, add, onOpenChange, invalidate };
+}
+
+it("does not load projects while closed", () => {
+  const { projects } = setup(undefined, false);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(projects).not.toHaveBeenCalled();
+});
+
+it("rejects an invalid e-mail address without calling the API", async () => {
+  const user = userEvent.setup();
+  const { invite, onOpenChange } = setup();
+
+  await user.type(screen.getByLabelText("邮箱"), "not-an-email");
+  await user.click(screen.getByRole("button", { name: "发送邀请" }));
+  expect(await screen.findByText("请输入有效的邮箱地址")).toBeVisible();
+  expect(screen.getByLabelText("邮箱")).toHaveAttribute("aria-invalid", "true");
+  expect(invite).not.toHaveBeenCalled();
+  expect(onOpenChange).not.toHaveBeenCalled();
+});
+
+it("adds a registered account to the selected active projects and closes", async () => {
+  const user = userEvent.setup();
+  const { invite, add, onOpenChange, invalidate } = setup({ status: "joined", email_sent: false });
+
+  // 默认角色是成员，说明随角色变化。
+  expect(screen.getByText(/使用所属项目中的实例/)).toBeVisible();
+  await user.click(screen.getByRole("combobox", { name: "租户角色" }));
+  await user.click(await screen.findByRole("option", { name: "审计员" }));
+  expect(screen.getByText("只读查看本租户的审计日志。")).toBeVisible();
+
+  // 已归档的项目不能加入。
+  await user.click(await screen.findByRole("checkbox", { name: "Web" }));
+  expect(screen.queryByRole("checkbox", { name: "Legacy" })).not.toBeInTheDocument();
+  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await user.click(screen.getByRole("button", { name: "发送邀请" }));
+
+  await waitFor(() =>
+    expect(invite).toHaveBeenCalledExactlyOnceWith({
+      path: { tenant: "acme" },
+      body: { email: "dave@example.com", role: "auditor", project_ids: ["prj_web"] },
+    }),
+  );
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
+  expect(add).toHaveBeenCalledExactlyOnceWith({ type: "success", title: "已加入租户" });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.members("acme") });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.invitations("acme") });
+});
+
+it("confirms an invitation that was e-mailed", async () => {
+  const user = userEvent.setup();
+  const { add, onOpenChange } = setup({ status: "invited", email_sent: true });
+
+  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await user.click(screen.getByRole("button", { name: "发送邀请" }));
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
+  expect(add).toHaveBeenCalledExactlyOnceWith({ type: "success", title: "邀请已创建" });
+});
+
+it("stays open to warn that the invitation e-mail was not delivered", async () => {
+  const user = userEvent.setup();
+  const { add, onOpenChange } = setup({ status: "invited", email_sent: false });
+
+  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await user.click(screen.getByRole("button", { name: "发送邀请" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("邀请邮件未发出");
+  expect(screen.getByRole("alert")).toHaveTextContent("请检查邮件服务后撤销并重新邀请。");
+  // 邀请已创建但对方收不到：不提示成功，也不自动关闭。
+  expect(add).not.toHaveBeenCalled();
+  expect(onOpenChange).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("邮箱")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "完成" }));
+  expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+  // 下次打开是一张空表单，不再停在警告上。
+  expect(await screen.findByLabelText("邮箱")).toHaveValue("");
+});
+
+it("keeps the form open with its values when the invitation fails", async () => {
+  const user = userEvent.setup();
+  const { invite, add, onOpenChange } = setup();
+  invite.mockRejectedValue(
+    new ApiError(409, "CONFLICT", "Untranslated server error", {}, "req_invite"),
+  );
+
+  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await user.click(screen.getByRole("button", { name: "发送邀请" }));
+  await waitFor(() =>
+    expect(add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: "error", description: "request_id: req_invite" }),
+    ),
+  );
+  expect(add.mock.calls[0]![0].title).not.toBe("Untranslated server error");
+  expect(onOpenChange).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("邮箱")).toHaveValue("dave@example.com");
+  await waitFor(() => expect(screen.getByRole("button", { name: "发送邀请" })).toBeEnabled());
+});

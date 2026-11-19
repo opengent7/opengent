@@ -162,6 +162,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
               <ChartContainer
                 config={trendConfig}
                 className="h-56 w-full"
+                role="img"
                 aria-label={t("dashboard:trend.title")}
               >
                 <BarChart data={trend}>
@@ -216,6 +217,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
             <ChartContainer
               config={capacityConfig}
               className="h-48 w-full"
+              role="img"
               aria-label={t("dashboard:capacity.title")}
             >
               <BarChart data={capacity} layout="vertical">
@@ -259,7 +261,7 @@ function Metric({ label, value, hint, loading, bad, to, tenant }: MetricProps) {
     </Card>
   );
   return to && tenant ? (
-    <Link to={to} params={{ tenantSlug: tenant }} aria-label={label}>
+    <Link to={to} params={{ tenantSlug: tenant }}>
       {body}
     </Link>
   ) : (
