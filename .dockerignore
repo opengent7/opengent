@@ -6,7 +6,6 @@
 **/test-results
 **/playwright-report
 t3code
-poc
 docs
 .idea
 .claude
