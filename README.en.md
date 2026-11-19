@@ -127,7 +127,7 @@ The API contract is [`server/api/openapi.yaml`](server/api/openapi.yaml), and th
 
 ## Contributing
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the contribution workflow and [`AGENTS.md`](AGENTS.md) for engineering conventions. Report security issues privately as described in [`SECURITY.md`](SECURITY.md).
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the contribution workflow and [`AGENTS.md`](AGENTS.md) for engineering conventions. Report security issues privately as described in [`SECURITY.md`](SECURITY.md). Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md) (Contributor Covenant, in Chinese).
 
 - Change the OpenAPI contract first, then generate the server types and client code.
 - Do not edit generated directories by hand: `server/internal/store/sqlc/`, `server/internal/http/gen/`, `server/proto/gen/` and so on.

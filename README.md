@@ -145,7 +145,7 @@ rm /安全路径/node.token
 
 ## 参与贡献
 
-提交流程见 [`CONTRIBUTING.md`](CONTRIBUTING.md)，工程约定见 [`AGENTS.md`](AGENTS.md)。安全问题请按 [`SECURITY.md`](SECURITY.md) 私密报告。
+提交流程见 [`CONTRIBUTING.md`](CONTRIBUTING.md)，工程约定见 [`AGENTS.md`](AGENTS.md)。安全问题请按 [`SECURITY.md`](SECURITY.md) 私密报告。参与讨论与贡献请遵守[行为准则](CODE_OF_CONDUCT.md)。
 
 - 先修改 OpenAPI 契约，再生成服务端类型和客户端代码。
 - 不要手改生成目录：`server/internal/store/sqlc/`、`server/internal/http/gen/`、`server/proto/gen/` 等。

@@ -47,9 +47,15 @@ make fuzz                          # 涉及解析外部输入的代码（出站�
 
 `t3code/` 是 T3 Code 的私有镜像，有自己的 `AGENTS.md` 与工具链。修改在该仓库内提交，主仓库只更新子模块指针；同步上游见 [`docs/runtime/ops-t3code-sync.md`](docs/runtime/ops-t3code-sync.md)。
 
+## 行为准则
+
+参与本项目（Issue、PR、讨论）请遵守[行为准则](CODE_OF_CONDUCT.md)；不当行为可向 support@opengent.com 报告。
+
 ## 安全问题
 
 请不要在公开 Issue 中报告安全漏洞，流程见 [`SECURITY.md`](SECURITY.md)。
+
+不要提交任何凭据。`security` 工作流用 gitleaks 扫描提交历史（规则与放行路径见 [`.gitleaks.toml`](.gitleaks.toml)），本地可以先运行 `gitleaks git .`；测试里需要的凭据写成明显的假值并放在测试文件或 `testdata/` 中。
 
 ## 许可证
 

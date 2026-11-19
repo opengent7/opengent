@@ -1,0 +1,45 @@
+# Dependabot（合入默认分支后生效；安全更新还需要在仓库设置中开启 Dependabot alerts 与 security updates）。
+#
+# Go、npm、Python 只接收安全更新（open-pull-requests-limit: 0 关闭版本更新，不影响安全更新）：
+#   - npm 依赖版本跟随 t3code 的 catalog（pnpm-workspace.yaml），不单独升级；
+#   - Dependabot 不会移植 pnpm 的 patchedDependencies / overrides，`go mod tidy` 也可能去掉为安全而显式写入的
+#     版本下限，所以这些更新都需要人工复核，合并前运行 `pnpm test:dependency-security` 与 `make vuln`。
+# GitHub Actions 的版本更新每周合并为一个 PR。
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Asia/Shanghai
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(ci)"
+
+  - package-ecosystem: gomod
+    directories: ["/server", "/sdk/go"]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: uv
+    directory: /sdk/python
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "chore(deps)"

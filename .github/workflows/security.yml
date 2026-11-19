@@ -1,0 +1,88 @@
+# 安全扫描，与 ci 工作流分开：这里的任务不在必需检查 ci-ok 中，发现问题时单独处理。
+#   secrets：gitleaks 扫描完整提交历史，规则与放行路径见 .gitleaks.toml。
+#   codeql：GitHub 代码扫描。私有仓库没有 Advanced Security 时不能上传结果，所以只在仓库公开后运行。
+name: security
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md", "LICENSE"]
+  pull_request:
+  # 每周一 03:17（北京时间）：没有新提交时也用更新后的规则重新扫描。
+  schedule:
+    - cron: "17 19 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GITLEAKS_VERSION: 8.30.1
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # 用发布的预编译二进制并校验摘要；gitleaks-action 在组织仓库中需要单独的许可证。
+      - name: install gitleaks
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/$archive"
+          curl -fsSL "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt" | grep " $archive\$" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin" && tar -xzf "$archive" -C "$HOME/.local/bin" gitleaks
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: no secrets in the commit history
+        run: gitleaks git . --no-banner --redact
+
+  codeql:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: autobuild
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        if: matrix.language == 'go'
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            sdk/go/go.sum
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          # 生成代码不手改（AGENTS.md §2），其中的告警无法在本仓库修复。
+          config: |
+            paths-ignore:
+              - server/internal/http/gen
+              - server/internal/store/sqlc
+              - server/proto/gen
+              - sdk/go/gen
+              - sdk/python/opengent/_gen
+              - sdk/typescript/src/gen
+              - admin-web/src/routeTree.gen.ts
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
