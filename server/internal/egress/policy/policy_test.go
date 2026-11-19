@@ -114,6 +114,8 @@ func TestPlatformAddressAllowed(t *testing.T) {
 		{"enroll.corp.test", "127.0.0.1", 8443, false},       // 回环
 		{"enroll.corp.test", "169.254.169.254", 8443, false}, // 元数据
 		{"enroll.corp.test", "169.254.10.1", 8443, false},    // 链路本地
+		{"enroll.corp.test", "0.0.188.7", 8443, false},       // 0.0.0.0/8
+		{"enroll.corp.test", "224.0.0.251", 8443, false},     // 组播
 		{"enroll.corp.test", "140.82.112.3", 8443, false},    // 公网地址交给 AddressAllowed
 		{"old.corp.test", "10.43.0.10", 8443, false},         // 过期规则
 	} {

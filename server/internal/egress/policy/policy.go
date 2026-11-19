@@ -144,12 +144,11 @@ func (p Policy) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now
 }
 
 // PlatformAddressAllowed 报告 host 已被平台端点规则（Rule.Platform）在 port 上放行时，它解析到的私有地址能否连接：
-// 只放行 RFC 1918 / CGNAT / ULA 这类内网地址；云元数据、回环、链路本地、未指定与组播地址照常拒绝，拒绝规则照常优先。
-// 公网地址仍由 AddressAllowed 判定。
+// 只放行 RFC 1918 / CGNAT / ULA 这类内网地址；云元数据、回环、链路本地、未指定（含 0.0.0.0/8）与组播地址照常拒绝，
+// 拒绝规则照常优先。公网地址仍由 AddressAllowed 判定。
 func (p Policy) PlatformAddressAllowed(host string, addr netip.Addr, port uint16, now time.Time) bool {
 	addr = addr.Unmap()
-	if !addr.IsValid() || IsMetadata(addr) || !IsPrivate(addr) || addr.IsLoopback() || addr.IsLinkLocalUnicast() ||
-		addr.IsUnspecified() || addr.IsMulticast() {
+	if ForbiddenAddr(addr) || !IsPrivate(addr) || addr.IsLoopback() {
 		return false
 	}
 	host = NormalizeHost(host)

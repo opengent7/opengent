@@ -29,6 +29,9 @@ func TestForbiddenHost(t *testing.T) {
 		"::169.254.169.254":             true, // IPv4 兼容（已废弃）
 		"64:ff9b::169.254.169.254":      true, // NAT64
 		"2002:a9fe:a9fe::1":             true, // 6to4
+		"fe80::1%.":                     true, // zone 以点结尾
+		"::% ":                          true, // zone 是空白
+		"[fe80::1%.]":                   true,
 		"2852039166":                    true, // 十进制
 		"0xa9fea9fe":                    true, // 十六进制
 		"0251.0376.0251.0376":           true, // 八进制
@@ -80,6 +83,7 @@ func TestCheckURL(t *testing.T) {
 		"http://2852039166:80/":                           true,
 		"http://metadata.google.internal/computeMetadata": true,
 		"http://[fe80::1%25en0]/":                         true,
+		"http://[fe80::1%25.]/":                           true,
 		"https://api.openai.com/v1":                       false,
 		"http://10.1.2.3:8080/v1":                         false,
 		"http://127.0.0.1:3000":                           false,
