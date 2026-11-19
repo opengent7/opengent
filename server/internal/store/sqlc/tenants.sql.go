@@ -288,21 +288,29 @@ func (q *Queries) ListTenantAdminContacts(ctx context.Context, tenantID string) 
 const listTenants = `-- name: ListTenants :many
 SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy FROM tenants
 WHERE NOT system
-  AND ($1::timestamptz IS NULL
-       OR (created_at, id) > ($1::timestamptz, $2::text))
+  AND ($1::text IS NULL OR name ILIKE '%' || $1 || '%' ESCAPE '\'
+       OR slug ILIKE '%' || $1 || '%' ESCAPE '\')
+  AND ($2::timestamptz IS NULL
+       OR (created_at, id) > ($2::timestamptz, $3::text))
 ORDER BY created_at, id
-LIMIT $3
+LIMIT $4
 `
 
 type ListTenantsParams struct {
+	Q              pgtype.Text
 	AfterCreatedAt pgtype.Timestamptz
 	AfterID        pgtype.Text
 	PageLimit      int32
 }
 
-// 不含平台资源池的系统租户（M6 R）。
+// 不含平台资源池的系统租户（M6 R）；q 按名称或 slug 搜索，已转义 LIKE 通配符。
 func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error) {
-	rows, err := q.db.Query(ctx, listTenants, arg.AfterCreatedAt, arg.AfterID, arg.PageLimit)
+	rows, err := q.db.Query(ctx, listTenants,
+		arg.Q,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

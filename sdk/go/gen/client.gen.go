@@ -10898,6 +10898,15 @@ type InstanceSessionRevocation struct {
 // InstanceSessionRevocationStatus `revoked`：已在运行中的实例内吊销；`pending`：实例未运行，下一次启动前吊销
 type InstanceSessionRevocationStatus string
 
+// InstanceStats defines model for InstanceStats.
+type InstanceStats struct {
+	// ByState 各状态的实例数；没有实例的状态不出现
+	ByState map[string]int `json:"by_state"`
+
+	// Total 实例总数（不含已清除）
+	Total int `json:"total"`
+}
+
 // Invitation defines model for Invitation.
 type Invitation struct {
 	CreatedAt  time.Time      `json:"created_at"`
@@ -15252,10 +15261,13 @@ type TenantMemberList struct {
 
 // TenantMembership defines model for TenantMembership.
 type TenantMembership struct {
-	Id   string               `json:"id"`
-	Name string               `json:"name"`
-	Role TenantMembershipRole `json:"role"`
-	Slug string               `json:"slug"`
+	Id string `json:"id"`
+
+	// ManagesProjects 是否在该租户担任至少一个项目的项目管理员（`member` 角色据此判断能否使用 Admin Web）
+	ManagesProjects *bool                `json:"manages_projects,omitempty"`
+	Name            string               `json:"name"`
+	Role            TenantMembershipRole `json:"role"`
+	Slug            string               `json:"slug"`
 
 	// Status 租户状态
 	Status TenantMembershipStatus `json:"status"`
@@ -16706,6 +16718,12 @@ type UpdateInstanceClassParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetInstanceStatsParams defines parameters for GetInstanceStats.
+type GetInstanceStatsParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -18648,7 +18666,9 @@ type VerifyTenantDomainParams struct {
 
 // ListTenantsParams defines parameters for ListTenants.
 type ListTenantsParams struct {
-	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+	// Q 搜索词（不区分大小写的包含匹配）
+	Q        *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
+	PageSize *PageSize    `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
@@ -18692,7 +18712,9 @@ type RevokeInvitationParams struct {
 
 // ListTenantMembersParams defines parameters for ListTenantMembers.
 type ListTenantMembersParams struct {
-	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+	// Q 搜索词（不区分大小写的包含匹配）
+	Q        *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
+	PageSize *PageSize    `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
@@ -20728,6 +20750,14 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /instance-classes/{class} (the `UpdateInstanceClass` operationId).
 	UpdateInstanceClass(ctx context.Context, class string, params *UpdateInstanceClassParams, body UpdateInstanceClassJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetInstanceStats 实例统计
+	//
+	// 当前租户全部实例（不含已清除）按状态计数，供 Admin Web 概览使用，避免翻页拉取全部实例。仅租户管理员。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Corresponds with GET /instance-stats (the `GetInstanceStats` operationId).
+	GetInstanceStats(ctx context.Context, params *GetInstanceStatsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListInstances 实例列表
 	//
@@ -24160,7 +24190,7 @@ type ClientInterface interface {
 
 	// ListTenants 租户列表
 	//
-	// 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
 	//
 	// Corresponds with GET /tenants (the `ListTenants` operationId).
 	ListTenants(ctx context.Context, params *ListTenantsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -24329,7 +24359,8 @@ type ClientInterface interface {
 
 	// ListTenantMembers 租户成员列表
 	//
-	// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+	// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Corresponds with GET /tenants/{tenant}/members (the `ListTenantMembers` operationId).
 	ListTenantMembers(ctx context.Context, tenant TenantPath, params *ListTenantMembersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -27225,6 +27256,24 @@ func (c *Client) UpdateInstanceClassWithBody(ctx context.Context, class string, 
 // Corresponds with PUT /instance-classes/{class} (the `UpdateInstanceClass` operationId).
 func (c *Client) UpdateInstanceClass(ctx context.Context, class string, params *UpdateInstanceClassParams, body UpdateInstanceClassJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateInstanceClassRequest(c.Server, class, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetInstanceStats 实例统计
+//
+// 当前租户全部实例（不含已清除）按状态计数，供 Admin Web 概览使用，避免翻页拉取全部实例。仅租户管理员。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Corresponds with GET /instance-stats (the `GetInstanceStats` operationId).
+func (c *Client) GetInstanceStats(ctx context.Context, params *GetInstanceStatsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetInstanceStatsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -33958,7 +34007,7 @@ func (c *Client) VerifyTenantDomain(ctx context.Context, id string, params *Veri
 
 // ListTenants 租户列表
 //
-// 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
 //
 // Corresponds with GET /tenants (the `ListTenants` operationId).
 func (c *Client) ListTenants(ctx context.Context, params *ListTenantsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -34297,7 +34346,8 @@ func (c *Client) RevokeInvitation(ctx context.Context, tenant TenantPath, invita
 
 // ListTenantMembers 租户成员列表
 //
-// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Corresponds with GET /tenants/{tenant}/members (the `ListTenantMembers` operationId).
 func (c *Client) ListTenantMembers(ctx context.Context, tenant TenantPath, params *ListTenantMembersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -40426,6 +40476,46 @@ func NewUpdateInstanceClassRequestWithBody(server string, class string, params *
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetInstanceStatsRequest constructs an http.Request for the GetInstanceStats method
+func NewGetInstanceStatsRequest(server string, params *GetInstanceStatsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instance-stats")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
 
 	}
 
@@ -55415,6 +55505,18 @@ func NewListTenantsRequest(server string, params *ListTenantsParams) (*http.Requ
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
+		if params.Q != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.PageSize != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
@@ -56040,6 +56142,18 @@ func NewListTenantMembersRequest(server string, tenant TenantPath, params *ListT
 		// styled parameters, preserving literal commas as delimiters
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
+
+		if params.Q != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
 
 		if params.PageSize != nil {
 
@@ -59390,6 +59504,16 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /instance-classes/{class} (the `UpdateInstanceClass` operationId).
 	UpdateInstanceClassWithResponse(ctx context.Context, class string, params *UpdateInstanceClassParams, body UpdateInstanceClassJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateInstanceClassResp, error)
+
+	// GetInstanceStatsWithResponse 实例统计
+	//
+	// 当前租户全部实例（不含已清除）按状态计数，供 Admin Web 概览使用，避免翻页拉取全部实例。仅租户管理员。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /instance-stats (the `GetInstanceStats` operationId).
+	GetInstanceStatsWithResponse(ctx context.Context, params *GetInstanceStatsParams, reqEditors ...RequestEditorFn) (*GetInstanceStatsResp, error)
 
 	// ListInstancesWithResponse 实例列表
 	//
@@ -63152,7 +63276,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListTenantsWithResponse 租户列表
 	//
-	// 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -63335,7 +63459,8 @@ type ClientWithResponsesInterface interface {
 
 	// ListTenantMembersWithResponse 租户成员列表
 	//
-	// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+	// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -69629,6 +69754,68 @@ func (r UpdateInstanceClassResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateInstanceClassResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetInstanceStatsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InstanceStats
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetInstanceStatsResp) GetJSON200() *InstanceStats {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetInstanceStatsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetInstanceStatsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetInstanceStatsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetInstanceStatsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetInstanceStatsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetInstanceStatsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetInstanceStatsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -91224,6 +91411,22 @@ func (c *ClientWithResponses) UpdateInstanceClassWithResponse(ctx context.Contex
 	return ParseUpdateInstanceClassResp(rsp)
 }
 
+// GetInstanceStatsWithResponse 实例统计
+//
+// 当前租户全部实例（不含已清除）按状态计数，供 Admin Web 概览使用，避免翻页拉取全部实例。仅租户管理员。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /instance-stats (the `GetInstanceStats` operationId).
+func (c *ClientWithResponses) GetInstanceStatsWithResponse(ctx context.Context, params *GetInstanceStatsParams, reqEditors ...RequestEditorFn) (*GetInstanceStatsResp, error) {
+	rsp, err := c.GetInstanceStats(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetInstanceStatsResp(rsp)
+}
+
 // ListInstancesWithResponse 实例列表
 //
 // 默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
@@ -96961,7 +97164,7 @@ func (c *ClientWithResponses) VerifyTenantDomainWithResponse(ctx context.Context
 
 // ListTenantsWithResponse 租户列表
 //
-// 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -97246,7 +97449,8 @@ func (c *ClientWithResponses) RevokeInvitationWithResponse(ctx context.Context, 
 
 // ListTenantMembersWithResponse 租户成员列表
 //
-// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -102529,6 +102733,53 @@ func ParseUpdateInstanceClassResp(rsp *http.Response) (*UpdateInstanceClassResp,
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetInstanceStatsResp parses an HTTP response from a GetInstanceStatsWithResponse call
+func ParseGetInstanceStatsResp(rsp *http.Response) (*GetInstanceStatsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetInstanceStatsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InstanceStats
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

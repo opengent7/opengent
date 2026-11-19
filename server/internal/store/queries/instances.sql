@@ -77,6 +77,14 @@ WHERE i.tenant_id = sqlc.arg('tenant_id')
 ORDER BY i.created_at, i.id
 LIMIT sqlc.arg('page_limit');
 
+-- name: CountInstancesByState :many
+-- 租户实例按状态计数（Admin Web 概览），不含已清除。
+SELECT state, count(*)::int AS count
+FROM agent_instances
+WHERE tenant_id = $1 AND state <> 'purged'
+GROUP BY state
+ORDER BY state;
+
 -- name: UpdateInstanceState :one
 UPDATE agent_instances
 SET state = sqlc.arg('state'),

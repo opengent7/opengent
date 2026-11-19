@@ -242,6 +242,40 @@ func (q *Queries) ClearInstanceSessionRevokePending(ctx context.Context, arg Cle
 	return result.RowsAffected(), nil
 }
 
+const countInstancesByState = `-- name: CountInstancesByState :many
+SELECT state, count(*)::int AS count
+FROM agent_instances
+WHERE tenant_id = $1 AND state <> 'purged'
+GROUP BY state
+ORDER BY state
+`
+
+type CountInstancesByStateRow struct {
+	State string
+	Count int32
+}
+
+// 租户实例按状态计数（Admin Web 概览），不含已清除。
+func (q *Queries) CountInstancesByState(ctx context.Context, tenantID string) ([]CountInstancesByStateRow, error) {
+	rows, err := q.db.Query(ctx, countInstancesByState, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountInstancesByStateRow{}
+	for rows.Next() {
+		var i CountInstancesByStateRow
+		if err := rows.Scan(&i.State, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countProjectInstances = `-- name: CountProjectInstances :one
 SELECT count(*) FROM agent_instances WHERE tenant_id = $1 AND project_id = $2 AND state <> 'purged'
 `

@@ -930,7 +930,7 @@ export interface paths {
     };
     /**
      * 租户列表
-     * @description 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     * @description 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
      */
     get: operations["listTenants"];
     put?: never;
@@ -1512,7 +1512,8 @@ export interface paths {
     };
     /**
      * 租户成员列表
-     * @description 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+     * @description 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+     *     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     get: operations["listTenantMembers"];
     put?: never;
@@ -3241,6 +3242,27 @@ export interface paths {
      * @description 租户管理员。默认规格不能删除（`INVALID_STATE`）；已有实例保留创建时的资源。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
      */
     delete: operations["deleteInstanceClass"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/instance-stats": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 实例统计
+     * @description 当前租户全部实例（不含已清除）按状态计数，供 Admin Web 概览使用，避免翻页拉取全部实例。仅租户管理员。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+     */
+    get: operations["getInstanceStats"];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -7968,10 +7990,32 @@ export interface components {
       /** @enum {string} */
       role: "tenant_admin" | "member" | "auditor";
       /**
+       * @description 是否在该租户担任至少一个项目的项目管理员（`member` 角色据此判断能否使用 Admin Web）
+       * @example false
+       */
+      manages_projects?: boolean;
+      /**
        * @description 租户状态
        * @enum {string}
        */
       status: "active" | "suspended" | "deleting";
+    };
+    InstanceStats: {
+      /**
+       * @description 实例总数（不含已清除）
+       * @example 12
+       */
+      total: number;
+      /**
+       * @description 各状态的实例数；没有实例的状态不出现
+       * @example {
+       *       "running": 7,
+       *       "hibernated": 4
+       *     }
+       */
+      by_state: {
+        [key: string]: number;
+      };
     };
     Me: {
       user: components["schemas"]["User"];
@@ -16452,6 +16496,8 @@ export interface operations {
   listTenants: {
     parameters: {
       query?: {
+        /** @description 搜索词（不区分大小写的包含匹配） */
+        q?: components["parameters"]["SearchQuery"];
         page_size?: components["parameters"]["PageSize"];
         /** @description 上一页响应中的 `next_page_token` */
         page_token?: components["parameters"]["PageToken"];
@@ -17808,6 +17854,8 @@ export interface operations {
   listTenantMembers: {
     parameters: {
       query?: {
+        /** @description 搜索词（不区分大小写的包含匹配） */
+        q?: components["parameters"]["SearchQuery"];
         page_size?: components["parameters"]["PageSize"];
         /** @description 上一页响应中的 `next_page_token` */
         page_token?: components["parameters"]["PageToken"];
@@ -21872,6 +21920,42 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  getInstanceStats: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 实例统计 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "total": 12,
+           *       "by_state": {
+           *         "running": 7,
+           *         "hibernated": 4,
+           *         "failed": 1
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["InstanceStats"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   listInstances: {

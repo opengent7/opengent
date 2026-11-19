@@ -1743,8 +1743,9 @@ paths:
       operationId: listTenants
       tags: [tenants]
       summary: 租户列表
-      description: 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      description: 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
       parameters:
+        - $ref: "#/components/parameters/SearchQuery"
         - $ref: "#/components/parameters/PageSize"
         - $ref: "#/components/parameters/PageToken"
       responses:
@@ -2929,8 +2930,11 @@ paths:
       operationId: listTenantMembers
       tags: [members]
       summary: 租户成员列表
-      description: 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+      description: |
+        所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+        错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
       parameters:
+        - $ref: "#/components/parameters/SearchQuery"
         - $ref: "#/components/parameters/PageSize"
         - $ref: "#/components/parameters/PageToken"
       responses:
@@ -6617,6 +6621,36 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+
+  /instance-stats:
+    get:
+      operationId: getInstanceStats
+      tags: [instances]
+      summary: 实例统计
+      description: |
+        当前租户全部实例（不含已清除）按状态计数，供 Admin Web 概览使用，避免翻页拉取全部实例。仅租户管理员。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+      responses:
+        "200":
+          description: 实例统计
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceStats"
+              example:
+                total: 12
+                by_state:
+                  running: 7
+                  hibernated: 4
+                  failed: 1
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
 
   /instances:
@@ -16787,10 +16821,31 @@ components:
         role:
           type: string
           enum: [tenant_admin, member, auditor]
+        manages_projects:
+          type: boolean
+          description: 是否在该租户担任至少一个项目的项目管理员（`member` 角色据此判断能否使用 Admin Web）
+          example: false
         status:
           type: string
           enum: [active, suspended, deleting]
           description: 租户状态
+
+    InstanceStats:
+      type: object
+      required: [total, by_state]
+      properties:
+        total:
+          type: integer
+          description: 实例总数（不含已清除）
+          example: 12
+        by_state:
+          type: object
+          description: 各状态的实例数；没有实例的状态不出现
+          additionalProperties:
+            type: integer
+          example:
+            running: 7
+            hibernated: 4
 
     Me:
       type: object

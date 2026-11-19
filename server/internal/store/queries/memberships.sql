@@ -13,13 +13,23 @@ WHERE m.user_id = $1
 ORDER BY t.name;
 
 -- name: ListMembersPage :many
+-- q 按邮箱或姓名搜索，已转义 LIKE 通配符。
 SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = sqlc.arg('tenant_id') AND u.kind = 'human'
+  AND (sqlc.narg('q')::text IS NULL OR u.email ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
+       OR u.name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
        OR (m.created_at, m.user_id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
 ORDER BY m.created_at, m.user_id
 LIMIT sqlc.arg('page_limit');
+
+-- name: UserManagesProjects :one
+-- 用户是否在该租户担任至少一个项目的项目管理员（/me 的 manages_projects）。
+SELECT EXISTS (
+    SELECT 1 FROM project_members
+    WHERE tenant_id = $1 AND user_id = $2 AND role = 'project_admin'
+)::bool AS manages;
 
 -- name: GetMember :one
 SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at

@@ -27,6 +27,8 @@ type TenantMembership struct {
 	TenantName   string
 	TenantStatus string
 	Role         string
+	// ManagesProjects 表示该用户在租户中担任至少一个项目的项目管理员（member 角色据此可使用 Admin Web）。
+	ManagesProjects bool
 }
 
 // Me 是当前用户及其所属租户。
@@ -62,6 +64,18 @@ func (s *MeService) Get(ctx context.Context, id auth.Identity) (*Me, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("load me %s: %w", id.UserID, err)
+	}
+	// project_members 的 RLS 只按租户放行，因此逐个租户在其作用域内查询；成员所属租户通常很少。
+	for i := range me.Tenants {
+		m := &me.Tenants[i]
+		err := s.store.WithScope(ctx, store.Scope{TenantID: m.TenantID, UserID: id.UserID}, func(q *sqlc.Queries) error {
+			manages, err := q.UserManagesProjects(ctx, sqlc.UserManagesProjectsParams{TenantID: m.TenantID, UserID: id.UserID})
+			m.ManagesProjects = manages
+			return err
+		})
+		if err != nil {
+			return nil, fmt.Errorf("load managed projects of %s in %s: %w", id.UserID, m.TenantID, err)
+		}
 	}
 	return &me, nil
 }

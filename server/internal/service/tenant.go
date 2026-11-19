@@ -350,8 +350,8 @@ type TenantPage struct {
 	NextPageToken string
 }
 
-// List 跨租户列出全部租户（超级管理员）。
-func (s *TenantService) List(ctx context.Context, pageSize int, pageToken string) (*TenantPage, error) {
+// List 跨租户列出全部租户（超级管理员）；query 非空时按名称或 slug 搜索。
+func (s *TenantService) List(ctx context.Context, query string, pageSize int, pageToken string) (*TenantPage, error) {
 	if err := s.platform(ctx, authz.PlatformListTenants); err != nil {
 		return nil, err
 	}
@@ -367,7 +367,7 @@ func (s *TenantService) List(ctx context.Context, pageSize int, pageToken string
 	page := &TenantPage{}
 	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		rows, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
-			AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			Q: optText(likeEscape(query)), AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
 		})
 		if err != nil {
 			return err

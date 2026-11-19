@@ -88,6 +88,8 @@ type Querier interface {
 	CountCustomImageInstances(ctx context.Context, arg CountCustomImageInstancesParams) (int64, error)
 	CountCustomImages(ctx context.Context, tenantID string) (int64, error)
 	CountInstanceClasses(ctx context.Context, tenantID string) (int64, error)
+	// 租户实例按状态计数（Admin Web 概览），不含已清除。
+	CountInstancesByState(ctx context.Context, tenantID string) ([]CountInstancesByStateRow, error)
 	// 同一产物仍被其他未回收的构建引用（重新扫描的构建与源构建共用 manifest）时不删除 manifest。
 	CountLiveBuildsWithImageRef(ctx context.Context, arg CountLiveBuildsWithImageRefParams) (int64, error)
 	// scope: platform 资源池机器上是各使用者租户的实例。
@@ -714,6 +716,7 @@ type Querier interface {
 	// 某个实例（或项目 / 目标 / 规格组合）适用的各层策略；空字符串的参数不匹配任何行。
 	ListLifecyclePolicyLayers(ctx context.Context, arg ListLifecyclePolicyLayersParams) ([]LifecyclePolicy, error)
 	ListMcpServers(ctx context.Context, tenantID string) ([]McpServer, error)
+	// q 按邮箱或姓名搜索，已转义 LIKE 通配符。
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
 	// 连接的目录中已有的后端模型（计算"上游有、目录没有"）。
@@ -885,7 +888,7 @@ type Querier interface {
 	// 模型网关用途的密钥（purpose <> 'general'）只经模型网关接口维护，不出现在这里。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
 	ListTenantSnapshotIDs(ctx context.Context, tenantID string) ([]string, error)
-	// 不含平台资源池的系统租户（M6 R）。
+	// 不含平台资源池的系统租户（M6 R）；q 按名称或 slug 搜索，已转义 LIKE 通配符。
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
 	// 删除宽限期已到的租户（平台作用域的系统任务）。
 	ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz) ([]Tenant, error)
@@ -1409,6 +1412,8 @@ type Querier interface {
 	UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error)
 	// 调用者是否至少属于本租户的一个项目（租户安全策略 targets_require_project_membership，第 198 项）。
 	UserInAnyProject(ctx context.Context, arg UserInAnyProjectParams) (bool, error)
+	// 用户是否在该租户担任至少一个项目的项目管理员（/me 的 manages_projects）。
+	UserManagesProjects(ctx context.Context, arg UserManagesProjectsParams) (bool, error)
 	VerifyTenantDomain(ctx context.Context, arg VerifyTenantDomainParams) (TenantDomain, error)
 	// 豁免扫描阻断（租户管理员，必须填写原因）：只对被扫描策略拒绝的这一个构建有效。
 	WaiveImageBuildScan(ctx context.Context, arg WaiveImageBuildScanParams) (CustomImageBuild, error)

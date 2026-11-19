@@ -72,6 +72,7 @@ func meDTO(me *service.Me) gen.Me {
 		resp.Tenants = append(resp.Tenants, gen.TenantMembership{
 			Id: t.TenantID, Slug: t.TenantSlug, Name: t.TenantName,
 			Role: gen.TenantMembershipRole(t.Role), Status: gen.TenantMembershipStatus(t.TenantStatus),
+			ManagesProjects: &t.ManagesProjects,
 		})
 	}
 	return resp

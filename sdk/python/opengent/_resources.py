@@ -117,6 +117,7 @@ from ._gen.models.instance_logs import InstanceLogs
 from ._gen.models.instance_operation import InstanceOperation
 from ._gen.models.instance_secret_binding_list import InstanceSecretBindingList
 from ._gen.models.instance_session_revocation import InstanceSessionRevocation
+from ._gen.models.instance_stats import InstanceStats
 from ._gen.models.invitation_preview import InvitationPreview
 from ._gen.models.invitation_token_request import InvitationTokenRequest
 from ._gen.models.invite_member_request import InviteMemberRequest
@@ -731,6 +732,10 @@ from ._gen.api.instances.get_instance_agent_versions import (
 from ._gen.api.instances.get_instance_logs import (
     sync_detailed as _get_instance_logs_sync,
     asyncio_detailed as _get_instance_logs_async,
+)
+from ._gen.api.instances.get_instance_stats import (
+    sync_detailed as _get_instance_stats_sync,
+    asyncio_detailed as _get_instance_stats_async,
 )
 from ._gen.api.instances.get_operation import (
     sync_detailed as _get_operation_sync,
@@ -2879,6 +2884,10 @@ class InstancesResource:
         """getOperation（GET /operations/{operation}）。"""
         return _ok(_get_operation_sync(operation, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
+    def get_stats(self) -> InstanceStats:
+        """getInstanceStats（GET /instance-stats）。"""
+        return _ok(_get_instance_stats_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
     def hibernate(self, instance: str, *, idempotency_key: Union[Unset, str] = UNSET) -> InstanceOperation:
         """hibernateInstance（POST /instances/{instance}:hibernate）。"""
         return _ok(
@@ -3573,10 +3582,17 @@ class MembersResource:
         return _ok(_list_invitations_sync(tenant, client=self._c._raw))  # type: ignore[return-value]
 
     def list_tenant(
-        self, tenant: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+        self,
+        tenant: str,
+        *,
+        q: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
     ) -> TenantMemberList:
         """listTenantMembers（GET /tenants/{tenant}/members）。"""
-        return _ok(_list_tenant_members_sync(tenant, client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
+        return _ok(
+            _list_tenant_members_sync(tenant, client=self._c._raw, q=q, page_size=page_size, page_token=page_token)
+        )  # type: ignore[return-value]
 
     def revoke_invitation(self, tenant: str, invitation: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
         """revokeInvitation（DELETE /tenants/{tenant}/invitations/{invitation}）。"""
@@ -5337,9 +5353,11 @@ class TenantsResource:
         """getTenantSSO（GET /tenants/{tenant}/sso）。"""
         return _ok(_get_tenant_sso_sync(tenant, client=self._c._raw))  # type: ignore[return-value]
 
-    def list(self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET) -> TenantList:
+    def list(
+        self, *, q: Union[Unset, str] = UNSET, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> TenantList:
         """listTenants（GET /tenants）。"""
-        return _ok(_list_tenants_sync(client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
+        return _ok(_list_tenants_sync(client=self._c._raw, q=q, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
 
     def list_available_plans(self, tenant: str) -> ListAvailablePlansResponse200:
         """listAvailablePlans（GET /tenants/{tenant}/available-plans）。"""
@@ -6652,6 +6670,10 @@ class AsyncInstancesResource:
             await _get_operation_async(operation, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
         )  # type: ignore[return-value]
 
+    async def get_stats(self) -> InstanceStats:
+        """getInstanceStats（GET /instance-stats）。"""
+        return _ok(await _get_instance_stats_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
     async def hibernate(self, instance: str, *, idempotency_key: Union[Unset, str] = UNSET) -> InstanceOperation:
         """hibernateInstance（POST /instances/{instance}:hibernate）。"""
         return _ok(
@@ -7366,11 +7388,18 @@ class AsyncMembersResource:
         return _ok(await _list_invitations_async(tenant, client=self._c._raw))  # type: ignore[return-value]
 
     async def list_tenant(
-        self, tenant: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+        self,
+        tenant: str,
+        *,
+        q: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
     ) -> TenantMemberList:
         """listTenantMembers（GET /tenants/{tenant}/members）。"""
         return _ok(
-            await _list_tenant_members_async(tenant, client=self._c._raw, page_size=page_size, page_token=page_token)
+            await _list_tenant_members_async(
+                tenant, client=self._c._raw, q=q, page_size=page_size, page_token=page_token
+            )
         )  # type: ignore[return-value]
 
     async def revoke_invitation(
@@ -9234,9 +9263,11 @@ class AsyncTenantsResource:
         """getTenantSSO（GET /tenants/{tenant}/sso）。"""
         return _ok(await _get_tenant_sso_async(tenant, client=self._c._raw))  # type: ignore[return-value]
 
-    async def list(self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET) -> TenantList:
+    async def list(
+        self, *, q: Union[Unset, str] = UNSET, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> TenantList:
         """listTenants（GET /tenants）。"""
-        return _ok(await _list_tenants_async(client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
+        return _ok(await _list_tenants_async(client=self._c._raw, q=q, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
 
     async def list_available_plans(self, tenant: str) -> ListAvailablePlansResponse200:
         """listAvailablePlans（GET /tenants/{tenant}/available-plans）。"""
@@ -9509,6 +9540,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "createInstanceClass": ("POST", "/instance-classes"),
     "updateInstanceClass": ("PUT", "/instance-classes/{class}"),
     "deleteInstanceClass": ("DELETE", "/instance-classes/{class}"),
+    "getInstanceStats": ("GET", "/instance-stats"),
     "listInstances": ("GET", "/instances"),
     "createInstance": ("POST", "/instances"),
     "getInstance": ("GET", "/instances/{instance}"),

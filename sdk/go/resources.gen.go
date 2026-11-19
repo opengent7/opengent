@@ -1399,6 +1399,18 @@ func (r *InstancesResource) GetOperation(ctx context.Context, operation string, 
 	return resp.JSON200, nil
 }
 
+// GetStats 调用 getInstanceStats（GET /instance-stats）。
+func (r *InstancesResource) GetStats(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.InstanceStats, error) {
+	resp, err := r.c.raw.GetInstanceStatsWithResponse(ctx, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Hibernate 调用 hibernateInstance（POST /instances/{instance}:hibernate）。
 func (r *InstancesResource) Hibernate(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
 	resp, err := r.c.raw.HibernateInstanceWithResponse(ctx, instance, nil, reqEditors...)
@@ -4662,6 +4674,7 @@ var operationTable = map[string]struct {
 	"getInstanceLogSettings":                   {"GET", "/platform/instance-log-settings", false},
 	"getInstanceLogs":                          {"GET", "/instances/{instance}/logs", false},
 	"getInstanceSnapshot":                      {"GET", "/instances/{instance}/snapshots/{snapshot}", false},
+	"getInstanceStats":                         {"GET", "/instance-stats", false},
 	"getLifecyclePolicy":                       {"GET", "/lifecycle-policies/{level}/{scope_id}", false},
 	"getLlmUsageOverview":                      {"GET", "/usage/llm", false},
 	"getLlmUsageReport":                        {"GET", "/usage/llm/report", false},

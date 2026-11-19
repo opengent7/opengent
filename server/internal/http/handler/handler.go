@@ -71,7 +71,7 @@ type MeService interface {
 type TenantService interface {
 	Get(ctx context.Context) (*service.TenantView, error)
 	Update(ctx context.Context, in service.TenantUpdate) (*service.TenantView, error)
-	List(ctx context.Context, pageSize int, pageToken string) (*service.TenantPage, error)
+	List(ctx context.Context, query string, pageSize int, pageToken string) (*service.TenantPage, error)
 	Create(ctx context.Context, in service.CreateTenantInput) (*service.CreateTenantResult, error)
 	ChangeStatus(ctx context.Context, op, reason string) (*service.TenantView, error)
 	SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*service.TenantView, error)
@@ -144,7 +144,7 @@ type ProjectService interface {
 
 // MemberService 是租户成员与邀请接口依赖的用例。
 type MemberService interface {
-	List(ctx context.Context, pageSize int, pageToken string) (*service.MemberPage, error)
+	List(ctx context.Context, query string, pageSize int, pageToken string) (*service.MemberPage, error)
 	Invite(ctx context.Context, in service.InviteInput) (*service.InviteResult, error)
 	Update(ctx context.Context, userID string, in service.MemberUpdate) (*service.TenantMember, error)
 	ListInvitations(ctx context.Context) ([]service.InvitationView, error)
