@@ -16,13 +16,8 @@ var storeTypePkgs = map[string]bool{
 	"github.com/jackc/pgx/v5/pgtype":                           true,
 }
 
-// storeTypeAllowlist 是尚未迁移的文件。depguard 只检查 import，这里还能发现经 service 类型间接用到的行类型
-// （嵌入的行、类型为行或 pgtype 的字段）。迁移一个领域就删掉对应的文件；不要再往列表里添加。
-var storeTypeAllowlist = map[string]bool{
-	"handler.go": true,
-}
-
-// TestHandlerDoesNotUseStoreTypes 要求 handler 只经 service 自有的类型取数据。
+// TestHandlerDoesNotUseStoreTypes 要求 handler 只经 service 自有的类型取数据。depguard 只检查 import，
+// 这里还能发现经 service 类型间接用到的行类型（嵌入的行、类型为行或 pgtype 的字段）。
 func TestHandlerDoesNotUseStoreTypes(t *testing.T) {
 	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo}
 	pkgs, err := packages.Load(cfg, ".")
@@ -69,20 +64,12 @@ func TestHandlerDoesNotUseStoreTypes(t *testing.T) {
 	}
 	sort.Strings(files)
 	for _, f := range files {
-		if storeTypeAllowlist[f] {
-			continue
-		}
 		what := make([]string, 0, len(uses[f]))
 		for w := range uses[f] {
 			what = append(what, w)
 		}
 		sort.Strings(what)
 		t.Errorf("%s uses store types %v: return a service view type instead (see service.InstanceView)", f, what)
-	}
-	for f := range storeTypeAllowlist {
-		if uses[f] == nil {
-			t.Logf("%s no longer uses store types; remove it from storeTypeAllowlist", f)
-		}
 	}
 }
 

@@ -57,14 +57,10 @@ linters:
           deny:
             - pkg: github.com/opengent7/opengent/server/internal/authz
               desc: authorization decisions belong in the service layer (AGENTS.md §3.2, §3.5)
-        # handler 只经 service 返回的类型取数据，不依赖 store 的行类型与 pgtype（AGENTS.md §3.2）。尚未迁移的文件列在下面，
-        # 迁移一个领域就删掉对应的文件；不要再往列表里添加。
+        # handler 只经 service 返回的类型取数据，不依赖 store 的行类型与 pgtype（AGENTS.md §3.2）。经 service 类型
+        # 间接使用的情况由 handler 包的 TestHandlerDoesNotUseStoreTypes 检查。
         handler-store-types:
-          files: [
-            "**/internal/http/handler/**",
-            "!$test",
-            "!**/internal/http/handler/handler.go",
-          ]
+          files: ["**/internal/http/handler/**", "!$test"]
           deny:
             - pkg: github.com/opengent7/opengent/server/internal/store/sqlc
               desc: return a service view type instead of a sqlc row (see service.InstanceView)
