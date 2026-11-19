@@ -66,7 +66,7 @@ describe("invalidateInstanceViews", () => {
     const queryClient = new QueryClient();
     const listKey = instanceKeys.list("acme", {});
     const detailKey = instanceKeys.detail("acme", "ins_1");
-    const dashboardKey = dashboardKeys.instances("acme");
+    const dashboardKey = dashboardKeys.instanceStats("acme");
     const usageKey = dashboardKeys.usage("acme", "Asia/Shanghai");
     for (const key of [listKey, detailKey, dashboardKey, usageKey]) {
       queryClient.setQueryData(key, {});
@@ -162,7 +162,7 @@ describe("useInstanceAction", () => {
       queryKey: instanceKeys.all("acme"),
     });
     expect(mocks.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: dashboardKeys.instances("acme"),
+      queryKey: dashboardKeys.instanceStats("acme"),
     });
     expect(mocks.waitForOperation).not.toHaveBeenCalled();
     expect(mocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));

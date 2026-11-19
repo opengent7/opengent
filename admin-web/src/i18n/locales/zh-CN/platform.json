@@ -370,7 +370,9 @@
       "claude": "Claude 版本",
       "home_writable": "家目录可写",
       "runtime_running": "Runtime 运行状态"
-    }
+    },
+    "ownerPick": "搜索并选择所有者",
+    "ownerEmpty": "没有匹配的该租户成员"
   },
   "pool": {
     "connect": "接入资源池机器",

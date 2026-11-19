@@ -44,7 +44,9 @@
     "joined": "Added to the tenant",
     "invited": "Invitation created",
     "deliveryFailedTitle": "Invitation e-mail wasn't sent",
-    "deliveryFailedDescription": "The invitation was created, but delivery failed. Check the e-mail service, then revoke and invite again."
+    "deliveryFailedDescription": "The invitation was created, but delivery failed. Check the e-mail service, then revoke and invite again.",
+    "projectsLoadFailed": "Couldn't load projects",
+    "projectsLoadFailedDescription": "You can't pick projects right now. Retry, or send the invitation and add the member to projects later."
   },
   "revoke": {
     "action": "Revoke",

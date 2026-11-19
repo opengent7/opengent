@@ -31,10 +31,10 @@ export const tenantProjectsQuery = (slug: string) =>
     staleTime: 60_000,
   });
 
-/** 超级管理员的租户切换列表（前 200 个；完整列表在平台区的租户管理中）。 */
-export const platformTenantsQuery = () =>
+/** 超级管理员租户切换器的服务端搜索（按名称或标识，前 20 个；完整列表在平台区的租户管理中）。 */
+export const platformTenantSearchQuery = (q: string) =>
   queryOptions({
-    queryKey: ["platform", "tenants", "switcher"] as const,
-    queryFn: () => api.tenants.list({ query: { page_size: 200 } }),
+    queryKey: ["platform", "tenants", "switcher", q] as const,
+    queryFn: () => api.tenants.list({ query: { page_size: 20, ...(q ? { q } : {}) } }),
     staleTime: 60_000,
   });

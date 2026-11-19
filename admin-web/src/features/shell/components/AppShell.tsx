@@ -4,6 +4,7 @@ import { SidebarInset, SidebarProvider } from "~/components/ui/sidebar";
 import { AppearanceDialog } from "~/features/shell/components/AppearanceDialog";
 import { AppSidebar } from "~/features/shell/components/AppSidebar";
 import { CommandMenu } from "~/features/shell/components/CommandMenu";
+import { SectionTabs } from "~/features/shell/components/SectionTabs";
 import { TenantViewBanner } from "~/features/shell/components/TenantViewBanner";
 import { TopBar } from "~/features/shell/components/TopBar";
 import { usePreferenceSync } from "~/features/shell/usePreferenceSync";
@@ -18,6 +19,7 @@ export function AppShell() {
         <TopBar />
         <TenantViewBanner />
         <div className="flex flex-1 flex-col gap-6 p-6">
+          <SectionTabs />
           <Outlet />
         </div>
       </SidebarInset>

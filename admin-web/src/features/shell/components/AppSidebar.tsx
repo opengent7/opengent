@@ -21,7 +21,13 @@ import {
 import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { publicBrandingQuery } from "~/features/auth/api";
 import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/features/shell/context";
-import { isNavActive, PLATFORM_NAV, TENANT_NAV } from "~/features/shell/nav";
+import {
+  isNavActive,
+  isNavItemActive,
+  PLATFORM_NAV,
+  TENANT_NAV,
+  visibleNav,
+} from "~/features/shell/nav";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 
 type MarkProps = { label: string };
@@ -93,9 +99,8 @@ function TenantNav({ access }: TenantNavProps) {
   const projects = useQuery({ ...tenantProjectsQuery(access.tenant.slug), enabled: showManaged });
   const managed = (projects.data ?? []).filter((p) => access.managedProjectIds.includes(p.id));
 
-  return TENANT_NAV.map((group) => {
-    const items = group.items.filter((i) => !i.action || can(access, i.action));
-    if (items.length === 0) return null;
+  return visibleNav(TENANT_NAV, (action) => !action || can(access, action)).map((group) => {
+    const items = group.items;
     return (
       <SidebarGroup key={group.key}>
         <SidebarGroupLabel>{t(`nav:groups.${group.key}` as never)}</SidebarGroupLabel>
@@ -107,7 +112,7 @@ function TenantNav({ access }: TenantNavProps) {
                 <SidebarMenuItem key={item.key}>
                   <SidebarMenuButton
                     tooltip={label}
-                    isActive={isNavActive(item.to, params, pathname)}
+                    isActive={isNavItemActive(item, params, pathname)}
                     render={<Link to={item.to} params={params} />}
                   >
                     <item.icon />

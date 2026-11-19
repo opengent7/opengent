@@ -321,6 +321,8 @@ from .instance_secret_binding_type import InstanceSecretBindingType
 from .instance_session_revocation import InstanceSessionRevocation
 from .instance_session_revocation_status import InstanceSessionRevocationStatus
 from .instance_state import InstanceState
+from .instance_stats import InstanceStats
+from .instance_stats_by_state import InstanceStatsByState
 from .invitation import Invitation
 from .invitation_preview import InvitationPreview
 from .invitation_preview_role import InvitationPreviewRole
@@ -1312,6 +1314,8 @@ __all__ = (
     "InstanceSessionRevocation",
     "InstanceSessionRevocationStatus",
     "InstanceState",
+    "InstanceStats",
+    "InstanceStatsByState",
     "Invitation",
     "InvitationPreview",
     "InvitationPreviewRole",

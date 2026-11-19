@@ -139,6 +139,39 @@ type InstanceFilter struct {
 	Query string
 }
 
+// InstanceStats 是租户实例按状态的计数（不含已清除）。
+type InstanceStats struct {
+	Total   int
+	ByState map[string]int
+}
+
+// Stats 统计当前租户全部实例的状态分布，只限能查看全部实例的租户管理员。
+func (s *InstanceService) Stats(ctx context.Context) (*InstanceStats, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.InstanceListAll); err != nil {
+		return nil, err
+	}
+	out := &InstanceStats{ByState: map[string]int{}}
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		rows, err := q.CountInstancesByState(ctx, sc.TenantID)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			out.ByState[r.State] = int(r.Count)
+			out.Total += int(r.Count)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("count instances in %s: %w", sc.TenantID, err)
+	}
+	return out, nil
+}
+
 // List 返回实例。Scope 为 mine 时只有自己的实例；为 tenant 时是调用者可管理的实例（租户管理员为全部，
 // 项目管理员为所管理项目中的实例与自己的实例），再按筛选条件过滤。ProjectID 非空时调用者须能看到该项目。
 func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize int, pageToken string) (*InstancePage, error) {

@@ -12,6 +12,7 @@ from ...types import UNSET, Response, Unset
 
 def _get_kwargs(
     *,
+    q: Union[Unset, str] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
@@ -21,6 +22,8 @@ def _get_kwargs(
     
 
     params: dict[str, Any] = {}
+
+    params["q"] = q
 
     params["page_size"] = page_size
 
@@ -88,15 +91,17 @@ def _build_response(*, client: Union[AuthenticatedClient, Client], response: htt
 def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
+    q: Union[Unset, str] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[ErrorBody, TenantList]]:
     """ 租户列表
 
-     超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
+        q (Union[Unset, str]):  Example: acme.
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -110,7 +115,8 @@ def sync_detailed(
 
 
     kwargs = _get_kwargs(
-        page_size=page_size,
+        q=q,
+page_size=page_size,
 page_token=page_token,
 
     )
@@ -124,15 +130,17 @@ page_token=page_token,
 def sync(
     *,
     client: Union[AuthenticatedClient, Client],
+    q: Union[Unset, str] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[ErrorBody, TenantList]]:
     """ 租户列表
 
-     超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
+        q (Union[Unset, str]):  Example: acme.
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -147,6 +155,7 @@ def sync(
 
     return sync_detailed(
         client=client,
+q=q,
 page_size=page_size,
 page_token=page_token,
 
@@ -155,15 +164,17 @@ page_token=page_token,
 async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
+    q: Union[Unset, str] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[ErrorBody, TenantList]]:
     """ 租户列表
 
-     超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
+        q (Union[Unset, str]):  Example: acme.
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -177,7 +188,8 @@ async def asyncio_detailed(
 
 
     kwargs = _get_kwargs(
-        page_size=page_size,
+        q=q,
+page_size=page_size,
 page_token=page_token,
 
     )
@@ -191,15 +203,17 @@ page_token=page_token,
 async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
+    q: Union[Unset, str] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[ErrorBody, TenantList]]:
     """ 租户列表
 
-     超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
+        q (Union[Unset, str]):  Example: acme.
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -214,6 +228,7 @@ async def asyncio(
 
     return (await asyncio_detailed(
         client=client,
+q=q,
 page_size=page_size,
 page_token=page_token,
 

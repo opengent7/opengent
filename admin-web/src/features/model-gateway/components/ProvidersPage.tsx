@@ -19,25 +19,26 @@ import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderK
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
 
-type ProvidersPageProps = { tenant: string };
+type ProvidersPageProps = { tenant: string; cursor?: string };
 
 /** 模型网关：自有供应商配置与外部连接（plan-model-gateway-plugins.md §8）。 */
-export function ProvidersPage({ tenant }: ProvidersPageProps) {
+export function ProvidersPage({ tenant, cursor }: ProvidersPageProps) {
   const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("items.modelGateway")} description={t("descriptions.modelGateway")} />
       <ModelGatewayGate>
-        <ProvidersTable tenant={tenant} />
+        <ProvidersTable tenant={tenant} cursor={cursor} />
       </ModelGatewayGate>
     </div>
   );
 }
 
-function ProvidersTable({ tenant }: ProvidersPageProps) {
+function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
   const { t } = useTranslation(["modelGateway", "common", "config"]);
   const navigate = useNavigate();
-  const [cursor, setCursor] = useState<string | undefined>();
+  const setCursor = (c: string | undefined) =>
+    void navigate({ to: ".", search: (prev) => ({ ...prev, cursor: c }), replace: true });
   const query = useQuery(gatewayProvidersPageQuery(tenant, cursor));
   const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
   const projects = useQuery(tenantProjectsQuery(tenant));

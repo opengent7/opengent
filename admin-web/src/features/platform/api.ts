@@ -113,13 +113,12 @@ export const verificationProjectsQuery = (tenantId: string) =>
     enabled: Boolean(tenantId),
   });
 
-export const verificationUsersQuery = () =>
+/** 验证实例所有者的候选：按邮箱或姓名在服务端搜索平台用户（前 20 个），再由调用方筛出所选租户的成员。 */
+export const verificationUsersQuery = (q: string) =>
   queryOptions({
-    queryKey: platformKeys.users({ verification: true }),
+    queryKey: platformKeys.users({ verification: true, q }),
     queryFn: ({ signal }) =>
-      collect((page_token) =>
-        api.platform.listUsers({ query: { page_size: 200, page_token }, signal }),
-      ),
+      api.platform.listUsers({ query: { page_size: 20, ...(q ? { q } : {}) }, signal }),
   });
 
 export const agentsQuery = () =>

@@ -5,22 +5,17 @@ import { mockApi, PASSWORD, type Persona } from "./mockApi";
 const TENANT_MENU = [
   "概览",
   "项目",
+  "实例",
   "用户",
   "服务账号",
-  "执行目标",
-  "节点",
-  "实例",
+  "机器",
   "Agent 版本",
   "Skill、MCP 与插件",
-  "实例规格",
   "自定义镜像",
+  "实例规格",
   "生命周期策略",
   "配额",
-  "模型供应商与密钥",
-  "模型网关",
-  "模型路由组",
-  "模型网关插件",
-  "模型 API Key",
+  "模型",
   "网络出站策略",
   "用量",
   "审计日志",
@@ -161,7 +156,7 @@ test.describe("menus by role", () => {
       ]);
 
     await page.getByRole("button", { name: "切换租户" }).click();
-    await page.getByRole("menuitem", { name: "Globex" }).click();
+    await page.getByRole("option", { name: "Globex" }).click();
     await expect(page).toHaveURL(/\/t\/globex$/);
     await expect(page.getByText("正在以超级管理员身份管理租户 Globex")).toBeVisible();
     await expect.poll(() => menu(page)).toEqual(TENANT_MENU);
@@ -183,7 +178,7 @@ test.describe("shell", () => {
     await mockApi(page, { persona: "superAdmin" });
     await page.goto("./t/acme/config/quotas");
     await page.getByRole("button", { name: "切换租户" }).click();
-    await page.getByRole("menuitem", { name: "Globex" }).click();
+    await page.getByRole("option", { name: "Globex" }).click();
     await expect(page).toHaveURL(/\/t\/globex\/config\/quotas$/);
   });
 

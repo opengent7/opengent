@@ -15,26 +15,27 @@ import { RouteGroupDialog } from "~/features/model-gateway/components/RouteGroup
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
-type RouteGroupsPageProps = { tenant: string };
+type RouteGroupsPageProps = { tenant: string; cursor?: string };
 
 /** 模型路由组：对外模型名 → 有序成员；草稿修改后发布为不可变版本（plan-model-gateway-plugins.md §5.5、§8）。 */
-export function RouteGroupsPage({ tenant }: RouteGroupsPageProps) {
+export function RouteGroupsPage({ tenant, cursor }: RouteGroupsPageProps) {
   const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("items.routeGroups")} description={t("descriptions.routeGroups")} />
       <ModelGatewayGate>
-        <RouteGroupsTable tenant={tenant} />
+        <RouteGroupsTable tenant={tenant} cursor={cursor} />
       </ModelGatewayGate>
     </div>
   );
 }
 
-function RouteGroupsTable({ tenant }: RouteGroupsPageProps) {
+function RouteGroupsTable({ tenant, cursor }: RouteGroupsPageProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const navigate = useNavigate();
-  const [cursor, setCursor] = useState<string | undefined>();
+  const setCursor = (c: string | undefined) =>
+    void navigate({ to: ".", search: (prev) => ({ ...prev, cursor: c }), replace: true });
   const query = useQuery(routeGroupsPageQuery(tenant, cursor));
   const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
   const [creating, setCreating] = useState(false);

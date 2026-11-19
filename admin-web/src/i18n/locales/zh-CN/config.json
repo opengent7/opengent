@@ -46,7 +46,8 @@
       "sshStandard": "SSH 主机与宿主机共享内核，允许 SSH 时沙箱等级只能是 standard",
       "defaultAllProjects": "默认规格必须对全部项目可用"
     },
-    "dockerGvisorHelp": "Docker 机器需要在节点上安装 gVisor（runsc）并注册为 Docker 运行时，未安装的节点不会调度到这类实例。"
+    "dockerGvisorHelp": "Docker 机器需要在节点上安装 gVisor（runsc）并注册为 Docker 运行时，未安装的节点不会调度到这类实例。",
+    "targetsLoadFailed": "机器列表加载失败，无法统计能运行该沙箱级别的机器。"
   },
   "lifecycle": {
     "tenantTitle": "租户策略",

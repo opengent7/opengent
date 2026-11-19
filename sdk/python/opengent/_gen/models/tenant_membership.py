@@ -1,5 +1,14 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, BinaryIO, Generator, Optional, TextIO, TypeVar
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    BinaryIO,
+    Generator,
+    Optional,
+    TextIO,
+    TypeVar,
+    Union,
+)
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -21,6 +30,7 @@ class TenantMembership:
             name (str):
             role (TenantMembershipRole):
             status (TenantMembershipStatus): 租户状态
+            manages_projects (Union[Unset, bool]): 是否在该租户担任至少一个项目的项目管理员（`member` 角色据此判断能否使用 Admin Web）
      """
 
     id: str
@@ -28,6 +38,7 @@ class TenantMembership:
     name: str
     role: TenantMembershipRole
     status: TenantMembershipStatus
+    manages_projects: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -45,6 +56,8 @@ class TenantMembership:
 
         status = self.status.value
 
+        manages_projects = self.manages_projects
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -55,6 +68,8 @@ class TenantMembership:
             "role": role,
             "status": status,
         })
+        if manages_projects is not UNSET:
+            field_dict["manages_projects"] = manages_projects
 
         return field_dict
 
@@ -79,12 +94,15 @@ class TenantMembership:
 
 
 
+        manages_projects = d.pop("manages_projects", UNSET)
+
         tenant_membership = cls(
             id=id,
             slug=slug,
             name=name,
             role=role,
             status=status,
+            manages_projects=manages_projects,
         )
 
 

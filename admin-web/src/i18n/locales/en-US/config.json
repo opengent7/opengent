@@ -46,7 +46,8 @@
       "sshStandard": "Classes that allow SSH must use the standard sandbox because SSH hosts share the host kernel",
       "defaultAllProjects": "The default class must be available to all projects"
     },
-    "dockerGvisorHelp": "Docker machines need gVisor (runsc) installed and registered as a Docker runtime on their nodes; nodes without it are not used for these instances."
+    "dockerGvisorHelp": "Docker machines need gVisor (runsc) installed and registered as a Docker runtime on their nodes; nodes without it are not used for these instances.",
+    "targetsLoadFailed": "Couldn't load machines, so the number that can run this sandbox level is unknown."
   },
   "lifecycle": {
     "tenantTitle": "Tenant policy",

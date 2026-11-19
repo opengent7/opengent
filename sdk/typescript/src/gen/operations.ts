@@ -405,6 +405,7 @@ export const operations = {
     },
     getLogs: { method: "get", path: "/instances/{instance}/logs", operationId: "getInstanceLogs" },
     getOperation: { method: "get", path: "/operations/{operation}", operationId: "getOperation" },
+    getStats: { method: "get", path: "/instance-stats", operationId: "getInstanceStats" },
     hibernate: {
       method: "post",
       path: "/instances/{instance}:hibernate",

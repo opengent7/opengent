@@ -22,10 +22,10 @@ import {
   CommandItem,
   CommandList,
 } from "~/components/ui/command";
-import { can } from "~/features/access/permissions";
+import { can, membershipHasAdminAccess } from "~/features/access/permissions";
 import { signOut } from "~/features/auth/session";
 import { useCurrentAccess, useIsPlatformArea, useMe } from "~/features/shell/context";
-import { PLATFORM_NAV, TENANT_NAV } from "~/features/shell/nav";
+import { navLeaves, PLATFORM_NAV, TENANT_NAV } from "~/features/shell/nav";
 import { useShellStore } from "~/features/shell/store";
 import { chooseLocale, LOCALES } from "~/i18n";
 import { useThemeStore } from "~/stores/theme";
@@ -65,7 +65,7 @@ export function CommandMenu() {
         go: () => navigate({ to: item.to }),
       }))
     : access
-      ? TENANT_NAV.flatMap((g) => g.items)
+      ? navLeaves(TENANT_NAV)
           .filter((item) => !item.action || can(access, item.action))
           .map((item) => ({
             key: item.key,
@@ -110,7 +110,10 @@ export function CommandMenu() {
               </CommandItem>
             ) : null}
             {me.tenants
-              .filter((m) => m.status === "active")
+              .filter(
+                (m) =>
+                  m.status === "active" && (me.user.is_super_admin || membershipHasAdminAccess(m)),
+              )
               .map((m) => (
                 <CommandItem
                   key={m.id}

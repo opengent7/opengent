@@ -78,6 +78,11 @@ export type NavItem<To extends string = TenantRoute | PlatformRoute> = {
   to: To;
   icon: LucideIcon;
   action?: Action;
+  /**
+   * 合并入口的子页面：侧边栏只显示一项，链接到第一个有权限的子页面，子页面顶部显示同组页签；命令面板仍逐个列出子页面。
+   * 有 children 时 to 与 action 只是占位，可见性与链接由子页面决定。
+   */
+  children?: NavItem<To>[];
 };
 export type NavGroup<To extends string = TenantRoute | PlatformRoute> = {
   key: string;
@@ -95,6 +100,12 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         icon: FolderKanbanIcon,
         action: "projects.view",
       },
+      {
+        key: "instances",
+        to: "/t/$tenantSlug/instances",
+        icon: LayersIcon,
+        action: "instances.view",
+      },
       { key: "users", to: "/t/$tenantSlug/users", icon: UsersIcon, action: "users.view" },
       {
         key: "serviceAccounts",
@@ -102,13 +113,24 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         icon: BotMessageSquareIcon,
         action: "service_accounts.view",
       },
-      { key: "targets", to: "/t/$tenantSlug/targets", icon: ServerIcon, action: "machines.view" },
-      { key: "nodes", to: "/t/$tenantSlug/nodes", icon: CpuIcon, action: "machines.view" },
+    ],
+  },
+  {
+    key: "resources",
+    items: [
       {
-        key: "instances",
-        to: "/t/$tenantSlug/instances",
-        icon: LayersIcon,
-        action: "instances.view",
+        key: "machines",
+        to: "/t/$tenantSlug/targets",
+        icon: ServerIcon,
+        children: [
+          {
+            key: "targets",
+            to: "/t/$tenantSlug/targets",
+            icon: ServerIcon,
+            action: "machines.view",
+          },
+          { key: "nodes", to: "/t/$tenantSlug/nodes", icon: CpuIcon, action: "machines.view" },
+        ],
       },
       { key: "agents", to: "/t/$tenantSlug/agents", icon: BotIcon, action: "agents.view" },
       {
@@ -116,6 +138,12 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         to: "/t/$tenantSlug/capabilities",
         icon: BlocksIcon,
         action: "capabilities.view",
+      },
+      {
+        key: "customImages",
+        to: "/t/$tenantSlug/config/custom-images",
+        icon: ContainerIcon,
+        action: "custom_images.view",
       },
     ],
   },
@@ -127,12 +155,6 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         to: "/t/$tenantSlug/config/instance-classes",
         icon: SlidersHorizontalIcon,
         action: "config.view",
-      },
-      {
-        key: "customImages",
-        to: "/t/$tenantSlug/config/custom-images",
-        icon: ContainerIcon,
-        action: "custom_images.view",
       },
       {
         key: "lifecycle",
@@ -147,34 +169,41 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         action: "config.view",
       },
       {
-        key: "modelProviders",
+        key: "models",
         to: "/t/$tenantSlug/config/model-providers",
-        icon: KeyRoundIcon,
-        action: "config.view",
-      },
-      {
-        key: "modelGateway",
-        to: "/t/$tenantSlug/config/model-gateway",
         icon: CableIcon,
-        action: "model_gateway.manage",
-      },
-      {
-        key: "routeGroups",
-        to: "/t/$tenantSlug/config/route-groups",
-        icon: RouteIcon,
-        action: "model_gateway.manage",
-      },
-      {
-        key: "modelGatewayPlugins",
-        to: "/t/$tenantSlug/config/model-gateway-plugins",
-        icon: PlugIcon,
-        action: "model_gateway.manage",
-      },
-      {
-        key: "modelVirtualKeys",
-        to: "/t/$tenantSlug/config/model-virtual-keys",
-        icon: KeyIcon,
-        action: "model_gateway.manage",
+        children: [
+          {
+            key: "modelProviders",
+            to: "/t/$tenantSlug/config/model-providers",
+            icon: KeyRoundIcon,
+            action: "config.view",
+          },
+          {
+            key: "modelGateway",
+            to: "/t/$tenantSlug/config/model-gateway",
+            icon: CableIcon,
+            action: "model_gateway.manage",
+          },
+          {
+            key: "routeGroups",
+            to: "/t/$tenantSlug/config/route-groups",
+            icon: RouteIcon,
+            action: "model_gateway.manage",
+          },
+          {
+            key: "modelGatewayPlugins",
+            to: "/t/$tenantSlug/config/model-gateway-plugins",
+            icon: PlugIcon,
+            action: "model_gateway.manage",
+          },
+          {
+            key: "modelVirtualKeys",
+            to: "/t/$tenantSlug/config/model-virtual-keys",
+            icon: KeyIcon,
+            action: "model_gateway.manage",
+          },
+        ],
       },
       {
         key: "egress",
@@ -203,6 +232,60 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
     ],
   },
 ];
+
+/** 所有可以直接打开的页面（合并入口展开为子页面），供命令面板与切换租户时匹配页面类型。 */
+export function navLeaves<To extends string>(groups: NavGroup<To>[]): NavItem<To>[] {
+  return groups.flatMap((g) => g.items.flatMap((i) => i.children ?? [i]));
+}
+
+/**
+ * 按权限过滤导航：普通项看 action；合并入口只保留有权限的子页面，一个都没有时隐藏，链接改为第一个可见的子页面。
+ */
+export function visibleNav<To extends string>(
+  groups: NavGroup<To>[],
+  allowed: (action: Action | undefined) => boolean,
+): NavGroup<To>[] {
+  return groups
+    .map((g) => ({
+      ...g,
+      items: g.items.flatMap((item): NavItem<To>[] => {
+        if (!item.children) return allowed(item.action) ? [item] : [];
+        const children = item.children.filter((c) => allowed(c.action));
+        return children.length > 0 ? [{ ...item, to: children[0]!.to, children }] : [];
+      }),
+    }))
+    .filter((g) => g.items.length > 0);
+}
+
+/** 合并入口在其任一子页面（含详情页）时高亮；普通项同 isNavActive。 */
+export function isNavItemActive(
+  item: NavItem,
+  params: { tenantSlug?: string },
+  pathname: string,
+): boolean {
+  return item.children
+    ? item.children.some((c) => isNavActive(c.to, params, pathname))
+    : isNavActive(item.to, params, pathname);
+}
+
+/**
+ * 当前列表页所属合并入口的同组页签（已按权限过滤，至少两个才显示）。只在子页面本身显示，详情页不显示。
+ */
+export function sectionTabs<To extends string>(
+  groups: NavGroup<To>[],
+  params: { tenantSlug?: string },
+  pathname: string,
+): NavItem<To>[] {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
+  for (const item of groups.flatMap((g) => g.items)) {
+    const children = item.children ?? [];
+    const here = children.some(
+      (c) => c.to.replace("$tenantSlug", params.tenantSlug ?? "") === normalized,
+    );
+    if (here && children.length > 1) return children;
+  }
+  return [];
+}
 
 export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
   {
@@ -233,7 +316,7 @@ export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
 export function tenantSection(pathname: string): TenantRoute {
   const m = /^\/t\/[^/]+(\/.*)?$/.exec(pathname);
   const rest = m?.[1] ?? "";
-  const item = TENANT_NAV.flatMap((g) => g.items)
+  const item = navLeaves(TENANT_NAV)
     .filter((i) => i.to !== "/t/$tenantSlug")
     .find((i) => {
       const path = i.to.slice("/t/$tenantSlug".length);

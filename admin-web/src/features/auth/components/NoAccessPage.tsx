@@ -12,6 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
+import { membershipHasAdminAccess } from "~/features/access/permissions";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { signOut } from "~/features/auth/session";
 
@@ -23,7 +24,9 @@ export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const current = me.tenants.find((m) => m.slug === tenantSlug);
-  const others = me.tenants.filter((m) => m.slug !== tenantSlug && m.status === "active");
+  const others = me.tenants.filter(
+    (m) => m.slug !== tenantSlug && m.status === "active" && membershipHasAdminAccess(m),
+  );
 
   const onSignOut = async () => {
     await signOut().catch(() => undefined);

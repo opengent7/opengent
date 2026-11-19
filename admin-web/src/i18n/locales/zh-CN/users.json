@@ -44,7 +44,9 @@
     "joined": "已加入租户",
     "invited": "邀请已创建",
     "deliveryFailedTitle": "邀请邮件未发出",
-    "deliveryFailedDescription": "邀请已创建，但邮件发送失败。请检查邮件服务后撤销并重新邀请。"
+    "deliveryFailedDescription": "邀请已创建，但邮件发送失败。请检查邮件服务后撤销并重新邀请。",
+    "projectsLoadFailed": "项目列表加载失败",
+    "projectsLoadFailedDescription": "暂时无法选择加入的项目，可以重试，或先发送邀请、之后在项目中添加成员。"
   },
   "revoke": {
     "action": "撤销",

@@ -1,10 +1,11 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -27,6 +28,13 @@ import {
 } from "~/features/platform/api";
 import { verificationSettingsSchema } from "~/features/platform/verification";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
+
+type PlatformUser = components["schemas"]["PlatformUser"];
+
+function ownerOption(user: PlatformUser | undefined): SearchPickerOption | undefined {
+  return user ? { value: user.id, label: `${user.name} (${user.email})` } : undefined;
+}
 
 type RuntimeVerificationSettingsCardProps = { settings: components["schemas"]["SystemSettings"] };
 
@@ -43,17 +51,26 @@ export function RuntimeVerificationSettingsCard({
   const [value, setValue] = useState(initial);
   const tenants = useQuery(allTenantsQuery());
   const projects = useQuery(verificationProjectsQuery(value.tenant_id));
-  const users = useQuery(verificationUsersQuery());
+  const [ownerSearch, setOwnerSearch] = useState("");
+  const ownerQuery = useDebouncedValue(ownerSearch.trim());
+  const users = useQuery({
+    ...verificationUsersQuery(ownerQuery),
+    enabled: Boolean(value.tenant_id),
+    placeholderData: keepPreviousData,
+  });
+  const [owner, setOwner] = useState<SearchPickerOption | null>(
+    initial.owner_id ? { value: initial.owner_id, label: initial.owner_id } : null,
+  );
   const activeTenants = (tenants.data ?? []).filter((x) => x.status === "active");
   const activeProjects = (projects.data ?? []).filter((x) => x.status === "active");
-  const activeUsers = (users.data ?? []).filter(
+  const activeUsers = (users.data?.items ?? []).filter(
     (x) => x.status === "active" && x.tenants.some((tenant) => tenant.id === value.tenant_id),
   );
   const valid =
     verificationSettingsSchema.safeParse(value).success &&
     activeTenants.some((x) => x.id === value.tenant_id) &&
     activeProjects.some((x) => x.id === value.project_id) &&
-    activeUsers.some((x) => x.id === value.owner_id);
+    Boolean(value.owner_id);
   const classValid = verificationSettingsSchema.shape.instance_class.safeParse(
     value.instance_class,
   ).success;
@@ -81,16 +98,17 @@ export function RuntimeVerificationSettingsCard({
       <CardContent>
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}
-          {tenants.isPending || users.isPending ? <Skeleton className="h-12" /> : null}
+          {tenants.isPending ? <Skeleton className="h-12" /> : null}
           <Field>
             <FieldLabel>{t("platform:verification.tenant")}</FieldLabel>
             <OptionSelect
               label={t("platform:verification.tenant")}
               value={value.tenant_id || undefined}
               options={activeTenants.map((x) => ({ value: x.id, label: x.name }))}
-              onChange={(tenant_id) =>
-                setValue({ ...value, tenant_id, project_id: "", owner_id: "" })
-              }
+              onChange={(tenant_id) => {
+                setValue({ ...value, tenant_id, project_id: "", owner_id: "" });
+                setOwner(null);
+              }}
             />
           </Field>
           <Field>
@@ -105,12 +123,25 @@ export function RuntimeVerificationSettingsCard({
           </Field>
           <Field>
             <FieldLabel>{t("platform:verification.owner")}</FieldLabel>
-            <OptionSelect
+            <SearchPicker
               label={t("platform:verification.owner")}
-              value={value.owner_id || undefined}
-              disabled={!value.tenant_id || users.isPending}
-              options={activeUsers.map((x) => ({ value: x.id, label: `${x.name} (${x.email})` }))}
-              onChange={(owner_id) => setValue({ ...value, owner_id })}
+              placeholder={t("platform:verification.ownerPick")}
+              value={
+                owner && owner.label === owner.value
+                  ? (ownerOption(activeUsers.find((x) => x.id === owner.value)) ?? owner)
+                  : owner
+              }
+              options={activeUsers.map((x) => ownerOption(x)!)}
+              search={ownerSearch}
+              onSearchChange={setOwnerSearch}
+              onChange={(o) => {
+                setOwner(o);
+                setValue({ ...value, owner_id: o.value });
+              }}
+              loading={users.isFetching}
+              truncated={Boolean(users.data?.next_page_token)}
+              emptyText={t("platform:verification.ownerEmpty")}
+              disabled={!value.tenant_id}
             />
             <FieldDescription>{t("platform:verification.ownerHelp")}</FieldDescription>
           </Field>

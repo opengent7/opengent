@@ -117,14 +117,17 @@ const listMembersPage = `-- name: ListMembersPage :many
 SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND u.kind = 'human'
-  AND ($2::timestamptz IS NULL
-       OR (m.created_at, m.user_id) > ($2::timestamptz, $3::text))
+  AND ($2::text IS NULL OR u.email ILIKE '%' || $2 || '%' ESCAPE '\'
+       OR u.name ILIKE '%' || $2 || '%' ESCAPE '\')
+  AND ($3::timestamptz IS NULL
+       OR (m.created_at, m.user_id) > ($3::timestamptz, $4::text))
 ORDER BY m.created_at, m.user_id
-LIMIT $4
+LIMIT $5
 `
 
 type ListMembersPageParams struct {
 	TenantID       string
+	Q              pgtype.Text
 	AfterCreatedAt pgtype.Timestamptz
 	AfterID        pgtype.Text
 	PageLimit      int32
@@ -140,9 +143,11 @@ type ListMembersPageRow struct {
 	LastLoginAt pgtype.Timestamptz
 }
 
+// q 按邮箱或姓名搜索，已转义 LIKE 通配符。
 func (q *Queries) ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error) {
 	rows, err := q.db.Query(ctx, listMembersPage,
 		arg.TenantID,
+		arg.Q,
 		arg.AfterCreatedAt,
 		arg.AfterID,
 		arg.PageLimit,
@@ -256,4 +261,24 @@ func (q *Queries) UpdateMembership(ctx context.Context, arg UpdateMembershipPara
 		arg.Status,
 	)
 	return err
+}
+
+const userManagesProjects = `-- name: UserManagesProjects :one
+SELECT EXISTS (
+    SELECT 1 FROM project_members
+    WHERE tenant_id = $1 AND user_id = $2 AND role = 'project_admin'
+)::bool AS manages
+`
+
+type UserManagesProjectsParams struct {
+	TenantID string
+	UserID   string
+}
+
+// 用户是否在该租户担任至少一个项目的项目管理员（/me 的 manages_projects）。
+func (q *Queries) UserManagesProjects(ctx context.Context, arg UserManagesProjectsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, userManagesProjects, arg.TenantID, arg.UserID)
+	var manages bool
+	err := row.Scan(&manages)
+	return manages, err
 }

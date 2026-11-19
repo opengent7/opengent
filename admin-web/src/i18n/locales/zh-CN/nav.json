@@ -3,7 +3,8 @@
     "workspace": "工作区",
     "config": "配置",
     "governance": "治理",
-    "platform": "平台管理"
+    "platform": "平台管理",
+    "resources": "资源"
   },
   "items": {
     "usage": "用量",
@@ -40,7 +41,9 @@
     "platformModelGatewayPlugins": "模型网关插件",
     "customImages": "自定义镜像",
     "imageBuild": "镜像构建",
-    "modelVirtualKeys": "模型 API Key"
+    "modelVirtualKeys": "模型 API Key",
+    "machines": "机器",
+    "models": "模型"
   },
   "descriptions": {
     "usage": "资源用量报表与 CSV 导出。",
@@ -78,5 +81,6 @@
     "customImages": "基于平台 Runtime 镜像追加系统包、语言包、文件与构建命令，构建后供成员实例使用。",
     "imageBuild": "自定义镜像构建的限额、架构与漏洞扫描的平台下限。",
     "modelVirtualKeys": "成员与服务账号为实例外调用签发的模型 API Key 与吊销。"
-  }
+  },
+  "sectionTabs": "同组页面"
 }

@@ -16,7 +16,7 @@ import {
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { egressRequestsQuery, tenantQuotaQuery } from "~/features/config/api";
-import { dashboardInstancesQuery, dashboardUsageQuery } from "~/features/dashboard/api";
+import { dashboardInstanceStatsQuery, dashboardUsageQuery } from "~/features/dashboard/api";
 import { dashboardAlerts, targetUtilization } from "~/features/dashboard/alerts";
 import { targetsQuery, useAllNodes } from "~/features/machines/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -39,14 +39,14 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   const { t, i18n } = useTranslation(["dashboard", "nav"]);
   const targets = useQuery(targetsQuery(tenant));
   const nodes = useAllNodes(tenant, targets.data?.items);
-  const instances = useQuery(dashboardInstancesQuery(tenant));
+  const instances = useQuery(dashboardInstanceStatsQuery(tenant));
   const quota = useQuery(tenantQuotaQuery(tenant));
   const { timeZone } = useTimeZoneFormats();
   const usage = useQuery(dashboardUsageQuery(tenant, timeZone));
   const egress = useQuery(egressRequestsQuery(tenant, { status: "pending" }));
 
-  const all = instances.data ?? [];
-  const count = (...states: string[]) => all.filter((i) => states.includes(i.state)).length;
+  const byState = instances.data?.by_state ?? {};
+  const count = (state: string) => byState[state] ?? 0;
   const items = targets.data?.items ?? [];
   const ready = items.filter((x) => x.status === "ready").length;
   const nodesReady = nodes.nodes.filter((n) => n.status === "ready").length;
@@ -60,7 +60,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   );
   const alerts =
     targets.data && instances.data
-      ? dashboardAlerts(nodes.nodes, all, egress.data?.items.length ?? 0)
+      ? dashboardAlerts(nodes.nodes, byState, egress.data?.items.length ?? 0)
       : null;
   const trend = (usage.data?.items ?? []).map((d) => ({
     day: new Intl.DateTimeFormat(i18n.language, { month: "numeric", day: "numeric" }).format(
@@ -113,7 +113,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
         <Metric
           label={t("dashboard:metrics.instances")}
           loading={instances.isPending}
-          value={formatNumber(all.length)}
+          value={formatNumber(instances.data?.total ?? 0)}
           hint={t("dashboard:metrics.instancesBreakdown", {
             running: count("running"),
             hibernated: count("hibernated"),

@@ -16,6 +16,7 @@ type InstanceService interface {
 	Upgrade(ctx context.Context, instanceID string, in service.UpgradeInput, idempotencyKey string) (*service.UpgradeResult, error)
 	LifecycleTimes(ctx context.Context, insts []service.InstanceView) (map[string]service.InstanceTimes, error)
 	List(ctx context.Context, f service.InstanceFilter, pageSize int, pageToken string) (*service.InstancePage, error)
+	Stats(ctx context.Context) (*service.InstanceStats, error)
 	Get(ctx context.Context, instanceID string) (service.InstanceView, error)
 	GetOperation(ctx context.Context, operationID string) (service.OperationView, error)
 	Create(ctx context.Context, in service.CreateInstanceInput) (*service.InstanceOp, error)
@@ -133,6 +134,15 @@ func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObj
 		resp.NextPageToken = &page.NextPageToken
 	}
 	return resp, nil
+}
+
+// GetInstanceStats 返回当前租户实例按状态的计数（Admin Web 概览）。
+func (a *API) GetInstanceStats(ctx context.Context, _ gen.GetInstanceStatsRequestObject) (gen.GetInstanceStatsResponseObject, error) {
+	st, err := a.Instances.Stats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetInstanceStats200JSONResponse{Total: st.Total, ByState: st.ByState}, nil
 }
 
 // CreateInstance 创建实例（202）。

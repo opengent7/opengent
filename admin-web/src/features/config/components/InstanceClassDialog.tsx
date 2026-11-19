@@ -284,7 +284,21 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
                 {t(sshAllowed ? "config:classes.sshSandboxHelp" : "config:classes.sandboxHelp")}
               </FieldDescription>
               <FieldError errors={[errors.sandbox_level]} />
-              {level !== "standard" ? (
+              {level !== "standard" && targets.isError ? (
+                <Alert variant="destructive">
+                  <AlertDescription className="flex flex-col items-start gap-2">
+                    {t("config:classes.targetsLoadFailed")}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void targets.refetch()}
+                    >
+                      {t("common:actions.retry")}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              ) : level !== "standard" && targets.isPending ? null : level !== "standard" ? (
                 <Alert>
                   <AlertDescription>
                     {t("config:classes.capableTargets", { count: capable, level })}

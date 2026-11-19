@@ -13,6 +13,7 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     tenant: str,
     *,
+    q: Union[Unset, str] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
@@ -22,6 +23,8 @@ def _get_kwargs(
     
 
     params: dict[str, Any] = {}
+
+    params["q"] = q
 
     params["page_size"] = page_size
 
@@ -97,16 +100,19 @@ def sync_detailed(
     tenant: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    q: Union[Unset, str] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[ErrorBody, TenantMemberList]]:
     """ 租户成员列表
 
-     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+    错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
+        q (Union[Unset, str]):  Example: acme.
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -121,6 +127,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         tenant=tenant,
+q=q,
 page_size=page_size,
 page_token=page_token,
 
@@ -136,16 +143,19 @@ def sync(
     tenant: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    q: Union[Unset, str] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[ErrorBody, TenantMemberList]]:
     """ 租户成员列表
 
-     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+    错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
+        q (Union[Unset, str]):  Example: acme.
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -161,6 +171,7 @@ def sync(
     return sync_detailed(
         tenant=tenant,
 client=client,
+q=q,
 page_size=page_size,
 page_token=page_token,
 
@@ -170,16 +181,19 @@ async def asyncio_detailed(
     tenant: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    q: Union[Unset, str] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[ErrorBody, TenantMemberList]]:
     """ 租户成员列表
 
-     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+    错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
+        q (Union[Unset, str]):  Example: acme.
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -194,6 +208,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         tenant=tenant,
+q=q,
 page_size=page_size,
 page_token=page_token,
 
@@ -209,16 +224,19 @@ async def asyncio(
     tenant: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    q: Union[Unset, str] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[ErrorBody, TenantMemberList]]:
     """ 租户成员列表
 
-     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+    错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
+        q (Union[Unset, str]):  Example: acme.
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -234,6 +252,7 @@ async def asyncio(
     return (await asyncio_detailed(
         tenant=tenant,
 client=client,
+q=q,
 page_size=page_size,
 page_token=page_token,
 

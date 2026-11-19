@@ -5,7 +5,11 @@
     "myTenants": "My tenants",
     "allTenants": "Other tenants",
     "platform": "Platform admin",
-    "suspended": "Suspended"
+    "suspended": "Suspended",
+    "search": "Search tenants…",
+    "empty": "No matching tenants",
+    "clientOnly": "Client only",
+    "refine": "Showing the first 20. Type a name or slug to narrow down."
   },
   "roles": {
     "super_admin": "Super admin",

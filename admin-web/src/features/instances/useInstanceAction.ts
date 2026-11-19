@@ -32,7 +32,7 @@ export async function invalidateInstanceViews(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: instanceKeys.all(tenant) }),
-    queryClient.invalidateQueries({ queryKey: dashboardKeys.instances(tenant) }),
+    queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) }),
   ]);
 }
 

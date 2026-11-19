@@ -921,7 +921,15 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     }
     if (key === "GET /tenants") {
       if (opts.persona !== "superAdmin") return error(route, 403, "PERMISSION_DENIED");
-      return json(route, 200, { items: state.tenants });
+      const tq = (url.searchParams.get("q") ?? "").toLowerCase();
+      return json(route, 200, {
+        items: state.tenants.filter(
+          (x) =>
+            !tq ||
+            String(x.name).toLowerCase().includes(tq) ||
+            String(x.slug).toLowerCase().includes(tq),
+        ),
+      });
     }
     const getTenant = /^GET \/tenants\/([^/:]+)$/.exec(key);
     if (getTenant) {
@@ -2225,6 +2233,11 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       }
       return json(route, 200, grant);
     }
+    if (key === "GET /instance-stats") {
+      const byState: Record<string, number> = {};
+      for (const i of state.instances) byState[i.state] = (byState[i.state] ?? 0) + 1;
+      return json(route, 200, { total: state.instances.length, by_state: byState });
+    }
     if (key === "GET /instances") {
       const q = url.searchParams;
       const states = q.getAll("state");
@@ -2403,7 +2416,17 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     }
     const tm = /^(GET|POST) \/tenants\/acme\/members$/.exec(key);
     if (tm) {
-      if (tm[1] === "GET") return json(route, 200, { items: state.members });
+      if (tm[1] === "GET") {
+        const mq = (url.searchParams.get("q") ?? "").toLowerCase();
+        return json(route, 200, {
+          items: state.members.filter(
+            (m) =>
+              !mq ||
+              m.email.toLowerCase().includes(mq) ||
+              (m.name ?? "").toLowerCase().includes(mq),
+          ),
+        });
+      }
       const body = req.postDataJSON() as { email: string; role: string; project_ids: string[] };
       const inv = {
         id: `inv_${state.invitations.length + 2}`,

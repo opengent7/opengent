@@ -24,7 +24,19 @@ export const projectMembersQuery = (tenant: string, project: string) =>
     queryFn: () => api.projects.listMembers({ path: { project } }),
   });
 
-/** 租户的全部有效成员（添加项目成员时挑选）。 */
+/** 添加项目成员时按邮箱或姓名在服务端搜索租户成员（前 20 个）。 */
+export const tenantMemberSearchQuery = (tenant: string, q: string) =>
+  queryOptions({
+    queryKey: [...tenantKeys.all(tenant), "members", "search", q] as const,
+    queryFn: () =>
+      api.members.listTenant({
+        path: { tenant },
+        query: { page_size: 20, ...(q ? { q } : {}) },
+      }),
+    staleTime: 30_000,
+  });
+
+/** 租户的全部有效成员（按 ID 显示成员名称）。 */
 export const allTenantMembersQuery = (tenant: string) =>
   queryOptions({
     queryKey: [...tenantKeys.all(tenant), "members", "all"] as const,

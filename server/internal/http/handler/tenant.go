@@ -43,7 +43,7 @@ func (a *API) UpdateTenant(ctx context.Context, req gen.UpdateTenantRequestObjec
 
 // ListTenants 跨租户列出租户（超级管理员）。
 func (a *API) ListTenants(ctx context.Context, req gen.ListTenantsRequestObject) (gen.ListTenantsResponseObject, error) {
-	page, err := a.Tenants.List(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	page, err := a.Tenants.List(ctx, deref(req.Params.Q), deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
 		return nil, err
 	}
