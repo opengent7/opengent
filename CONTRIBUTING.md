@@ -31,6 +31,8 @@ make api-compat                    # 已发布的 operationId 没有被删除、
 make lint
 make test
 make test-int                      # 涉及 store、service、provider 时（需要 Docker）
+make test-race                     # 涉及并发代码（隧道、Gateway、中继等）时；CI 的 go-race 任务同样运行
+make fuzz                          # 涉及解析外部输入的代码（出站代理、模型网关协议转换）时；发现的失败输入连同修复一起提交
 ```
 
 只改文档时不需要运行测试。

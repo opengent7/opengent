@@ -91,6 +91,9 @@ For the full first-run setup, runtime images, instance access and end-to-end flo
 | `make build` | Build all Go components into `bin/` |
 | `make test` | Run unit tests (Go and Admin Web) |
 | `make test-int` | Run integration tests with testcontainers |
+| `make test-race` | Run the Go unit tests with the race detector |
+| `make fuzz` | Run every Go fuzz test briefly (`FUZZTIME` sets the time per target) |
+| `make vuln` | Check Go dependencies for reachable known vulnerabilities with govulncheck |
 | `make e2e-m1b` | Run the Compose end-to-end flow (includes the M1a flow and an Admin Web walkthrough) |
 | `make e2e` | Run the Admin Web Playwright tests |
 | `make lint` | Run golangci-lint and the Admin Web checks |

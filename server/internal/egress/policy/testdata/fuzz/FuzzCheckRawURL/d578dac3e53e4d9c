@@ -1,0 +1,2 @@
+go test fuzz v1
+string("htt1://[fe80::1%25.] ")

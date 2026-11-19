@@ -109,6 +109,9 @@ rm /安全路径/node.token
 | `make build` | 构建全部 Go 组件到 `bin/` |
 | `make test` | 运行单元测试（Go 与 Admin Web） |
 | `make test-int` | 使用 testcontainers 运行集成测试 |
+| `make test-race` | 带竞态检测运行 Go 单元测试 |
+| `make fuzz` | 短时间运行全部 Go fuzz 测试（`FUZZTIME` 调整每个目标的时长） |
+| `make vuln` | 用 govulncheck 检查 Go 依赖中可达的已知漏洞 |
 | `make e2e-m1b` | 运行 Compose 端到端流程（含 M1a 流程与 Admin Web 走查） |
 | `make e2e` | 运行 Admin Web 的 Playwright 用例 |
 | `make lint` | 运行 golangci-lint 与 Admin Web 检查 |

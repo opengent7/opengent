@@ -1,8 +1,8 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-10-25（`make runtime-image-multiarch`）。此前 2026-10-16（桌面端开发模式的来源）
-> 关联代码：Makefile、server/go.mod、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
+> 最后核对：2026-11-19（`make test-race`、`make fuzz`、`make vuln`，D-105）。此前 2026-10-25（`make runtime-image-multiarch`）。此前 2026-10-16（桌面端开发模式的来源）
+> 关联代码：Makefile、scripts/go-fuzz.sh、server/go.mod、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链
 
@@ -18,6 +18,9 @@
 | `make gen` | oapi-codegen + sqlc + buf 生成代码（CI 检查生成后工作区无 diff） |
 | `make lint` | golangci-lint；有 pnpm 时加上 admin-web 类型检查、`vp lint`、格式检查与 i18n 键一致性 |
 | `make test` | 单元测试（Go + admin-web Vitest） |
+| `make test-race` | Go 单元测试加竞态检测（`go test -race`，server 与 sdk/go；CI 的 `go-race` 任务） |
+| `make fuzz` | 逐个运行 server 的 Fuzz 目标，每个 `FUZZTIME`（默认 20s）；失败输入写入该包的 `testdata/fuzz/`，随修复一起提交 |
+| `make vuln` | `govulncheck` 检查 server 与 sdk/go 中代码实际调用到的已知漏洞（CI 的 `go-vuln` 任务） |
 | `make fmt` | gofumpt / goimports + admin-web `vp fmt` |
 | `make e2e` | admin-web Playwright 用例（构建后用 `vp preview` 运行） |
 | `make test-int` | 集成测试（`-tags=integration`，testcontainers 启动 PostgreSQL、Mailpit、Dex、本地镜像仓库，部分用例使用本机 Docker） |

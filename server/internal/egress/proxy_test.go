@@ -42,7 +42,7 @@ func (r *recordingReporter) last() BlockEvent {
 
 var loopback = netip.MustParseAddr("127.0.0.1")
 
-func testTables(t *testing.T, client netip.Addr) *Tables {
+func testTables(t testing.TB, client netip.Addr) *Tables {
 	t.Helper()
 	tbl, err := NewTable(PolicyFile{
 		Instances: []Client{{IP: client, InstanceID: "ins_1", TenantID: "tnt_1", ProjectID: "prj_1", Policy: "p"}},
@@ -56,7 +56,7 @@ func testTables(t *testing.T, client netip.Addr) *Tables {
 	return ts
 }
 
-func dnsQuery(t *testing.T, name string, typ dnsmessage.Type) []byte {
+func dnsQuery(t testing.TB, name string, typ dnsmessage.Type) []byte {
 	t.Helper()
 	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 7, RecursionDesired: true})
 	_ = b.StartQuestions()
