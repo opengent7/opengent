@@ -149,7 +149,22 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
                 />
                 <FieldDescription>{t(`users:roleHelp.${role}`)}</FieldDescription>
               </Field>
-              {activeProjects.length > 0 ? (
+              {projects.isError ? (
+                <Alert variant="destructive">
+                  <AlertTitle>{t("users:invite.projectsLoadFailed")}</AlertTitle>
+                  <AlertDescription className="flex flex-col items-start gap-2">
+                    {t("users:invite.projectsLoadFailedDescription")}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void projects.refetch()}
+                    >
+                      {t("common:actions.retry")}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              ) : activeProjects.length > 0 ? (
                 <FieldSet>
                   <FieldLegend variant="label">{t("users:invite.projects")}</FieldLegend>
                   <FieldDescription>{t("users:invite.projectsHelp")}</FieldDescription>

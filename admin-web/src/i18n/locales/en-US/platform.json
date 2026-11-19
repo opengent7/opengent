@@ -370,7 +370,9 @@
       "claude": "Claude version",
       "home_writable": "Writable home directory",
       "runtime_running": "Runtime process"
-    }
+    },
+    "ownerPick": "Search and pick an owner",
+    "ownerEmpty": "No matching members of this tenant"
   },
   "pool": {
     "connect": "Connect pool machine",

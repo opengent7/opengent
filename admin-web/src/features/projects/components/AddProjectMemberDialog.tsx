@@ -1,9 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -13,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import {
   Select,
   SelectContent,
@@ -22,11 +23,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
-import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
-import { allTenantMembersQuery, projectKeys } from "~/features/projects/api";
+import { projectKeys, tenantMemberSearchQuery } from "~/features/projects/api";
 import { PROJECT_ROLES } from "~/features/projects/components/ProjectMembersTab";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
 type AddProjectMemberDialogProps = {
   tenant: string;
@@ -36,7 +37,7 @@ type AddProjectMemberDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-/** 从租户的有效成员中挑选并加入项目。 */
+/** 从租户的有效成员中挑选并加入项目；成员按邮箱或姓名在服务端搜索，不一次拉取全部成员。 */
 export function AddProjectMemberDialog({
   tenant,
   projectId,
@@ -45,12 +46,21 @@ export function AddProjectMemberDialog({
   onOpenChange,
 }: AddProjectMemberDialogProps) {
   const { t } = useTranslation(["projects", "common", "shell"]);
-  const members = useQuery({ ...allTenantMembersQuery(tenant), enabled: open });
-  const [user, setUser] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const q = useDebouncedValue(search.trim());
+  const members = useQuery({
+    ...tenantMemberSearchQuery(tenant, q),
+    enabled: open,
+    placeholderData: keepPreviousData,
+  });
+  const [user, setUser] = useState<SearchPickerOption | null>(null);
   const [role, setRole] = useState<(typeof PROJECT_ROLES)[number]>("project_member");
   const add = useApiMutation({
     mutationFn: () =>
-      api.projects.addMember({ path: { project: projectId }, body: { user_id: user!, role } }),
+      api.projects.addMember({
+        path: { project: projectId },
+        body: { user_id: user!.value, role },
+      }),
     invalidate: [projectKeys.members(tenant, projectId)],
     success: t("projects:members.added_toast"),
     onSuccess: () => close(false),
@@ -58,11 +68,12 @@ export function AddProjectMemberDialog({
   function close(next: boolean) {
     if (!next) {
       setUser(null);
+      setSearch("");
       setRole("project_member");
     }
     onOpenChange(next);
   }
-  const candidates = (members.data ?? []).filter(
+  const candidates = (members.data?.items ?? []).filter(
     (m) => m.status === "active" && !exclude.has(m.user_id),
   );
   const userItems = candidates.map((m) => ({
@@ -79,36 +90,23 @@ export function AddProjectMemberDialog({
           <DialogDescription>{t("projects:members.addDescription")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
-          {members.isPending ? (
-            <Skeleton className="h-7" />
-          ) : members.isError ? (
-            <ErrorAlert error={members.error} />
-          ) : (
-            <Field>
-              <FieldLabel htmlFor="add-member-user">{t("projects:members.member")}</FieldLabel>
-              <Select
-                value={user}
-                items={userItems}
-                onValueChange={(v: string | null) => setUser(v)}
-              >
-                <SelectTrigger id="add-member-user" className="w-full">
-                  <SelectValue placeholder={t("projects:members.pick")} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {userItems.map((u) => (
-                      <SelectItem key={u.value} value={u.value}>
-                        {u.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              {userItems.length === 0 ? (
-                <FieldDescription>{t("projects:members.noCandidates")}</FieldDescription>
-              ) : null}
-            </Field>
-          )}
+          <Field>
+            <FieldLabel htmlFor="add-member-user">{t("projects:members.member")}</FieldLabel>
+            <SearchPicker
+              id="add-member-user"
+              label={t("projects:members.member")}
+              placeholder={t("projects:members.pick")}
+              value={user}
+              options={userItems}
+              search={search}
+              onSearchChange={setSearch}
+              onChange={setUser}
+              loading={members.isFetching}
+              truncated={Boolean(members.data?.next_page_token)}
+              emptyText={t("projects:members.noCandidates")}
+            />
+            {members.isError ? <ErrorAlert error={members.error} /> : null}
+          </Field>
           <Field>
             <FieldLabel htmlFor="add-member-role">{t("projects:members.role")}</FieldLabel>
             <Select

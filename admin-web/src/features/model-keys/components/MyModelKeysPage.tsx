@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { InfoIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -27,17 +28,23 @@ import { useCursorPage } from "~/hooks/useCursorPage";
  * 我的模型 API Key（虚拟 Key，P1）：在实例之外（本地客户端、脚本、CI）经模型网关调用所选租户已发布的路由组。按租户
  * 签发、只显示一次，可轮换（旧 Key 立即失效）与吊销。
  */
-export function MyModelKeysPage() {
+type MyModelKeysPageProps = { tenant?: string; cursor?: string };
+
+export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPageProps) {
   const { t } = useTranslation(["modelKeys", "common"]);
   const me = useMe();
   const queryClient = useQueryClient();
   const tenants = me.tenants.filter((m) => m.status === "active");
-  const [tenant, setTenant] = useState<string | undefined>(
-    tenants.find((m) => m.id === me.last_tenant_id)?.slug ?? tenants[0]?.slug,
-  );
-  const [cursor, setCursor] = useState<string | undefined>();
+  const navigate = useNavigate();
+  const tenant =
+    tenants.find((m) => m.slug === tenantParam)?.slug ??
+    tenants.find((m) => m.id === me.last_tenant_id)?.slug ??
+    tenants[0]?.slug;
+  const setSearch = (s: { tenant?: string; cursor?: string }) =>
+    void navigate({ to: ".", search: (prev) => ({ ...prev, ...s }), replace: true });
+  const setCursor = (c: string | undefined) => setSearch({ cursor: c });
   const query = useQuery({
-    ...myModelKeysQuery(me.user.id, tenant ?? ""),
+    ...myModelKeysQuery(me.user.id, tenant ?? "", cursor),
     enabled: tenant !== undefined,
   });
   const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
@@ -80,10 +87,7 @@ export function MyModelKeysPage() {
             label={t("modelKeys:fields.tenant")}
             value={tenant}
             options={tenants.map((m) => ({ value: m.slug, label: m.name }))}
-            onChange={(v) => {
-              setTenant(v);
-              setCursor(undefined);
-            }}
+            onChange={(v) => setSearch({ tenant: v, cursor: undefined })}
           />
         </Field>
       ) : null}

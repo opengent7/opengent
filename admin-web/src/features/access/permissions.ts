@@ -130,13 +130,22 @@ export function tenantAccess(
 }
 
 /**
- * 登录后的落点：超级管理员进平台区；其他用户进上次使用的租户，没有记录时进第一个正常状态的租户；
- * 没有任何租户时为 null（显示无权访问）。
+ * 成员身份是否能使用该租户的 Admin Web：租户管理员、审计员，或担任项目管理员的成员。旧版服务端不返回
+ * manages_projects，这时按可以使用处理，由进入租户时的访问上下文最终判断。
+ */
+export function membershipHasAdminAccess(m: Membership): boolean {
+  return m.role !== "member" || m.manages_projects !== false;
+}
+
+/**
+ * 登录后的落点：超级管理员进平台区；其他用户进上次使用且能管理的租户，否则进第一个能管理的正常租户；
+ * 都不能管理时进第一个正常租户（显示该租户的无权访问说明）；没有任何租户时为 null（显示无权访问）。
  */
 export function landing(me: Me): { area: "platform" } | { area: "tenant"; slug: string } | null {
   if (me.user.is_super_admin) return { area: "platform" };
   const active = me.tenants.filter((t) => t.status === "active");
-  const last = active.find((t) => t.id === me.last_tenant_id);
-  const pick = last ?? active[0];
+  const manageable = active.filter(membershipHasAdminAccess);
+  const last = manageable.find((t) => t.id === me.last_tenant_id);
+  const pick = last ?? manageable[0] ?? active[0];
   return pick ? { area: "tenant", slug: pick.slug } : null;
 }

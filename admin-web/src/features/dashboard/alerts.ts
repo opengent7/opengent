@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 
 type Node = components["schemas"]["Node"] & { target: { id: string; name: string } };
-type Instance = components["schemas"]["Instance"];
+type InstanceCounts = components["schemas"]["InstanceStats"]["by_state"];
 
 export type Alert =
   | { kind: "nodeOffline"; target: string; node: string }
@@ -39,7 +39,7 @@ export function targetUtilization(
 /** 概览告警：节点离线、容量 > 85%、失败或不可用的实例、待删除实例、待审批的出站申请。 */
 export function dashboardAlerts(
   nodes: Node[],
-  instances: Instance[],
+  instancesByState: InstanceCounts,
   pendingEgress: number,
 ): Alert[] {
   const out: Alert[] = [];
@@ -52,9 +52,10 @@ export function dashboardAlerts(
     if (p > CAPACITY_ALERT)
       out.push({ kind: "capacity", target: u.target.name, percent: Math.round(p * 100) });
   }
-  const failed = instances.filter((i) => i.state === "failed" || i.state === "unavailable").length;
+  const count = (state: string) => instancesByState[state] ?? 0;
+  const failed = count("failed") + count("unavailable");
   if (failed > 0) out.push({ kind: "failedInstances", count: failed });
-  const deleting = instances.filter((i) => i.state === "delete_pending").length;
+  const deleting = count("delete_pending");
   if (deleting > 0) out.push({ kind: "pendingDeletion", count: deleting });
   if (pendingEgress > 0) out.push({ kind: "pendingEgress", count: pendingEgress });
   return out;

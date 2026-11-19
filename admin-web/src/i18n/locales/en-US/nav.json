@@ -3,7 +3,8 @@
     "workspace": "Workspace",
     "config": "Configuration",
     "governance": "Governance",
-    "platform": "Platform"
+    "platform": "Platform",
+    "resources": "Resources"
   },
   "items": {
     "usage": "Usage",
@@ -40,7 +41,9 @@
     "platformModelGatewayPlugins": "Model gateway plugins",
     "customImages": "Custom images",
     "imageBuild": "Image builds",
-    "modelVirtualKeys": "Model API keys"
+    "modelVirtualKeys": "Model API keys",
+    "machines": "Machines",
+    "models": "Models"
   },
   "descriptions": {
     "usage": "Resource usage reports and CSV export.",
@@ -78,5 +81,6 @@
     "customImages": "Platform Runtime images extended with system and language packages, files and build commands, built for member instances.",
     "imageBuild": "Limits, architectures and the vulnerability scan floor for custom image builds.",
     "modelVirtualKeys": "Model API keys issued by members and service accounts for calls from outside instances."
-  }
+  },
+  "sectionTabs": "Section pages"
 }

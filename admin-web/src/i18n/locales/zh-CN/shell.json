@@ -5,7 +5,11 @@
     "myTenants": "我的租户",
     "allTenants": "其他租户",
     "platform": "平台管理",
-    "suspended": "已停用"
+    "suspended": "已停用",
+    "search": "搜索租户…",
+    "empty": "没有匹配的租户",
+    "clientOnly": "仅客户端",
+    "refine": "仅显示前 20 个，输入名称或标识缩小范围"
   },
   "roles": {
     "super_admin": "超级管理员",

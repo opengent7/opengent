@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -16,13 +17,15 @@ import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 
-type TenantModelKeysPageProps = { tenant: string };
+type TenantModelKeysPageProps = { tenant: string; projectId?: string; cursor?: string };
 
 /** 本租户的模型 API Key（租户管理员）：按项目筛选、查看成员与服务账号签发的 Key，并可吊销。管理员看不到令牌。 */
-export function TenantModelKeysPage({ tenant }: TenantModelKeysPageProps) {
+export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKeysPageProps) {
   const { t } = useTranslation(["modelKeys", "common"]);
-  const [projectId, setProjectId] = useState<string | undefined>();
-  const [cursor, setCursor] = useState<string | undefined>();
+  const navigate = useNavigate();
+  const setSearch = (s: { project?: string; cursor?: string }) =>
+    void navigate({ to: ".", search: (prev) => ({ ...prev, ...s }), replace: true });
+  const setCursor = (c: string | undefined) => setSearch({ cursor: c });
   const query = useQuery(tenantModelKeysQuery(tenant, projectId, cursor));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
@@ -58,10 +61,7 @@ export function TenantModelKeysPage({ tenant }: TenantModelKeysPageProps) {
             allLabel={t("modelKeys:allProjects")}
             value={projectId}
             options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
-            onChange={(v) => {
-              setProjectId(v);
-              setCursor(undefined);
-            }}
+            onChange={(v) => setSearch({ project: v, cursor: undefined })}
           />
         }
         empty={{

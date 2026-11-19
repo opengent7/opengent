@@ -9,6 +9,7 @@ import {
   tenantAccess,
   type TenantAccess,
   tenantHome,
+  membershipHasAdminAccess,
 } from "~/features/access/permissions";
 
 type Me = components["schemas"]["Me"];
@@ -187,5 +188,61 @@ describe("landing", () => {
     expect(landing({ ...m, last_tenant_id: "tnt_c" })).toEqual({ area: "tenant", slug: "gamma" });
     expect(landing({ ...m, last_tenant_id: "tnt_s" })).toEqual({ area: "tenant", slug: "beta" });
     expect(landing(me())).toBeNull();
+  });
+
+  it("skips tenants where a member manages no project", () => {
+    const m: Me = {
+      ...me(),
+      last_tenant_id: "tnt_b",
+      tenants: [
+        {
+          id: "tnt_b",
+          slug: "beta",
+          name: "B",
+          role: "member",
+          manages_projects: false,
+          status: "active",
+        },
+        {
+          id: "tnt_c",
+          slug: "gamma",
+          name: "C",
+          role: "member",
+          manages_projects: true,
+          status: "active",
+        },
+      ],
+    };
+    expect(landing(m)).toEqual({ area: "tenant", slug: "gamma" });
+  });
+
+  it("falls back to the first active tenant when none can be managed", () => {
+    const m: Me = {
+      ...me(),
+      tenants: [
+        {
+          id: "tnt_b",
+          slug: "beta",
+          name: "B",
+          role: "member",
+          manages_projects: false,
+          status: "active",
+        },
+      ],
+    };
+    expect(landing(m)).toEqual({ area: "tenant", slug: "beta" });
+  });
+});
+
+describe("membershipHasAdminAccess", () => {
+  const base = { id: "tnt_a", slug: "acme", name: "Acme", status: "active" as const };
+  it.each([
+    { role: "tenant_admin" as const, manages: false, expected: true },
+    { role: "auditor" as const, manages: false, expected: true },
+    { role: "member" as const, manages: true, expected: true },
+    { role: "member" as const, manages: false, expected: false },
+    { role: "member" as const, manages: undefined, expected: true },
+  ])("$role managing projects=$manages → $expected", ({ role, manages, expected }) => {
+    expect(membershipHasAdminAccess({ ...base, role, manages_projects: manages })).toBe(expected);
   });
 });

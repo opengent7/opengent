@@ -1,24 +1,36 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { ChevronsUpDownIcon, ShieldIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "~/components/ui/dropdown-menu";
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "~/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
+import { Spinner } from "~/components/ui/spinner";
+import { membershipHasAdminAccess } from "~/features/access/permissions";
 import { useCurrentTenant, useIsPlatformArea, useMe } from "~/features/shell/context";
 import { tenantSection } from "~/features/shell/nav";
-import { platformTenantsQuery } from "~/features/tenants/api";
+import { platformTenantSearchQuery } from "~/features/tenants/api";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
-/** 租户切换：切换时保留当前页面类型（AGENTS.md §4.5）；超级管理员还可以进入平台区或其他租户的租户视图。 */
+function matches(query: string, ...fields: string[]): boolean {
+  const q = query.trim().toLowerCase();
+  return q === "" || fields.some((f) => f.toLowerCase().includes(q));
+}
+
+/**
+ * 租户切换：切换时保留当前页面类型（AGENTS.md §4.5）。没有管理功能的租户（只是项目成员）标为“仅客户端”且不可选；
+ * 超级管理员还可以进入平台区，并按名称或标识在服务端搜索其他租户。
+ */
 export function TenantSwitcher() {
   const { t } = useTranslation("shell");
   const me = useMe();
@@ -26,19 +38,40 @@ export function TenantSwitcher() {
   const platform = useIsPlatformArea();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const debounced = useDebouncedValue(search.trim());
   const superAdmin = me.user.is_super_admin;
-  const others = useQuery({ ...platformTenantsQuery(), enabled: superAdmin });
+  const others = useQuery({
+    ...platformTenantSearchQuery(debounced),
+    enabled: superAdmin && open,
+    placeholderData: keepPreviousData,
+  });
   const memberIDs = new Set(me.tenants.map((m) => m.id));
+  const myTenants = me.tenants.filter((m) => matches(search, m.name, m.slug));
   const otherTenants = (others.data?.items ?? []).filter((x) => !memberIDs.has(x.id));
+  const showPlatform = superAdmin && matches(search, t("tenantSwitcher.platform"));
 
-  const go = (slug: string) =>
+  const close = () => {
+    setOpen(false);
+    setSearch("");
+  };
+  const go = (slug: string) => {
+    close();
     void navigate({ to: tenantSection(pathname), params: { tenantSlug: slug } });
+  };
   const current = platform ? t("tenantSwitcher.platform") : tenant?.name;
   const label = current ?? t("tenantSwitcher.label");
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setSearch("");
+      }}
+    >
+      <PopoverTrigger
         render={
           <Button
             variant="ghost"
@@ -50,49 +83,77 @@ export function TenantSwitcher() {
       >
         <span className="truncate font-medium">{label}</span>
         <ChevronsUpDownIcon data-icon="inline-end" className="text-muted-foreground" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
-        {me.tenants.length > 0 ? (
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>{t("tenantSwitcher.myTenants")}</DropdownMenuLabel>
-            {me.tenants.map((m) => (
-              <DropdownMenuItem
-                key={m.id}
-                disabled={m.status !== "active" && !superAdmin}
-                onClick={() => go(m.slug)}
-              >
-                <span className="flex-1 truncate">{m.name}</span>
-                {m.status !== "active" ? (
-                  <Badge variant="outline">{t("tenantSwitcher.suspended")}</Badge>
-                ) : (
-                  <Badge variant="secondary">{t(`roles.${m.role}`)}</Badge>
-                )}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuGroup>
-        ) : null}
-        {superAdmin ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuItem onClick={() => void navigate({ to: "/platform" })}>
-                <ShieldIcon />
-                {t("tenantSwitcher.platform")}
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-            {otherTenants.length > 0 ? (
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>{t("tenantSwitcher.allTenants")}</DropdownMenuLabel>
-                {otherTenants.map((x) => (
-                  <DropdownMenuItem key={x.id} onClick={() => go(x.slug)}>
-                    <span className="flex-1 truncate">{x.name}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuGroup>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 gap-0 p-0">
+        <Command shouldFilter={false}>
+          <CommandInput
+            value={search}
+            onValueChange={setSearch}
+            placeholder={t("tenantSwitcher.search")}
+            aria-label={t("tenantSwitcher.search")}
+          />
+          <CommandList>
+            <CommandEmpty>
+              {others.isFetching ? <Spinner className="mx-auto" /> : t("tenantSwitcher.empty")}
+            </CommandEmpty>
+            {showPlatform ? (
+              <CommandGroup>
+                <CommandItem
+                  value="platform"
+                  onSelect={() => {
+                    close();
+                    void navigate({ to: "/platform" });
+                  }}
+                >
+                  <ShieldIcon />
+                  {t("tenantSwitcher.platform")}
+                </CommandItem>
+              </CommandGroup>
             ) : null}
-          </>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+            {myTenants.length > 0 ? (
+              <CommandGroup heading={t("tenantSwitcher.myTenants")}>
+                {myTenants.map((m) => {
+                  const clientOnly = !superAdmin && !membershipHasAdminAccess(m);
+                  return (
+                    <CommandItem
+                      key={m.id}
+                      value={`mine ${m.id}`}
+                      disabled={!superAdmin && (m.status !== "active" || clientOnly)}
+                      onSelect={() => go(m.slug)}
+                    >
+                      <span className="flex-1 truncate">{m.name}</span>
+                      {m.status !== "active" ? (
+                        <Badge variant="outline">{t("tenantSwitcher.suspended")}</Badge>
+                      ) : clientOnly ? (
+                        <Badge variant="outline">{t("tenantSwitcher.clientOnly")}</Badge>
+                      ) : (
+                        <Badge variant="secondary">{t(`roles.${m.role}`)}</Badge>
+                      )}
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            ) : null}
+            {superAdmin && otherTenants.length > 0 ? (
+              <CommandGroup heading={t("tenantSwitcher.allTenants")}>
+                {otherTenants.map((x) => (
+                  <CommandItem key={x.id} value={`other ${x.id}`} onSelect={() => go(x.slug)}>
+                    <span className="flex-1 truncate">{x.name}</span>
+                    {x.status !== "active" ? (
+                      <Badge variant="outline">{t("tenantSwitcher.suspended")}</Badge>
+                    ) : null}
+                  </CommandItem>
+                ))}
+                {others.data?.next_page_token ? (
+                  <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+                    {t("tenantSwitcher.refine")}
+                  </p>
+                ) : null}
+              </CommandGroup>
+            ) : null}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }

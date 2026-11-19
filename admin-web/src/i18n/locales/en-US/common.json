@@ -112,5 +112,9 @@
   "timeZone": {
     "label": "{zone} ({name}, {offset})",
     "labelShort": "{zone} ({detail})"
+  },
+  "search": {
+    "placeholder": "Search by name or email…",
+    "refine": "Showing the first 20 results. Keep typing to narrow down."
   }
 }
