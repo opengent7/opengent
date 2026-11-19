@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 )
@@ -19,17 +18,10 @@ func (a *API) ListMyNotifications(ctx context.Context, req gen.ListMyNotificatio
 	}
 	resp := gen.ListMyNotifications200JSONResponse{Items: make([]gen.Notification, 0, len(page.Items)), UnreadCount: page.UnreadCount}
 	for _, n := range page.Items {
-		item := gen.Notification{Id: n.ID, Type: n.Type, Title: n.Title, Body: n.Body, CreatedAt: n.CreatedAt.Time, Data: map[string]any{}}
-		if err := json.Unmarshal(n.Data, &item.Data); err != nil {
-			return nil, err
-		}
-		if n.TenantID.Valid {
-			item.TenantId = &n.TenantID.String
-		}
-		if n.ReadAt.Valid {
-			item.ReadAt = &n.ReadAt.Time
-		}
-		resp.Items = append(resp.Items, item)
+		resp.Items = append(resp.Items, gen.Notification{
+			Id: n.ID, TenantId: optString(n.TenantID), Type: n.Type, Title: n.Title, Body: n.Body,
+			Data: n.Data, ReadAt: n.ReadAt, CreatedAt: n.CreatedAt,
+		})
 	}
 	if page.NextPageToken != "" {
 		resp.NextPageToken = &page.NextPageToken

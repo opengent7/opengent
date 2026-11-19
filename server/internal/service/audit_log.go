@@ -51,7 +51,7 @@ func (f AuditLogFilter) params() map[string]any {
 
 // AuditLogPage 是一页审计日志（按时间倒序）。
 type AuditLogPage struct {
-	Items         []sqlc.AuditLog
+	Items         []AuditLogView
 	NextPageToken string
 }
 
@@ -183,13 +183,17 @@ func auditCursor(pageToken string, pageSize int) (auditBefore, int, error) {
 }
 
 func auditPage(rows []sqlc.AuditLog, size int) *AuditLogPage {
-	page := &AuditLogPage{Items: rows}
+	page := &AuditLogPage{}
 	if len(rows) > size {
-		page.Items = rows[:size]
-		last := page.Items[size-1]
+		rows = rows[:size]
+		last := rows[size-1]
 		page.NextPageToken = pagination.Encode(pagination.Cursor{
 			CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
 		})
+	}
+	page.Items = make([]AuditLogView, 0, len(rows))
+	for _, r := range rows {
+		page.Items = append(page.Items, newAuditLogView(r))
 	}
 	return page
 }

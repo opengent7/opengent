@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // Pinger 用于健康检查。
@@ -211,8 +210,8 @@ type TargetService interface {
 	Delete(ctx context.Context, targetID string) error
 	SetVisibility(ctx context.Context, targetID, mode string, projectIDs []string) (*service.TargetView, error)
 	CreateRegistrationToken(ctx context.Context, targetID string) (*service.RegistrationToken, error)
-	StartSSHInstall(ctx context.Context, targetID string, in service.SSHInstallInput) (sqlc.TargetSshInstall, error)
-	GetSSHInstall(ctx context.Context, targetID, installID string) (sqlc.TargetSshInstall, error)
+	StartSSHInstall(ctx context.Context, targetID string, in service.SSHInstallInput) (service.SSHInstallView, error)
+	GetSSHInstall(ctx context.Context, targetID, installID string) (service.SSHInstallView, error)
 	ListNodes(ctx context.Context, targetID string) ([]service.NodeInfo, error)
 	SetNodeScheduling(ctx context.Context, targetID, nodeID, op string) (*service.NodeInfo, error)
 	DeleteNode(ctx context.Context, targetID, nodeID string) error

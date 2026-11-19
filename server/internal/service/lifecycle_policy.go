@@ -122,12 +122,6 @@ func (s *LifecyclePolicyService) resetIdleClock(ctx context.Context, q *sqlc.Que
 	return q.ResetIdleClock(ctx, arg)
 }
 
-// LifecyclePolicyView 是一层策略（未保存时 Policy.ID 为空）。
-type LifecyclePolicyView struct {
-	Policy   sqlc.LifecyclePolicy
-	Settings domain.LifecycleSettings
-}
-
 // EffectiveLifecycle 是生效策略与成员可设置的存活时间范围。
 type EffectiveLifecycle struct {
 	Values domain.Lifecycle
@@ -244,7 +238,7 @@ func (s *LifecyclePolicyService) List(ctx context.Context, level string) ([]Life
 			if err != nil {
 				return err
 			}
-			out = append(out, LifecyclePolicyView{Policy: r, Settings: st})
+			out = append(out, newLifecyclePolicyView(r, st))
 		}
 		return nil
 	})
@@ -263,15 +257,19 @@ func (s *LifecyclePolicyService) Get(ctx context.Context, level domain.PolicyLev
 		}
 		r, err := q.GetLifecyclePolicy(ctx, sqlc.GetLifecyclePolicyParams{TenantID: sc.tenantID, Level: string(level), ScopeID: scopeID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			out = &LifecyclePolicyView{Policy: sqlc.LifecyclePolicy{Level: string(level), ScopeID: scopeID}}
+			out = &LifecyclePolicyView{Level: string(level), ScopeID: scopeID}
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 		st, err := domain.ParseLifecycleSettings(r.Settings)
-		out = &LifecyclePolicyView{Policy: r, Settings: st}
-		return err
+		if err != nil {
+			return err
+		}
+		v := newLifecyclePolicyView(r, st)
+		out = &v
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get lifecycle policy: %w", err)
@@ -328,7 +326,8 @@ func (s *LifecyclePolicyService) Set(ctx context.Context, level domain.PolicyLev
 			}
 			return err
 		}
-		out = &LifecyclePolicyView{Policy: r, Settings: st}
+		v := newLifecyclePolicyView(r, st)
+		out = &v
 		if err := s.resetIdleClock(ctx, q, sc.tenantID, level, scopeID); err != nil {
 			return err
 		}

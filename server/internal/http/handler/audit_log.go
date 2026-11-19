@@ -2,11 +2,9 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // AuditLogService 是审计查询接口依赖的用例。
@@ -55,16 +53,10 @@ func auditLogListDTO(page *service.AuditLogPage) gen.AuditLogList {
 	return out
 }
 
-func auditLogDTO(l sqlc.AuditLog) gen.AuditLog {
-	params := map[string]any{}
-	_ = json.Unmarshal(l.ParamsDigest, &params) // 写入时由 json.Marshal 生成；损坏时返回空对象
-	d := gen.AuditLog{
-		Id: l.ID, ActorType: gen.AuditLogActorType(l.ActorType), ActorId: l.ActorID, ActorRole: l.ActorRole,
-		Ip: l.Ip, UserAgent: l.UserAgent, Action: l.Action, ResourceType: l.ResourceType, ResourceId: l.ResourceID,
-		Params: params, Result: gen.AuditLogResult(l.Result), CreatedAt: l.CreatedAt.Time.UTC(),
+func auditLogDTO(l service.AuditLogView) gen.AuditLog {
+	return gen.AuditLog{
+		Id: l.ID, TenantId: optString(l.TenantID), ActorType: gen.AuditLogActorType(l.ActorType), ActorId: l.ActorID,
+		ActorRole: l.ActorRole, Ip: l.IP, UserAgent: l.UserAgent, Action: l.Action, ResourceType: l.ResourceType,
+		ResourceId: l.ResourceID, Params: l.Params, Result: gen.AuditLogResult(l.Result), CreatedAt: l.CreatedAt,
 	}
-	if l.TenantID.Valid {
-		d.TenantId = &l.TenantID.String
-	}
-	return d
 }

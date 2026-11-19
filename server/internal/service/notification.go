@@ -28,7 +28,7 @@ func NewNotificationService(s Store, rec *audit.Recorder, c clock.Clock) *Notifi
 
 // NotificationPage 是一页通知（按时间倒序）与未读总数。
 type NotificationPage struct {
-	Items         []sqlc.Notification
+	Items         []NotificationView
 	NextPageToken string
 	UnreadCount   int64
 }
@@ -60,7 +60,14 @@ func (s *NotificationService) List(ctx context.Context, id auth.Identity, unread
 				CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
 			})
 		}
-		page.Items = rows
+		page.Items = make([]NotificationView, 0, len(rows))
+		for _, r := range rows {
+			v, err := newNotificationView(r)
+			if err != nil {
+				return err
+			}
+			page.Items = append(page.Items, v)
+		}
 		page.UnreadCount, err = q.CountUnreadNotifications(ctx, id.UserID)
 		return err
 	})

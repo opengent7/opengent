@@ -63,9 +63,7 @@ linters:
           files: [
             "**/internal/http/handler/**",
             "!$test",
-            "!**/internal/http/handler/audit_log.go",
             "!**/internal/http/handler/handler.go",
-            "!**/internal/http/handler/target.go",
           ]
           deny:
             - pkg: github.com/opengent7/opengent/server/internal/store/sqlc
