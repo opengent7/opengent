@@ -104,7 +104,7 @@ $null = Get-Command node -ErrorAction Stop
 $null = Get-Command pnpm -ErrorAction Stop
 # Parse `node -v` instead of `node -p`: Windows PowerShell 5.1 strips inner double quotes from native arguments.
 $nodeVersion = & node -v
-if ($LASTEXITCODE -ne 0 -or ($nodeVersion.TrimStart('v') -split '\.')[0] -ne '24') { throw 'Use Node.js 24 before building.' }
+if ($LASTEXITCODE -ne 0 -or ($nodeVersion.TrimStart('v') -split '\.')[0] -ne '26') { throw 'Use Node.js 26 before building.' }
 Initialize-SigningMaterials
 $password = [IO.File]::ReadAllText($passwordPath).Trim()
 if ([string]::IsNullOrEmpty($password)) { throw 'The signing password is empty.' }

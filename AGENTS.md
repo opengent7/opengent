@@ -245,7 +245,7 @@ Admin Web 与用户客户端（T3 Code 私有镜像）保持**同一套技术栈
 
 | 关注点 | 选型（版本跟随 t3code 的 pnpm catalog） |
 | --- | --- |
-| 包管理 / 运行时 | pnpm 11、Node.js 24 |
+| 包管理 / 运行时 | pnpm 11、Node.js 26(可以使用nvm use v26.13.1) |
 | 构建 / 开发 / 测试 / Lint / 格式化 | **Vite+**（`vp dev` / `vp build` / `vp test` / `vp lint` / `vp fmt`），底层 Vite + Vitest + Oxlint |
 | 语言 | TypeScript（strict），React 19 + React Compiler（`babel-plugin-react-compiler`） |
 | 样式 | Tailwind CSS v4（`@tailwindcss/vite`，CSS-first 配置，无 `tailwind.config.js`） |

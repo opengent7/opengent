@@ -686,7 +686,7 @@ if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
   "$WORK/ogctl" e2e-m1a verify --state "$STATE" --check-egress ${E2E_M1B:+--m1b}
 fi
 
-# Admin Web 走查（真实控制面 + Gateway 提供的构建产物）：需要 Node.js 24、pnpm 与 Playwright 的 Chromium。
+# Admin Web 走查（真实控制面 + Gateway 提供的构建产物）：需要 Node.js 26、pnpm 与 Playwright 的 Chromium。
 if [ -n "${E2E_M1B:-}" ] && [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
   echo "==> Admin Web against the live platform (Playwright)"
   E2E_BASE_URL="$OPENGENT_BASE_URL" OPENGENT_E2E_STATE="$STATE" pnpm -C admin-web e2e:live
