@@ -1,5 +1,7 @@
 # OpenGent
 
+简体中文 | [English](README.en.md)
+
 OpenGent 是一个多租户远程 Coding Agent 控制平台。它把成员的 Coding Agent 实例长期运行在受控执行目标上，并通过 Web 或桌面客户端提供持续会话；管理员统一管理租户、项目、机器、Agent Runtime、模型供应商和实例生命周期。
 
 > 当前项目处于积极开发阶段（1.0 之前次版本可能有不兼容变更）。各能力的实现范围与限制以 [`docs/runtime/arch-platform.md`](docs/runtime/arch-platform.md)"当前范围与限制"为准。
