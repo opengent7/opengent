@@ -18,22 +18,24 @@ import {
 } from "~/features/breakGlass/api";
 import { BreakGlassError } from "~/features/breakGlass/components/BreakGlassError";
 import { RequestBreakGlassDialog } from "~/features/breakGlass/components/RequestBreakGlassDialog";
+import { useMemberNames } from "~/features/projects/api";
 import { useCurrentAccess, useMe } from "~/features/shell/context";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type InstanceBreakGlassCardProps = {
   tenantId: string;
+  /** 租户 slug：成员姓名查询的缓存键与其他租户数据一样以 slug 为根。 */
+  tenantSlug: string;
   instance: components["schemas"]["Instance"];
   approvalMode: BreakGlassGrant["approval_mode"];
-  members?: readonly { user_id: string; name?: string; email: string }[];
 };
 
 /** Audited grants are separate from normal owner access and use a dedicated read-only route. */
 export function InstanceBreakGlassCard({
   tenantId,
+  tenantSlug,
   instance,
   approvalMode,
-  members,
 }: InstanceBreakGlassCardProps) {
   const { t } = useTranslation("breakGlass");
   const { formatDateTime } = useTimeZoneFormats();
@@ -48,10 +50,11 @@ export function InstanceBreakGlassCard({
     me.user.id !== instance.owner_id &&
     access !== null &&
     can(access, "project.manage", { projectId: instance.project_id });
-  const name = (id: string) => {
-    const member = members?.find((entry) => entry.user_id === id);
-    return member?.name || member?.email || id;
-  };
+  const members = useMemberNames(
+    tenantSlug,
+    (query.data?.items ?? []).flatMap((g) => [g.requester_id, g.decided_by, g.revoked_by]),
+  );
+  const name = (id: string | undefined) => members.name(id);
   const date = (value?: string) => (value ? formatDateTime(value) : t("notAvailable"));
 
   // The platform user web (outside the Admin Web router's /admin base path) connects with the grant

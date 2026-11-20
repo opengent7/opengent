@@ -348,14 +348,26 @@ func (s *TenantService) ListPlans(ctx context.Context) ([]PlanView, error) {
 type TenantPage struct {
 	Items         []*TenantView
 	NextPageToken string
+	// Total 是符合筛选条件的租户总数，只在 TenantListInput.IncludeTotal 时填写。
+	Total *int64
+}
+
+// TenantListInput 是租户列表的筛选与分页参数。
+type TenantListInput struct {
+	Query        string
+	Status       string
+	IDs          []string
+	IncludeTotal bool
+	PageSize     int
+	PageToken    string
 }
 
 // List 跨租户列出全部租户（超级管理员）；query 非空时按名称或 slug 搜索。
-func (s *TenantService) List(ctx context.Context, query string, pageSize int, pageToken string) (*TenantPage, error) {
+func (s *TenantService) List(ctx context.Context, in TenantListInput) (*TenantPage, error) {
 	if err := s.platform(ctx, authz.PlatformListTenants); err != nil {
 		return nil, err
 	}
-	cur, err := pagination.Decode(pageToken)
+	cur, err := pagination.Decode(in.PageToken)
 	if err != nil {
 		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
 	}
@@ -363,14 +375,22 @@ func (s *TenantService) List(ctx context.Context, query string, pageSize int, pa
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
+	size := pagination.PageSize(in.PageSize)
 	page := &TenantPage{}
+	qText, status := optText(likeEscape(in.Query)), optText(in.Status)
 	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		rows, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
-			Q: optText(likeEscape(query)), AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			Q: qText, Status: status, Ids: in.IDs, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
 		})
 		if err != nil {
 			return err
+		}
+		if in.IncludeTotal {
+			total, err := q.CountTenants(ctx, sqlc.CountTenantsParams{Q: qText, Status: status, Ids: in.IDs})
+			if err != nil {
+				return err
+			}
+			page.Total = &total
 		}
 		plans, err := q.ListPlans(ctx)
 		if err != nil {

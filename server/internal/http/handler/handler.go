@@ -71,7 +71,7 @@ type MeService interface {
 type TenantService interface {
 	Get(ctx context.Context) (*service.TenantView, error)
 	Update(ctx context.Context, in service.TenantUpdate) (*service.TenantView, error)
-	List(ctx context.Context, query string, pageSize int, pageToken string) (*service.TenantPage, error)
+	List(ctx context.Context, in service.TenantListInput) (*service.TenantPage, error)
 	Create(ctx context.Context, in service.CreateTenantInput) (*service.CreateTenantResult, error)
 	ChangeStatus(ctx context.Context, op, reason string) (*service.TenantView, error)
 	SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*service.TenantView, error)
@@ -136,7 +136,7 @@ type ProjectService interface {
 	Create(ctx context.Context, in service.CreateProjectInput) (service.ProjectView, error)
 	ChangeStatus(ctx context.Context, projectID, op string) (service.ProjectView, error)
 	Delete(ctx context.Context, projectID string) error
-	ListMembers(ctx context.Context, projectID string) ([]service.ProjectMember, error)
+	ListMembers(ctx context.Context, projectID, query string, pageSize int, pageToken string) (*service.ProjectMemberPage, error)
 	AddMember(ctx context.Context, projectID, userID, role string) (*service.ProjectMember, error)
 	UpdateMemberRole(ctx context.Context, projectID, userID, role string) error
 	RemoveMember(ctx context.Context, projectID, userID string) error
@@ -144,7 +144,7 @@ type ProjectService interface {
 
 // MemberService 是租户成员与邀请接口依赖的用例。
 type MemberService interface {
-	List(ctx context.Context, query string, pageSize int, pageToken string) (*service.MemberPage, error)
+	List(ctx context.Context, query string, userIDs []string, pageSize int, pageToken string) (*service.MemberPage, error)
 	Invite(ctx context.Context, in service.InviteInput) (*service.InviteResult, error)
 	Update(ctx context.Context, userID string, in service.MemberUpdate) (*service.TenantMember, error)
 	ListInvitations(ctx context.Context) ([]service.InvitationView, error)

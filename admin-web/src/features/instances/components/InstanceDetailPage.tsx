@@ -32,7 +32,7 @@ import {
 import { formatResources } from "~/features/instances/format";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
-import { allTenantMembersQuery } from "~/features/projects/api";
+import { useMemberNames } from "~/features/projects/api";
 import { useCurrentAccess, useCurrentTenant } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -51,7 +51,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const currentTenant = useCurrentTenant();
   const query = useQuery(instanceQuery(tenant, instanceId));
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const members = useQuery(allTenantMembersQuery(tenant));
+  const members = useMemberNames(tenant, [query.data?.owner_id]);
   const targets = useQuery(targetsQuery(tenant));
   const ui = useInstanceActionUI(tenant, currentTenant?.id);
   const runtimes = useQuery(instanceRuntimesQuery(currentTenant?.id ?? tenant));
@@ -88,7 +88,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const s = inst.state;
   const admin = access !== null && can(access, "project.manage", { projectId: inst.project_id });
   const tenantAdmin = access !== null && isTenantAdmin(access);
-  const owner = members.data?.find((m) => m.user_id === inst.owner_id);
+  const owner = members.member(inst.owner_id);
   const target = targets.data?.items.find((x) => x.id === inst.target_id);
   const project = projects.data?.find((p) => p.id === inst.project_id);
   const publishedRuntimes = runtimes.data?.items.filter((rt) => rt.status === "published") ?? [];
@@ -291,15 +291,15 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         instance={inst}
         onRebuildFrom={(snap) => ui.request("rebuild", inst, { snapshotId: snap.id })}
       />
-      <InstanceActivityCard tenant={tenant} instance={inst} members={members.data} />
+      <InstanceActivityCard tenant={tenant} instance={inst} />
       <InstanceLogsCard tenant={tenant} instance={inst} />
       {currentTenant ? (
         <InstanceBreakGlassCard
           key={`${currentTenant.id}:${inst.id}`}
           tenantId={currentTenant.id}
+          tenantSlug={tenant}
           instance={inst}
           approvalMode={currentTenant.security_policy.break_glass_approval ?? "notify"}
-          members={members.data}
         />
       ) : null}
       {ui.dialog}

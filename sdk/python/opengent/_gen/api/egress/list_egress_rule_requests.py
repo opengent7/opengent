@@ -13,8 +13,11 @@ from ...types import UNSET, Response, Unset
 
 def _get_kwargs(
     *,
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     project_id: Union[Unset, str] = UNSET,
     status: Union[Unset, ListEgressRuleRequestsStatus] = UNSET,
+    include_total: Union[Unset, bool] = False,
     x_open_gent_tenant: str,
 
 ) -> dict[str, Any]:
@@ -27,6 +30,10 @@ def _get_kwargs(
 
     params: dict[str, Any] = {}
 
+    params["page_size"] = page_size
+
+    params["page_token"] = page_token
+
     params["project_id"] = project_id
 
     json_status: Union[Unset, str] = UNSET
@@ -34,6 +41,8 @@ def _get_kwargs(
         json_status = status.value
 
     params["status"] = json_status
+
+    params["include_total"] = include_total
 
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
@@ -58,6 +67,13 @@ def _parse_response(*, client: Union[AuthenticatedClient, Client], response: htt
 
 
         return response_200
+
+    if response.status_code == 400:
+        response_400 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_400
 
     if response.status_code == 401:
         response_401 = ErrorBody.from_dict(response.json())
@@ -98,19 +114,26 @@ def _build_response(*, client: Union[AuthenticatedClient, Client], response: htt
 def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     project_id: Union[Unset, str] = UNSET,
     status: Union[Unset, ListEgressRuleRequestsStatus] = UNSET,
+    include_total: Union[Unset, bool] = False,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[EgressRuleRequestList, ErrorBody]]:
     """ 出站放行申请
 
      不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules`
-    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，游标分页；`include_total=true` 时另外返回符合筛选条件的总数
+    `total`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（`page_token` 无效）。
 
     Args:
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         project_id (Union[Unset, str]):
         status (Union[Unset, ListEgressRuleRequestsStatus]):
+        include_total (Union[Unset, bool]):  Default: False.
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -123,8 +146,11 @@ def sync_detailed(
 
 
     kwargs = _get_kwargs(
-        project_id=project_id,
+        page_size=page_size,
+page_token=page_token,
+project_id=project_id,
 status=status,
+include_total=include_total,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -138,19 +164,26 @@ x_open_gent_tenant=x_open_gent_tenant,
 def sync(
     *,
     client: Union[AuthenticatedClient, Client],
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     project_id: Union[Unset, str] = UNSET,
     status: Union[Unset, ListEgressRuleRequestsStatus] = UNSET,
+    include_total: Union[Unset, bool] = False,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[EgressRuleRequestList, ErrorBody]]:
     """ 出站放行申请
 
      不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules`
-    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，游标分页；`include_total=true` 时另外返回符合筛选条件的总数
+    `total`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（`page_token` 无效）。
 
     Args:
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         project_id (Union[Unset, str]):
         status (Union[Unset, ListEgressRuleRequestsStatus]):
+        include_total (Union[Unset, bool]):  Default: False.
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -164,8 +197,11 @@ def sync(
 
     return sync_detailed(
         client=client,
+page_size=page_size,
+page_token=page_token,
 project_id=project_id,
 status=status,
+include_total=include_total,
 x_open_gent_tenant=x_open_gent_tenant,
 
     ).parsed
@@ -173,19 +209,26 @@ x_open_gent_tenant=x_open_gent_tenant,
 async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     project_id: Union[Unset, str] = UNSET,
     status: Union[Unset, ListEgressRuleRequestsStatus] = UNSET,
+    include_total: Union[Unset, bool] = False,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[EgressRuleRequestList, ErrorBody]]:
     """ 出站放行申请
 
      不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules`
-    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，游标分页；`include_total=true` 时另外返回符合筛选条件的总数
+    `total`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（`page_token` 无效）。
 
     Args:
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         project_id (Union[Unset, str]):
         status (Union[Unset, ListEgressRuleRequestsStatus]):
+        include_total (Union[Unset, bool]):  Default: False.
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -198,8 +241,11 @@ async def asyncio_detailed(
 
 
     kwargs = _get_kwargs(
-        project_id=project_id,
+        page_size=page_size,
+page_token=page_token,
+project_id=project_id,
 status=status,
+include_total=include_total,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -213,19 +259,26 @@ x_open_gent_tenant=x_open_gent_tenant,
 async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     project_id: Union[Unset, str] = UNSET,
     status: Union[Unset, ListEgressRuleRequestsStatus] = UNSET,
+    include_total: Union[Unset, bool] = False,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[EgressRuleRequestList, ErrorBody]]:
     """ 出站放行申请
 
      不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules`
-    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，游标分页；`include_total=true` 时另外返回符合筛选条件的总数
+    `total`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（`page_token` 无效）。
 
     Args:
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         project_id (Union[Unset, str]):
         status (Union[Unset, ListEgressRuleRequestsStatus]):
+        include_total (Union[Unset, bool]):  Default: False.
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -239,8 +292,11 @@ async def asyncio(
 
     return (await asyncio_detailed(
         client=client,
+page_size=page_size,
+page_token=page_token,
 project_id=project_id,
 status=status,
+include_total=include_total,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )).parsed

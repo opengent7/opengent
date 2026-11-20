@@ -30,7 +30,8 @@ import { InstanceActionsMenu } from "~/features/instances/components/InstanceAct
 import { formatResources } from "~/features/instances/format";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
-import { allTenantMembersQuery } from "~/features/projects/api";
+import { useMemberNames } from "~/features/projects/api";
+import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { formatRelative } from "~/lib/format";
@@ -62,7 +63,10 @@ export function InstancesTable({
   const f = fixedProject ? { ...filters, project: fixedProject } : filters;
   const query = useQuery(instancesQuery(tenant, f));
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const members = useQuery(allTenantMembersQuery(tenant));
+  const members = useMemberNames(
+    tenant,
+    (query.data?.items ?? []).map((i) => i.owner_id),
+  );
   const targets = useQuery(targetsQuery(tenant));
   const ui = useInstanceActionUI(tenant);
   const imageName = useImageNames(tenant, (query.data?.items ?? []).some(involvesCustomImage));
@@ -78,7 +82,7 @@ export function InstancesTable({
   );
 
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
-  const member = (id: string) => members.data?.find((m) => m.user_id === id);
+  const member = (id: string) => members.member(id);
   const targetName = (id?: string) =>
     id ? (targets.data?.items.find((x) => x.id === id)?.name ?? id) : "—";
 
@@ -319,14 +323,11 @@ export function InstancesTable({
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        <FilterSelect
+        <MemberFilterPicker
+          tenant={tenant}
           label={t("instances:fields.owner")}
           allLabel={t("instances:filters.allOwners")}
           value={filters.owner}
-          options={(members.data ?? []).map((m) => ({
-            value: m.user_id,
-            label: m.name || m.email,
-          }))}
           onChange={(owner) => set({ owner })}
         />
         <FilterSelect

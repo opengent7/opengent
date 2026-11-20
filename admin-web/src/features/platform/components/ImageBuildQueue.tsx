@@ -11,7 +11,8 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { formatDuration } from "~/features/custom-images/format";
 import { POOL_TENANT, targetsQuery } from "~/features/machines/api";
-import { allTenantsQuery, platformKeys } from "~/features/platform/api";
+import { platformKeys } from "~/features/platform/api";
+import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import {
   BUILD_STATUS_FILTERS,
   BUILD_STATUS_GROUPS,
@@ -45,7 +46,6 @@ const ACTIVE: ReadonlySet<string> = new Set(BUILD_STATUS_GROUPS.active);
 export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps) {
   const { t } = useTranslation(["platform", "customImages", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const tenants = useQuery(allTenantsQuery());
   const pool = useQuery(targetsQuery(POOL_TENANT));
   const query = useQuery({
     queryKey: platformKeys.imageBuilds(search),
@@ -211,13 +211,15 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
             }))}
             onChange={(status) => set({ status: status as BuildStatusFilter | undefined })}
           />
-          <FilterSelect
-            label={t("platform:imageBuildQueue.tenant")}
-            allLabel={t("platform:allTenants")}
-            value={search.tenant}
-            options={(tenants.data ?? []).map((x) => ({ value: x.id, label: x.name }))}
-            onChange={(tenant) => set({ tenant })}
-          />
+          <div className="w-44">
+            <TenantPicker
+              label={t("platform:imageBuildQueue.tenant")}
+              placeholder={t("platform:allTenants")}
+              allLabel={t("platform:allTenants")}
+              value={search.tenant}
+              onChange={(tenant) => set({ tenant })}
+            />
+          </div>
           <FilterSelect
             label={t("platform:imageBuildQueue.builder")}
             allLabel={t("platform:imageBuildQueue.allBuilders")}

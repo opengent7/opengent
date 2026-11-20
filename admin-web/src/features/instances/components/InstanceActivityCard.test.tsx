@@ -38,13 +38,7 @@ function setup() {
   const page = createRoute({
     getParentRoute: () => root,
     path: "/",
-    component: () => (
-      <InstanceActivityCard
-        tenant="acme"
-        instance={instance}
-        members={[{ user_id: "usr_owner", name: "Alice", email: "alice@example.com" }]}
-      />
-    ),
+    component: () => <InstanceActivityCard tenant="acme" instance={instance} />,
   });
   const router = createRouter({
     routeTree: root.addChildren([page]),
@@ -91,6 +85,18 @@ it("lists operations with their initiator and loads more pages", async () => {
         },
       ],
     });
+  const members = vi.spyOn(api.members, "listTenant").mockResolvedValue({
+    items: [
+      {
+        user_id: "usr_owner",
+        name: "Alice",
+        email: "alice@example.com",
+        role: "member",
+        status: "active",
+        joined_at: "2026-10-01T00:00:00Z",
+      },
+    ],
+  });
   setup();
   expect(await screen.findByText("休眠")).toBeVisible();
   expect(screen.getByText("系统")).toBeVisible();
@@ -101,6 +107,11 @@ it("lists operations with their initiator and loads more pages", async () => {
   expect(list).toHaveBeenLastCalledWith({
     path: { instance: "ins_1" },
     query: { page_size: 20, page_token: "next" },
+  });
+  expect(members).toHaveBeenCalledTimes(1);
+  expect(members).toHaveBeenCalledWith({
+    path: { tenant: "acme" },
+    query: { user_id: ["usr_owner"], page_size: 200 },
   });
 });
 

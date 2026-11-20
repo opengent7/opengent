@@ -433,21 +433,49 @@ type ProjectMember struct {
 	AddedAt time.Time
 }
 
-// ListMembers 返回项目成员。
-func (s *ProjectService) ListMembers(ctx context.Context, projectID string) ([]ProjectMember, error) {
-	var out []ProjectMember
-	err := s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
-		rows, err := q.ListProjectMembers(ctx, sqlc.ListProjectMembersParams{TenantID: p.TenantID, ProjectID: p.ID})
+// ProjectMemberPage 是一页项目成员。
+type ProjectMemberPage struct {
+	Items         []ProjectMember
+	NextPageToken string
+}
+
+// ListMembers 返回一页项目成员；query 按邮箱或姓名搜索。
+func (s *ProjectService) ListMembers(ctx context.Context, projectID, query string, pageSize int, pageToken string) (*ProjectMemberPage, error) {
+	cur, err := pagination.Decode(pageToken)
+	if err != nil {
+		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+	}
+	afterAt, afterID, err := cursorArgs(cur)
+	if err != nil {
+		return nil, err
+	}
+	size := pagination.PageSize(pageSize)
+	page := &ProjectMemberPage{}
+	err = s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
+		rows, err := q.ListProjectMembers(ctx, sqlc.ListProjectMembersParams{
+			TenantID: p.TenantID, ProjectID: p.ID, Q: optText(likeEscape(query)),
+			AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= MaxPageSize
+		})
 		if err != nil {
 			return err
 		}
-		out = make([]ProjectMember, 0, len(rows))
+		if len(rows) > size {
+			rows = rows[:size]
+			last := rows[size-1]
+			page.NextPageToken = pagination.Encode(pagination.Cursor{
+				CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.UserID,
+			})
+		}
+		page.Items = make([]ProjectMember, 0, len(rows))
 		for _, r := range rows {
-			out = append(out, ProjectMember{UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, AddedAt: r.CreatedAt.Time})
+			page.Items = append(page.Items, ProjectMember{UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, AddedAt: r.CreatedAt.Time})
 		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return page, nil
 }
 
 // AddMember 把本租户的有效成员加入项目（项目管理员或租户管理员）。

@@ -19,7 +19,8 @@ import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { POOL_TENANT } from "~/features/machines/api";
-import { allTenantsQuery, platformKeys, plansQuery } from "~/features/platform/api";
+import { platformKeys, plansQuery } from "~/features/platform/api";
+import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Target = components["schemas"]["Target"];
@@ -41,11 +42,7 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
   const [tenantId, setTenantId] = useState<string>();
   const [planId, setPlanId] = useState<string>();
   const [error, setError] = useState<unknown>(null);
-  const tenants = useQuery(allTenantsQuery());
   const plans = useQuery(plansQuery());
-  const tenantOptions = (tenants.data ?? [])
-    .filter((x) => x.slug !== POOL_TENANT)
-    .map((x) => ({ value: x.id, label: `${x.name} (${x.slug})` }));
   const planOptions = (plans.data?.items ?? []).map((x) => ({ value: x.id, label: x.name }));
   const assignee = kind === "tenant" ? tenantId : planId;
   const create = useApiMutation({
@@ -60,7 +57,7 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
     success: t("platform:pool.grants.saved"),
     onSuccess: onClose,
   });
-  const loadError = kind === "tenant" ? tenants.error : plans.error;
+  const loadError = kind === "tenant" ? null : plans.error;
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -103,12 +100,12 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
           <Field>
             <FieldLabel>{t(`platform:pool.grants.kinds.${kind}`)}</FieldLabel>
             {kind === "tenant" ? (
-              <OptionSelect
+              <TenantPicker
                 label={t("platform:pool.grants.kinds.tenant")}
                 value={tenantId}
-                options={tenantOptions}
                 onChange={setTenantId}
-                disabled={tenants.isPending}
+                filter={(x) => x.slug !== POOL_TENANT}
+                optionLabel={(x) => `${x.name} (${x.slug})`}
                 placeholder={t("platform:pool.grants.selectTenant")}
               />
             ) : (

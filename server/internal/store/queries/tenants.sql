@@ -13,15 +13,26 @@ SELECT * FROM tenants WHERE slug = $1;
 UPDATE tenants SET status = $2, updated_at = now() WHERE id = $1 RETURNING *;
 
 -- name: ListTenants :many
--- 不含平台资源池的系统租户（M6 R）；q 按名称或 slug 搜索，已转义 LIKE 通配符。
+-- 不含平台资源池的系统租户（M6 R）；q 按名称或 slug 搜索，已转义 LIKE 通配符；ids 非空时只返回这些租户。
 SELECT * FROM tenants
 WHERE NOT system
   AND (sqlc.narg('q')::text IS NULL OR name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
        OR slug ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
+  AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'))
+  AND (coalesce(cardinality(sqlc.arg('ids')::text[]), 0) = 0 OR id = ANY(sqlc.arg('ids')::text[]))
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
        OR (created_at, id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
 ORDER BY created_at, id
 LIMIT sqlc.arg('page_limit');
+
+-- name: CountTenants :one
+-- 超级管理员的租户列表总数，筛选条件与 ListTenants 相同。
+SELECT count(*) FROM tenants
+WHERE NOT system
+  AND (sqlc.narg('q')::text IS NULL OR name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
+       OR slug ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
+  AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'))
+  AND (coalesce(cardinality(sqlc.arg('ids')::text[]), 0) = 0 OR id = ANY(sqlc.arg('ids')::text[]));
 
 -- name: GetDefaultPlan :one
 SELECT * FROM plans WHERE is_default;

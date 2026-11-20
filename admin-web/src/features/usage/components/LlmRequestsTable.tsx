@@ -9,7 +9,7 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { allTenantMembersQuery } from "~/features/projects/api";
+import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
 import { llmUsageRequestsQuery } from "~/features/usage/api";
 import {
   formatCurrency,
@@ -69,7 +69,6 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
     });
   // 租户管理员与审计员能列出租户成员；项目管理员按项目筛选。
   const memberFilter = isTenantAdmin(access) || access.tenantRole === "auditor";
-  const members = useQuery({ ...allTenantMembersQuery(access.tenant.slug), enabled: memberFilter });
   const requests = useQuery(
     llmUsageRequestsQuery(access.tenant.id, requestFilters, search.req_cursor),
   );
@@ -225,16 +224,12 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
   const toolbar = (
     <div className="flex flex-wrap items-center gap-2">
       {memberFilter ? (
-        <OptionSelect
-          className="w-48"
+        <MemberFilterPicker
+          tenant={access.tenant.slug}
           label={t("requests.filters.member")}
-          value={search.llm_user ?? ALL}
-          disabled={members.isPending || members.isError}
-          options={[
-            { value: ALL, label: t("requests.filters.allMembers") },
-            ...(members.data ?? []).map((m) => ({ value: m.user_id, label: m.name || m.email })),
-          ]}
-          onChange={(value) => set({ llm_user: value === ALL ? undefined : value })}
+          allLabel={t("requests.filters.allMembers")}
+          value={search.llm_user}
+          onChange={(llm_user) => set({ llm_user })}
         />
       ) : null}
       <InputGroup className="w-56">

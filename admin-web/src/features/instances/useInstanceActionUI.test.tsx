@@ -2,12 +2,22 @@ import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { Button } from "~/components/ui/button";
 import type { InstanceAction } from "~/features/instances/actions";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
+
+beforeAll(() => {
+  // 转移对话框的成员搜索列表（cmdk）依赖 ResizeObserver，jsdom 没有。
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ??= () => {};
+});
 
 const mocks = vi.hoisted(() => ({ run: vi.fn() }));
 
@@ -126,8 +136,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
 
     const owner = await within(dialog).findByRole("combobox", { name: "新所有者" });
     expect(owner).toHaveTextContent("选择项目成员");
-    owner.focus();
-    await user.keyboard("{ArrowDown}");
+    await user.click(owner);
     const option = await screen.findByRole("option", { name: /新所有者.*new@example\.com/ });
     expect(screen.queryByRole("option", { name: /当前所有者/ })).not.toBeInTheDocument();
     await user.click(option);

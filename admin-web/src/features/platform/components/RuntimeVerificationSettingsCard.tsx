@@ -17,15 +17,15 @@ import {
 } from "~/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
-  allTenantsQuery,
   platformKeys,
   verificationProjectsQuery,
   verificationUsersQuery,
+  useTenantNames,
 } from "~/features/platform/api";
+import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import { verificationSettingsSchema } from "~/features/platform/verification";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
@@ -49,7 +49,7 @@ export function RuntimeVerificationSettingsCard({
     instance_class: settings.verification?.instance_class ?? "",
   };
   const [value, setValue] = useState(initial);
-  const tenants = useQuery(allTenantsQuery());
+  const tenants = useTenantNames([value.tenant_id]);
   const projects = useQuery(verificationProjectsQuery(value.tenant_id));
   const [ownerSearch, setOwnerSearch] = useState("");
   const ownerQuery = useDebouncedValue(ownerSearch.trim());
@@ -61,14 +61,13 @@ export function RuntimeVerificationSettingsCard({
   const [owner, setOwner] = useState<SearchPickerOption | null>(
     initial.owner_id ? { value: initial.owner_id, label: initial.owner_id } : null,
   );
-  const activeTenants = (tenants.data ?? []).filter((x) => x.status === "active");
   const activeProjects = (projects.data ?? []).filter((x) => x.status === "active");
   const activeUsers = (users.data?.items ?? []).filter(
     (x) => x.status === "active" && x.tenants.some((tenant) => tenant.id === value.tenant_id),
   );
   const valid =
     verificationSettingsSchema.safeParse(value).success &&
-    activeTenants.some((x) => x.id === value.tenant_id) &&
+    tenants.tenant(value.tenant_id)?.status === "active" &&
     activeProjects.some((x) => x.id === value.project_id) &&
     Boolean(value.owner_id);
   const classValid = verificationSettingsSchema.shape.instance_class.safeParse(
@@ -88,7 +87,7 @@ export function RuntimeVerificationSettingsCard({
     invalidate: [platformKeys.settings()],
     success: t("settings:saved"),
   });
-  const error = save.error ?? tenants.error ?? projects.error ?? users.error;
+  const error = save.error ?? tenants.query.error ?? projects.error ?? users.error;
   return (
     <Card className="max-w-2xl">
       <CardHeader>
@@ -98,14 +97,14 @@ export function RuntimeVerificationSettingsCard({
       <CardContent>
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}
-          {tenants.isPending ? <Skeleton className="h-12" /> : null}
           <Field>
             <FieldLabel>{t("platform:verification.tenant")}</FieldLabel>
-            <OptionSelect
+            <TenantPicker
               label={t("platform:verification.tenant")}
+              placeholder={t("platform:verification.tenantPick")}
               value={value.tenant_id || undefined}
-              options={activeTenants.map((x) => ({ value: x.id, label: x.name }))}
-              onChange={(tenant_id) => {
+              filter={(x) => x.status === "active"}
+              onChange={(tenant_id = "") => {
                 setValue({ ...value, tenant_id, project_id: "", owner_id: "" });
                 setOwner(null);
               }}

@@ -63,13 +63,32 @@ SELECT * FROM egress_rule_requests WHERE tenant_id = $1 AND id = $2;
 SELECT * FROM egress_rule_requests WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
 -- name: ListEgressRequests :many
--- 申请列表：project_id / status 为空表示不过滤。
+-- 申请列表（最新的在前，按 (created_at, id) 倒序游标分页）：project_id / status 为空表示不过滤。
 SELECT * FROM egress_rule_requests
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
   AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'))
+  AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+       OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
 ORDER BY created_at DESC, id DESC
-LIMIT 500;
+LIMIT sqlc.arg('page_limit');
+
+-- name: CountEgressRequests :one
+-- 与 ListEgressRequests 相同筛选条件的总数（include_total）。
+SELECT count(*) FROM egress_rule_requests
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'));
+
+-- name: ListProjectPendingEgressRequests :many
+-- 项目的全部待审批申请（计算能力出站目标的 pending 状态）。
+SELECT id, domain, ports FROM egress_rule_requests
+WHERE tenant_id = $1 AND project_id = $2 AND status = 'pending';
+
+-- name: ListEgressRuleRequesters :many
+-- 经批准申请创建该规则的申请人（规则到期提醒）。
+SELECT DISTINCT requested_by FROM egress_rule_requests
+WHERE tenant_id = $1 AND rule_id = $2 AND status = 'approved';
 
 -- name: DecideEgressRequest :one
 UPDATE egress_rule_requests

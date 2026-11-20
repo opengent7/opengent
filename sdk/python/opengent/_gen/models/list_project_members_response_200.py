@@ -7,6 +7,7 @@ from typing import (
   Optional,
   TextIO,
   TypeVar,
+  Union,
   cast,
 )
 
@@ -31,9 +32,11 @@ class ListProjectMembersResponse200:
     """ 
         Attributes:
             items (list['ProjectMember']):
+            next_page_token (Union[Unset, str]): 下一页游标；没有更多时省略
      """
 
     items: list['ProjectMember']
+    next_page_token: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -49,12 +52,16 @@ class ListProjectMembersResponse200:
 
 
 
+        next_page_token = self.next_page_token
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
             "items": items,
         })
+        if next_page_token is not UNSET:
+            field_dict["next_page_token"] = next_page_token
 
         return field_dict
 
@@ -74,8 +81,11 @@ class ListProjectMembersResponse200:
             items.append(items_item)
 
 
+        next_page_token = d.pop("next_page_token", UNSET)
+
         list_project_members_response_200 = cls(
             items=items,
+            next_page_token=next_page_token,
         )
 
 

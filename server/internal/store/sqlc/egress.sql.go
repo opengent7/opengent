@@ -11,6 +11,27 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countEgressRequests = `-- name: CountEgressRequests :one
+SELECT count(*) FROM egress_rule_requests
+WHERE tenant_id = $1
+  AND ($2::text IS NULL OR project_id = $2)
+  AND ($3::text IS NULL OR status = $3)
+`
+
+type CountEgressRequestsParams struct {
+	TenantID  string
+	ProjectID pgtype.Text
+	Status    pgtype.Text
+}
+
+// 与 ListEgressRequests 相同筛选条件的总数（include_total）。
+func (q *Queries) CountEgressRequests(ctx context.Context, arg CountEgressRequestsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countEgressRequests, arg.TenantID, arg.ProjectID, arg.Status)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createEgressRequest = `-- name: CreateEgressRequest :one
 INSERT INTO egress_rule_requests (id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -601,19 +622,31 @@ SELECT id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at,
 WHERE tenant_id = $1
   AND ($2::text IS NULL OR project_id = $2)
   AND ($3::text IS NULL OR status = $3)
+  AND ($4::timestamptz IS NULL
+       OR (created_at, id) < ($4::timestamptz, $5::text))
 ORDER BY created_at DESC, id DESC
-LIMIT 500
+LIMIT $6
 `
 
 type ListEgressRequestsParams struct {
-	TenantID  string
-	ProjectID pgtype.Text
-	Status    pgtype.Text
+	TenantID        string
+	ProjectID       pgtype.Text
+	Status          pgtype.Text
+	BeforeCreatedAt pgtype.Timestamptz
+	BeforeID        pgtype.Text
+	PageLimit       int32
 }
 
-// 申请列表：project_id / status 为空表示不过滤。
+// 申请列表（最新的在前，按 (created_at, id) 倒序游标分页）：project_id / status 为空表示不过滤。
 func (q *Queries) ListEgressRequests(ctx context.Context, arg ListEgressRequestsParams) ([]EgressRuleRequest, error) {
-	rows, err := q.db.Query(ctx, listEgressRequests, arg.TenantID, arg.ProjectID, arg.Status)
+	rows, err := q.db.Query(ctx, listEgressRequests,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.Status,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -642,6 +675,37 @@ func (q *Queries) ListEgressRequests(ctx context.Context, arg ListEgressRequests
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEgressRuleRequesters = `-- name: ListEgressRuleRequesters :many
+SELECT DISTINCT requested_by FROM egress_rule_requests
+WHERE tenant_id = $1 AND rule_id = $2 AND status = 'approved'
+`
+
+type ListEgressRuleRequestersParams struct {
+	TenantID string
+	RuleID   pgtype.Text
+}
+
+// 经批准申请创建该规则的申请人（规则到期提醒）。
+func (q *Queries) ListEgressRuleRequesters(ctx context.Context, arg ListEgressRuleRequestersParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listEgressRuleRequesters, arg.TenantID, arg.RuleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var requested_by string
+		if err := rows.Scan(&requested_by); err != nil {
+			return nil, err
+		}
+		items = append(items, requested_by)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -849,6 +913,43 @@ func (q *Queries) ListPlatformEgressInstances(ctx context.Context) ([]ListPlatfo
 			&i.PlatformEntry,
 			&i.EgressMode,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectPendingEgressRequests = `-- name: ListProjectPendingEgressRequests :many
+SELECT id, domain, ports FROM egress_rule_requests
+WHERE tenant_id = $1 AND project_id = $2 AND status = 'pending'
+`
+
+type ListProjectPendingEgressRequestsParams struct {
+	TenantID  string
+	ProjectID string
+}
+
+type ListProjectPendingEgressRequestsRow struct {
+	ID     string
+	Domain string
+	Ports  []int32
+}
+
+// 项目的全部待审批申请（计算能力出站目标的 pending 状态）。
+func (q *Queries) ListProjectPendingEgressRequests(ctx context.Context, arg ListProjectPendingEgressRequestsParams) ([]ListProjectPendingEgressRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listProjectPendingEgressRequests, arg.TenantID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectPendingEgressRequestsRow{}
+	for rows.Next() {
+		var i ListProjectPendingEgressRequestsRow
+		if err := rows.Scan(&i.ID, &i.Domain, &i.Ports); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -115,6 +115,8 @@
   },
   "search": {
     "placeholder": "Search by name or email…",
-    "refine": "Showing the first 20 results. Keep typing to narrow down."
+    "refine": "Showing the first 20 results. Keep typing to narrow down.",
+    "noMembers": "No matching members",
+    "noTenants": "No matching tenants"
   }
 }

@@ -3367,10 +3367,11 @@ func (r *ProjectsResource) ListImages(ctx context.Context, project string, reqEd
 }
 
 // ListMembers 调用 listProjectMembers（GET /projects/{project}/members）。
-func (r *ProjectsResource) ListMembers(ctx context.Context, project gen.ProjectPath, reqEditors ...gen.RequestEditorFn) (*struct {
-	Items []gen.ProjectMember `json:"items"`
+func (r *ProjectsResource) ListMembers(ctx context.Context, project gen.ProjectPath, params *gen.ListProjectMembersParams, reqEditors ...gen.RequestEditorFn) (*struct {
+	Items         []gen.ProjectMember `json:"items"`
+	NextPageToken *string             `json:"next_page_token,omitempty"`
 }, error) {
-	resp, err := r.c.raw.ListProjectMembersWithResponse(ctx, project, nil, reqEditors...)
+	resp, err := r.c.raw.ListProjectMembersWithResponse(ctx, project, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

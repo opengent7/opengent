@@ -167,12 +167,15 @@ DELETE FROM instance_capabilities WHERE tenant_id = $1 AND instance_id = $2 AND 
 SELECT (SELECT count(*) FROM mcp_servers m WHERE m.tenant_id = $1 AND sqlc.arg('secret_id')::text = ANY (m.secret_ids))
      + (SELECT count(*) FROM agent_plugins p WHERE p.tenant_id = $1 AND sqlc.arg('secret_id')::text = ANY (p.secret_ids));
 
--- name: GetSkillPackage :one
--- Skill 版本的包（下发到实例时读取）。
-SELECT version, sha256, content FROM skill_versions WHERE tenant_id = $1 AND id = $2;
+-- name: ListSkillPackages :many
+-- 一次读取实例启用的全部 Skill 版本包（下发时按版本 ID 取，避免逐条查询）。
+SELECT id, version, sha256, content FROM skill_versions
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
 
--- name: GetAgentPluginPackage :one
-SELECT version, sha256, manifest, content FROM agent_plugin_versions WHERE tenant_id = $1 AND id = $2;
+-- name: ListAgentPluginPackages :many
+-- 一次读取实例启用的全部插件版本包。
+SELECT id, version, sha256, manifest, content FROM agent_plugin_versions
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: ListRunningInstancesForSync :many
 -- 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。

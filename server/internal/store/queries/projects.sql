@@ -76,10 +76,16 @@ DELETE FROM projects WHERE tenant_id = $1 AND id = $2;
 SELECT count(*) FROM projects WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: ListProjectMembers :many
+-- q 按邮箱或姓名搜索，已转义 LIKE 通配符；按 (created_at, user_id) 游标分页。
 SELECT pm.user_id, pm.role, pm.created_at, u.email, u.name
 FROM project_members pm JOIN users u ON u.id = pm.user_id
-WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND u.kind = 'human'
-ORDER BY pm.created_at, pm.user_id;
+WHERE pm.tenant_id = sqlc.arg('tenant_id') AND pm.project_id = sqlc.arg('project_id') AND u.kind = 'human'
+  AND (sqlc.narg('q')::text IS NULL OR u.email ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
+       OR u.name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
+  AND (sqlc.narg('after_created_at')::timestamptz IS NULL
+       OR (pm.created_at, pm.user_id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
+ORDER BY pm.created_at, pm.user_id
+LIMIT sqlc.arg('page_limit');
 
 -- name: UpdateProjectMemberRole :execrows
 UPDATE project_members SET role = $4, updated_at = now()

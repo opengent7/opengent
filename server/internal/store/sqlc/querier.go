@@ -87,6 +87,8 @@ type Querier interface {
 	// 当前使用或待切换到该镜像的实例数（删除镜像前检查）。
 	CountCustomImageInstances(ctx context.Context, arg CountCustomImageInstancesParams) (int64, error)
 	CountCustomImages(ctx context.Context, tenantID string) (int64, error)
+	// 与 ListEgressRequests 相同筛选条件的总数（include_total）。
+	CountEgressRequests(ctx context.Context, arg CountEgressRequestsParams) (int64, error)
 	CountInstanceClasses(ctx context.Context, tenantID string) (int64, error)
 	// 租户实例按状态计数（Admin Web 概览），不含已清除。
 	CountInstancesByState(ctx context.Context, tenantID string) ([]CountInstancesByStateRow, error)
@@ -119,6 +121,8 @@ type Querier interface {
 	CountTenantProjects(ctx context.Context, arg CountTenantProjectsParams) (int64, error)
 	// 给定 ID 中属于本租户的路由组数（签发时校验路由组限制）。
 	CountTenantRouteGroups(ctx context.Context, arg CountTenantRouteGroupsParams) (int64, error)
+	// 超级管理员的租户列表总数，筛选条件与 ListTenants 相同。
+	CountTenants(ctx context.Context, arg CountTenantsParams) (int64, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
 	CountUserApiTokens(ctx context.Context, arg CountUserApiTokensParams) (int64, error)
@@ -323,7 +327,6 @@ type Querier interface {
 	GetAgentPackageSettings(ctx context.Context) ([]byte, error)
 	GetAgentPlugin(ctx context.Context, arg GetAgentPluginParams) (AgentPlugin, error)
 	GetAgentPluginForUpdate(ctx context.Context, arg GetAgentPluginForUpdateParams) (AgentPlugin, error)
-	GetAgentPluginPackage(ctx context.Context, arg GetAgentPluginPackageParams) (GetAgentPluginPackageRow, error)
 	GetAgentPluginVersion(ctx context.Context, arg GetAgentPluginVersionParams) (GetAgentPluginVersionRow, error)
 	GetAgentVersion(ctx context.Context, arg GetAgentVersionParams) (AgentVersion, error)
 	GetAgentVersionByID(ctx context.Context, id string) (AgentVersion, error)
@@ -498,8 +501,6 @@ type Querier interface {
 	GetSignupRequestByToken(ctx context.Context, tokenHash string) (SignupRequest, error)
 	GetSkill(ctx context.Context, arg GetSkillParams) (Skill, error)
 	GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdateParams) (Skill, error)
-	// Skill 版本的包（下发到实例时读取）。
-	GetSkillPackage(ctx context.Context, arg GetSkillPackageParams) (GetSkillPackageRow, error)
 	GetSnapshot(ctx context.Context, arg GetSnapshotParams) (Snapshot, error)
 	GetSnapshotByID(ctx context.Context, arg GetSnapshotByIDParams) (Snapshot, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
@@ -597,6 +598,8 @@ type Querier interface {
 	// Agent 制品（PRD §9.3，plan-execution-runtime.md 6.1）。平台级资源，没有租户列与 RLS。
 	ListAgentArtifactsByAgent(ctx context.Context, agentID string) ([]AgentArtifact, error)
 	ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, error)
+	// 一次读取实例启用的全部插件版本包。
+	ListAgentPluginPackages(ctx context.Context, arg ListAgentPluginPackagesParams) ([]ListAgentPluginPackagesRow, error)
 	ListAgentPluginVersions(ctx context.Context, arg ListAgentPluginVersionsParams) ([]ListAgentPluginVersionsRow, error)
 	ListAgentPlugins(ctx context.Context, tenantID string) ([]AgentPlugin, error)
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
@@ -643,8 +646,10 @@ type Querier interface {
 	// 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 	ListEgressNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListEgressNodesRow, error)
 	ListEgressPresetSettings(ctx context.Context, tenantID string) ([]EgressPresetSetting, error)
-	// 申请列表：project_id / status 为空表示不过滤。
+	// 申请列表（最新的在前，按 (created_at, id) 倒序游标分页）：project_id / status 为空表示不过滤。
 	ListEgressRequests(ctx context.Context, arg ListEgressRequestsParams) ([]EgressRuleRequest, error)
+	// 经批准申请创建该规则的申请人（规则到期提醒）。
+	ListEgressRuleRequesters(ctx context.Context, arg ListEgressRuleRequestersParams) ([]string, error)
 	// 租户的出站规则。project_id 为空时只列租户级；include_projects 为真时同时列出全部项目级规则。
 	ListEgressRules(ctx context.Context, arg ListEgressRulesParams) ([]EgressRule, error)
 	// 若干项目适用的规则（租户级 + 这些项目的项目级），生成节点策略时使用。
@@ -716,7 +721,7 @@ type Querier interface {
 	// 某个实例（或项目 / 目标 / 规格组合）适用的各层策略；空字符串的参数不匹配任何行。
 	ListLifecyclePolicyLayers(ctx context.Context, arg ListLifecyclePolicyLayersParams) ([]LifecyclePolicy, error)
 	ListMcpServers(ctx context.Context, tenantID string) ([]McpServer, error)
-	// q 按邮箱或姓名搜索，已转义 LIKE 通配符。
+	// q 按邮箱或姓名搜索，已转义 LIKE 通配符；user_ids 非空时只返回这些成员。
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
 	// 连接的目录中已有的后端模型（计算"上游有、目录没有"）。
@@ -801,7 +806,10 @@ type Querier interface {
 	ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]ListPoolGrantsRow, error)
 	// 平台资源池的机器（平台作用域）：汇总时把它们上的用量记为 target_scope = platform（M6 R）。
 	ListPoolTargetIDs(ctx context.Context) ([]string, error)
+	// q 按邮箱或姓名搜索，已转义 LIKE 通配符；按 (created_at, user_id) 游标分页。
 	ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error)
+	// 项目的全部待审批申请（计算能力出站目标的 pending 状态）。
+	ListProjectPendingEgressRequests(ctx context.Context, arg ListProjectPendingEgressRequestsParams) ([]ListProjectPendingEgressRequestsRow, error)
 	// 用户所在的项目与角色：自己的实例要求仍是该项目成员（移出项目后不再可见）。
 	ListProjectRolesOfUser(ctx context.Context, arg ListProjectRolesOfUserParams) ([]ListProjectRolesOfUserRow, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
@@ -860,6 +868,8 @@ type Querier interface {
 	// 只在平台作用域中调用；判定与写入在各租户作用域内。
 	ListSessionCappedInstances(ctx context.Context, drivers []string) ([]AgentInstance, error)
 	ListSignupRequests(ctx context.Context, arg ListSignupRequestsParams) ([]SignupRequest, error)
+	// 一次读取实例启用的全部 Skill 版本包（下发时按版本 ID 取，避免逐条查询）。
+	ListSkillPackages(ctx context.Context, arg ListSkillPackagesParams) ([]ListSkillPackagesRow, error)
 	ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error)
 	ListSkills(ctx context.Context, tenantID string) ([]Skill, error)
 	// 快照引用的 pack（恢复时为它们签发预签名 GET）。
@@ -888,7 +898,7 @@ type Querier interface {
 	// 模型网关用途的密钥（purpose <> 'general'）只经模型网关接口维护，不出现在这里。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
 	ListTenantSnapshotIDs(ctx context.Context, tenantID string) ([]string, error)
-	// 不含平台资源池的系统租户（M6 R）；q 按名称或 slug 搜索，已转义 LIKE 通配符。
+	// 不含平台资源池的系统租户（M6 R）；q 按名称或 slug 搜索，已转义 LIKE 通配符；ids 非空时只返回这些租户。
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
 	// 删除宽限期已到的租户（平台作用域的系统任务）。
 	ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz) ([]Tenant, error)

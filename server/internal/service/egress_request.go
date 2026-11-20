@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -198,13 +199,40 @@ func (s *EgressService) sendMails(ctx context.Context, mails []pendingMail) {
 	}
 }
 
+// EgressRequestListInput 是申请列表的筛选与分页参数。
+type EgressRequestListInput struct {
+	ProjectID    string
+	Status       string
+	PageSize     int
+	PageToken    string
+	IncludeTotal bool
+}
+
+// EgressRequestPage 是一页申请（最新的在前）；Total 只在 IncludeTotal 时有值。
+type EgressRequestPage struct {
+	Items         []EgressRuleRequestView
+	NextPageToken string
+	Total         *int64
+}
+
 // ListRequests 返回申请：不指定项目时只有租户管理员可以查看全部；指定项目时项目成员可以查看。
-func (s *EgressService) ListRequests(ctx context.Context, projectID, status string) ([]EgressRuleRequestView, error) {
+func (s *EgressService) ListRequests(ctx context.Context, in EgressRequestListInput) (*EgressRequestPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
 	}
+	cur, err := pagination.Decode(in.PageToken)
+	if err != nil {
+		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+	}
+	beforeAt, beforeID, err := cursorArgs(cur)
+	if err != nil {
+		return nil, err
+	}
+	size := pagination.PageSize(in.PageSize)
+	projectID := in.ProjectID
 	var out []sqlc.EgressRuleRequest
+	page := &EgressRequestPage{}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		if projectID == "" {
 			if err := authz.CanTenant(p, authz.EgressManage); err != nil {
@@ -213,16 +241,40 @@ func (s *EgressService) ListRequests(ctx context.Context, projectID, status stri
 		} else if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
 			return err
 		}
-		out, err = q.ListEgressRequests(ctx, sqlc.ListEgressRequestsParams{TenantID: sc.TenantID, ProjectID: optText(projectID), Status: optText(status)})
-		if err != nil || authz.CanTenant(p, authz.EgressManage) == nil {
+		out, err = q.ListEgressRequests(ctx, sqlc.ListEgressRequestsParams{
+			TenantID: sc.TenantID, ProjectID: optText(projectID), Status: optText(in.Status),
+			BeforeCreatedAt: beforeAt, BeforeID: beforeID,
+			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+		})
+		if err != nil {
 			return err
+		}
+		if len(out) > size {
+			out = out[:size]
+			last := out[size-1]
+			page.NextPageToken = pagination.Encode(pagination.Cursor{
+				CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
+			})
+		}
+		if in.IncludeTotal {
+			total, err := q.CountEgressRequests(ctx, sqlc.CountEgressRequestsParams{
+				TenantID: sc.TenantID, ProjectID: optText(projectID), Status: optText(in.Status),
+			})
+			if err != nil {
+				return err
+			}
+			page.Total = &total
+		}
+		if authz.CanTenant(p, authz.EgressManage) == nil {
+			return nil
 		}
 		return hideTenantRuleIDs(ctx, q, sc.TenantID, out)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list egress requests: %w", err)
 	}
-	return newEgressRuleRequestViews(out), nil
+	page.Items = newEgressRuleRequestViews(out)
+	return page, nil
 }
 
 // hideTenantRuleIDs 在隐藏租户级出站规则（第 197 项）时去掉申请上指向租户级规则（或已不存在的规则）的 rule_id（第 332 项）：不能管理
@@ -398,13 +450,13 @@ func (s *EgressService) NotifyEgressExpiry(ctx context.Context, tenantID, ruleID
 		}
 		recipients := []string{r.CreatedBy}
 		if r.Source == "request" {
-			reqs, err := q.ListEgressRequests(ctx, sqlc.ListEgressRequestsParams{TenantID: tenantID, Status: text("approved")})
+			requesters, err := q.ListEgressRuleRequesters(ctx, sqlc.ListEgressRuleRequestersParams{TenantID: tenantID, RuleID: text(ruleID)})
 			if err != nil {
 				return err
 			}
-			for _, rq := range reqs {
-				if rq.RuleID.String == ruleID && rq.RequestedBy != r.CreatedBy {
-					recipients = append(recipients, rq.RequestedBy)
+			for _, uid := range requesters {
+				if uid != r.CreatedBy {
+					recipients = append(recipients, uid)
 				}
 			}
 		}

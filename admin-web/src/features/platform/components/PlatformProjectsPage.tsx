@@ -11,8 +11,8 @@ import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
-import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { allTenantsQuery, platformKeys } from "~/features/platform/api";
+import { platformKeys } from "~/features/platform/api";
+import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -21,14 +21,12 @@ import { formatNumber } from "~/lib/format";
 type Project = components["schemas"]["PlatformProject"];
 export type PlatformProjectsSearch = { q?: string; tenant?: string; cursor?: string };
 type PlatformProjectsPageProps = { search: PlatformProjectsSearch };
-const ALL = "__all__";
 
 /** 全部项目（需求文档 §10.2.14）：跨租户搜索，可以跳转到对应租户视图中处理。每次查询都写审计。 */
 export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav"]);
   const navigate = useNavigate({ from: "/platform/projects" });
-  const tenants = useQuery(allTenantsQuery());
   const [text, setText] = useState(search.q ?? "");
   const q = useDebouncedValue(text);
   useEffect(() => {
@@ -124,21 +122,17 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
                 <SearchIcon />
               </InputGroupAddon>
             </InputGroup>
-            <OptionSelect
-              className="w-48"
-              label={t("platform:projects.tenant")}
-              value={search.tenant ?? ALL}
-              options={[
-                { value: ALL, label: t("platform:allTenants") },
-                ...(tenants.data ?? []).map((x) => ({ value: x.id, label: x.name })),
-              ]}
-              onChange={(v) =>
-                void navigate({
-                  search: { ...search, tenant: v === ALL ? undefined : v, cursor: undefined },
-                  replace: true,
-                })
-              }
-            />
+            <div className="w-48">
+              <TenantPicker
+                label={t("platform:projects.tenant")}
+                placeholder={t("platform:allTenants")}
+                allLabel={t("platform:allTenants")}
+                value={search.tenant}
+                onChange={(tenant) =>
+                  void navigate({ search: { ...search, tenant, cursor: undefined }, replace: true })
+                }
+              />
+            </div>
           </>
         }
         empty={{ icon: FolderKanbanIcon, title: t("platform:projects.empty") }}

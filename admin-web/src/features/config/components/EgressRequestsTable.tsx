@@ -27,9 +27,10 @@ import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { configKeys, egressRequestsQuery } from "~/features/config/api";
 import { classifyTarget, parsePorts } from "~/features/config/egress";
-import { allTenantMembersQuery } from "~/features/projects/api";
+import { useMemberNames } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
 
@@ -62,17 +63,24 @@ export function EgressRequestsTable({
 }: EgressRequestsTableProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["config", "common"]);
-  const query = useQuery(egressRequestsQuery(tenant, { status, project_id: projectId }));
+  const [page, setPage] = useState<{ status: RequestStatus; cursor?: string }>({ status });
+  const cursor = page.status === status ? page.cursor : undefined;
+  const query = useQuery(egressRequestsQuery(tenant, { status, project_id: projectId }, cursor));
+  const pagination = useCursorPage(
+    cursor,
+    (next) => setPage({ status, cursor: next }),
+    query.data?.next_page_token,
+  );
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const members = useQuery(allTenantMembersQuery(tenant));
+  const members = useMemberNames(
+    tenant,
+    (query.data?.items ?? []).map((r) => r.requested_by),
+  );
   const [deciding, setDeciding] = useState<{ req: Request; kind: "approve" | "reject" } | null>(
     null,
   );
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
-  const memberName = (id: string) => {
-    const m = members.data?.find((x) => x.user_id === id);
-    return m ? m.name || m.email : id;
-  };
+  const memberName = (id: string) => members.name(id);
   const columns: ColumnDef<Request>[] = [
     {
       id: "target",
@@ -170,6 +178,7 @@ export function EgressRequestsTable({
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(r) => r.id}
+        pagination={pagination}
         toolbar={
           <ToggleGroup
             variant="outline"

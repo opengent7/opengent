@@ -23,7 +23,7 @@ import {
   type ImageVerification,
 } from "~/features/custom-images/api";
 import { imageErrorMessage } from "~/features/custom-images/errors";
-import { projectMembersQuery } from "~/features/projects/api";
+import { ProjectMemberPicker } from "~/features/projects/components/ProjectMemberPicker";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -47,10 +47,6 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
   const fixedProject = image.scope === "project" ? image.project_id : undefined;
   const projectId = fixedProject ?? value.project_id;
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const members = useQuery({
-    ...projectMembersQuery(tenant, projectId),
-    enabled: projectId !== "",
-  });
   const classes = useQuery(instanceClassesQuery(tenant));
   const projectOptions = (projects.data ?? [])
     .filter(
@@ -100,8 +96,8 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
       <CardContent>
         <FieldGroup>
           {error ? <ErrorAlert error={error} message={imageErrorMessage(error, "update")} /> : null}
-          {projects.error || members.error || classes.error ? (
-            <ErrorAlert error={projects.error ?? members.error ?? classes.error} />
+          {projects.error || classes.error ? (
+            <ErrorAlert error={projects.error ?? classes.error} />
           ) : null}
           {fixedProject === undefined ? (
             <Field>
@@ -120,19 +116,16 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
           ) : null}
           <Field>
             <FieldLabel>{t("customImages:verification.owner")}</FieldLabel>
-            <OptionSelect
+            <ProjectMemberPicker
+              tenant={tenant}
+              project={projectId}
               label={t("customImages:verification.owner")}
-              value={value.owner_id || undefined}
+              value={value.owner_id}
               placeholder={
                 fixedProject !== undefined
                   ? t("customImages:verification.ownerDefault")
                   : t("customImages:verification.notSet")
               }
-              options={(members.data?.items ?? []).map((m) => ({
-                value: m.user_id,
-                label: `${m.name} (${m.email})`,
-              }))}
-              disabled={projectId === "" || members.isPending}
               onChange={(owner_id) => setValue({ ...value, owner_id })}
             />
             <FieldDescription>{t("customImages:verification.ownerHelp")}</FieldDescription>
