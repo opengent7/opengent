@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-11-19（基线更新到上游 main `6fd14f46d6`，D-104）。此前 2026-11-18（合并上游后同步 TypeScript SDK 副本成为固定步骤；t3code#78 同步了 SDK）。此前 2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
+> 最后核对：2026-11-20（基线更新到上游 main `8a7035ffb5`，补记 squash 合并丢失的上游祖先，D-107）。此前 2026-11-19（基线更新到上游 main `6fd14f46d6`，D-104）。此前 2026-11-18（合并上游后同步 TypeScript SDK 副本成为固定步骤；t3code#78 同步了 SDK）。此前 2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、t3code/、.gitmodules、runtime/Dockerfile
 
 ## 仓库布局
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前基线为上游 `main` 的 `6fd14f46d667ff4db712478e8c877a1de80a80fe`（2026-11-18，正式标签 `v0.1.10` 之后 366 个提交，尚无更新的正式标签），经 t3code#79（`fb8ce2923f`）合并进镜像 `main`；主仓库锁定其后包含 t3code#80（macOS 启动器 UUID 与完整签名修复）的 `22ffebfdcb`（D-104）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.10`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
+当前基线为上游 `main` 的 `8a7035ffb527528a6f28fd699b38498afb83284b`（2026-11-20，正式标签 `v0.1.11` 之后 13 个提交），经 t3code#83（`2084f3b56e`）合并进镜像 `main`，主仓库锁定该提交（D-107）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.11`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
@@ -49,6 +49,8 @@ scripts/sync-t3code-upstream.sh
    git merge <标签>
    # 解决冲突；OpenGent 改动应集中在 packages/opengent-* 与 PRD §11.7 的扩展点中
    ```
+
+   镜像的合并 PR 必须用 merge commit 合并，不能 squash 或 rebase：t3code#79 被 squash 后镜像 `main` 不含上游提交，下一轮合并从旧的合并基点重放了数百个提交。合并前用 `git merge-base --is-ancestor <上一轮基线> origin/main` 确认；失败时先 `git merge -s ours <上一轮基线>` 补记祖先（确认树与 `origin/main` 相同），再合并新的上游（D-107）。
 
    解决冲突后逐文件核对 OpenGent 改动没有丢失：对合并前后都存在、且 OpenGent 改过的上游文件，比较 `grep -ci opengent` 的计数，减少的逐个说明（上游删除了该文件、逻辑移到了别处）或补回。比较对象是**上一轮正确合并之前**的 OpenGent 树，而不只是镜像 `main`：v0.1.5 合并（t3code#66）在上游重构过的文件里丢失过 OpenGent 改动，只和 `main` 比较发现不了（D-094）。随后运行 `pnpm typecheck`、`pnpm lint`、`pnpm knip:check`、各包测试以及 Web 的默认构建与 `OPENGENT_REMOTE=1` 构建；失败的测试在纯上游工作树上复跑，区分环境问题和合并回归。运行测试前取消 `OPENGENT_REMOTE`（`env -u OPENGENT_REMOTE …`）：shell 中导出的 `OPENGENT_REMOTE=1` 会让上游测试挂起。上游 `packageManager` 为 pnpm 12，本机的 pnpm 11 会按它自动切换。依赖安装使用 `--registry=https://registry.npmjs.org/`：npmmirror 同步滞后，可能缺少锁文件中的新版本（2026-11-13 缺 `gt@2.27.0`）。根目录的 `pnpm run test`（`vp run -r test`）在第一个失败处停止其余包，需要逐包运行才能看到全部结果（只运行 `apps/*` 与 `packages/*`，`.repos/` 下是上游引入的参考仓库）。macOS 的 APFS 不区分大小写，`apps/desktop` 中断言 `com.t3tools.T3Code.png` 与 `com.t3tools.t3code.png` 同时存在的两个 Linux 图标用例在本机必然失败，属于环境问题。
 
