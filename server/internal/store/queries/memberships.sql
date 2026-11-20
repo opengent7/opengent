@@ -13,12 +13,13 @@ WHERE m.user_id = $1
 ORDER BY t.name;
 
 -- name: ListMembersPage :many
--- q 按邮箱或姓名搜索，已转义 LIKE 通配符。
+-- q 按邮箱或姓名搜索，已转义 LIKE 通配符；user_ids 非空时只返回这些成员。
 SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = sqlc.arg('tenant_id') AND u.kind = 'human'
   AND (sqlc.narg('q')::text IS NULL OR u.email ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
        OR u.name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
+  AND (coalesce(cardinality(sqlc.arg('user_ids')::text[]), 0) = 0 OR m.user_id = ANY(sqlc.arg('user_ids')::text[]))
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
        OR (m.created_at, m.user_id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
 ORDER BY m.created_at, m.user_id

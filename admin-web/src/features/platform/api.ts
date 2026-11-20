@@ -1,5 +1,5 @@
 import { collect, type components, OpenGentApiError } from "@opengent/sdk";
-import { keepPreviousData, queryOptions, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
@@ -11,7 +11,7 @@ export const platformKeys = {
   all: ["platform"] as const,
   tenants: () => [...platformKeys.all, "tenants"] as const,
   tenantPage: (cursor?: string) => [...platformKeys.tenants(), "page", cursor ?? ""] as const,
-  allTenants: () => [...platformKeys.tenants(), "all"] as const,
+  tenantOverview: () => [...platformKeys.tenants(), "overview"] as const,
   plans: () => [...platformKeys.all, "plans"] as const,
   poolGrants: () => [...platformKeys.all, "pool-grants"] as const,
   projects: (f: object) => [...platformKeys.all, "projects", f] as const,
@@ -39,14 +39,61 @@ export const tenantPageQuery = (cursor?: string) =>
     placeholderData: keepPreviousData,
   });
 
-/** 全部租户（概览统计与筛选器）。 */
-export const allTenantsQuery = () =>
+/** 平台概览的租户统计：总数、启用数与停用中的租户（前 20 个），不拉取全部租户。 */
+export const tenantOverviewQuery = () =>
   queryOptions({
-    queryKey: platformKeys.allTenants(),
-    queryFn: () =>
-      collect((page_token) => api.tenants.list({ query: { page_size: 200, page_token } })),
+    queryKey: platformKeys.tenantOverview(),
+    queryFn: async () => {
+      const [all, active, suspended] = await Promise.all([
+        api.tenants.list({ query: { page_size: 1, include_total: true } }),
+        api.tenants.list({ query: { page_size: 1, status: "active", include_total: true } }),
+        api.tenants.list({ query: { page_size: 20, status: "suspended", include_total: true } }),
+      ]);
+      return {
+        total: all.total ?? 0,
+        active: active.total ?? 0,
+        suspended: suspended.items,
+        suspendedTotal: suspended.total ?? suspended.items.length,
+      };
+    },
     staleTime: 30_000,
   });
+
+/** 单次按 ID 查询的租户数上限（与接口的 id maxItems、page_size 上限一致）。 */
+const TENANTS_BY_ID_BATCH = 200;
+
+/** 按 ID 读取租户（把列表中的租户 ID 显示为名称），只请求页面上出现的租户。 */
+export const tenantsByIdQuery = (ids: readonly (string | undefined | null)[]) => {
+  const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))].sort();
+  return queryOptions({
+    queryKey: [...platformKeys.tenants(), "byId", unique] as const,
+    queryFn: async () => {
+      const batches: string[][] = [];
+      for (let i = 0; i < unique.length; i += TENANTS_BY_ID_BATCH) {
+        batches.push(unique.slice(i, i + TENANTS_BY_ID_BATCH));
+      }
+      const pages = await Promise.all(
+        batches.map((id) => api.tenants.list({ query: { id, page_size: TENANTS_BY_ID_BATCH } })),
+      );
+      return pages.flatMap((p) => p.items);
+    },
+    enabled: unique.length > 0,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
+  });
+};
+
+/** 租户 ID → 名称；未加载或已删除时返回 fallback（默认为 ID 本身）。 */
+export function useTenantNames(ids: readonly (string | undefined | null)[], enabled = true) {
+  const query = useQuery({ ...tenantsByIdQuery(ids), ...(enabled ? {} : { enabled: false }) });
+  const byId = new Map((query.data ?? []).map((x) => [x.id, x]));
+  return {
+    query,
+    tenant: (id: string | undefined | null) => (id ? byId.get(id) : undefined),
+    name: (id: string | undefined | null, fallback?: string) =>
+      (id ? byId.get(id)?.name : undefined) ?? fallback ?? id ?? "",
+  };
+}
 
 export const plansQuery = () =>
   queryOptions({ queryKey: platformKeys.plans(), queryFn: () => api.plans.list() });

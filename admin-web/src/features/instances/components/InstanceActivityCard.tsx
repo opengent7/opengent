@@ -21,17 +21,15 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { isTransitional } from "~/features/instances/actions";
 import { instanceEventsQuery, instanceOperationsQuery } from "~/features/instances/api";
+import { useMemberNames } from "~/features/projects/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Instance = components["schemas"]["Instance"];
 type Operation = components["schemas"]["Operation"];
 type InstanceEvent = components["schemas"]["InstanceEvent"];
-type Member = { user_id: string; name?: string; email: string };
-
 type InstanceActivityCardProps = {
   tenant: string;
   instance: Instance;
-  members?: readonly Member[];
 };
 
 type ActivityTab = "operations" | "events";
@@ -40,7 +38,7 @@ type ActivityTab = "operations" | "events";
  * 实例详情的操作记录与事件时间线（需求文档 §10.2.3）：操作记录是全部生命周期操作（用户与系统发起），事件是保留 24 小时的
  * 状态变化与警告。两者都只含状态与平台生成的说明，不含会话内容。
  */
-export function InstanceActivityCard({ tenant, instance, members }: InstanceActivityCardProps) {
+export function InstanceActivityCard({ tenant, instance }: InstanceActivityCardProps) {
   const { t } = useTranslation(["instances", "common"]);
   const [tab, setTab] = useState<ActivityTab>("operations");
   return (
@@ -56,7 +54,7 @@ export function InstanceActivityCard({ tenant, instance, members }: InstanceActi
             <TabsTrigger value="events">{t("instances:activity.tabs.events")}</TabsTrigger>
           </TabsList>
           <TabsContent value="operations" className="pt-2">
-            <OperationsTable tenant={tenant} instance={instance} members={members} />
+            <OperationsTable tenant={tenant} instance={instance} />
           </TabsContent>
           <TabsContent value="events" className="pt-2">
             <EventsTimeline tenant={tenant} instance={instance} />
@@ -92,11 +90,15 @@ function LoadMore({ hasNext, loading, onMore }: MoreProps) {
   );
 }
 
-function OperationsTable({ tenant, instance, members }: InstanceActivityCardProps) {
+function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
   const { t } = useTranslation(["instances", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const query = useInfiniteQuery(
     instanceOperationsQuery(tenant, instance.id, isTransitional(instance.state)),
+  );
+  const members = useMemberNames(
+    tenant,
+    (query.data?.pages ?? []).flatMap((p) => p.items.map((op) => op.requested_by)),
   );
   if (query.isPending) {
     return <ListSkeleton />;
@@ -116,8 +118,7 @@ function OperationsTable({ tenant, instance, members }: InstanceActivityCardProp
     if (op.actor_type === "system") {
       return t("instances:activity.system");
     }
-    const m = members?.find((x) => x.user_id === op.requested_by);
-    return m ? m.name || m.email : (op.requested_by ?? "—");
+    return members.name(op.requested_by, op.requested_by ?? "—");
   };
   return (
     <>
@@ -164,7 +165,7 @@ function OperationsTable({ tenant, instance, members }: InstanceActivityCardProp
   );
 }
 
-function EventsTimeline({ tenant, instance }: Omit<InstanceActivityCardProps, "members">) {
+function EventsTimeline({ tenant, instance }: InstanceActivityCardProps) {
   const { t } = useTranslation(["instances", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const query = useInfiniteQuery(

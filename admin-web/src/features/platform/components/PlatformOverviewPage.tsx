@@ -7,7 +7,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
-import { agentsQuery, allTenantsQuery, runtimesQuery } from "~/features/platform/api";
+import { agentsQuery, runtimesQuery, tenantOverviewQuery } from "~/features/platform/api";
 import { formatNumber } from "~/lib/format";
 
 type MetricProps = {
@@ -24,12 +24,10 @@ type MetricProps = {
  */
 export function PlatformOverviewPage() {
   const { t } = useTranslation(["platform", "nav"]);
-  const tenants = useQuery(allTenantsQuery());
+  const tenants = useQuery(tenantOverviewQuery());
   const runtimes = useQuery(runtimesQuery());
   const agents = useQuery(agentsQuery());
-  const list = tenants.data ?? [];
-  const active = list.filter((x) => x.status === "active").length;
-  const suspended = list.filter((x) => x.status === "suspended");
+  const suspended = tenants.data?.suspended ?? [];
   const rts = runtimes.data?.items ?? [];
   const def = rts.find((r) => r.is_default);
   const blocked = rts.filter((r) => r.status === "blocked").length;
@@ -37,6 +35,9 @@ export function PlatformOverviewPage() {
   const alerts: string[] = [];
   if (runtimes.data && !def) alerts.push(t("platform:overview.noDefaultRuntime"));
   for (const x of suspended) alerts.push(t("platform:overview.suspended", { name: x.name }));
+  const moreSuspended = (tenants.data?.suspendedTotal ?? 0) - suspended.length;
+  if (moreSuspended > 0)
+    alerts.push(t("platform:overview.moreSuspended", { count: moreSuspended }));
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.overview")} description={t("nav:descriptions.overview")} />
@@ -45,8 +46,11 @@ export function PlatformOverviewPage() {
         <Metric
           label={t("platform:overview.tenants")}
           loading={tenants.isPending}
-          value={formatNumber(list.length)}
-          hint={t("platform:overview.tenantsHint", { active, suspended: suspended.length })}
+          value={formatNumber(tenants.data?.total ?? 0)}
+          hint={t("platform:overview.tenantsHint", {
+            active: tenants.data?.active ?? 0,
+            suspended: tenants.data?.suspendedTotal ?? 0,
+          })}
           to="/platform/tenants"
         />
         <Metric

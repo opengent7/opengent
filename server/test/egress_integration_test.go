@@ -201,6 +201,22 @@ func TestEgressRequests(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/egress-rule-requests?project_id="+w.p2, nil, bearer(w.memberA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/egress-rule-requests", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
+	// 游标分页（最新的在前）与 include_total。
+	expect(t, submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "second.partner.test", "reason": "x"}), http.StatusCreated, "")
+	r = c.do(http.MethodGet, "/egress-rule-requests?status=pending&page_size=1&include_total=true", nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	first := r.body["items"].([]any)
+	next, _ := r.body["next_page_token"].(string)
+	if len(first) != 1 || first[0].(map[string]any)["domain"] != "second.partner.test" || next == "" || r.body["total"] != float64(2) {
+		t.Fatalf("first page: %v", r.body)
+	}
+	r = c.do(http.MethodGet, "/egress-rule-requests?status=pending&page_size=1&page_token="+next, nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if items := r.body["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != reqID || r.body["next_page_token"] != nil || r.body["total"] != nil {
+		t.Fatalf("second page: %v", r.body)
+	}
+	expect(t, c.do(http.MethodGet, "/egress-rule-requests?page_token=bogus", nil, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+
 	// 批准：只有租户管理员；可以收窄范围；生成来源为 request 的项目级规则；通知申请人；不能重复处理。
 	expect(t, c.do(http.MethodPost, "/egress-rule-requests/"+reqID+":approve", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	r = c.do(http.MethodPost, "/egress-rule-requests/"+reqID+":approve", map[string]any{"domain": "v2.api.partner.test", "ports": []int{443}}, bearer(w.adminA), h)
@@ -301,6 +317,21 @@ func TestEgressRuleExpiryNotice(t *testing.T) {
 	}
 	if err := svc.NotifyEgressExpiry(context.Background(), w.tenantA, ruleID, expires); err != nil || count() != 1 {
 		t.Fatalf("expiry notice: %v, count %d", err, count())
+	}
+
+	// 经申请批准的规则：同时提醒申请人（按 rule_id 查找，不受租户内已批准申请数量影响）。
+	r = c.do(http.MethodPost, "/egress-rule-requests", map[string]any{
+		"project_id": w.p2, "domain": "tmp.partner.test", "reason": "x", "expires_at": expires.Format(time.RFC3339),
+	}, bearer(w.memberA), h)
+	expect(t, r, http.StatusCreated, "")
+	r = c.do(http.MethodPost, "/egress-rule-requests/"+r.str("id")+":approve", nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	requested := r.str("rule_id")
+	if err := svc.NotifyEgressExpiry(context.Background(), w.tenantA, requested, expires); err != nil {
+		t.Fatalf("requested rule expiry notice: %v", err)
+	}
+	if !slices.Contains(notificationTypes(t, c, w.memberA), "egress.rule.expiring") {
+		t.Fatal("the requester of an approved rule must be reminded before it expires")
 	}
 }
 

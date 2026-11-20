@@ -11,6 +11,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countTenants = `-- name: CountTenants :one
+SELECT count(*) FROM tenants
+WHERE NOT system
+  AND ($1::text IS NULL OR name ILIKE '%' || $1 || '%' ESCAPE '\'
+       OR slug ILIKE '%' || $1 || '%' ESCAPE '\')
+  AND ($2::text IS NULL OR status = $2)
+  AND (coalesce(cardinality($3::text[]), 0) = 0 OR id = ANY($3::text[]))
+`
+
+type CountTenantsParams struct {
+	Q      pgtype.Text
+	Status pgtype.Text
+	Ids    []string
+}
+
+// 超级管理员的租户列表总数，筛选条件与 ListTenants 相同。
+func (q *Queries) CountTenants(ctx context.Context, arg CountTenantsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTenants, arg.Q, arg.Status, arg.Ids)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createTenant = `-- name: CreateTenant :one
 INSERT INTO tenants (id, name, slug, plan_id, default_locale, default_timezone)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -290,23 +313,29 @@ SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_local
 WHERE NOT system
   AND ($1::text IS NULL OR name ILIKE '%' || $1 || '%' ESCAPE '\'
        OR slug ILIKE '%' || $1 || '%' ESCAPE '\')
-  AND ($2::timestamptz IS NULL
-       OR (created_at, id) > ($2::timestamptz, $3::text))
+  AND ($2::text IS NULL OR status = $2)
+  AND (coalesce(cardinality($3::text[]), 0) = 0 OR id = ANY($3::text[]))
+  AND ($4::timestamptz IS NULL
+       OR (created_at, id) > ($4::timestamptz, $5::text))
 ORDER BY created_at, id
-LIMIT $4
+LIMIT $6
 `
 
 type ListTenantsParams struct {
 	Q              pgtype.Text
+	Status         pgtype.Text
+	Ids            []string
 	AfterCreatedAt pgtype.Timestamptz
 	AfterID        pgtype.Text
 	PageLimit      int32
 }
 
-// 不含平台资源池的系统租户（M6 R）；q 按名称或 slug 搜索，已转义 LIKE 通配符。
+// 不含平台资源池的系统租户（M6 R）；q 按名称或 slug 搜索，已转义 LIKE 通配符；ids 非空时只返回这些租户。
 func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error) {
 	rows, err := q.db.Query(ctx, listTenants,
 		arg.Q,
+		arg.Status,
+		arg.Ids,
 		arg.AfterCreatedAt,
 		arg.AfterID,
 		arg.PageLimit,

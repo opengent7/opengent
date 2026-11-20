@@ -18,6 +18,9 @@ vi.mock("~/features/breakGlass/api", () => ({
   useBreakGlassGrants: mocks.grants,
   useBreakGlassAction: mocks.action,
 }));
+vi.mock("~/features/projects/api", () => ({
+  useMemberNames: () => ({ member: () => undefined, name: (id?: string) => id ?? "" }),
+}));
 vi.mock("~/features/shell/context", () => ({
   useMe: mocks.me,
   useCurrentAccess: mocks.access,
@@ -65,7 +68,12 @@ const tenantAccess: TenantAccess = {
 };
 
 const card = (
-  <InstanceBreakGlassCard tenantId="tnt_example" instance={instance} approvalMode="notify" />
+  <InstanceBreakGlassCard
+    tenantId="tnt_example"
+    tenantSlug="example"
+    instance={instance}
+    approvalMode="notify"
+  />
 );
 
 function showGrant(overrides: Partial<BreakGlassGrant> = {}) {

@@ -26,7 +26,8 @@
     "alertsDescription": "Platform issues that block new instances or affect tenants",
     "allGood": "All good",
     "needsAttention": "Needs action",
-    "suspended": "Tenant {name} is suspended"
+    "suspended": "Tenant {name} is suspended",
+    "moreSuspended": "{count, plural, one {# more tenant is} other {# more tenants are}} suspended; see the tenant list"
   },
   "tenants": {
     "create": "Create tenant",
@@ -372,6 +373,7 @@
       "runtime_running": "Runtime process"
     },
     "ownerPick": "Search and pick an owner",
+    "tenantPick": "Search and pick a tenant",
     "ownerEmpty": "No matching members of this tenant"
   },
   "pool": {

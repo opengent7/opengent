@@ -3,12 +3,22 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { grantAssignee, PoolPage } from "~/features/platform/components/PoolPage";
 import { i18n } from "~/i18n";
+
+beforeAll(() => {
+  // 租户选择器的搜索列表（cmdk）依赖 ResizeObserver，jsdom 没有。
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ??= () => {};
+});
 
 const mocks = vi.hoisted(() => ({ wizard: vi.fn() }));
 

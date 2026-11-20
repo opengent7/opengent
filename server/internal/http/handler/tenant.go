@@ -8,6 +8,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -43,11 +44,21 @@ func (a *API) UpdateTenant(ctx context.Context, req gen.UpdateTenantRequestObjec
 
 // ListTenants 跨租户列出租户（超级管理员）。
 func (a *API) ListTenants(ctx context.Context, req gen.ListTenantsRequestObject) (gen.ListTenantsResponseObject, error) {
-	page, err := a.Tenants.List(ctx, deref(req.Params.Q), deref(req.Params.PageSize), deref(req.Params.PageToken))
+	in := service.TenantListInput{
+		Query: deref(req.Params.Q), IDs: deref(req.Params.Id), IncludeTotal: deref(req.Params.IncludeTotal),
+		PageSize: deref(req.Params.PageSize), PageToken: deref(req.Params.PageToken),
+	}
+	if st := req.Params.Status; st != nil {
+		if !st.Valid() {
+			return nil, errs.New(errs.CodeInvalidArgument, "invalid status").WithDetails(map[string]any{"field": "status"})
+		}
+		in.Status = string(*st)
+	}
+	page, err := a.Tenants.List(ctx, in)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListTenants200JSONResponse{Items: make([]gen.Tenant, 0, len(page.Items))}
+	resp := gen.ListTenants200JSONResponse{Items: make([]gen.Tenant, 0, len(page.Items)), Total: page.Total}
 	for _, v := range page.Items {
 		resp.Items = append(resp.Items, tenantDTO(v))
 	}

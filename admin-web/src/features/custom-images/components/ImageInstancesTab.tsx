@@ -14,7 +14,7 @@ import {
   type Instance,
   pendingImageId,
 } from "~/features/custom-images/api";
-import { allTenantMembersQuery } from "~/features/projects/api";
+import { useMemberNames } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { formatRelative } from "~/lib/format";
@@ -31,12 +31,12 @@ export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
   const query = useQuery(imageInstancesQuery(tenant, image.id, cursor));
   const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const members = useQuery(allTenantMembersQuery(tenant));
+  const members = useMemberNames(
+    tenant,
+    (query.data?.items ?? []).map((i) => i.owner_id),
+  );
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
-  const ownerName = (id: string) => {
-    const m = members.data?.find((x) => x.user_id === id);
-    return m ? m.name || m.email : id;
-  };
+  const ownerName = (id: string) => members.name(id);
   const columns: ColumnDef<Instance>[] = [
     {
       id: "name",

@@ -9,7 +9,7 @@ import (
 
 // ListTenantMembers 返回租户成员目录。
 func (a *API) ListTenantMembers(ctx context.Context, req gen.ListTenantMembersRequestObject) (gen.ListTenantMembersResponseObject, error) {
-	page, err := a.Members.List(ctx, deref(req.Params.Q), deref(req.Params.PageSize), deref(req.Params.PageToken))
+	page, err := a.Members.List(ctx, deref(req.Params.Q), deref(req.Params.UserId), deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
 		return nil, err
 	}

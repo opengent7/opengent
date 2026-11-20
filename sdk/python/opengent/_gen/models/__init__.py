@@ -375,6 +375,7 @@ from .list_target_nodes_response_200 import ListTargetNodesResponse200
 from .list_targets_response_200 import ListTargetsResponse200
 from .list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from .list_tenant_domains_response_200 import ListTenantDomainsResponse200
+from .list_tenants_status import ListTenantsStatus
 from .llm_backend_cost import LlmBackendCost
 from .llm_backend_cost_list import LlmBackendCostList
 from .llm_backend_cost_total import LlmBackendCostTotal
@@ -1368,6 +1369,7 @@ __all__ = (
     "ListTargetsResponse200",
     "ListTenantAgentsResponse200",
     "ListTenantDomainsResponse200",
+    "ListTenantsStatus",
     "LlmBackendCost",
     "LlmBackendCostList",
     "LlmBackendCostTotal",

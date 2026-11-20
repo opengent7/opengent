@@ -70,8 +70,8 @@ type MemberPage struct {
 	NextPageToken string
 }
 
-// List 返回当前租户的成员目录；query 非空时按邮箱或姓名搜索。
-func (s *MemberService) List(ctx context.Context, query string, pageSize int, pageToken string) (*MemberPage, error) {
+// List 返回当前租户的成员目录；query 非空时按邮箱或姓名搜索，userIDs 非空时只返回这些成员。
+func (s *MemberService) List(ctx context.Context, query string, userIDs []string, pageSize int, pageToken string) (*MemberPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -91,7 +91,7 @@ func (s *MemberService) List(ctx context.Context, query string, pageSize int, pa
 	page := &MemberPage{}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		rows, err := q.ListMembersPage(ctx, sqlc.ListMembersPageParams{
-			TenantID: sc.TenantID, Q: optText(likeEscape(query)), AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= MaxPageSize
+			TenantID: sc.TenantID, Q: optText(likeEscape(query)), UserIds: userIDs, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= MaxPageSize
 		})
 		if err != nil {
 			return err

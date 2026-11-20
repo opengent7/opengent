@@ -16,17 +16,10 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
-import { projectMembersQuery } from "~/features/projects/api";
+import { projectMemberSearchQuery } from "~/features/projects/api";
+import { ProjectMemberPicker } from "~/features/projects/components/ProjectMemberPicker";
 
 type TransferInstanceDialogProps = {
   tenant: string;
@@ -43,14 +36,13 @@ export function TransferInstanceDialog({
   onConfirm,
 }: TransferInstanceDialogProps) {
   const { t } = useTranslation(["instances", "common"]);
-  const members = useQuery(projectMembersQuery(tenant, instance.project_id));
-  const candidates = (members.data?.items ?? []).filter((m) => m.user_id !== instance.owner_id);
-  const items = candidates.map((m) => ({
-    value: m.user_id,
-    label: m.name ? `${m.name} · ${m.email}` : m.email,
-  }));
+  const members = useQuery(projectMemberSearchQuery(tenant, instance.project_id, ""));
+  const noCandidates =
+    members.isSuccess &&
+    !members.data.next_page_token &&
+    members.data.items.every((m) => m.user_id === instance.owner_id);
   const schema = z.object({
-    ownerId: z.string().refine((id) => candidates.some((m) => m.user_id === id), {
+    ownerId: z.string().refine((id) => id !== "" && id !== instance.owner_id, {
       message: t("instances:actions.transfer.ownerRequired"),
     }),
   });
@@ -60,7 +52,7 @@ export function TransferInstanceDialog({
   });
   const { errors, isSubmitting } = form.formState;
   const ownerId = useWatch({ control: form.control, name: "ownerId" });
-  const canSubmit = members.isSuccess && candidates.some((m) => m.user_id === ownerId);
+  const canSubmit = members.isSuccess && ownerId !== "" && ownerId !== instance.owner_id;
 
   return (
     <Dialog open onOpenChange={(open) => !open && !isSubmitting && onClose()}>
@@ -97,40 +89,20 @@ export function TransferInstanceDialog({
                   name="ownerId"
                   control={form.control}
                   render={({ field }) => (
-                    <Select
-                      value={field.value || null}
-                      items={items}
-                      onValueChange={(value: string | null) => field.onChange(value ?? "")}
+                    <ProjectMemberPicker
+                      id="transfer-instance-owner"
+                      tenant={tenant}
+                      project={instance.project_id}
+                      label={t("instances:actions.transfer.ownerLabel")}
+                      placeholder={t("instances:actions.transfer.ownerPlaceholder")}
+                      value={field.value}
+                      onChange={field.onChange}
+                      exclude={[instance.owner_id]}
                       disabled={isSubmitting}
-                    >
-                      <SelectTrigger
-                        id="transfer-instance-owner"
-                        className="w-full"
-                        ref={field.ref}
-                        onBlur={field.onBlur}
-                        aria-required
-                        aria-invalid={Boolean(errors.ownerId)}
-                        aria-describedby={
-                          errors.ownerId ? "transfer-instance-owner-error" : undefined
-                        }
-                      >
-                        <SelectValue
-                          placeholder={t("instances:actions.transfer.ownerPlaceholder")}
-                        />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {items.map((item) => (
-                            <SelectItem key={item.value} value={item.value}>
-                              {item.label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
+                    />
                   )}
                 />
-                {items.length === 0 ? (
+                {noCandidates ? (
                   <FieldDescription>
                     {t("instances:actions.transfer.noCandidates")}
                   </FieldDescription>

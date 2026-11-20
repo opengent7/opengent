@@ -133,13 +133,16 @@ func (a *API) UnarchiveProject(ctx context.Context, req gen.UnarchiveProjectRequ
 
 // ListProjectMembers 返回项目成员。
 func (a *API) ListProjectMembers(ctx context.Context, req gen.ListProjectMembersRequestObject) (gen.ListProjectMembersResponseObject, error) {
-	members, err := a.Projects.ListMembers(ctx, req.Project)
+	page, err := a.Projects.ListMembers(ctx, req.Project, deref(req.Params.Q), deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListProjectMembers200JSONResponse{Items: make([]gen.ProjectMember, 0, len(members))}
-	for _, m := range members {
+	resp := gen.ListProjectMembers200JSONResponse{Items: make([]gen.ProjectMember, 0, len(page.Items))}
+	for _, m := range page.Items {
 		resp.Items = append(resp.Items, projectMemberDTO(m))
+	}
+	if page.NextPageToken != "" {
+		resp.NextPageToken = &page.NextPageToken
 	}
 	return resp, nil
 }

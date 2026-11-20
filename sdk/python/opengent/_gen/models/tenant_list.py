@@ -33,10 +33,12 @@ class TenantList:
         Attributes:
             items (list['Tenant']):
             next_page_token (Union[Unset, str]):
+            total (Union[Unset, int]): 符合筛选条件的租户总数（只在 `include_total=true` 时返回）
      """
 
     items: list['Tenant']
     next_page_token: Union[Unset, str] = UNSET
+    total: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -54,6 +56,8 @@ class TenantList:
 
         next_page_token = self.next_page_token
 
+        total = self.total
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -62,6 +66,8 @@ class TenantList:
         })
         if next_page_token is not UNSET:
             field_dict["next_page_token"] = next_page_token
+        if total is not UNSET:
+            field_dict["total"] = total
 
         return field_dict
 
@@ -83,9 +89,12 @@ class TenantList:
 
         next_page_token = d.pop("next_page_token", UNSET)
 
+        total = d.pop("total", UNSET)
+
         tenant_list = cls(
             items=items,
             next_page_token=next_page_token,
+            total=total,
         )
 
 

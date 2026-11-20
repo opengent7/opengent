@@ -37,9 +37,10 @@ import {
   usageOf,
 } from "~/features/config/quota";
 import { ImageQuotaCard } from "~/features/custom-images/components/ImageQuotaCard";
-import { allTenantMembersQuery } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { membersPageQuery } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
 
 type Usage = components["schemas"]["QuotaUsage"];
 type TenantScopedProps = { tenant: string };
@@ -201,8 +202,10 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
 
 function MemberQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
-  const members = useQuery(allTenantMembersQuery(tenant));
-  const active = (members.data ?? []).filter((m) => m.status === "active");
+  const [cursor, setCursor] = useState<string | undefined>();
+  const members = useQuery(membersPageQuery(tenant, cursor));
+  const pagination = useCursorPage(cursor, setCursor, members.data?.next_page_token);
+  const active = (members.data?.items ?? []).filter((m) => m.status === "active");
   const quotas = useQueries({ queries: active.map((m) => memberQuotaQuery(tenant, m.user_id)) });
   const [editing, setEditing] = useState<(Row & { override?: QuotaLimits }) | null>(null);
   const rows = active.map((m, i) => ({
@@ -242,6 +245,7 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
           isPending={members.isPending}
           error={members.error ?? quotas.find((q) => q.error)?.error}
           getRowId={(r) => r.id}
+          pagination={pagination}
           empty={{ icon: UsersIcon, title: t("config:quotas.noMembers") }}
         />
       </CardContent>

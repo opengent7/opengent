@@ -119,15 +119,17 @@ FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND u.kind = 'human'
   AND ($2::text IS NULL OR u.email ILIKE '%' || $2 || '%' ESCAPE '\'
        OR u.name ILIKE '%' || $2 || '%' ESCAPE '\')
-  AND ($3::timestamptz IS NULL
-       OR (m.created_at, m.user_id) > ($3::timestamptz, $4::text))
+  AND (coalesce(cardinality($3::text[]), 0) = 0 OR m.user_id = ANY($3::text[]))
+  AND ($4::timestamptz IS NULL
+       OR (m.created_at, m.user_id) > ($4::timestamptz, $5::text))
 ORDER BY m.created_at, m.user_id
-LIMIT $5
+LIMIT $6
 `
 
 type ListMembersPageParams struct {
 	TenantID       string
 	Q              pgtype.Text
+	UserIds        []string
 	AfterCreatedAt pgtype.Timestamptz
 	AfterID        pgtype.Text
 	PageLimit      int32
@@ -143,11 +145,12 @@ type ListMembersPageRow struct {
 	LastLoginAt pgtype.Timestamptz
 }
 
-// q 按邮箱或姓名搜索，已转义 LIKE 通配符。
+// q 按邮箱或姓名搜索，已转义 LIKE 通配符；user_ids 非空时只返回这些成员。
 func (q *Queries) ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error) {
 	rows, err := q.db.Query(ctx, listMembersPage,
 		arg.TenantID,
 		arg.Q,
+		arg.UserIds,
 		arg.AfterCreatedAt,
 		arg.AfterID,
 		arg.PageLimit,

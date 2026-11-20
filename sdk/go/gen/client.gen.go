@@ -8400,6 +8400,27 @@ func (e ListSignupRequestsParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListTenantsParamsStatus.
+const (
+	ListTenantsParamsStatusActive    ListTenantsParamsStatus = "active"
+	ListTenantsParamsStatusDeleting  ListTenantsParamsStatus = "deleting"
+	ListTenantsParamsStatusSuspended ListTenantsParamsStatus = "suspended"
+)
+
+// Valid indicates whether the value is a known member of the ListTenantsParamsStatus enum.
+func (e ListTenantsParamsStatus) Valid() bool {
+	switch e {
+	case ListTenantsParamsStatusActive:
+		return true
+	case ListTenantsParamsStatusDeleting:
+		return true
+	case ListTenantsParamsStatusSuspended:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetLlmUsageReportParamsGroupBy.
 const (
 	GetLlmUsageReportParamsGroupByDay        GetLlmUsageReportParamsGroupBy = "day"
@@ -10270,7 +10291,11 @@ type EgressRuleRequestInput struct {
 
 // EgressRuleRequestList defines model for EgressRuleRequestList.
 type EgressRuleRequestList struct {
-	Items []EgressRuleRequest `json:"items"`
+	Items         []EgressRuleRequest `json:"items"`
+	NextPageToken *string             `json:"next_page_token,omitempty"`
+
+	// Total 符合筛选条件的申请总数（只在 `include_total=true` 时返回）
+	Total *int64 `json:"total,omitempty"`
 }
 
 // EgressTranslation 沙箱目标的原生出站策略预览（M7-6，`getTargetEgressTranslation`）
@@ -15232,6 +15257,9 @@ type TenantImageQuota struct {
 type TenantList struct {
 	Items         []Tenant `json:"items"`
 	NextPageToken *string  `json:"next_page_token,omitempty"`
+
+	// Total 符合筛选条件的租户总数（只在 `include_total=true` 时返回）
+	Total *int64 `json:"total,omitempty"`
 }
 
 // TenantMember defines model for TenantMember.
@@ -16609,8 +16637,15 @@ type SetEgressPresetParamsPreset string
 
 // ListEgressRuleRequestsParams defines parameters for ListEgressRuleRequests.
 type ListEgressRuleRequestsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken                          `form:"page_token,omitempty" json:"page_token,omitempty"`
 	ProjectId *string                             `form:"project_id,omitempty" json:"project_id,omitempty"`
 	Status    *ListEgressRuleRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// IncludeTotal 为真时在响应中返回 `total`
+	IncludeTotal *bool `form:"include_total,omitempty" json:"include_total,omitempty"`
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
@@ -18034,6 +18069,13 @@ type ListProjectImagesParams struct {
 
 // ListProjectMembersParams defines parameters for ListProjectMembers.
 type ListProjectMembersParams struct {
+	// Q 搜索词（不区分大小写的包含匹配）
+	Q        *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
+	PageSize *PageSize    `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -18667,12 +18709,22 @@ type VerifyTenantDomainParams struct {
 // ListTenantsParams defines parameters for ListTenants.
 type ListTenantsParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
-	Q        *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
-	PageSize *PageSize    `form:"page_size,omitempty" json:"page_size,omitempty"`
+	Q      *SearchQuery             `form:"q,omitempty" json:"q,omitempty"`
+	Status *ListTenantsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Id 只返回这些租户（可重复，例如 `id=tnt_a&id=tnt_b`）
+	Id *[]string `form:"id,omitempty" json:"id,omitempty"`
+
+	// IncludeTotal 为真时在响应中返回 `total`
+	IncludeTotal *bool     `form:"include_total,omitempty" json:"include_total,omitempty"`
+	PageSize     *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 }
+
+// ListTenantsParamsStatus defines parameters for ListTenants.
+type ListTenantsParamsStatus string
 
 // UpdateTenantParams defines parameters for UpdateTenant.
 type UpdateTenantParams struct {
@@ -18713,8 +18765,11 @@ type RevokeInvitationParams struct {
 // ListTenantMembersParams defines parameters for ListTenantMembers.
 type ListTenantMembersParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
-	Q        *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
-	PageSize *PageSize    `form:"page_size,omitempty" json:"page_size,omitempty"`
+	Q *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
+
+	// UserId 只返回这些成员（可重复，例如 `user_id=usr_a&user_id=usr_b`）
+	UserId   *[]string `form:"user_id,omitempty" json:"user_id,omitempty"`
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
@@ -20544,7 +20599,7 @@ type ClientInterface interface {
 
 	// ListEgressRuleRequests 出站放行申请
 	//
-	// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，游标分页；`include_total=true` 时另外返回符合筛选条件的总数 `total`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（`page_token` 无效）。.
 	//
 	// Corresponds with GET /egress-rule-requests (the `ListEgressRuleRequests` operationId).
 	ListEgressRuleRequests(ctx context.Context, params *ListEgressRuleRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -23164,7 +23219,8 @@ type ClientInterface interface {
 
 	// ListProjectMembers 项目成员列表
 	//
-	// 能看到该项目的人都可以查看。错误码：`NOT_FOUND`。.
+	// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+	// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Corresponds with GET /projects/{project}/members (the `ListProjectMembers` operationId).
 	ListProjectMembers(ctx context.Context, project ProjectPath, params *ListProjectMembersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -24190,7 +24246,9 @@ type ClientInterface interface {
 
 	// ListTenants 租户列表
 	//
-	// 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 超级管理员，跨租户；`q` 按名称或 slug 搜索；`status` 按状态筛选；`id`（可重复）只返回这些租户，用于把列表中的租户 ID
+	// 显示为名称，不需要拉取全部租户；`include_total=true` 时另外返回符合筛选条件的总数 `total`。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 	//
 	// Corresponds with GET /tenants (the `ListTenants` operationId).
 	ListTenants(ctx context.Context, params *ListTenantsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -24359,7 +24417,8 @@ type ClientInterface interface {
 
 	// ListTenantMembers 租户成员列表
 	//
-	// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+	// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索；`user_id`（可重复）只返回这些成员，
+	// 用于把列表中的成员 ID 显示为姓名，不需要拉取全部成员。
 	// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Corresponds with GET /tenants/{tenant}/members (the `ListTenantMembers` operationId).
@@ -26869,7 +26928,7 @@ func (c *Client) SetEgressPreset(ctx context.Context, preset SetEgressPresetPara
 
 // ListEgressRuleRequests 出站放行申请
 //
-// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，游标分页；`include_total=true` 时另外返回符合筛选条件的总数 `total`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（`page_token` 无效）。.
 //
 // Corresponds with GET /egress-rule-requests (the `ListEgressRuleRequests` operationId).
 func (c *Client) ListEgressRuleRequests(ctx context.Context, params *ListEgressRuleRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -31891,7 +31950,8 @@ func (c *Client) ListProjectImages(ctx context.Context, project string, params *
 
 // ListProjectMembers 项目成员列表
 //
-// 能看到该项目的人都可以查看。错误码：`NOT_FOUND`。.
+// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Corresponds with GET /projects/{project}/members (the `ListProjectMembers` operationId).
 func (c *Client) ListProjectMembers(ctx context.Context, project ProjectPath, params *ListProjectMembersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -34007,7 +34067,9 @@ func (c *Client) VerifyTenantDomain(ctx context.Context, id string, params *Veri
 
 // ListTenants 租户列表
 //
-// 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 超级管理员，跨租户；`q` 按名称或 slug 搜索；`status` 按状态筛选；`id`（可重复）只返回这些租户，用于把列表中的租户 ID
+// 显示为名称，不需要拉取全部租户；`include_total=true` 时另外返回符合筛选条件的总数 `total`。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 //
 // Corresponds with GET /tenants (the `ListTenants` operationId).
 func (c *Client) ListTenants(ctx context.Context, params *ListTenantsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -34346,7 +34408,8 @@ func (c *Client) RevokeInvitation(ctx context.Context, tenant TenantPath, invita
 
 // ListTenantMembers 租户成员列表
 //
-// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索；`user_id`（可重复）只返回这些成员，
+// 用于把列表中的成员 ID 显示为姓名，不需要拉取全部成员。
 // 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Corresponds with GET /tenants/{tenant}/members (the `ListTenantMembers` operationId).
@@ -39659,6 +39722,30 @@ func NewListEgressRuleRequestsRequest(server string, params *ListEgressRuleReque
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.ProjectId != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
@@ -39674,6 +39761,18 @@ func NewListEgressRuleRequestsRequest(server string, params *ListEgressRuleReque
 		if params.Status != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.IncludeTotal != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "include_total", *params.IncludeTotal, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -50731,6 +50830,57 @@ func NewListProjectMembersRequest(server string, project ProjectPath, params *Li
 		return nil, err
 	}
 
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Q != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
@@ -55517,6 +55667,42 @@ func NewListTenantsRequest(server string, params *ListTenantsParams) (*http.Requ
 
 		}
 
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Id != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "id", *params.Id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.IncludeTotal != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "include_total", *params.IncludeTotal, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.PageSize != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
@@ -56146,6 +56332,18 @@ func NewListTenantMembersRequest(server string, tenant TenantPath, params *ListT
 		if params.Q != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.UserId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "user_id", *params.UserId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -59284,7 +59482,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListEgressRuleRequestsWithResponse 出站放行申请
 	//
-	// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，游标分页；`include_total=true` 时另外返回符合筛选条件的总数 `total`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（`page_token` 无效）。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -62144,7 +62342,8 @@ type ClientWithResponsesInterface interface {
 
 	// ListProjectMembersWithResponse 项目成员列表
 	//
-	// 能看到该项目的人都可以查看。错误码：`NOT_FOUND`。.
+	// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+	// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -63276,7 +63475,9 @@ type ClientWithResponsesInterface interface {
 
 	// ListTenantsWithResponse 租户列表
 	//
-	// 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 超级管理员，跨租户；`q` 按名称或 slug 搜索；`status` 按状态筛选；`id`（可重复）只返回这些租户，用于把列表中的租户 ID
+	// 显示为名称，不需要拉取全部租户；`include_total=true` 时另外返回符合筛选条件的总数 `total`。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -63459,7 +63660,8 @@ type ClientWithResponsesInterface interface {
 
 	// ListTenantMembersWithResponse 租户成员列表
 	//
-	// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+	// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索；`user_id`（可重复）只返回这些成员，
+	// 用于把列表中的成员 ID 显示为姓名，不需要拉取全部成员。
 	// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -68884,6 +69086,8 @@ type ListEgressRuleRequestsResp struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *EgressRuleRequestList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Error
 	// JSON403 the response for an HTTP 403 `application/json` response
@@ -68895,6 +69099,11 @@ type ListEgressRuleRequestsResp struct {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ListEgressRuleRequestsResp) GetJSON200() *EgressRuleRequestList {
 	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListEgressRuleRequestsResp) GetJSON400() *Error {
+	return r.JSON400
 }
 
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
@@ -80992,7 +81201,12 @@ type ListProjectMembersResp struct {
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *struct {
 		Items []ProjectMember `json:"items"`
+
+		// NextPageToken 下一页游标；没有更多时省略
+		NextPageToken *string `json:"next_page_token,omitempty"`
 	}
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Error
 	// JSON403 the response for an HTTP 403 `application/json` response
@@ -81004,8 +81218,16 @@ type ListProjectMembersResp struct {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ListProjectMembersResp) GetJSON200() *struct {
 	Items []ProjectMember `json:"items"`
+
+	// NextPageToken 下一页游标；没有更多时省略
+	NextPageToken *string `json:"next_page_token,omitempty"`
 } {
 	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListProjectMembersResp) GetJSON400() *Error {
+	return r.JSON400
 }
 
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
@@ -91076,7 +91298,7 @@ func (c *ClientWithResponses) SetEgressPresetWithResponse(ctx context.Context, p
 
 // ListEgressRuleRequestsWithResponse 出站放行申请
 //
-// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，游标分页；`include_total=true` 时另外返回符合筛选条件的总数 `total`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（`page_token` 无效）。.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -95378,7 +95600,8 @@ func (c *ClientWithResponses) ListProjectImagesWithResponse(ctx context.Context,
 
 // ListProjectMembersWithResponse 项目成员列表
 //
-// 能看到该项目的人都可以查看。错误码：`NOT_FOUND`。.
+// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -97164,7 +97387,9 @@ func (c *ClientWithResponses) VerifyTenantDomainWithResponse(ctx context.Context
 
 // ListTenantsWithResponse 租户列表
 //
-// 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 超级管理员，跨租户；`q` 按名称或 slug 搜索；`status` 按状态筛选；`id`（可重复）只返回这些租户，用于把列表中的租户 ID
+// 显示为名称，不需要拉取全部租户；`include_total=true` 时另外返回符合筛选条件的总数 `total`。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -97449,7 +97674,8 @@ func (c *ClientWithResponses) RevokeInvitationWithResponse(ctx context.Context, 
 
 // ListTenantMembersWithResponse 租户成员列表
 //
-// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+// 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索；`user_id`（可重复）只返回这些成员，
+// 用于把列表中的成员 ID 显示为姓名，不需要拉取全部成员。
 // 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -102057,6 +102283,13 @@ func ParseListEgressRuleRequestsResp(rsp *http.Response) (*ListEgressRuleRequest
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error
@@ -111513,11 +111746,21 @@ func ParseListProjectMembersResp(rsp *http.Response) (*ListProjectMembersResp, e
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest struct {
 			Items []ProjectMember `json:"items"`
+
+			// NextPageToken 下一页游标；没有更多时省略
+			NextPageToken *string `json:"next_page_token,omitempty"`
 		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

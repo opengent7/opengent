@@ -14,6 +14,7 @@ def _get_kwargs(
     tenant: str,
     *,
     q: Union[Unset, str] = UNSET,
+    user_id: Union[Unset, list[str]] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
@@ -25,6 +26,13 @@ def _get_kwargs(
     params: dict[str, Any] = {}
 
     params["q"] = q
+
+    json_user_id: Union[Unset, list[str]] = UNSET
+    if not isinstance(user_id, Unset):
+        json_user_id = user_id
+
+
+    params["user_id"] = json_user_id
 
     params["page_size"] = page_size
 
@@ -101,18 +109,21 @@ def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     q: Union[Unset, str] = UNSET,
+    user_id: Union[Unset, list[str]] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[ErrorBody, TenantMemberList]]:
     """ 租户成员列表
 
-     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索；`user_id`（可重复）只返回这些成员，
+    用于把列表中的成员 ID 显示为姓名，不需要拉取全部成员。
     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
         q (Union[Unset, str]):  Example: acme.
+        user_id (Union[Unset, list[str]]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -128,6 +139,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         tenant=tenant,
 q=q,
+user_id=user_id,
 page_size=page_size,
 page_token=page_token,
 
@@ -144,18 +156,21 @@ def sync(
     *,
     client: Union[AuthenticatedClient, Client],
     q: Union[Unset, str] = UNSET,
+    user_id: Union[Unset, list[str]] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[ErrorBody, TenantMemberList]]:
     """ 租户成员列表
 
-     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索；`user_id`（可重复）只返回这些成员，
+    用于把列表中的成员 ID 显示为姓名，不需要拉取全部成员。
     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
         q (Union[Unset, str]):  Example: acme.
+        user_id (Union[Unset, list[str]]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -172,6 +187,7 @@ def sync(
         tenant=tenant,
 client=client,
 q=q,
+user_id=user_id,
 page_size=page_size,
 page_token=page_token,
 
@@ -182,18 +198,21 @@ async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     q: Union[Unset, str] = UNSET,
+    user_id: Union[Unset, list[str]] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[ErrorBody, TenantMemberList]]:
     """ 租户成员列表
 
-     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索；`user_id`（可重复）只返回这些成员，
+    用于把列表中的成员 ID 显示为姓名，不需要拉取全部成员。
     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
         q (Union[Unset, str]):  Example: acme.
+        user_id (Union[Unset, list[str]]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -209,6 +228,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         tenant=tenant,
 q=q,
+user_id=user_id,
 page_size=page_size,
 page_token=page_token,
 
@@ -225,18 +245,21 @@ async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
     q: Union[Unset, str] = UNSET,
+    user_id: Union[Unset, list[str]] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[ErrorBody, TenantMemberList]]:
     """ 租户成员列表
 
-     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+     所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索；`user_id`（可重复）只返回这些成员，
+    用于把列表中的成员 ID 显示为姓名，不需要拉取全部成员。
     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
         q (Union[Unset, str]):  Example: acme.
+        user_id (Union[Unset, list[str]]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
 
@@ -253,6 +276,7 @@ async def asyncio(
         tenant=tenant,
 client=client,
 q=q,
+user_id=user_id,
 page_size=page_size,
 page_token=page_token,
 

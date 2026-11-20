@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -119,13 +120,28 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 	if err != nil {
 		return err
 	}
+	rows = slices.DeleteFunc(rows, func(r sqlc.Skill) bool {
+		return !enabled[capKey(domain.CapabilitySkill, r.ID)] || !r.CurrentVersionID.Valid
+	})
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.CurrentVersionID.String
+	}
+	pkgRows, err := d.q.ListSkillPackages(ctx, sqlc.ListSkillPackagesParams{TenantID: d.inst.TenantID, Ids: ids})
+	if err != nil {
+		return fmt.Errorf("load skill packages: %w", err)
+	}
+	pkgs := make(map[string]sqlc.ListSkillPackagesRow, len(pkgRows))
+	for _, p := range pkgRows {
+		pkgs[p.ID] = p
+	}
 	for _, r := range rows {
-		if !enabled[capKey(domain.CapabilitySkill, r.ID)] || !r.CurrentVersionID.Valid {
-			continue
-		}
-		pkg, err := d.q.GetSkillPackage(ctx, sqlc.GetSkillPackageParams{TenantID: r.TenantID, ID: r.CurrentVersionID.String})
-		if err != nil {
-			return fmt.Errorf("load skill %s package: %w", r.ID, err)
+		pkg, ok := pkgs[r.CurrentVersionID.String]
+		if !ok {
+			return fmt.Errorf("load skill %s package: %w", r.ID, pgx.ErrNoRows)
 		}
 		out.Skills = append(out.Skills, capsync.Skill{ID: r.ID, Name: r.Name, Agents: r.ApplicableAgents, Tag: pkg.Sha256, Zip: pkg.Content})
 	}
@@ -214,13 +230,28 @@ func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *ru
 	if err != nil {
 		return err
 	}
+	rows = slices.DeleteFunc(rows, func(r sqlc.AgentPlugin) bool {
+		return !enabled[capKey(domain.CapabilityPlugin, r.ID)] || !r.CurrentVersionID.Valid
+	})
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.CurrentVersionID.String
+	}
+	pkgRows, err := d.q.ListAgentPluginPackages(ctx, sqlc.ListAgentPluginPackagesParams{TenantID: d.inst.TenantID, Ids: ids})
+	if err != nil {
+		return fmt.Errorf("load plugin packages: %w", err)
+	}
+	pkgs := make(map[string]sqlc.ListAgentPluginPackagesRow, len(pkgRows))
+	for _, p := range pkgRows {
+		pkgs[p.ID] = p
+	}
 	for _, r := range rows {
-		if !enabled[capKey(domain.CapabilityPlugin, r.ID)] || !r.CurrentVersionID.Valid {
-			continue
-		}
-		pkg, err := d.q.GetAgentPluginPackage(ctx, sqlc.GetAgentPluginPackageParams{TenantID: r.TenantID, ID: r.CurrentVersionID.String})
-		if err != nil {
-			return fmt.Errorf("load plugin %s package: %w", r.ID, err)
+		pkg, ok := pkgs[r.CurrentVersionID.String]
+		if !ok {
+			return fmt.Errorf("load plugin %s package: %w", r.ID, pgx.ErrNoRows)
 		}
 		var manifest capability.Manifest
 		if err := json.Unmarshal(pkg.Manifest, &manifest); err != nil {

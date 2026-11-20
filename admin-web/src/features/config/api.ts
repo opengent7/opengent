@@ -93,10 +93,23 @@ export const egressPresetsQuery = (tenant: string) =>
 export const egressRequestsQuery = (
   tenant: string,
   filter: { project_id?: string; status?: "pending" | "approved" | "rejected" },
+  cursor?: string,
 ) =>
   queryOptions({
-    queryKey: [...configKeys.egress(tenant), "requests", filter],
-    queryFn: () => api.egress.listRuleRequests({ query: filter }),
+    queryKey: [...configKeys.egress(tenant), "requests", filter, cursor],
+    queryFn: () =>
+      api.egress.listRuleRequests({ query: { ...filter, page_size: 50, page_token: cursor } }),
+  });
+
+/** 租户待审批申请的总数（只取总数，不拉取全部申请）。 */
+export const egressPendingCountQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: [...configKeys.egress(tenant), "requests", "pending-count"],
+    queryFn: () =>
+      api.egress.listRuleRequests({
+        query: { status: "pending", page_size: 1, include_total: true },
+      }),
+    select: (data) => data.total ?? data.items.length,
   });
 
 export const egressBlocksQuery = (

@@ -930,7 +930,9 @@ export interface paths {
     };
     /**
      * 租户列表
-     * @description 超级管理员，跨租户；`q` 按名称或 slug 搜索。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     * @description 超级管理员，跨租户；`q` 按名称或 slug 搜索；`status` 按状态筛选；`id`（可重复）只返回这些租户，用于把列表中的租户 ID
+     *     显示为名称，不需要拉取全部租户；`include_total=true` 时另外返回符合筛选条件的总数 `total`。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
      */
     get: operations["listTenants"];
     put?: never;
@@ -1452,7 +1454,8 @@ export interface paths {
     };
     /**
      * 项目成员列表
-     * @description 能看到该项目的人都可以查看。错误码：`NOT_FOUND`。
+     * @description 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+     *     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     get: operations["listProjectMembers"];
     put?: never;
@@ -1512,7 +1515,8 @@ export interface paths {
     };
     /**
      * 租户成员列表
-     * @description 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索。
+     * @description 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）；`q` 按邮箱或姓名搜索；`user_id`（可重复）只返回这些成员，
+     *     用于把列表中的成员 ID 显示为姓名，不需要拉取全部成员。
      *     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     get: operations["listTenantMembers"];
@@ -7151,7 +7155,7 @@ export interface paths {
     };
     /**
      * 出站放行申请
-     * @description 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     * @description 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，游标分页；`include_total=true` 时另外返回符合筛选条件的总数 `total`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（`page_token` 无效）。
      */
     get: operations["listEgressRuleRequests"];
     put?: never;
@@ -8196,6 +8200,12 @@ export interface components {
      */
     EgressRuleRequestList: {
       items: components["schemas"]["EgressRuleRequest"][];
+      next_page_token?: string;
+      /**
+       * Format: int64
+       * @description 符合筛选条件的申请总数（只在 `include_total=true` 时返回）
+       */
+      total?: number;
     };
     EgressRuleInput: {
       /** @description 为空表示租户级规则 */
@@ -8835,6 +8845,11 @@ export interface components {
     TenantList: {
       items: components["schemas"]["Tenant"][];
       next_page_token?: string;
+      /**
+       * Format: int64
+       * @description 符合筛选条件的租户总数（只在 `include_total=true` 时返回）
+       */
+      total?: number;
     };
     CreateTenantRequest: {
       name: string;
@@ -16498,6 +16513,11 @@ export interface operations {
       query?: {
         /** @description 搜索词（不区分大小写的包含匹配） */
         q?: components["parameters"]["SearchQuery"];
+        status?: "active" | "suspended" | "deleting";
+        /** @description 只返回这些租户（可重复，例如 `id=tnt_a&id=tnt_b`） */
+        id?: string[];
+        /** @description 为真时在响应中返回 `total` */
+        include_total?: boolean;
         page_size?: components["parameters"]["PageSize"];
         /** @description 上一页响应中的 `next_page_token` */
         page_token?: components["parameters"]["PageToken"];
@@ -17689,7 +17709,13 @@ export interface operations {
   };
   listProjectMembers: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description 搜索词（不区分大小写的包含匹配） */
+        q?: components["parameters"]["SearchQuery"];
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
@@ -17722,9 +17748,12 @@ export interface operations {
            */
           "application/json": {
             items: components["schemas"]["ProjectMember"][];
+            /** @description 下一页游标；没有更多时省略 */
+            next_page_token?: string;
           };
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
@@ -17856,6 +17885,8 @@ export interface operations {
       query?: {
         /** @description 搜索词（不区分大小写的包含匹配） */
         q?: components["parameters"]["SearchQuery"];
+        /** @description 只返回这些成员（可重复，例如 `user_id=usr_a&user_id=usr_b`） */
+        user_id?: string[];
         page_size?: components["parameters"]["PageSize"];
         /** @description 上一页响应中的 `next_page_token` */
         page_token?: components["parameters"]["PageToken"];
@@ -31232,8 +31263,13 @@ export interface operations {
   listEgressRuleRequests: {
     parameters: {
       query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
         project_id?: string;
         status?: "pending" | "approved" | "rejected";
+        /** @description 为真时在响应中返回 `total` */
+        include_total?: boolean;
       };
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
@@ -31253,6 +31289,7 @@ export interface operations {
           "application/json": components["schemas"]["EgressRuleRequestList"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];

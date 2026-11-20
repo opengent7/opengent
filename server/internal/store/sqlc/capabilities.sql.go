@@ -508,34 +508,6 @@ func (q *Queries) GetAgentPluginForUpdate(ctx context.Context, arg GetAgentPlugi
 	return i, err
 }
 
-const getAgentPluginPackage = `-- name: GetAgentPluginPackage :one
-SELECT version, sha256, manifest, content FROM agent_plugin_versions WHERE tenant_id = $1 AND id = $2
-`
-
-type GetAgentPluginPackageParams struct {
-	TenantID string
-	ID       string
-}
-
-type GetAgentPluginPackageRow struct {
-	Version  int32
-	Sha256   string
-	Manifest []byte
-	Content  []byte
-}
-
-func (q *Queries) GetAgentPluginPackage(ctx context.Context, arg GetAgentPluginPackageParams) (GetAgentPluginPackageRow, error) {
-	row := q.db.QueryRow(ctx, getAgentPluginPackage, arg.TenantID, arg.ID)
-	var i GetAgentPluginPackageRow
-	err := row.Scan(
-		&i.Version,
-		&i.Sha256,
-		&i.Manifest,
-		&i.Content,
-	)
-	return i, err
-}
-
 const getAgentPluginVersion = `-- name: GetAgentPluginVersion :one
 SELECT id, tenant_id, plugin_id, version, sha256, size_bytes, source, git_commit, manifest, approved_by, approved_at, created_by, created_at
 FROM agent_plugin_versions WHERE tenant_id = $1 AND plugin_id = $2 AND id = $3
@@ -706,27 +678,49 @@ func (q *Queries) GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdatePa
 	return i, err
 }
 
-const getSkillPackage = `-- name: GetSkillPackage :one
-SELECT version, sha256, content FROM skill_versions WHERE tenant_id = $1 AND id = $2
+const listAgentPluginPackages = `-- name: ListAgentPluginPackages :many
+SELECT id, version, sha256, manifest, content FROM agent_plugin_versions
+WHERE tenant_id = $1 AND id = ANY($2::text[])
 `
 
-type GetSkillPackageParams struct {
+type ListAgentPluginPackagesParams struct {
 	TenantID string
+	Ids      []string
+}
+
+type ListAgentPluginPackagesRow struct {
 	ID       string
+	Version  int32
+	Sha256   string
+	Manifest []byte
+	Content  []byte
 }
 
-type GetSkillPackageRow struct {
-	Version int32
-	Sha256  string
-	Content []byte
-}
-
-// Skill 版本的包（下发到实例时读取）。
-func (q *Queries) GetSkillPackage(ctx context.Context, arg GetSkillPackageParams) (GetSkillPackageRow, error) {
-	row := q.db.QueryRow(ctx, getSkillPackage, arg.TenantID, arg.ID)
-	var i GetSkillPackageRow
-	err := row.Scan(&i.Version, &i.Sha256, &i.Content)
-	return i, err
+// 一次读取实例启用的全部插件版本包。
+func (q *Queries) ListAgentPluginPackages(ctx context.Context, arg ListAgentPluginPackagesParams) ([]ListAgentPluginPackagesRow, error) {
+	rows, err := q.db.Query(ctx, listAgentPluginPackages, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentPluginPackagesRow{}
+	for rows.Next() {
+		var i ListAgentPluginPackagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Version,
+			&i.Sha256,
+			&i.Manifest,
+			&i.Content,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAgentPluginVersions = `-- name: ListAgentPluginVersions :many
@@ -1093,6 +1087,49 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 			&i.ModelRestartRequiredAt,
 			&i.AgentVersions,
 			&i.ModelPlatformRestartedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSkillPackages = `-- name: ListSkillPackages :many
+SELECT id, version, sha256, content FROM skill_versions
+WHERE tenant_id = $1 AND id = ANY($2::text[])
+`
+
+type ListSkillPackagesParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type ListSkillPackagesRow struct {
+	ID      string
+	Version int32
+	Sha256  string
+	Content []byte
+}
+
+// 一次读取实例启用的全部 Skill 版本包（下发时按版本 ID 取，避免逐条查询）。
+func (q *Queries) ListSkillPackages(ctx context.Context, arg ListSkillPackagesParams) ([]ListSkillPackagesRow, error) {
+	rows, err := q.db.Query(ctx, listSkillPackages, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSkillPackagesRow{}
+	for rows.Next() {
+		var i ListSkillPackagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Version,
+			&i.Sha256,
+			&i.Content,
 		); err != nil {
 			return nil, err
 		}

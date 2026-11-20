@@ -253,12 +253,21 @@ const listProjectMembers = `-- name: ListProjectMembers :many
 SELECT pm.user_id, pm.role, pm.created_at, u.email, u.name
 FROM project_members pm JOIN users u ON u.id = pm.user_id
 WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND u.kind = 'human'
+  AND ($3::text IS NULL OR u.email ILIKE '%' || $3 || '%' ESCAPE '\'
+       OR u.name ILIKE '%' || $3 || '%' ESCAPE '\')
+  AND ($4::timestamptz IS NULL
+       OR (pm.created_at, pm.user_id) > ($4::timestamptz, $5::text))
 ORDER BY pm.created_at, pm.user_id
+LIMIT $6
 `
 
 type ListProjectMembersParams struct {
-	TenantID  string
-	ProjectID string
+	TenantID       string
+	ProjectID      string
+	Q              pgtype.Text
+	AfterCreatedAt pgtype.Timestamptz
+	AfterID        pgtype.Text
+	PageLimit      int32
 }
 
 type ListProjectMembersRow struct {
@@ -269,8 +278,16 @@ type ListProjectMembersRow struct {
 	Name      string
 }
 
+// q 按邮箱或姓名搜索，已转义 LIKE 通配符；按 (created_at, user_id) 游标分页。
 func (q *Queries) ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error) {
-	rows, err := q.db.Query(ctx, listProjectMembers, arg.TenantID, arg.ProjectID)
+	rows, err := q.db.Query(ctx, listProjectMembers,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.Q,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

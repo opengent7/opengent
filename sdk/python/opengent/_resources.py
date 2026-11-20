@@ -160,6 +160,7 @@ from ._gen.models.list_target_nodes_response_200 import ListTargetNodesResponse2
 from ._gen.models.list_targets_response_200 import ListTargetsResponse200
 from ._gen.models.list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from ._gen.models.list_tenant_domains_response_200 import ListTenantDomainsResponse200
+from ._gen.models.list_tenants_status import ListTenantsStatus
 from ._gen.models.llm_backend_cost_list import LlmBackendCostList
 from ._gen.models.llm_usage_overview import LlmUsageOverview
 from ._gen.models.llm_usage_report import LlmUsageReport
@@ -2705,12 +2706,24 @@ class EgressResource:
         return _ok(_list_egress_presets_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
     def list_rule_requests(
-        self, *, project_id: Union[Unset, str] = UNSET, status: Union[Unset, ListEgressRuleRequestsStatus] = UNSET
+        self,
+        *,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListEgressRuleRequestsStatus] = UNSET,
+        include_total: Union[Unset, bool] = False,
     ) -> EgressRuleRequestList:
         """listEgressRuleRequests（GET /egress-rule-requests）。"""
         return _ok(
             _list_egress_rule_requests_sync(
-                client=self._c._raw, project_id=project_id, status=status, x_open_gent_tenant=self._c._tenant_value()
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                project_id=project_id,
+                status=status,
+                include_total=include_total,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -3586,12 +3599,15 @@ class MembersResource:
         tenant: str,
         *,
         q: Union[Unset, str] = UNSET,
+        user_id: Union[Unset, list[str]] = UNSET,
         page_size: Union[Unset, int] = 50,
         page_token: Union[Unset, str] = UNSET,
     ) -> TenantMemberList:
         """listTenantMembers（GET /tenants/{tenant}/members）。"""
         return _ok(
-            _list_tenant_members_sync(tenant, client=self._c._raw, q=q, page_size=page_size, page_token=page_token)
+            _list_tenant_members_sync(
+                tenant, client=self._c._raw, q=q, user_id=user_id, page_size=page_size, page_token=page_token
+            )
         )  # type: ignore[return-value]
 
     def revoke_invitation(self, tenant: str, invitation: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
@@ -4613,9 +4629,25 @@ class ProjectsResource:
         """listProjectImages（GET /projects/{project}/images）。"""
         return _ok(_list_project_images_sync(project, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
-    def list_members(self, project: str) -> ListProjectMembersResponse200:
+    def list_members(
+        self,
+        project: str,
+        *,
+        q: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> ListProjectMembersResponse200:
         """listProjectMembers（GET /projects/{project}/members）。"""
-        return _ok(_list_project_members_sync(project, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+        return _ok(
+            _list_project_members_sync(
+                project,
+                client=self._c._raw,
+                q=q,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
 
     def remove_member(self, project: str, user: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
         """removeProjectMember（DELETE /projects/{project}/members/{user}）。"""
@@ -5354,10 +5386,27 @@ class TenantsResource:
         return _ok(_get_tenant_sso_sync(tenant, client=self._c._raw))  # type: ignore[return-value]
 
     def list(
-        self, *, q: Union[Unset, str] = UNSET, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+        self,
+        *,
+        q: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListTenantsStatus] = UNSET,
+        id: Union[Unset, list[str]] = UNSET,
+        include_total: Union[Unset, bool] = False,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
     ) -> TenantList:
         """listTenants（GET /tenants）。"""
-        return _ok(_list_tenants_sync(client=self._c._raw, q=q, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
+        return _ok(
+            _list_tenants_sync(
+                client=self._c._raw,
+                q=q,
+                status=status,
+                id=id,
+                include_total=include_total,
+                page_size=page_size,
+                page_token=page_token,
+            )
+        )  # type: ignore[return-value]
 
     def list_available_plans(self, tenant: str) -> ListAvailablePlansResponse200:
         """listAvailablePlans（GET /tenants/{tenant}/available-plans）。"""
@@ -6481,12 +6530,24 @@ class AsyncEgressResource:
         return _ok(await _list_egress_presets_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
     async def list_rule_requests(
-        self, *, project_id: Union[Unset, str] = UNSET, status: Union[Unset, ListEgressRuleRequestsStatus] = UNSET
+        self,
+        *,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListEgressRuleRequestsStatus] = UNSET,
+        include_total: Union[Unset, bool] = False,
     ) -> EgressRuleRequestList:
         """listEgressRuleRequests（GET /egress-rule-requests）。"""
         return _ok(
             await _list_egress_rule_requests_async(
-                client=self._c._raw, project_id=project_id, status=status, x_open_gent_tenant=self._c._tenant_value()
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                project_id=project_id,
+                status=status,
+                include_total=include_total,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -7392,13 +7453,14 @@ class AsyncMembersResource:
         tenant: str,
         *,
         q: Union[Unset, str] = UNSET,
+        user_id: Union[Unset, list[str]] = UNSET,
         page_size: Union[Unset, int] = 50,
         page_token: Union[Unset, str] = UNSET,
     ) -> TenantMemberList:
         """listTenantMembers（GET /tenants/{tenant}/members）。"""
         return _ok(
             await _list_tenant_members_async(
-                tenant, client=self._c._raw, q=q, page_size=page_size, page_token=page_token
+                tenant, client=self._c._raw, q=q, user_id=user_id, page_size=page_size, page_token=page_token
             )
         )  # type: ignore[return-value]
 
@@ -8477,10 +8539,24 @@ class AsyncProjectsResource:
             await _list_project_images_async(project, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
         )  # type: ignore[return-value]
 
-    async def list_members(self, project: str) -> ListProjectMembersResponse200:
+    async def list_members(
+        self,
+        project: str,
+        *,
+        q: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> ListProjectMembersResponse200:
         """listProjectMembers（GET /projects/{project}/members）。"""
         return _ok(
-            await _list_project_members_async(project, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+            await _list_project_members_async(
+                project,
+                client=self._c._raw,
+                q=q,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
         )  # type: ignore[return-value]
 
     async def remove_member(self, project: str, user: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
@@ -9264,10 +9340,27 @@ class AsyncTenantsResource:
         return _ok(await _get_tenant_sso_async(tenant, client=self._c._raw))  # type: ignore[return-value]
 
     async def list(
-        self, *, q: Union[Unset, str] = UNSET, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+        self,
+        *,
+        q: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListTenantsStatus] = UNSET,
+        id: Union[Unset, list[str]] = UNSET,
+        include_total: Union[Unset, bool] = False,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
     ) -> TenantList:
         """listTenants（GET /tenants）。"""
-        return _ok(await _list_tenants_async(client=self._c._raw, q=q, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
+        return _ok(
+            await _list_tenants_async(
+                client=self._c._raw,
+                q=q,
+                status=status,
+                id=id,
+                include_total=include_total,
+                page_size=page_size,
+                page_token=page_token,
+            )
+        )  # type: ignore[return-value]
 
     async def list_available_plans(self, tenant: str) -> ListAvailablePlansResponse200:
         """listAvailablePlans（GET /tenants/{tenant}/available-plans）。"""

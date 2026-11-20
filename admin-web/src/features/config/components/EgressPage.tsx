@@ -19,8 +19,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
   configKeys,
   egressBlocksQuery,
+  egressPendingCountQuery,
   egressPresetsQuery,
-  egressRequestsQuery,
 } from "~/features/config/api";
 import {
   EgressRequestsTable,
@@ -59,8 +59,8 @@ export function EgressPage({ tenant, search }: EgressPageProps) {
   const navigate = useNavigate({ from: "/t/$tenantSlug/config/egress" });
   const set = (patch: Partial<EgressSearch>) =>
     void navigate({ search: { ...search, ...patch }, replace: true });
-  const pending = useQuery(egressRequestsQuery(tenant, { status: "pending" }));
-  const pendingCount = pending.data?.items.length ?? 0;
+  const pending = useQuery(egressPendingCountQuery(tenant));
+  const pendingCount = pending.data ?? 0;
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.egress")} description={t("nav:descriptions.egress")} />

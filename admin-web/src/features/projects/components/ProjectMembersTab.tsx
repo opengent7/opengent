@@ -20,6 +20,7 @@ import {
 import { AddProjectMemberDialog } from "~/features/projects/components/AddProjectMemberDialog";
 import { projectKeys, projectMembersQuery } from "~/features/projects/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Project = components["schemas"]["Project"];
@@ -33,7 +34,9 @@ type ProjectMembersTabProps = { tenant: string; project: Project };
 export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["projects", "common", "shell"]);
-  const query = useQuery(projectMembersQuery(tenant, project.id));
+  const [cursor, setCursor] = useState<string>();
+  const query = useQuery(projectMembersQuery(tenant, project.id, cursor));
+  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
   const invalidate = [projectKeys.members(tenant, project.id)];
@@ -127,6 +130,7 @@ export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(m) => m.user_id}
+        pagination={pagination}
         toolbar={
           <Button size="sm" onClick={() => setAdding(true)}>
             <UserPlusIcon data-icon="inline-start" />

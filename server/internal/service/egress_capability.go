@@ -54,7 +54,7 @@ func (s *EgressService) targetStatuses(ctx context.Context, q *sqlc.Queries, ten
 	}
 	pending := map[domain.EgressTarget]string{}
 	if projectID != "" {
-		reqs, err := q.ListEgressRequests(ctx, sqlc.ListEgressRequestsParams{TenantID: tenantID, ProjectID: pgText(projectID), Status: pgText("pending")})
+		reqs, err := q.ListProjectPendingEgressRequests(ctx, sqlc.ListProjectPendingEgressRequestsParams{TenantID: tenantID, ProjectID: projectID})
 		if err != nil {
 			return nil, err
 		}

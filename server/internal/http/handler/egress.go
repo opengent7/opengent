@@ -99,20 +99,27 @@ func egressPresetsDTO(views []service.EgressPresetView) gen.EgressPresetList {
 // EgressRequestService 是出站放行申请接口依赖的用例。
 type EgressRequestService interface {
 	CreateRequest(ctx context.Context, in service.EgressRequestInput) (service.EgressRuleRequestView, error)
-	ListRequests(ctx context.Context, projectID, status string) ([]service.EgressRuleRequestView, error)
+	ListRequests(ctx context.Context, in service.EgressRequestListInput) (*service.EgressRequestPage, error)
 	Approve(ctx context.Context, requestID string, d service.EgressDecision) (service.EgressRuleRequestView, error)
 	Reject(ctx context.Context, requestID, reason string) (service.EgressRuleRequestView, error)
 }
 
 // ListEgressRuleRequests 返回出站放行申请。
 func (a *API) ListEgressRuleRequests(ctx context.Context, req gen.ListEgressRuleRequestsRequestObject) (gen.ListEgressRuleRequestsResponseObject, error) {
-	rows, err := a.EgressRequests.ListRequests(ctx, deref(req.Params.ProjectId), string(deref(req.Params.Status)))
+	page, err := a.EgressRequests.ListRequests(ctx, service.EgressRequestListInput{
+		ProjectID: deref(req.Params.ProjectId), Status: string(deref(req.Params.Status)),
+		PageSize: deref(req.Params.PageSize), PageToken: deref(req.Params.PageToken),
+		IncludeTotal: deref(req.Params.IncludeTotal),
+	})
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListEgressRuleRequests200JSONResponse{Items: make([]gen.EgressRuleRequest, 0, len(rows))}
-	for _, r := range rows {
+	resp := gen.ListEgressRuleRequests200JSONResponse{Items: make([]gen.EgressRuleRequest, 0, len(page.Items)), Total: page.Total}
+	for _, r := range page.Items {
 		resp.Items = append(resp.Items, egressRequestDTO(r))
+	}
+	if page.NextPageToken != "" {
+		resp.NextPageToken = &page.NextPageToken
 	}
 	return resp, nil
 }

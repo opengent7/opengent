@@ -78,7 +78,10 @@ export const sshInstallQuery = (tenant: string, target: string, install: string 
     queryKey: machineKeys.sshInstall(tenant, target, install),
     queryFn: () => api.targets.getSSHInstall({ path: { target, install: install ?? "" } }),
     enabled: Boolean(install),
-    refetchInterval: (query) => (isSSHInstallTerminal(query.state.data?.status) ? false : 2000),
+    refetchInterval: (query) =>
+      query.state.status === "error" || isSSHInstallTerminal(query.state.data?.status)
+        ? false
+        : 2000,
     refetchOnMount: (query) => !isSSHInstallTerminal(query.state.data?.status),
     refetchOnWindowFocus: (query) => !isSSHInstallTerminal(query.state.data?.status),
     refetchOnReconnect: (query) => !isSSHInstallTerminal(query.state.data?.status),

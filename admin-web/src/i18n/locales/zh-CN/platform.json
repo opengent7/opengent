@@ -26,7 +26,8 @@
     "alertsDescription": "影响新实例创建或租户使用的平台问题",
     "allGood": "一切正常",
     "needsAttention": "需要处理",
-    "suspended": "租户 {name} 已暂停"
+    "suspended": "租户 {name} 已暂停",
+    "moreSuspended": "另有 {count} 个租户已暂停，可在租户列表中查看"
   },
   "tenants": {
     "create": "创建租户",
@@ -372,6 +373,7 @@
       "runtime_running": "Runtime 运行状态"
     },
     "ownerPick": "搜索并选择所有者",
+    "tenantPick": "搜索并选择租户",
     "ownerEmpty": "没有匹配的该租户成员"
   },
   "pool": {

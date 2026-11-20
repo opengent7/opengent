@@ -21,8 +21,10 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { type AuditSearch, auditQuery } from "~/features/audit/api";
 import { RANGES, type AuditRange } from "~/features/audit/range";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { allTenantsQuery } from "~/features/platform/api";
-import { allTenantMembersQuery } from "~/features/projects/api";
+import { useTenantNames } from "~/features/platform/api";
+import { TenantPicker } from "~/features/platform/components/TenantPicker";
+import { useMemberNames } from "~/features/projects/api";
+import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -46,9 +48,15 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const { t } = useTranslation(["audit", "nav", "common", "platform"]);
   const platform = tenant === undefined;
   const set = (patch: Partial<AuditSearch>) => onSearch({ ...search, cursor: undefined, ...patch });
-  const members = useQuery({ ...allTenantMembersQuery(tenant ?? ""), enabled: !platform });
-  const tenants = useQuery({ ...allTenantsQuery(), enabled: platform });
   const query = useQuery(auditQuery(tenant, search));
+  const tenants = useTenantNames(
+    (query.data?.items ?? []).map((e) => e.tenant_id),
+    platform,
+  );
+  const members = useMemberNames(
+    tenant ?? "",
+    (query.data?.items ?? []).filter((e) => e.actor_type !== "system").map((e) => e.actor_id),
+  );
   const pagination = useCursorPage(
     search.cursor,
     (cursor) => set({ cursor }),
@@ -57,11 +65,9 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const [open, setOpen] = useState<Entry | null>(null);
   const actorName = (e: Entry) => {
     if (e.actor_type === "system") return t("audit:system");
-    const m = members.data?.find((x) => x.user_id === e.actor_id);
-    return m ? m.name || m.email : e.actor_id;
+    return members.name(e.actor_id);
   };
-  const tenantName = (id?: string) =>
-    id ? (tenants.data?.find((x) => x.id === id)?.name ?? id) : t("platform:audit.noTenant");
+  const tenantName = (id?: string) => (id ? tenants.name(id) : t("platform:audit.noTenant"));
 
   const tenantColumn: ColumnDef<Entry> = {
     id: "tenant",
@@ -167,16 +173,15 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
             </ToggleGroup>
             {platform ? (
               <>
-                <OptionSelect
-                  className="w-44"
-                  label={t("platform:audit.tenant")}
-                  value={search.tenant ?? ALL}
-                  options={[
-                    { value: ALL, label: t("platform:allTenants") },
-                    ...(tenants.data ?? []).map((x) => ({ value: x.id, label: x.name })),
-                  ]}
-                  onChange={(v) => set({ tenant: v === ALL ? undefined : v })}
-                />
+                <div className="w-44">
+                  <TenantPicker
+                    label={t("platform:audit.tenant")}
+                    placeholder={t("platform:allTenants")}
+                    allLabel={t("platform:allTenants")}
+                    value={search.tenant}
+                    onChange={(id) => set({ tenant: id })}
+                  />
+                </div>
                 <InputGroup className="w-48">
                   <InputGroupInput
                     placeholder={t("platform:audit.actorPlaceholder")}
@@ -187,19 +192,13 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                 </InputGroup>
               </>
             ) : (
-              <OptionSelect
-                className="w-40"
+              <MemberFilterPicker
+                tenant={tenant ?? ""}
                 label={t("audit:fields.actor")}
-                value={search.actor ?? ALL}
-                options={[
-                  { value: ALL, label: t("audit:allActors") },
-                  { value: "system", label: t("audit:system") },
-                  ...(members.data ?? []).map((m) => ({
-                    value: m.user_id,
-                    label: m.name || m.email,
-                  })),
-                ]}
-                onChange={(v) => set({ actor: v === ALL ? undefined : v })}
+                allLabel={t("audit:allActors")}
+                value={search.actor}
+                extraOptions={[{ value: "system", label: t("audit:system") }]}
+                onChange={(actor) => set({ actor })}
               />
             )}
             <InputGroup className="w-48">

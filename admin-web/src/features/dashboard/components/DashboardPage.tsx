@@ -15,7 +15,7 @@ import {
   ChartTooltipContent,
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
-import { egressRequestsQuery, tenantQuotaQuery } from "~/features/config/api";
+import { egressPendingCountQuery, tenantQuotaQuery } from "~/features/config/api";
 import { dashboardInstanceStatsQuery, dashboardUsageQuery } from "~/features/dashboard/api";
 import { dashboardAlerts, targetUtilization } from "~/features/dashboard/alerts";
 import { targetsQuery, useAllNodes } from "~/features/machines/api";
@@ -43,7 +43,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   const quota = useQuery(tenantQuotaQuery(tenant));
   const { timeZone } = useTimeZoneFormats();
   const usage = useQuery(dashboardUsageQuery(tenant, timeZone));
-  const egress = useQuery(egressRequestsQuery(tenant, { status: "pending" }));
+  const egress = useQuery(egressPendingCountQuery(tenant));
 
   const byState = instances.data?.by_state ?? {};
   const count = (state: string) => byState[state] ?? 0;
@@ -59,9 +59,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     { total: 0, count: 0 },
   );
   const alerts =
-    targets.data && instances.data
-      ? dashboardAlerts(nodes.nodes, byState, egress.data?.items.length ?? 0)
-      : null;
+    targets.data && instances.data ? dashboardAlerts(nodes.nodes, byState, egress.data ?? 0) : null;
   const trend = (usage.data?.items ?? []).map((d) => ({
     day: new Intl.DateTimeFormat(i18n.language, { month: "numeric", day: "numeric" }).format(
       new Date(`${d.date}T00:00:00`),

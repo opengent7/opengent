@@ -1,0 +1,71 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
+import { projectMemberSearchQuery, useMemberNames } from "~/features/projects/api";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
+
+type ProjectMemberPickerProps = {
+  id?: string;
+  tenant: string;
+  project: string;
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (userId: string) => void;
+  /** 不作为候选的成员（例如实例的当前所有者）。 */
+  exclude?: readonly string[];
+  disabled?: boolean;
+};
+
+/** 项目成员单选器：按姓名或邮箱在服务端搜索项目成员，不拉取全部成员；已选成员的显示名按 ID 读取。 */
+export function ProjectMemberPicker({
+  id,
+  tenant,
+  project,
+  label,
+  placeholder,
+  value,
+  onChange,
+  exclude = [],
+  disabled = false,
+}: ProjectMemberPickerProps) {
+  const { t } = useTranslation("common");
+  const [search, setSearch] = useState("");
+  const q = useDebouncedValue(search.trim());
+  const results = useQuery({
+    ...projectMemberSearchQuery(tenant, project, q),
+    placeholderData: keepPreviousData,
+  });
+  const [picked, setPicked] = useState<SearchPickerOption | null>(null);
+  const names = useMemberNames(tenant, picked?.value === value ? [] : [value]);
+  const options = (results.data?.items ?? [])
+    .filter((m) => !exclude.includes(m.user_id))
+    .map((m) => ({ value: m.user_id, label: m.name ? `${m.name} · ${m.email}` : m.email }));
+  const selected: SearchPickerOption | null = !value
+    ? null
+    : picked?.value === value
+      ? picked
+      : { value, label: names.name(value) };
+  return (
+    <SearchPicker
+      id={id}
+      label={label}
+      placeholder={placeholder}
+      value={selected}
+      options={options}
+      search={search}
+      onSearchChange={setSearch}
+      onChange={(o) => {
+        setSearch("");
+        setPicked(o);
+        onChange(o.value);
+      }}
+      loading={results.isFetching}
+      truncated={Boolean(results.data?.next_page_token)}
+      emptyText={t("search.noMembers")}
+      disabled={disabled || !project}
+    />
+  );
+}

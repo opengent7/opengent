@@ -1,7 +1,7 @@
 //go:build integration
 
 // Admin Web 大列表与入口相关接口的集成测试：实例状态计数（getInstanceStats）、租户与租户成员的服务端搜索（q），
-// 以及 /me 中的 manages_projects。
+// 项目成员的分页与搜索，以及 /me 中的 manages_projects。
 package test
 
 import (
@@ -109,6 +109,19 @@ func TestTenantSearch(t *testing.T) {
 		t.Fatalf("wildcard search must match literally: %v", r.body)
 	}
 	expect(t, search(w.adminA, w.slugA), http.StatusForbidden, "PERMISSION_DENIED")
+
+	// id（可重复）只返回这些租户；status 筛选；include_total 返回符合条件的总数。
+	r = c.do(http.MethodGet, "/tenants?id="+w.tenantA+"&id=tnt_missing&include_total=true", nil, bearer(w.super))
+	expect(t, r, http.StatusOK, "")
+	if got := listed(r); len(got) != 1 || !got[w.tenantA] || r.body["total"] != float64(1) {
+		t.Fatalf("tenants by id: %v", r.body)
+	}
+	r = c.do(http.MethodGet, "/tenants?id="+w.tenantA+"&id="+w.tenantB+"&status=suspended&include_total=true", nil, bearer(w.super))
+	expect(t, r, http.StatusOK, "")
+	if got := listed(r); len(got) != 0 || r.body["total"] != float64(0) {
+		t.Fatalf("status filter: %v", r.body)
+	}
+	expect(t, c.do(http.MethodGet, "/tenants?status=bogus", nil, bearer(w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 }
 
 func TestTenantMemberSearch(t *testing.T) {
@@ -143,6 +156,73 @@ func TestTenantMemberSearch(t *testing.T) {
 	}
 	expect(t, search(w.super, w.slugA, "admin-"), http.StatusOK, "")
 	expect(t, search(w.memberB, w.slugA, "admin-"), http.StatusNotFound, "NOT_FOUND")
+
+	// user_id（可重复）只返回这些成员；其他租户的成员 ID 不返回。
+	userID := func(r response) string {
+		expect(t, r, http.StatusOK, "")
+		return r.body["items"].([]any)[0].(map[string]any)["user_id"].(string)
+	}
+	auditor := userID(search(w.adminA, w.slugA, "auditor-"))
+	member := userID(search(w.adminA, w.slugA, "member-"))
+	other := userID(search(w.super, w.slugB, "memberb-"))
+	r = c.do(http.MethodGet, "/tenants/"+w.slugA+"/members?user_id="+auditor+"&user_id="+member+"&user_id="+other, nil, bearer(w.memberA))
+	expect(t, r, http.StatusOK, "")
+	if got := emails(r); !sameSet(got, "auditor-"+w.slugA+"@example.com", "member-"+w.slugA+"@example.com") {
+		t.Fatalf("members by id: %v", got)
+	}
+}
+
+func TestProjectMembersPage(t *testing.T) {
+	c := newClient(t, nil)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	for _, token := range []string{w.adminA, w.auditorA} {
+		expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{"user_id": mustUserID(t, c, token), "role": "project_member"}, bearer(w.adminA), h), http.StatusCreated, "")
+	}
+	list := func(token, query string) response {
+		return c.do(http.MethodGet, "/projects/"+w.p1+"/members?"+query, nil, bearer(token), h)
+	}
+	ids := func(r response) []string {
+		var out []string
+		for _, it := range r.body["items"].([]any) {
+			out = append(out, it.(map[string]any)["user_id"].(string))
+		}
+		return out
+	}
+
+	// 逐页读取：每页 1 个、按加入时间排序，游标串起全部 3 个成员且不重复。
+	var seen []string
+	query := "page_size=1"
+	for range 5 {
+		r := list(w.memberA, query)
+		expect(t, r, http.StatusOK, "")
+		page := ids(r)
+		if len(page) != 1 {
+			t.Fatalf("page size 1: %v", page)
+		}
+		seen = append(seen, page...)
+		next, _ := r.body["next_page_token"].(string)
+		if next == "" {
+			break
+		}
+		query = "page_size=1&page_token=" + url.QueryEscape(next)
+	}
+	if len(seen) != 3 || !sameSet(seen, mustUserID(t, c, w.memberA), mustUserID(t, c, w.adminA), mustUserID(t, c, w.auditorA)) {
+		t.Fatalf("paged project members: %v", seen)
+	}
+
+	r := list(w.memberA, "q="+url.QueryEscape("AUDITOR-"))
+	expect(t, r, http.StatusOK, "")
+	if got := ids(r); !sameSet(got, mustUserID(t, c, w.auditorA)) {
+		t.Fatalf("project member search: %v", got)
+	}
+	r = list(w.memberA, "q="+url.QueryEscape("%"))
+	expect(t, r, http.StatusOK, "")
+	if got := ids(r); len(got) != 0 {
+		t.Fatalf("wildcard search must match literally: %v", got)
+	}
+	expect(t, list(w.memberA, "page_token=bogus"), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodGet, "/projects/"+w.p1+"/members", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 }
 
 func TestMeManagesProjects(t *testing.T) {

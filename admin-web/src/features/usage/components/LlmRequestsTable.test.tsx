@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
@@ -11,6 +11,15 @@ import { type UsageSearch, usageSearch } from "~/features/usage/search";
 
 type Request = components["schemas"]["LlmUsageRequest"];
 
+beforeAll(() => {
+  // 成员筛选的搜索列表（cmdk）依赖 ResizeObserver，jsdom 没有。
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ??= () => {};
+});
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -210,7 +219,7 @@ it("syncs member, model and status filters and the cursor to the URL", async () 
   expect(onSearch).toHaveBeenLastCalledWith(
     expect.objectContaining({ llm_status: "denied", req_cursor: undefined }),
   );
-  await user.click(screen.getByRole("combobox", { name: "成员筛选" }));
+  await user.click(screen.getByRole("combobox", { name: /^成员筛选/ }));
   await user.click(await screen.findByRole("option", { name: "bob@example.com" }));
   expect(onSearch).toHaveBeenLastCalledWith(expect.objectContaining({ llm_user: "usr_2" }));
   // 共用的日期筛选同样清空明细游标。
@@ -230,6 +239,6 @@ it("switches between the summary and the request log", async () => {
 it("does not offer a member filter to project admins", async () => {
   const { listMembers, listRequests } = setup(PROJECT_ADMIN);
   await waitFor(() => expect(listRequests).toHaveBeenCalled());
-  expect(screen.queryByRole("combobox", { name: "成员筛选" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: /^成员筛选/ })).toBeNull();
   expect(listMembers).not.toHaveBeenCalled();
 });

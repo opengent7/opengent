@@ -922,13 +922,21 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (key === "GET /tenants") {
       if (opts.persona !== "superAdmin") return error(route, 403, "PERMISSION_DENIED");
       const tq = (url.searchParams.get("q") ?? "").toLowerCase();
-      return json(route, 200, {
-        items: state.tenants.filter(
-          (x) =>
-            !tq ||
+      const tids = url.searchParams.getAll("id");
+      const tstatus = url.searchParams.get("status");
+      const items = state.tenants.filter(
+        (x) =>
+          (tids.length === 0 || tids.includes(String(x.id))) &&
+          (!tstatus || x.status === tstatus) &&
+          (!tq ||
             String(x.name).toLowerCase().includes(tq) ||
-            String(x.slug).toLowerCase().includes(tq),
-        ),
+            String(x.slug).toLowerCase().includes(tq)),
+      );
+      const tsize = Number(url.searchParams.get("page_size") ?? 0);
+      return json(route, 200, {
+        items: tsize > 0 ? items.slice(0, tsize) : items,
+        ...(url.searchParams.get("include_total") === "true" ? { total: items.length } : {}),
+        ...(tsize > 0 && items.length > tsize ? { next_page_token: `off_${tsize}` } : {}),
       });
     }
     const getTenant = /^GET \/tenants\/([^/:]+)$/.exec(key);
@@ -1742,7 +1750,11 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     }
     if (key === "GET /egress-rule-requests") {
       const st = url.searchParams.get("status");
-      return json(route, 200, { items: state.requests.filter((x) => !st || x.status === st) });
+      const items = state.requests.filter((x) => !st || x.status === st);
+      return json(route, 200, {
+        items,
+        ...(url.searchParams.get("include_total") === "true" ? { total: items.length } : {}),
+      });
     }
     const decide = /^POST \/egress-rule-requests\/([^/:]+):(approve|reject)$/.exec(key);
     if (decide) {
@@ -2388,7 +2400,17 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     const pm = /^(GET|POST) \/projects\/([^/:]+)\/members$/.exec(key);
     if (pm) {
       const list = state.projectMembers[pm[2]!] ?? [];
-      if (pm[1] === "GET") return json(route, 200, { items: list });
+      if (pm[1] === "GET") {
+        const mq = (url.searchParams.get("q") ?? "").toLowerCase();
+        return json(route, 200, {
+          items: list.filter(
+            (m) =>
+              !mq ||
+              m.email.toLowerCase().includes(mq) ||
+              (m.name ?? "").toLowerCase().includes(mq),
+          ),
+        });
+      }
       const body = req.postDataJSON() as { user_id: string; role: ProjectMemberRow["role"] };
       const m = state.members.find((x) => x.user_id === body.user_id)!;
       const row = {
@@ -2418,12 +2440,14 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (tm) {
       if (tm[1] === "GET") {
         const mq = (url.searchParams.get("q") ?? "").toLowerCase();
+        const ids = url.searchParams.getAll("user_id");
         return json(route, 200, {
           items: state.members.filter(
             (m) =>
-              !mq ||
-              m.email.toLowerCase().includes(mq) ||
-              (m.name ?? "").toLowerCase().includes(mq),
+              (ids.length === 0 || ids.includes(m.user_id)) &&
+              (!mq ||
+                m.email.toLowerCase().includes(mq) ||
+                (m.name ?? "").toLowerCase().includes(mq)),
           ),
         });
       }
