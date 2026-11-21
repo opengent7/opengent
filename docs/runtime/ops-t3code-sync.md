@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-11-20（基线更新到上游 main `c7157d376d`，补记 squash 合并丢失的上游祖先，D-107）。此前 2026-11-19（基线更新到上游 main `6fd14f46d6`，D-104）。此前 2026-11-18（合并上游后同步 TypeScript SDK 副本成为固定步骤；t3code#78 同步了 SDK）。此前 2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
+> 最后核对：2026-11-21（基线更新到上游 main `e7b1b88bef`，D-109；同步脚本经代理访问上游）。此前 2026-11-20（基线更新到上游 main `c7157d376d`，补记 squash 合并丢失的上游祖先，D-107）。此前 2026-11-19（基线更新到上游 main `6fd14f46d6`，D-104）。此前 2026-11-18（合并上游后同步 TypeScript SDK 副本成为固定步骤；t3code#78 同步了 SDK）。此前 2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、t3code/、.gitmodules、runtime/Dockerfile
 
 ## 仓库布局
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前基线为上游 `main` 的 `c7157d376d828541b86f472d33e2e03f037edc32`（2026-11-20，正式标签 `v0.1.11` 之后 33 个提交），经 t3code#83（`2084f3b56e`，到 `8a7035ffb5`）、t3code#84（`1aa21e8689`，到 `37e14f5c81`）与 t3code#85（`e2ba4a4ede`）合并进镜像 `main`，主仓库锁定 `e2ba4a4ede`（D-107）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.11`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
+当前基线为上游 `main` 的 `e7b1b88bef19d5dd83e692b5b70b195f4251a608`（2026-11-20，正式标签 `v0.1.11` 之后 132 个提交），经 t3code#87（`dd52932b34`）合并进镜像 `main`，主仓库锁定 `dd52932b34`（D-109）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.11`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
@@ -34,7 +34,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 scripts/sync-t3code-upstream.sh
 ```
 
-脚本把上游 main 推到镜像的 `upstream/main`，并推送全部标签；不会改动 `main`。默认缓存目录为 `~/.cache/opengent/t3code-upstream.git`。
+脚本把上游 main 推到镜像的 `upstream/main`，并推送全部标签；不会改动 `main`。默认缓存目录为 `~/.cache/opengent/t3code-upstream.git`。脚本用 HTTPS 拉取上游，git 不读取系统代理：本机直连 `github.com:443` 不通时，以 `HTTPS_PROXY=http://127.0.0.1:<端口>` 运行脚本（推送镜像走 SSH，不受影响）。
 
 ## 把上游新版本合并进 OpenGent
 
