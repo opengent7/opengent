@@ -6,6 +6,16 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-111 T3 Code 基线更新到上游 main `c5918e5d24`（v0.1.11 之后 725 个提交，2026-11-24，有效）
+
+- 背景：上游 main 已到 `c5918e5d24719e10b6822bbd78c7281ba5a660a1`（2026-11-23），比 D-110 基线多 257 个提交，没有新的正式标签。上游把会话空闲卸载时间改为按运行时决定（`idleTimeoutFor`）。
+- 决策：t3code#89（`8f9b69afbd`，merge commit）合并，主仓库锁定 `8f9b69afbd`，与 D-110 在同一个主仓库 PR 中提交。3 个代码冲突：`ProviderSessionManager` 在 `recycleWhenIdle` 时仍立即释放，否则用上游的 `idleTimeoutFor`；维护任务测试沿用上游 `Layer.build` 并保留 `layerServerConfig(opengentPlatform)`；定时任务设置合并导入。`routeTree.gen.ts` 与 `pnpm-lock.yaml` 重新生成。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.11`，SDK 副本无变化。
+
+## D-110 T3 Code 基线更新到上游 main `83119ae8bd`（v0.1.11 之后 468 个提交，2026-11-23，有效）
+
+- 背景：上游 main 已到 `83119ae8bd0507138faa78be56299d073aab2daa`（2026-11-22），比 D-109 基线多 336 个提交，没有新的正式标签。上游改了 Codex 沙箱的 `extraRoots` 可写目录、按原生线程记录空闲卸载、i18n 的语言选择结构，`AnalyticsService.record` 改为返回 boolean。
+- 决策：t3code#88（`26f700e2c2`，merge commit）合并，主仓库锁定 `26f700e2c2`。8 个冲突：Codex 先按上游合并 `extraRoots` 再经 `codexSandboxPolicy` 处理平台模式；`ProviderSessionManager` 保留上游的 `ProviderThreadId` 键与 OpenGent 的 `recycleWhenIdle`；模型选择器沿用上游提示结构并保留 `providerSetupAvailable` 开关；i18n 的 OpenGent 语言路径改为写 `{ catalogLocale, formattingLocale }`；其余为导入合并与保留双方测试，`pnpm-lock.yaml` 重新生成。OpenGent 的空 analytics 实现补上 `return false`。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.11`，SDK 副本无变化。
+
 ## D-109 T3 Code 基线更新到上游 main `e7b1b88bef`（v0.1.11 之后 132 个提交，2026-11-21，有效）
 
 - 背景：上游 main 已到 `e7b1b88bef19d5dd83e692b5b70b195f4251a608`（2026-11-20），比 D-107 基线多 99 个提交，没有新的正式标签。上游把 Cursor 的 Agent 与文本生成移到独立的 SDK worker 进程（上游 #39526）。
