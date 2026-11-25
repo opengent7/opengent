@@ -6,6 +6,12 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-112 T3 Code 基线更新到上游 main `a3664ff21d`，遥测默认关闭（2026-11-25，有效）
+
+- 背景：上游从 `c5918e5d24` 推进到 `a3664ff21d`，引入更多遥测、崩溃报告和连接追踪开关；上游 `AnalyticsService` 默认启用并向 `https://ingest.t3.codes` 发送 PostHog 事件。
+- 决策：t3code 镜像以 merge commit `d6e7bbcff1` 合并上游，并在 OpenGent 扩展点将 `T3CODE_TELEMETRY_ENABLED` 默认值改为 `false`。本地与 `OPENGENT_REMOTE=1` 平台模式均保持关闭，用户仍可通过显式环境变量或设置开启。新增回归测试覆盖未设置开关时不发出批量请求。
+- 审查：本次区间涉及 AnalyticsService、匿名 analytics device ID、server boot/turn/provider 事件、移动端 crash reports 与连接 traces、relay tracing，以及更新检查代码。未发现新的 Sentry、OpenTelemetry exporter 或更新请求夹带遥测数据。
+
 ## D-111 T3 Code 基线更新到上游 main `c5918e5d24`（v0.1.11 之后 725 个提交，2026-11-24，有效）
 
 - 背景：上游 main 已到 `c5918e5d24719e10b6822bbd78c7281ba5a660a1`（2026-11-23），比 D-110 基线多 257 个提交，没有新的正式标签。上游把会话空闲卸载时间改为按运行时决定（`idleTimeoutFor`）。
