@@ -78,7 +78,7 @@ export function UpgradeInstanceDialog({
             </Field>
           )}
           <DialogFooter>
-            <Button variant="ghost" onClick={onClose}>
+            <Button variant="outline" onClick={onClose}>
               {t("common:actions.cancel")}
             </Button>
             <Button disabled={!valid} onClick={() => setConfirming(true)}>

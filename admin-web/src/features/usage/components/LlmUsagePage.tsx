@@ -355,7 +355,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
             <ErrorAlert error={overview.error} />
           ) : (
             <section aria-label={t("totals")} className="flex flex-col gap-2">
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
                 {overview.isPending
                   ? Array.from({ length: 3 }, (_, i) => (
                       <Card key={i} size="sm">
@@ -415,7 +415,12 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
                             }
                           />
                           <ChartTooltip content={<ChartTooltipContent />} />
-                          <Bar dataKey={key} fill={`var(--color-${key})`} radius={4} />
+                          <Bar
+                            dataKey={key}
+                            fill={`var(--color-${key})`}
+                            radius={4}
+                            maxBarSize={40}
+                          />
                         </BarChart>
                       </ChartContainer>
                     )}

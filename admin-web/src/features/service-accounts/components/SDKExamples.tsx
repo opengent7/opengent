@@ -59,7 +59,7 @@ export function SDKExamples() {
           {(Object.entries(EXAMPLES) as [keyof typeof EXAMPLES, string][]).map(
             ([language, code]) => (
               <TabsContent key={language} value={language} className="pt-4">
-                <pre className="overflow-x-auto rounded-lg border bg-muted p-4 text-xs">
+                <pre className="overflow-x-auto rounded-lg bg-muted p-4 text-xs">
                   <code>{code}</code>
                 </pre>
               </TabsContent>

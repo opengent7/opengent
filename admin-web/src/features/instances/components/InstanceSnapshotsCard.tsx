@@ -172,7 +172,7 @@ export function InstanceSnapshotsCard({
         <CardTitle>{t("instances:snapshots.title")}</CardTitle>
         <CardDescription>{t("instances:snapshots.description")}</CardDescription>
       </CardHeader>
-      <CardContent className="pt-4">{body}</CardContent>
+      <CardContent>{body}</CardContent>
       {deleting ? (
         <ConfirmDialog
           open

@@ -158,14 +158,18 @@ func owner(route Route, err error) (Route, error) {
 	return route, nil
 }
 
-// authorize 接受平台请求头（Access Token）或 og_pv Cookie。预览域名与平台、实例域名都不同源，Cookie 为
-// SameSite=Lax，跨站的状态变更请求不会携带它，因此 Cookie 可用于预览中的全部请求（包括开发服务器的 WebSocket）。
+// authorize 接受平台请求头（Access Token）或 og_pv Cookie。og_pv 为 SameSite=Lax，但不同实例、端口的预览子域
+// 同属一个站点，Lax 挡不住另一个预览页发起的请求；因此凭 Cookie 的状态变更请求与 WebSocket 升级必须同源
+// （previewCrossOrigin），GET 等安全方法与平台请求头不受限。
 func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id string, port int, c Credentials) (Route, error) {
 	if c.AccessToken != "" {
 		return owner(p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id))
 	}
 	if c.Session == "" || len(p.o.CookieKey) == 0 {
 		return Route{}, errs.New(errs.CodeUnauthenticated, "open the preview from OpenGent to sign in")
+	}
+	if previewCrossOrigin(r) {
+		return Route{}, errs.New(errs.CodePermissionDenied, "cross-origin requests to a preview are not allowed")
 	}
 	claims, err := p.cookies.decode(c.Session, p.o.Now())
 	if err != nil || claims.InstanceID != id || claims.Port != port {
@@ -179,6 +183,31 @@ func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id stri
 		p.setCookie(w, route, port)
 	}
 	return route, nil
+}
+
+// previewCrossOrigin 判断凭 Cookie 的请求是否来自别的源：只检查状态变更方法与 WebSocket 升级。浏览器总会为这两类
+// 请求带上 Sec-Fetch-Site 或 Origin；两者都没有的是非浏览器客户端，不受 CSRF 影响，放行。Origin 只比较主机
+// （含端口），公开协议由 TLS 终止决定，Gateway 看不到。
+func previewCrossOrigin(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		if !isUpgrade(r) {
+			return false
+		}
+	}
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+		return false
+	case "":
+	default:
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host)
 }
 
 // session 处理 /_og/preview-session：以一次性票据或 Access Token 建立 og_pv Cookie，然后跳转到 return_to。

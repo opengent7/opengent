@@ -199,7 +199,7 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
           ) : null}
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

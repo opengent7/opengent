@@ -57,7 +57,7 @@ export function ProjectLifecycleTab({ tenant, project }: ProjectLifecycleTabProp
       )
     : undefined;
   return (
-    <Card className="max-w-3xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("config:lifecycle.projectTitle")}</CardTitle>
         <CardDescription>
@@ -82,7 +82,7 @@ export function ProjectLifecycleTab({ tenant, project }: ProjectLifecycleTabProp
           />
         )}
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={!draft || !draft.valid || save.isPending}
           onClick={() => draft && save.mutate(draft.settings)}

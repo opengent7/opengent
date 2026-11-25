@@ -160,7 +160,7 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
           ) : null}
         </FieldGroup>
         <DialogFooter>
-          <Button variant="ghost" disabled={mutation.isPending} onClick={onClose}>
+          <Button variant="outline" disabled={mutation.isPending} onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button disabled={!valid || mutation.isPending} onClick={() => void submit()}>

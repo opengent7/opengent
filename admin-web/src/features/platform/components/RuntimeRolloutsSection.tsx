@@ -7,7 +7,6 @@ import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
-import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { rolloutsQuery, useRolloutMutations } from "~/features/platform/api";
@@ -118,7 +117,7 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
                 {t("platform:rollouts.promote")}
               </Button>
             ) : null}
-            <Button size="sm" variant="destructive" onClick={() => setCancelling(rollout)}>
+            <Button size="sm" variant="destructive-outline" onClick={() => setCancelling(rollout)}>
               {t("platform:rollouts.cancel")}
             </Button>
           </div>
@@ -128,22 +127,22 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
   ];
   return (
     <section className="flex flex-col gap-4" aria-label={t("platform:rollouts.title")}>
-      <PageHeader
-        title={t("platform:rollouts.title")}
-        description={t("platform:rollouts.description")}
-        actions={
-          <Button
-            disabled={
-              !query.isSuccess ||
-              !versions.some((rt) => rt.status === "published") ||
-              query.data.some((r) => r.status === "active" || r.status === "paused")
-            }
-            onClick={() => setCreating(true)}
-          >
-            {t("platform:rollouts.create")}
-          </Button>
-        }
-      />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-base font-semibold">{t("platform:rollouts.title")}</h2>
+          <p className="text-sm text-muted-foreground">{t("platform:rollouts.description")}</p>
+        </div>
+        <Button
+          disabled={
+            !query.isSuccess ||
+            !versions.some((rt) => rt.status === "published") ||
+            query.data.some((r) => r.status === "active" || r.status === "paused")
+          }
+          onClick={() => setCreating(true)}
+        >
+          {t("platform:rollouts.create")}
+        </Button>
+      </div>
       <DataTable
         columns={columns}
         data={query.data}

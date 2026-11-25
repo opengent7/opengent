@@ -72,7 +72,7 @@ export function ProjectCapabilitiesTab({ tenant, project }: ProjectCapabilitiesT
   return (
     <div className="flex flex-col gap-6">
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium">{t("capabilities:project.shared")}</h2>
+        <h2 className="text-base font-semibold">{t("capabilities:project.shared")}</h2>
         <DataTable
           columns={columns}
           data={rows}
@@ -84,11 +84,11 @@ export function ProjectCapabilitiesTab({ tenant, project }: ProjectCapabilitiesT
         />
       </section>
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium">{t("capabilities:project.ownSkills")}</h2>
+        <h2 className="text-base font-semibold">{t("capabilities:project.ownSkills")}</h2>
         <SkillsTable tenant={tenant} projectId={project.id} />
       </section>
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium">{t("capabilities:project.ownMcp")}</h2>
+        <h2 className="text-base font-semibold">{t("capabilities:project.ownMcp")}</h2>
         <McpTable tenant={tenant} projectId={project.id} />
       </section>
     </div>

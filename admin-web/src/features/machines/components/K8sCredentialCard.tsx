@@ -51,7 +51,7 @@ export function K8sCredentialCard({ tenant, targetId }: K8sCredentialCardProps) 
         <CardTitle>{t("machines:k8sApi.title")}</CardTitle>
         <CardDescription>{t("machines:k8sApi.description")}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 pt-4">
+      <CardContent className="flex flex-col gap-4">
         {query.isPending ? (
           <Skeleton className="h-16" />
         ) : missing || replacing ? (

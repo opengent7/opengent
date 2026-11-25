@@ -50,7 +50,7 @@ export function CustomImageDetailPage(props: CustomImageDetailPageProps) {
     <div className="flex flex-col gap-6">
       <Button
         variant="link"
-        className="w-fit px-0 text-muted-foreground"
+        className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
         render={
           <Link to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: props.tenant }} />
         }
@@ -98,7 +98,7 @@ function ImageView({
       />
       <ImageReadOnlyNote />
       <Tabs value={current} onValueChange={(v) => onTabChange(v as ImageTab)}>
-        <TabsList>
+        <TabsList variant="line">
           {tabs.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`customImages:tabs.${x}`)}
@@ -183,7 +183,7 @@ function ImageHeader({ tenant, image, canManage, onBuild }: ImageHeaderProps) {
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold tracking-tight">{image.name}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{image.name}</h1>
           <StatusBadge kind="customImage" status={image.status} />
           {image.pending_revisions > 0 ? (
             <Badge variant="outline">

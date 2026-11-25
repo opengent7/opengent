@@ -25,6 +25,7 @@ import {
   ShieldHalfIcon,
   SlidersHorizontalIcon,
   TimerResetIcon,
+  UserPlusIcon,
   UsersIcon,
   WalletCardsIcon,
 } from "lucide-react";
@@ -86,6 +87,8 @@ export type NavItem<To extends string = TenantRoute | PlatformRoute> = {
 };
 export type NavGroup<To extends string = TenantRoute | PlatformRoute> = {
   key: string;
+  /** 不显示分组标题：首组只放概览，标题与侧边栏顶部的区域名重复。 */
+  hideLabel?: boolean;
   items: NavItem<To>[];
 };
 
@@ -290,14 +293,28 @@ export function sectionTabs<To extends string>(
 export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
   {
     key: "platform",
+    hideLabel: true,
+    items: [{ key: "overview", to: "/platform", icon: GaugeIcon }],
+  },
+  {
+    key: "tenancy",
     items: [
-      { key: "overview", to: "/platform", icon: GaugeIcon },
       { key: "tenants", to: "/platform/tenants", icon: Building2Icon },
       { key: "allProjects", to: "/platform/projects", icon: FolderKanbanIcon },
       { key: "allUsers", to: "/platform/users", icon: UsersIcon },
+      { key: "signupRequests", to: "/platform/signup-requests", icon: UserPlusIcon },
+    ],
+  },
+  {
+    key: "capacity",
+    items: [
       { key: "plans", to: "/platform/plans", icon: WalletCardsIcon },
       { key: "pool", to: "/platform/pool", icon: ServerCogIcon },
-      { key: "signupRequests", to: "/platform/signup-requests", icon: UsersIcon },
+    ],
+  },
+  {
+    key: "runtime",
+    items: [
       { key: "agentCatalog", to: "/platform/agents", icon: BotIcon },
       { key: "runtimes", to: "/platform/runtimes", icon: PackageIcon },
       { key: "imageBuild", to: "/platform/image-build", icon: HammerIcon },
@@ -306,6 +323,11 @@ export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
         to: "/platform/model-gateway-plugins",
         icon: PlugIcon,
       },
+    ],
+  },
+  {
+    key: "system",
+    items: [
       { key: "platformAudit", to: "/platform/audit", icon: ShieldHalfIcon },
       { key: "systemSettings", to: "/platform/settings", icon: SettingsIcon },
     ],

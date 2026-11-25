@@ -27,7 +27,7 @@ export function SpecPreview({ tenant, spec }: SpecPreviewProps) {
   });
   const result = query.data;
   return (
-    <Card className="xl:sticky xl:top-4">
+    <Card className="xl:sticky xl:top-20">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           {t("preview.title")}

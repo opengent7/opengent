@@ -46,7 +46,7 @@ export function MaintenanceWindowCard({ tenant }: MaintenanceWindowCardProps) {
     ? form.handleSubmit((window) => save.mutate(window))
     : () => save.mutate(null);
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("settings:maintenance.title")}</CardTitle>
         <CardDescription>

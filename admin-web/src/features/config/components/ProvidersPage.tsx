@@ -43,7 +43,7 @@ export function ProvidersPage({ tenant, tab }: ProvidersPageProps) {
         value={tab}
         onValueChange={(v) => void navigate({ search: { tab: v as ProvidersTab }, replace: true })}
       >
-        <TabsList>
+        <TabsList variant="line">
           <TabsTrigger value="providers">{t("config:providers.tab")}</TabsTrigger>
           <TabsTrigger value="secrets">{t("config:secrets.tab")}</TabsTrigger>
         </TabsList>

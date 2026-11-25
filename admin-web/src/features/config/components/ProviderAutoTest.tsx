@@ -54,7 +54,7 @@ export function ProviderAutoTestCard({ tenant }: ProviderAutoTestCardProps) {
   const { t } = useTranslation("visibilitySwitches");
   const query = useQuery(providerSettingsQuery(tenant));
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("providerTests.title")}</CardTitle>
       </CardHeader>
@@ -101,7 +101,7 @@ function AutoTestForm({ tenant, settings }: AutoTestFormProps) {
           </FieldContent>
         </Field>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={on === settings.auto_test || save.isPending}
           onClick={() => save.mutate()}

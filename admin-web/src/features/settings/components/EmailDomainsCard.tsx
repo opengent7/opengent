@@ -46,7 +46,7 @@ export function EmailDomainsCard({ tenantId }: EmailDomainsCardProps) {
     }
   };
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("settings:domains.title")}</CardTitle>
         <CardDescription>{t("settings:domains.description")}</CardDescription>
@@ -99,7 +99,7 @@ export function EmailDomainsCard({ tenantId }: EmailDomainsCardProps) {
           </Empty>
         ) : (
           query.data.items.map((row) => (
-            <div key={row.id} className="flex flex-col gap-3 rounded-lg border p-4">
+            <div key={row.id} className="flex max-w-2xl flex-col gap-3 border-t pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mono font-medium">{row.domain}</span>
                 <Badge variant={row.status === "verified" ? "default" : "secondary"}>
@@ -112,20 +112,21 @@ export function EmailDomainsCard({ tenantId }: EmailDomainsCardProps) {
                     <FieldLabel htmlFor={`${row.id}-${key}`}>
                       {t(`settings:domains.${key}`)}
                     </FieldLabel>
-                    <Input
-                      id={`${row.id}-${key}`}
-                      value={row[key]}
-                      readOnly
-                      className="font-mono"
-                    />
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-fit"
-                      onClick={() => copy.mutate(row[key])}
-                    >
-                      {t("settings:domains.copy", { field: t(`settings:domains.${key}`) })}
-                    </Button>
+                    <div className="flex gap-2">
+                      <Input
+                        id={`${row.id}-${key}`}
+                        value={row[key]}
+                        readOnly
+                        className="font-mono"
+                      />
+                      <Button
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() => copy.mutate(row[key])}
+                      >
+                        {t("settings:domains.copy", { field: t(`settings:domains.${key}`) })}
+                      </Button>
+                    </div>
                   </Field>
                 ))}
                 <Field orientation="horizontal">
@@ -189,7 +190,7 @@ export function EmailDomainsCard({ tenantId }: EmailDomainsCardProps) {
                     {t("settings:domains.verify")}
                   </Button>
                 ) : null}
-                <Button variant="destructive" onClick={() => setDeleting(row)}>
+                <Button variant="destructive-outline" onClick={() => setDeleting(row)}>
                   {t("common:actions.delete")}
                 </Button>
               </div>

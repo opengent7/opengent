@@ -14120,7 +14120,7 @@ type SSHInstallRequest struct {
 	// Host 主机地址（IP 或域名）
 	Host string `json:"host"`
 
-	// HostKeyFingerprint 主机密钥指纹（`SHA256:...`）；省略时信任首次连接并记录
+	// HostKeyFingerprint 主机密钥指纹（`SHA256:...`）；生产模式下首次安装必填，开发模式省略时信任首次连接并记录
 	HostKeyFingerprint *string `json:"host_key_fingerprint,omitempty"`
 
 	// KeepCredential 省略时为 `false`。安装完成后保留加密的凭据（重装与升级时使用）
@@ -21512,7 +21512,8 @@ type ClientInterface interface {
 	// AcceptInvitationWithBody 接受邀请
 	//
 	// 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-	// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+	// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+	// `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -21522,7 +21523,8 @@ type ClientInterface interface {
 	// AcceptInvitation 接受邀请
 	//
 	// 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-	// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+	// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+	// `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -24085,8 +24087,9 @@ type ClientInterface interface {
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+	// 否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+	// 之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 	//
 	// Takes any type of body and a specified content type.
@@ -24100,8 +24103,9 @@ type ClientInterface interface {
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+	// 否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+	// 之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 	//
 	// Takes a body of the `application/json` content type.
@@ -28601,7 +28605,8 @@ func (c *Client) WakeInstance(ctx context.Context, instance InstancePath, params
 // AcceptInvitationWithBody 接受邀请
 //
 // 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+// `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -28621,7 +28626,8 @@ func (c *Client) AcceptInvitationWithBody(ctx context.Context, contentType strin
 // AcceptInvitation 接受邀请
 //
 // 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+// `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -33746,8 +33752,9 @@ func (c *Client) VerifyTargetSandboxCredential(ctx context.Context, target strin
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+// 否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+// 之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 //
 // Takes any type of body and a specified content type.
@@ -33771,8 +33778,9 @@ func (c *Client) CreateSSHInstallWithBody(ctx context.Context, target string, pa
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+// 否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+// 之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 //
 // Takes a body of the `application/json` content type.
@@ -60463,7 +60471,8 @@ type ClientWithResponsesInterface interface {
 	// AcceptInvitationWithBodyWithResponse 接受邀请
 	//
 	// 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-	// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+	// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+	// `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -60473,7 +60482,8 @@ type ClientWithResponsesInterface interface {
 	// AcceptInvitationWithResponse 接受邀请
 	//
 	// 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-	// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+	// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+	// `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -63302,8 +63312,9 @@ type ClientWithResponsesInterface interface {
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+	// 否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+	// 之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -63317,8 +63328,9 @@ type ClientWithResponsesInterface interface {
 	// 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 	// `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 	// 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-	// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+	// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+	// 否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+	// 之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -73036,6 +73048,8 @@ type AcceptInvitationResp struct {
 	JSON400 *Error
 	// JSON410 the response for an HTTP 410 `application/json` response
 	JSON410 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
 }
 
 // GetJSON201 returns the response for an HTTP 201 `application/json` response
@@ -73051,6 +73065,11 @@ func (r AcceptInvitationResp) GetJSON400() *Error {
 // GetJSON410 returns the response for an HTTP 410 `application/json` response
 func (r AcceptInvitationResp) GetJSON410() *Error {
 	return r.JSON410
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r AcceptInvitationResp) GetJSON429() *Error {
+	return r.JSON429
 }
 
 // GetBody returns the raw response body bytes
@@ -92735,7 +92754,8 @@ func (c *ClientWithResponses) WakeInstanceWithResponse(ctx context.Context, inst
 // AcceptInvitationWithBodyWithResponse 接受邀请
 //
 // 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+// `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -92751,7 +92771,8 @@ func (c *ClientWithResponses) AcceptInvitationWithBodyWithResponse(ctx context.C
 // AcceptInvitationWithResponse 接受邀请
 //
 // 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+// 成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+// `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -97118,8 +97139,9 @@ func (c *ClientWithResponses) VerifyTargetSandboxCredentialWithResponse(ctx cont
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+// 否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+// 之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -97139,8 +97161,9 @@ func (c *ClientWithResponses) CreateSSHInstallWithBodyWithResponse(ctx context.C
 // 注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
 // `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
 // 凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-// 必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+// `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+// 否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+// 之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -105434,6 +105457,13 @@ func ParseAcceptInvitationResp(rsp *http.Response) (*AcceptInvitationResp, error
 			return nil, err
 		}
 		response.JSON410 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
 
 	}
 

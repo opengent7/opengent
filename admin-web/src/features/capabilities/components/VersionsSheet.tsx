@@ -73,7 +73,7 @@ export function VersionsSheet({
             <p className="text-xs text-muted-foreground">{t("versions.empty")}</p>
           ) : (
             (query.data.items as Version[]).map((v) => (
-              <div key={v.id} className="flex flex-col gap-1 rounded-md border p-3 text-xs">
+              <div key={v.id} className="flex flex-col gap-1 border-b pb-3 text-xs last:border-b-0">
                 <div className="flex items-center gap-2">
                   <span className="font-medium">v{v.version}</span>
                   {v.version === current ? <Badge>{t("versions.current")}</Badge> : null}

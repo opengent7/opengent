@@ -62,7 +62,7 @@ export function UpstreamModelPicker({ provider, onPick }: UpstreamModelPickerPro
       </div>
       {result ? (
         <div
-          className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-2"
+          className="flex flex-col gap-2 rounded-lg bg-muted/50 p-2"
           data-testid="upstream-models"
         >
           <div className="flex items-center justify-between gap-2">

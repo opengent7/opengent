@@ -263,7 +263,7 @@ export function InstancesTable({
             <Button
               key={a}
               size="sm"
-              variant={a === "delete" ? "destructive" : "outline"}
+              variant={a === "delete" ? "destructive-outline" : "outline"}
               disabled={n === 0}
               onClick={() => void runBulk(a)}
             >
@@ -299,11 +299,19 @@ export function InstancesTable({
           />
         )}
         <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-input font-normal shadow-none"
+              />
+            }
+          >
             {filters.state?.length
               ? t("instances:filters.states", { count: filters.state.length })
               : t("instances:filters.allStates")}
-            <ChevronDownIcon data-icon="inline-end" />
+            <ChevronDownIcon data-icon="inline-end" className="text-muted-foreground" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="max-h-80 w-44 overflow-y-auto">
             <DropdownMenuGroup>

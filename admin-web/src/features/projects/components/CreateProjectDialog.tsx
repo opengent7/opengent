@@ -102,7 +102,7 @@ export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjec
               <Textarea id="project-description" rows={3} {...form.register("description")} />
             </Field>
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => close(false)}>
+              <Button type="button" variant="outline" onClick={() => close(false)}>
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={create.isPending}>

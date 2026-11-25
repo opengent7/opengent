@@ -461,7 +461,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
           </FieldSet>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button disabled={!valid || add.isPending} onClick={() => add.mutate()}>

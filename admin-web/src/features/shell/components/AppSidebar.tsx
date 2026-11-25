@@ -58,7 +58,7 @@ export function AppSidebar() {
 
 function Mark({ label }: MarkProps) {
   return (
-    <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-semibold text-sidebar-primary-foreground">
+    <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-semibold text-sidebar-primary-foreground">
       {label.slice(0, 1).toUpperCase()}
     </span>
   );
@@ -73,7 +73,7 @@ function TenantHeader() {
     branding.data?.branding.display_name ||
     "OpenGent";
   return (
-    <div className="flex h-8 items-center gap-2 px-1 text-sm font-semibold">
+    <div className="flex h-10 items-center gap-2.5 px-1.5 text-sm font-semibold">
       <Mark label={name} />
       <span className="truncate group-data-[collapsible=icon]:hidden">{name}</span>
     </div>
@@ -83,8 +83,10 @@ function TenantHeader() {
 function PlatformHeader() {
   const { t } = useTranslation("shell");
   return (
-    <div className="flex h-8 items-center gap-2 rounded-md bg-sidebar-primary px-1.5 text-sm font-semibold text-sidebar-primary-foreground">
-      <ShieldIcon className="size-4 shrink-0" />
+    <div className="flex h-10 items-center gap-2.5 px-1.5 text-sm font-semibold">
+      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-warning/15 text-warning-foreground ring-1 ring-warning/30">
+        <ShieldIcon className="size-3.5" />
+      </span>
       <span className="truncate group-data-[collapsible=icon]:hidden">{t("platformBadge")}</span>
     </div>
   );
@@ -152,7 +154,9 @@ function PlatformNav() {
   const { pathname } = useLocation();
   return PLATFORM_NAV.map((group) => (
     <SidebarGroup key={group.key}>
-      <SidebarGroupLabel>{t(`groups.${group.key}` as never)}</SidebarGroupLabel>
+      {group.hideLabel ? null : (
+        <SidebarGroupLabel>{t(`groups.${group.key}` as never)}</SidebarGroupLabel>
+      )}
       <SidebarGroupContent>
         <SidebarMenu>
           {group.items.map((item) => {

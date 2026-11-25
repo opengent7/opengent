@@ -37,7 +37,6 @@ import {
   TableHeader,
   TableRow,
 } from "~/components/ui/table";
-import { cn } from "~/lib/utils";
 
 declare module "@tanstack/react-table" {
   // oxlint-disable-next-line no-unused-vars -- TanStack Table 的模块扩展要求保留泛型参数。
@@ -110,7 +109,7 @@ export function DataTable<T>({
     body = (
       <div className="flex flex-col gap-2 p-3" aria-busy="true">
         {Array.from({ length: 5 }, (_, i) => (
-          <Skeleton key={i} className="h-7" />
+          <Skeleton key={i} className="h-9" />
         ))}
       </div>
     );
@@ -170,7 +169,7 @@ export function DataTable<T>({
   return (
     <div className="flex flex-col gap-3">
       {toolbar || hideable.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-start gap-2">
           <div className="flex flex-1 flex-wrap items-center gap-2">{toolbar}</div>
           {hideable.length > 0 ? (
             <DropdownMenu>
@@ -196,7 +195,9 @@ export function DataTable<T>({
           ) : null}
         </div>
       ) : null}
-      <div className={cn("overflow-hidden rounded-lg border", isPending && "bg-card")}>{body}</div>
+      <div className="overflow-hidden rounded-xl border bg-card in-surface:rounded-none in-surface:border-0 in-surface:bg-transparent">
+        {body}
+      </div>
       {pagination && (pagination.hasPrev || pagination.hasNext) ? (
         <div className="flex items-center justify-end gap-2">
           <Button

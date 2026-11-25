@@ -94,7 +94,7 @@ function SignupCard() {
                   </Field>
                 ),
               )}
-              <Button type="submit" disabled={form.formState.isSubmitting}>
+              <Button type="submit" size="lg" disabled={form.formState.isSubmitting}>
                 {form.formState.isSubmitting ? <Spinner data-icon="inline-start" /> : null}
                 {t("signup.submit")}
               </Button>

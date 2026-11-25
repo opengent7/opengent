@@ -68,7 +68,7 @@ export function EgressPage({ tenant, search }: EgressPageProps) {
         value={search.tab}
         onValueChange={(v) => set({ tab: v as EgressTab, cursor: undefined })}
       >
-        <TabsList>
+        <TabsList variant="line">
           {EGRESS_TABS.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`config:egress.tabs.${x}`)}

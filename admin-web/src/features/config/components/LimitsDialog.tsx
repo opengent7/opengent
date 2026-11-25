@@ -53,7 +53,7 @@ export function LimitsDialog({
         </DialogHeader>
         <QuotaLimitsForm idPrefix="quota-edit" value={value} onChange={setValue} keys={keys} />
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

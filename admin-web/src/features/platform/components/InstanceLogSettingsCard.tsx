@@ -43,7 +43,7 @@ export function InstanceLogSettingsCard() {
   const { t } = useTranslation("visibilitySwitches");
   const query = useQuery(instanceLogSettingsQuery());
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("instanceLogs.title")}</CardTitle>
         <CardDescription>{t("instanceLogs.description")}</CardDescription>
@@ -88,7 +88,7 @@ function InstanceLogForm({ settings }: InstanceLogFormProps) {
           </Field>
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={redact === settings.redact_secrets || save.isPending}
           onClick={() => save.mutate()}

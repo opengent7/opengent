@@ -56,7 +56,7 @@ export function TransferInstanceDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !isSubmitting && onClose()}>
-      <DialogContent className="sm:max-w-md" showCloseButton={false}>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("instances:actions.transfer.title")}</DialogTitle>
           <DialogDescription>
@@ -111,7 +111,7 @@ export function TransferInstanceDialog({
               </Field>
             )}
             <DialogFooter>
-              <Button type="button" variant="ghost" disabled={isSubmitting} onClick={onClose}>
+              <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={!canSubmit || isSubmitting}>

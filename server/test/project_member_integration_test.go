@@ -370,3 +370,18 @@ func TestConcurrentAdminDemotionKeepsAnAdmin(t *testing.T) {
 		}
 	}
 }
+
+// 接受邀请是公开接口，且创建账号要计算 Argon2id：随机令牌也要按来源 IP 限流。
+func TestAcceptInvitationRateLimitPerIP(t *testing.T) {
+	c := newClient(t, func(cfg *config.Server) { cfg.Auth.LoginRateLimit = 3 })
+	body := map[string]any{"token": "ogi_does-not-exist", "name": "Mallory", "password": "mallory-password-1"}
+	for range 3 {
+		expect(t, c.do(http.MethodPost, "/invitations:accept", body, fromIP("198.51.100.31")), http.StatusGone, "INVITATION_INVALID")
+	}
+	r := c.do(http.MethodPost, "/invitations:accept", body, fromIP("198.51.100.31"))
+	expect(t, r, http.StatusTooManyRequests, "RATE_LIMITED")
+	if r.header.Get("Retry-After") == "" {
+		t.Fatal("rate limited response must carry Retry-After")
+	}
+	expect(t, c.do(http.MethodPost, "/invitations:accept", body, fromIP("198.51.100.32")), http.StatusGone, "INVITATION_INVALID")
+}

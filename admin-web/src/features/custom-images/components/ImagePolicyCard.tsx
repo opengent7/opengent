@@ -61,7 +61,7 @@ export function ImagePolicyCard({ tenant }: ImagePolicyCardProps) {
   const { t } = useTranslation("customImages");
   const query = useQuery(imagePolicyQuery(tenant));
   return (
-    <Card className="max-w-2xl" role="region" aria-label={t("imagePolicy.title")}>
+    <Card role="region" aria-label={t("imagePolicy.title")}>
       <CardHeader>
         <CardTitle>{t("imagePolicy.title")}</CardTitle>
         <CardDescription>{t("imagePolicy.description")}</CardDescription>
@@ -200,7 +200,7 @@ function PolicyForm({ tenant, view }: PolicyFormProps) {
           />
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={!dirty || !valid || readOnly || save.isPending}
           onClick={() => {

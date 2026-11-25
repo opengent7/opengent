@@ -66,7 +66,7 @@ export function SSOCard({ tenant }: SSOCardProps) {
       }
     },
   });
-  if (query.isPending) return <Skeleton className="h-64 max-w-2xl" />;
+  if (query.isPending) return <Skeleton className="h-64" />;
   if (query.isError) return <ErrorAlert error={query.error} />;
   return (
     <SSOForm key={JSON.stringify(query.data)} tenant={tenant} config={query.data} queryKey={key} />
@@ -138,7 +138,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
     });
 
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("settings:sso.title")}</CardTitle>
         <CardDescription>{t("settings:sso.description")}</CardDescription>
@@ -357,7 +357,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
           ) : null}
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-between gap-2 pt-4">
+      <CardFooter className="justify-between gap-2">
         <Button
           variant="outline"
           disabled={!config || runTest.isPending}

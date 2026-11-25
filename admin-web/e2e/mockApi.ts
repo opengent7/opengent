@@ -1607,6 +1607,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         reclaim_notice_days: [7, 1],
         snapshot_on_reclaim: true,
         archive_retention_days: 30,
+        snapshot_interval_hours: 0,
+        snapshot_retain: 7,
       };
       const sources: Record<string, string> = Object.fromEntries(
         Object.keys(values).map((k) => [k, "platform"]),

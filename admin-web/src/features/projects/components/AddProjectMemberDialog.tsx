@@ -129,7 +129,7 @@ export function AddProjectMemberDialog({
             </Select>
           </Field>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => close(false)}>
+            <Button variant="outline" onClick={() => close(false)}>
               {t("common:actions.cancel")}
             </Button>
             <Button disabled={!user || add.isPending} onClick={() => add.mutate()}>

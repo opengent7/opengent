@@ -15,7 +15,8 @@ ARG GO_BINARIES=go-build
 FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS web
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
 ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY}
-RUN corepack enable
+# Node.js 25 起官方镜像不再自带 corepack，按固定版本安装后再按 package.json 的 packageManager 启用 pnpm。
+RUN npm install -g corepack@0.36.0 && corepack enable
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches/ patches/

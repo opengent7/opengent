@@ -166,7 +166,7 @@ function InviteForm({ token, preview, error, onError, onAccepted }: InviteFormPr
   const { errors, isSubmitting } = form.formState;
   return (
     <>
-      <dl className="grid gap-2 rounded-md border bg-muted/30 p-3 text-sm">
+      <dl className="grid gap-2 rounded-md bg-muted/50 p-3 text-sm">
         <div className="flex justify-between gap-4">
           <dt className="text-muted-foreground">{t("invite.email")}</dt>
           <dd className="font-medium">{preview.email}</dd>

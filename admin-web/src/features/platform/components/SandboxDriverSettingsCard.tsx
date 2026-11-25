@@ -61,7 +61,7 @@ export function SandboxDriverSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(sandboxDriverSettingsQuery());
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("sandboxDrivers.title")}</CardTitle>
         <CardDescription>{t("sandboxDrivers.description")}</CardDescription>
@@ -126,7 +126,7 @@ export function SandboxDriverSettingsForm({ settings }: SandboxDriverSettingsFor
           <p className="text-xs text-muted-foreground">{t("platform:sandboxDrivers.effect")}</p>
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}

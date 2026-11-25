@@ -121,7 +121,7 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

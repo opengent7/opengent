@@ -6,13 +6,13 @@
  */
 
 [data-theme="zinc"] {
-  --primary: oklch(0.21 0.006 285.885);
+  --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
 }
 .dark[data-theme="zinc"],
 .dark [data-theme="zinc"] {
-  --primary: oklch(0.92 0.004 286.32);
-  --primary-foreground: oklch(0.21 0.006 285.885);
+  --primary: oklch(0.943 0 0);
+  --primary-foreground: oklch(0.145 0 0);
 }
 
 [data-theme="slate"] {

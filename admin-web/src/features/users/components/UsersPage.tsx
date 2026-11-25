@@ -76,7 +76,7 @@ export function UsersPage({ tenant, tab, cursor }: UsersPageProps) {
         value={tab}
         onValueChange={(v) => setSearch({ tab: v as UsersPageProps["tab"], cursor: undefined })}
       >
-        <TabsList>
+        <TabsList variant="line">
           <TabsTrigger value="members">{t("users:tabs.members")}</TabsTrigger>
           <TabsTrigger value="invitations">{t("users:tabs.invitations")}</TabsTrigger>
         </TabsList>

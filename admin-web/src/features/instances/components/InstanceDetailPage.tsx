@@ -60,7 +60,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const back = (
     <Button
       variant="link"
-      className="w-fit px-0 text-muted-foreground"
+      className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
       render={<Link to="/t/$tenantSlug/instances" params={{ tenantSlug: tenant }} />}
     >
       <ChevronLeftIcon data-icon="inline-start" />
@@ -110,7 +110,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
       <div className="flex flex-col gap-2">
         {back}
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold tracking-tight">{inst.name}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{inst.name}</h1>
           <StatusBadge kind="instance" status={s} />
           {inst.pinned ? (
             <Badge variant="outline">
@@ -138,7 +138,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         {extra.map((a) => (
           <Button
             key={a}
-            variant={a === "delete" || a === "forceDelete" ? "destructive" : "outline"}
+            variant={a === "delete" || a === "forceDelete" ? "destructive-outline" : "outline"}
             size="sm"
             onClick={() => ui.request(a, inst)}
           >

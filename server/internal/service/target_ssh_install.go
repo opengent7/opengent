@@ -156,6 +156,11 @@ func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in
 				return err
 			}
 		}
+		// 首次信任（TOFU）只用于本地开发：生产中 DNS 或路由被劫持时，注册令牌会经 SSH 会话交给冒充的主机。
+		if fingerprint == "" && !s.install.Development {
+			return invalidArgument("host_key_fingerprint",
+				errors.New("host_key_fingerprint is required in production mode (run ssh-keygen -lf on the host's public key)"))
+		}
 		id := ids.New(ids.SSHInstall)
 		method, secret := "private_key", in.PrivateKey
 		if in.Password != "" {

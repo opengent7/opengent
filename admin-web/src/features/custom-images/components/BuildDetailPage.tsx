@@ -55,7 +55,7 @@ export function BuildDetailPage({ tenant, buildId, search, onSearchChange }: Bui
     <div className="flex flex-col gap-6">
       <Button
         variant="link"
-        className="w-fit px-0 text-muted-foreground"
+        className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
         render={
           query.data ? (
             <Link
@@ -175,7 +175,7 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-xl font-semibold tracking-tight">{t("buildTitle")}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">{t("buildTitle")}</h1>
             <StatusBadge kind="imageBuild" status={b.status} />
           </div>
           <p className="font-mono text-sm text-muted-foreground">{b.id}</p>
@@ -215,7 +215,7 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
         value={search.tab}
         onValueChange={(v) => onSearchChange({ ...search, tab: v as BuildTab })}
       >
-        <TabsList>
+        <TabsList variant="line">
           {BUILD_TABS.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`buildTabs.${x}`)}
@@ -243,7 +243,7 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
               <VerificationCard build={b} />
               <StrippedFilesCard files={b.stripped_files} />
             </div>
-            <div className="min-w-0">
+            <div className="flex min-w-0 flex-col">
               <BuildLogViewer
                 tenant={tenant}
                 buildId={b.id}

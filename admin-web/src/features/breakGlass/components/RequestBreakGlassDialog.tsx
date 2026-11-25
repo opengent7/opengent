@@ -146,7 +146,7 @@ export function RequestBreakGlassDialog({
               </FieldLabel>
             </Field>
             <DialogFooter>
-              <Button type="button" variant="ghost" disabled={pending} onClick={onClose}>
+              <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={pending}>

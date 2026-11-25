@@ -27,7 +27,7 @@ export function ImageBuildPage({ search, onSearchChange }: ImageBuildPageProps) 
         description={t("nav:descriptions.imageBuild")}
       />
       <Tabs value={tab} onValueChange={(v) => onSearchChange({ tab: v as ImageBuildTab })}>
-        <TabsList>
+        <TabsList variant="line">
           {IMAGE_BUILD_TABS.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`platform:imageBuildQueue.tabs.${x}`)}

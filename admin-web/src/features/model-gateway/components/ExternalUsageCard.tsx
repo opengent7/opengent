@@ -472,7 +472,7 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
         }}
       >
         <Input
-          className="h-7 w-72 font-mono text-xs"
+          className="w-72 font-mono text-xs"
           aria-label={t("external.requests.filter")}
           placeholder={t("external.requests.filterPlaceholder")}
           value={draft}

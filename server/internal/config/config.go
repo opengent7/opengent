@@ -159,7 +159,8 @@ type Registry struct {
 type ImageBuild struct {
 	Enabled bool `koanf:"enabled"`
 	// RequireSandboxedBuilders（默认 true）：构建容器只在上报了 gVisor（runsc）或 Kata 运行时的构建机上运行（D-081，多租户
-	// 部署的要求）。只有单租户部署或本地开发才应关闭，此时构建容器以 runc 运行（L1 隔离）。
+	// 部署的要求）。只有单租户部署或本地开发才应关闭，此时构建容器以 runc 运行（L1 隔离）；生产模式下只有同时开启
+	// AllowTenantBuilders（单租户部署）时才允许关闭。
 	RequireSandboxedBuilders bool `koanf:"require_sandboxed_builders"`
 	// AllowTenantBuilders（默认 false）：允许超级管理员标记 build_enabled 的租户机器构建本租户的镜像（单租户部署，同一主机
 	// 不能运行两套 Node Agent）。
@@ -514,7 +515,7 @@ type Database struct {
 	MaxConns int32 `koanf:"max_conns"`
 	// MigrateOnStart 为 true 时启动时先执行数据库迁移（goose up）再打开连接池。
 	MigrateOnStart bool `koanf:"migrate_on_start"`
-	// AppRole 是应用查询时切换到的数据库角色，使行级安全生效；为空则不切换（仅限测试）。
+	// AppRole 是应用查询时切换到的数据库角色，使行级安全生效；为空则不切换（仅限开发与测试，生产模式拒绝为空）。
 	AppRole string `koanf:"app_role"`
 }
 
@@ -940,8 +941,14 @@ func (c *Gateway) Validate() error {
 	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
 		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
 	}
+	if c.Mode == ModeProduction && c.Database.AppRole == "" {
+		errs = append(errs, errAppRoleRequired)
+	}
 	return errors.Join(errs...)
 }
+
+// errAppRoleRequired：不切换角色时以连接账号（通常是表所有者或超级用户）查询，行级安全不生效，租户隔离失效。
+var errAppRoleRequired = errors.New("database.app_role is required in production mode: without it queries bypass row-level security")
 
 // Validate 校验配置。
 func (c *Server) Validate() error {
@@ -1083,6 +1090,14 @@ func (c *Server) Validate() error {
 		}
 		if c.Bootstrap.AdminPassword == "" && c.Bootstrap.InitialPasswordFile == "" {
 			errs = append(errs, errors.New("bootstrap.admin_password or bootstrap.initial_password_file is required in production mode"))
+		}
+		if c.Database.AppRole == "" {
+			errs = append(errs, errAppRoleRequired)
+		}
+		// 多租户部署中租户的 Dockerfile 是不可信代码；只有单租户部署（允许租户机器自建镜像）可以退回 runc。
+		if c.ImageBuild.Enabled && !c.ImageBuild.RequireSandboxedBuilders && !c.ImageBuild.AllowTenantBuilders {
+			errs = append(errs, errors.New("image_build.require_sandboxed_builders may only be disabled in production for "+
+				"single-tenant deployments (image_build.allow_tenant_builders=true)"))
 		}
 	default:
 		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))

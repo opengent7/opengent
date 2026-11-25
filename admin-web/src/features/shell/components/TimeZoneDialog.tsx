@@ -74,7 +74,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
           <FieldDescription>{t("shell:timeZone.help")}</FieldDescription>
         </Field>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
             {t("common:actions.cancel")}
           </Button>
           <Button disabled={zone === current || save.isPending} onClick={() => save.mutate()}>

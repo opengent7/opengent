@@ -54,7 +54,7 @@ export function ProjectModelKeysCard({ tenant, project }: { tenant: string; proj
         <CardTitle>{t("gatewaySwitches:project.title")}</CardTitle>
         <CardDescription>{t("gatewaySwitches:project.description")}</CardDescription>
       </CardHeader>
-      <CardContent className="pt-4">
+      <CardContent>
         <Field>
           <FieldLabel>{label}</FieldLabel>
           <OptionSelect
@@ -81,7 +81,7 @@ export function ProjectModelKeysCard({ tenant, project }: { tenant: string; proj
         </Field>
       </CardContent>
       {canEdit ? (
-        <CardFooter className="justify-end pt-4">
+        <CardFooter className="justify-end">
           <Button disabled={value === saved || save.isPending} onClick={() => save.mutate()}>
             {save.isPending ? <Spinner data-icon="inline-start" /> : null}
             {t("common:actions.save")}

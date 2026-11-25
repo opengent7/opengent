@@ -84,7 +84,7 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
     error: (err) => imageErrorMessage(err, "update"),
   });
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("customImages:verification.settingsTitle")}</CardTitle>
         <CardDescription>
@@ -142,7 +142,7 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
           </Field>
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-between gap-2 pt-4">
+      <CardFooter className="justify-between gap-2">
         <Button
           variant="ghost"
           disabled={value.owner_id === "" && value.project_id === ""}

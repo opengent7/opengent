@@ -48,7 +48,7 @@ export function ReconcileOptions({ tenant, provider }: ConnectionOptionsProps) {
   const quota = provider.reconcile_quota_per_unit ?? false;
   const scope: ReconcileScope = provider.reconcile_scope ?? "backend_user";
   return (
-    <div className="flex flex-col gap-4 rounded-md border p-3" data-testid="reconcile-options">
+    <div className="flex flex-col gap-4" data-testid="reconcile-options">
       <Field orientation="horizontal" className="items-start">
         <Switch
           id="reconcile-quota-per-unit"

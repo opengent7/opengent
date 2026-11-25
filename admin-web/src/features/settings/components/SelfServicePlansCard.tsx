@@ -20,11 +20,11 @@ export function SelfServicePlansCard({ tenant }: SelfServicePlansCardProps) {
   const [selected, setSelected] = useState<components["schemas"]["Plan"] | null>(null);
   const change = useChangeTenantPlan(tenant, t("selfService.changed"));
   if (!allowed) return null;
-  if (query.isPending) return <Skeleton className="h-32 max-w-2xl" />;
+  if (query.isPending) return <Skeleton className="h-32" />;
   if (query.isError) return <ErrorAlert error={query.error} />;
   if (query.data.items.length === 0) return null;
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("selfService.title")}</CardTitle>
         <CardDescription>{t("selfService.description")}</CardDescription>

@@ -22,7 +22,7 @@ export function ImageQuotaCard({ tenant }: ImageQuotaCardProps) {
   const query = useQuery(tenantQuotaQuery(tenant));
   const img = query.data?.images;
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("customImages:quota.title")}</CardTitle>
         <CardDescription>{t("customImages:quota.description")}</CardDescription>

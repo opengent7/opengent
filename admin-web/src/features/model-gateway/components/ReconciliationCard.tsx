@@ -267,7 +267,7 @@ function ReportView({ report: r }: { report: ReconciliationReport }) {
         aria-label={t("external.reconcile.countsLabel")}
       >
         {COUNTS.map((c) => (
-          <div key={c} className="flex flex-col gap-1 rounded-md border px-3 py-2">
+          <div key={c} className="flex flex-col gap-1">
             <dt className="text-xs text-muted-foreground">{t(`external.reconcile.counts.${c}`)}</dt>
             <dd className="text-lg font-semibold tabular-nums">{formatNumber(r.counts[c])}</dd>
           </div>

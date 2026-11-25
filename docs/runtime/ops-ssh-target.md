@@ -1,7 +1,7 @@
 # SSH 主机目标运维
 
 > 状态：有效
-> 最后核对：2026-11-06（D-098：取消成员自助 SSH 机器）。此前 2026-11-05（第 392 项：成员机器上删除宽限期内的实例保持现状）。此前 2026-11-05（成员机器接入新节点时通知租户管理员；成员客户端"我的机器"经本机 SSH 安装与卸载）。此前 2026-11-04（D-093：平台代装只限管理员机器；同日 D-092：成员机器的连接信息不落库、所有者停用时冻结、删除账号即清理、规格开关 `allow_member_ssh_targets`，D-092）。此前 2026-11-02（成员自助 SSH 目标：所有者隔离、开关冻结与成员凭据强制删除）。此前 2026-10-26（SSH 安装输出在运行期间即限制为脱敏后的末尾 16 KiB，跨块令牌不会因滚动截断泄漏）。此前 2026-10-25（Agent 制品：镜像结构不合规时可让启动失败（平台开关，确认事项 262），节点缓存复用时可重新校验（`--agent-package-reverify`，确认事项 266）；同日 Agent 制品的节点缓存与只读挂载，挂载点经 os.Root 创建；同日基线提交 03bd57ec；M4 计划收尾：展平 rootfs 的回收记录、卸载与 `--purge`；Rocky 9 在 2026-10-24 回归通过）。此前 2026-10-20（SELinux 主机：Runtime 目录标为 bin_t；Rocky 9 验收）
+> 最后核对：2026-11-25（生产模式下首次 SSH 安装必须给出主机密钥指纹）。此前 2026-11-06（D-098：取消成员自助 SSH 机器）。此前 2026-11-05（第 392 项：成员机器上删除宽限期内的实例保持现状）。此前 2026-11-05（成员机器接入新节点时通知租户管理员；成员客户端"我的机器"经本机 SSH 安装与卸载）。此前 2026-11-04（D-093：平台代装只限管理员机器；同日 D-092：成员机器的连接信息不落库、所有者停用时冻结、删除账号即清理、规格开关 `allow_member_ssh_targets`，D-092）。此前 2026-11-02（成员自助 SSH 目标：所有者隔离、开关冻结与成员凭据强制删除）。此前 2026-10-26（SSH 安装输出在运行期间即限制为脱敏后的末尾 16 KiB，跨块令牌不会因滚动截断泄漏）。此前 2026-10-25（Agent 制品：镜像结构不合规时可让启动失败（平台开关，确认事项 262），节点缓存复用时可重新校验（`--agent-package-reverify`，确认事项 266）；同日 Agent 制品的节点缓存与只读挂载，挂载点经 os.Root 创建；同日基线提交 03bd57ec；M4 计划收尾：展平 rootfs 的回收记录、卸载与 `--purge`；Rocky 9 在 2026-10-24 回归通过）。此前 2026-10-20（SELinux 主机：Runtime 目录标为 bin_t；Rocky 9 验收）
 > 关联代码：server/internal/provider/systemd/、server/internal/service/target_ssh_install.go、server/internal/pkg/netns/、server/internal/app/node.go、server/cmd/node/、server/cmd/og-init/main.go、deploy/scripts/install-node.sh、deploy/scripts/uninstall-node.sh
 
 SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机（包括装不了 Docker 的 VPS）。实例与 Docker 目标运行同一个 Runtime 镜像、og-init 与 Runtime Agent，快照、重建、凭据代换与 Skill / MCP 同步的行为相同。实现决策见 D-065。
@@ -43,7 +43,7 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 `POST /targets/{id}/ssh-installs` 由租户管理员发起，需要提供主机、端口、用户以及私钥或密码中的一个；登录用户须是 root 或有免密 sudo。安装异步执行，`GET /targets/{id}/ssh-installs/{install}` 查看状态与输出：
 
 - **凭据：** 以主密钥信封加密，只在安装期间保存，结束后删除；`keep_credential=true` 时保留，供重装与升级使用。
-- **主机密钥：** 给出 `host_key_fingerprint`（`SHA256:...`）时必须一致；省略时信任首次连接的主机密钥并记录，之后对同一主机的安装必须一致。
+- **主机密钥：** 给出 `host_key_fingerprint`（`SHA256:...`）时必须一致；之前已为同一主机记录过指纹时可以省略，沿用记录的指纹。否则生产模式下必填（`400 INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），可在主机上运行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 获取；只有开发模式才信任首次连接的主机密钥并记录，之后对同一主机的安装必须一致。
 - **执行内容：** 先做预检（发行版、架构、内核、systemd、cgroup、磁盘、能否提权、curl），再执行与安装命令相同的脚本。一次性注册令牌经 SSH 会话的标准输入传给远端 shell，不出现在命令行；输出先跨块脱敏，再滚动保留末尾 16 KiB，运行期间的缓冲与最终保存的输出均受限；尚未接收完整的令牌前缀在输出快照中同样隐藏。
 - **主机网络：** 主机需要能访问平台地址，用于下载安装脚本与 Node Agent。
 - **连接与超时：** TCP 连接、SSH 握手和认证合计最多 20 秒；任务取消时立即关闭尚未完成握手的连接。握手成功后解除连接阶段的超时，安装会话受整体 15 分钟任务超时约束。

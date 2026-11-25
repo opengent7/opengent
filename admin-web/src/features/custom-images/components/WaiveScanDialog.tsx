@@ -94,7 +94,7 @@ export function WaiveScanDialog({ tenant, build, blocking, onClose }: WaiveScanD
             </Field>
           </FieldGroup>
           <DialogFooter className="mt-6">
-            <Button type="button" variant="ghost" disabled={waive.isPending} onClick={onClose}>
+            <Button type="button" variant="outline" disabled={waive.isPending} onClick={onClose}>
               {t("common:actions.cancel")}
             </Button>
             <Button type="submit" variant="destructive" disabled={waive.isPending}>

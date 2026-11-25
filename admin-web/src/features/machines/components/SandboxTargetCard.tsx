@@ -52,7 +52,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
         <CardTitle>{t("machines:sandbox.title")}</CardTitle>
         <CardDescription>{t("machines:sandbox.description")}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 pt-4">
+      <CardContent className="flex flex-col gap-4">
         <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-xs">
           <dt className="text-muted-foreground">{t("machines:sandbox.driver")}</dt>
           <dd>{t(`machines:sandbox.drivers.${sb.driver}`)}</dd>
@@ -290,7 +290,7 @@ function SandboxTemplates({ templates }: SandboxTemplatesProps) {
         <p className="text-xs font-medium">{t("sandbox.templates")}</p>
         <p className="text-xs text-muted-foreground">{t("sandbox.templatesHelp")}</p>
       </div>
-      <ul className="flex flex-col divide-y rounded-md border text-xs">
+      <ul className="flex flex-col divide-y border-y text-xs">
         {templates.map((tpl) => (
           <li key={tpl.name} className="flex flex-col gap-1 px-3 py-2">
             <div className="flex items-center justify-between gap-2">

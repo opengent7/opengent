@@ -25,7 +25,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_DATABASE__URL` | `database.url` | 字符串 | — | URL 是 PostgreSQL 连接串（postgres://…）；迁移以该账号（表所有者）执行，查询切换到 AppRole。 |
 | `OPENGENT_DATABASE__MAX_CONNS` | `database.max_conns` | 数字 | `20` | MaxConns 是连接池的最大连接数。 |
 | `OPENGENT_DATABASE__MIGRATE_ON_START` | `database.migrate_on_start` | 布尔 | `true` | MigrateOnStart 为 true 时启动时先执行数据库迁移（goose up）再打开连接池。 |
-| `OPENGENT_DATABASE__APP_ROLE` | `database.app_role` | 字符串 | `opengent_app` | AppRole 是应用查询时切换到的数据库角色，使行级安全生效；为空则不切换（仅限测试）。 |
+| `OPENGENT_DATABASE__APP_ROLE` | `database.app_role` | 字符串 | `opengent_app` | AppRole 是应用查询时切换到的数据库角色，使行级安全生效；为空则不切换（仅限开发与测试，生产模式拒绝为空）。 |
 | `OPENGENT_LOG__LEVEL` | `log.level` | 字符串 | `info` | Level 取 debug / info / warn / error。 |
 | `OPENGENT_LOG__FORMAT` | `log.format` | 字符串 | `json` | Format 取 json（默认）或 text。 |
 | `OPENGENT_AUTH__SIGNING_KEY` | `auth.signing_key` | 字符串 | — | SigningKey 是 Access Token 的 Ed25519 私钥种子（32 字节，标准 Base64）。 |
@@ -155,7 +155,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_DATABASE__URL` | `database.url` | 字符串 | — | URL 是 PostgreSQL 连接串（postgres://…）；迁移以该账号（表所有者）执行，查询切换到 AppRole。 |
 | `OPENGENT_DATABASE__MAX_CONNS` | `database.max_conns` | 数字 | `10` | MaxConns 是连接池的最大连接数。 |
 | `OPENGENT_DATABASE__MIGRATE_ON_START` | `database.migrate_on_start` | 布尔 | — | MigrateOnStart 为 true 时启动时先执行数据库迁移（goose up）再打开连接池。 |
-| `OPENGENT_DATABASE__APP_ROLE` | `database.app_role` | 字符串 | `opengent_app` | AppRole 是应用查询时切换到的数据库角色，使行级安全生效；为空则不切换（仅限测试）。 |
+| `OPENGENT_DATABASE__APP_ROLE` | `database.app_role` | 字符串 | `opengent_app` | AppRole 是应用查询时切换到的数据库角色，使行级安全生效；为空则不切换（仅限开发与测试，生产模式拒绝为空）。 |
 | `OPENGENT_LOG__LEVEL` | `log.level` | 字符串 | `info` | Level 取 debug / info / warn / error。 |
 | `OPENGENT_LOG__FORMAT` | `log.format` | 字符串 | `json` | Format 取 json（默认）或 text。 |
 | `OPENGENT_TUNNEL__ENROLL_LISTEN_ADDR` | `tunnel.enroll_listen_addr` | 字符串 | — | EnrollListenAddr 是控制面注册服务（gRPC over TLS）的监听地址；为空表示不启用节点接入。 |

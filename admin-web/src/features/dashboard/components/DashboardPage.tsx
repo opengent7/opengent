@@ -168,7 +168,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                   <XAxis dataKey="day" tickLine={false} axisLine={false} />
                   <YAxis tickLine={false} axisLine={false} width={32} />
                   <ChartTooltip content={<ChartTooltipContent />} />
-                  <Bar dataKey="hours" fill="var(--color-hours)" radius={4} />
+                  <Bar dataKey="hours" fill="var(--color-hours)" radius={4} maxBarSize={40} />
                 </BarChart>
               </ChartContainer>
             )}
@@ -229,8 +229,8 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                   width={96}
                 />
                 <ChartTooltip content={<ChartTooltipContent />} />
-                <Bar dataKey="cpu" fill="var(--color-cpu)" radius={4} />
-                <Bar dataKey="memory" fill="var(--color-memory)" radius={4} />
+                <Bar dataKey="cpu" fill="var(--color-cpu)" radius={4} maxBarSize={40} />
+                <Bar dataKey="memory" fill="var(--color-memory)" radius={4} maxBarSize={40} />
               </BarChart>
             </ChartContainer>
           )}

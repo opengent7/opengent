@@ -131,7 +131,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
       <div className="flex flex-col gap-2">
         <Button
           variant="link"
-          className="w-fit px-0 text-muted-foreground"
+          className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
           render={<Link to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: tenant }} />}
         >
           <ChevronLeftIcon data-icon="inline-start" />

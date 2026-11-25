@@ -158,7 +158,7 @@ function PlanCard({ plan }: PlanCardProps) {
           <FieldDescription>{t("platform:plans.allowRelayHelp")}</FieldDescription>
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button disabled={!dirty || !valid || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}

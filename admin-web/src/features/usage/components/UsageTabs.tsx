@@ -19,7 +19,7 @@ export function UsageTabs({ view, onChange }: UsageTabsProps) {
         if (next) onChange(next);
       }}
     >
-      <TabsList aria-label={t("tabs.label")}>
+      <TabsList variant="line" aria-label={t("tabs.label")}>
         {USAGE_VIEWS.map((value) => (
           <TabsTrigger key={value} value={value}>
             {t(`tabs.${value}`)}

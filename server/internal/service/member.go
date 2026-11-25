@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/notify"
+	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -45,12 +46,15 @@ type MemberService struct {
 	clock    clock.Clock
 	notifier Notifier
 	stops    InstanceStopper
+	limiter  SignupLimiter
 	logger   *slog.Logger
 }
 
-// NewMemberService 创建 MemberService。
-func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Clock, n Notifier, stops InstanceStopper, logger *slog.Logger) *MemberService {
-	return &MemberService{store: s, audit: rec, hasher: h, clock: c, notifier: n, stops: stops, logger: logger}
+// NewMemberService 创建 MemberService。limiter 按来源 IP 限制公开的接受邀请请求。
+func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Clock, n Notifier, stops InstanceStopper,
+	limiter SignupLimiter, logger *slog.Logger,
+) *MemberService {
+	return &MemberService{store: s, audit: rec, hasher: h, clock: c, notifier: n, stops: stops, limiter: limiter, logger: logger}
 }
 
 // TenantMember 是租户成员。
@@ -485,7 +489,12 @@ type AcceptResult struct {
 
 // Accept 接受邀请（公开）：为邀请邮箱创建本地账号并加入租户与指定项目。
 // 邀请之后该邮箱已注册时直接加入，不修改其密码（持有邀请令牌即证明能收到该邮箱的邮件）。
+// 接口公开且 Argon2id 代价高：先按 IP 限流，并且只在令牌有效、确实要创建账号时才计算密码哈希。
 func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResult, error) {
+	if ok, retry := s.limiter.Allow("accept-invitation:" + clientinfo.From(ctx).IP); !ok {
+		return nil, errs.New(errs.CodeRateLimited, "too many invitation requests").
+			WithDetails(map[string]any{"retry_after_seconds": int(retry.Seconds()) + 1})
+	}
 	name, err := domain.NormalizeName(in.Name)
 	if err != nil {
 		return nil, invalidArgument("name", err)
@@ -493,16 +502,16 @@ func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResu
 	if err := domain.ValidateNewPassword(in.Password, ""); err != nil {
 		return nil, weakPassword(err)
 	}
-	hash, err := s.hasher.Hash(in.Password)
-	if err != nil {
-		return nil, err
-	}
 	var res *AcceptResult
 	err = s.withInvitation(ctx, in.Token, func(q *sqlc.Queries, inv sqlc.GetInvitationByTokenHashRow) error {
 		res = &AcceptResult{TenantID: inv.TenantID, TenantSlug: inv.TenantSlug}
 		user, err := q.GetUserByEmail(ctx, inv.Email)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
+			hash, err := s.hasher.Hash(in.Password)
+			if err != nil {
+				return err
+			}
 			user, err = q.CreateUser(ctx, sqlc.CreateUserParams{
 				ID: ids.New(ids.User), Email: inv.Email, Name: name, PasswordHash: pgtype.Text{String: hash, Valid: true},
 			})

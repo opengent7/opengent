@@ -145,7 +145,7 @@ export function BuildImageDialog({
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="ghost" disabled={build.isPending} onClick={onClose}>
+          <Button variant="outline" disabled={build.isPending} onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

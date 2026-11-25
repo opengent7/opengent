@@ -56,7 +56,7 @@ export function SystemSettingsPage() {
         description={t("nav:descriptions.systemSettings")}
       />
       {query.isPending ? (
-        <Skeleton className="h-64 max-w-2xl" />
+        <Skeleton className="h-64" />
       ) : query.isError ? (
         <ErrorAlert error={query.error} />
       ) : (
@@ -99,7 +99,7 @@ function SettingsForm({ settings }: SettingsFormProps) {
   });
   const risky = sharesSite(settings.public_url, settings.env_domain);
   return (
-    <div className="flex max-w-2xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:system.domains")}</CardTitle>
@@ -160,7 +160,7 @@ function SettingsForm({ settings }: SettingsFormProps) {
             </div>
           </FieldGroup>
         </CardContent>
-        <CardFooter className="justify-end pt-4">
+        <CardFooter className="justify-end">
           <Button
             disabled={!dirty || !brandingValid(branding) || save.isPending}
             onClick={() => save.mutate()}

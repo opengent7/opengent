@@ -138,7 +138,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
       ? (error.details.model_provider_ids as string[])
       : null;
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("settings:security.title")}</CardTitle>
         <CardDescription>{t("settings:security.description")}</CardDescription>
@@ -309,7 +309,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
           <VisibilitySwitchesFields value={visibility} onChange={setVisibility} />
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={
             !dirty ||

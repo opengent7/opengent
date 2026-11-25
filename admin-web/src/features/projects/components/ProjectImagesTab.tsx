@@ -62,7 +62,7 @@ export function ProjectImagesTab({ tenant, project }: ProjectImagesTabProps) {
   const canEdit = useCan("project.manage", { projectId: project.id });
   return (
     <div className="flex flex-col gap-6">
-      <Card className="max-w-2xl">
+      <Card>
         <CardHeader>
           <CardTitle>{t("customImages:projectImages.defaultTitle")}</CardTitle>
           <CardDescription>{t("customImages:projectImages.defaultDescription")}</CardDescription>
@@ -223,7 +223,7 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
         </FieldGroup>
       </CardContent>
       {canEdit ? (
-        <CardFooter className="justify-end pt-4">
+        <CardFooter className="justify-end">
           <Button
             disabled={!dirty || save.isPending}
             onClick={() => {
@@ -294,7 +294,7 @@ function AvailableImages({ tenant, query }: AvailableImagesProps) {
   return (
     <section className="flex flex-col gap-3" aria-label={t("projectImages.availableTitle")}>
       <div className="flex flex-col gap-1">
-        <h2 className="text-sm font-semibold">{t("projectImages.availableTitle")}</h2>
+        <h2 className="text-base font-semibold">{t("projectImages.availableTitle")}</h2>
         <p className="text-xs text-muted-foreground">{t("projectImages.availableDescription")}</p>
       </div>
       <DataTable
@@ -372,7 +372,7 @@ function ProjectOwnImages({ tenant, project }: ProjectOwnImagesProps) {
     <section className="flex flex-col gap-3" aria-label={t("projectImages.ownTitle")}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h2 className="text-sm font-semibold">{t("projectImages.ownTitle")}</h2>
+          <h2 className="text-base font-semibold">{t("projectImages.ownTitle")}</h2>
           <p className="text-xs text-muted-foreground">{t("projectImages.ownDescription")}</p>
         </div>
         {canManage && !readOnly ? (

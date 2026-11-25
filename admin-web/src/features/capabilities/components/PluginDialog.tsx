@@ -107,7 +107,7 @@ export function PluginDialog({ tenant, onClose, onCreated }: PluginDialogProps) 
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

@@ -135,7 +135,7 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
           ))}
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => close(false)}>
+          <Button variant="outline" onClick={() => close(false)}>
             {t("common:actions.cancel")}
           </Button>
           <Button disabled={changed.length === 0 || save.isPending} onClick={() => save.mutate()}>

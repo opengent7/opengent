@@ -85,7 +85,7 @@ export function useInstanceActionUI(tenant: string, tenantId = tenant) {
             ))}
           </ToggleGroup>
           <DialogFooter>
-            <Button variant="ghost" onClick={close}>
+            <Button variant="outline" onClick={close}>
               {t("common:actions.cancel")}
             </Button>
             <Button
