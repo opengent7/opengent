@@ -1643,7 +1643,8 @@ export interface paths {
     /**
      * 接受邀请
      * @description 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-     *     成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+     *     成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+     *     `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
      */
     post: operations["acceptInvitation"];
     delete?: never;
@@ -3023,8 +3024,9 @@ export interface paths {
      *     注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
      *     `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
      *     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-     *     `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-     *     必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+     *     `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+     *     否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+     *     之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
      */
     post: operations["createSSHInstall"];
@@ -10732,7 +10734,7 @@ export interface components {
       private_key?: string;
       /** @description 登录密码（与 private_key 二选一）；只写不读 */
       password?: string;
-      /** @description 主机密钥指纹（`SHA256:...`）；省略时信任首次连接并记录 */
+      /** @description 主机密钥指纹（`SHA256:...`）；生产模式下首次安装必填，开发模式省略时信任首次连接并记录 */
       host_key_fingerprint?: string;
       /** @description 省略时为 `false`。安装完成后保留加密的凭据（重装与升级时使用） */
       keep_credential?: boolean;
@@ -18219,6 +18221,7 @@ export interface operations {
       };
       400: components["responses"]["Error"];
       410: components["responses"]["Error"];
+      429: components["responses"]["Error"];
     };
   };
   listAgents: {

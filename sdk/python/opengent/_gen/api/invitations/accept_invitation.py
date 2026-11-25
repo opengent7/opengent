@@ -60,6 +60,13 @@ def _parse_response(*, client: Union[AuthenticatedClient, Client], response: htt
 
         return response_410
 
+    if response.status_code == 429:
+        response_429 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_429
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -84,7 +91,8 @@ def sync_detailed(
     """ 接受邀请
 
      公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-    成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+    成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+    `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 
     Args:
         body (AcceptInvitationRequest):
@@ -118,7 +126,8 @@ def sync(
     """ 接受邀请
 
      公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-    成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+    成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+    `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 
     Args:
         body (AcceptInvitationRequest):
@@ -147,7 +156,8 @@ async def asyncio_detailed(
     """ 接受邀请
 
      公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-    成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+    成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+    `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 
     Args:
         body (AcceptInvitationRequest):
@@ -181,7 +191,8 @@ async def asyncio(
     """ 接受邀请
 
      公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
-    成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+    成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`、
+    `RATE_LIMITED`（按来源 IP 限流，`details.retry_after_seconds` 为建议等待秒数）。
 
     Args:
         body (AcceptInvitationRequest):

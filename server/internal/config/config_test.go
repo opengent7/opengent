@@ -157,6 +157,22 @@ func TestLoadServerProductionMode(t *testing.T) {
 		{"production with fixed admin password", map[string]string{
 			"OPENGENT_AUTH__SIGNING_KEY": key, "OPENGENT_BOOTSTRAP__ADMIN_PASSWORD": "a-strong-password",
 		}, false},
+		{"production rejects an empty app role", map[string]string{
+			"OPENGENT_AUTH__SIGNING_KEY": key, "OPENGENT_BOOTSTRAP__INITIAL_PASSWORD_FILE": "/tmp/pw", "OPENGENT_DATABASE__APP_ROLE": "",
+		}, true},
+		{"production rejects unsandboxed multi-tenant builds", map[string]string{
+			"OPENGENT_AUTH__SIGNING_KEY": key, "OPENGENT_BOOTSTRAP__INITIAL_PASSWORD_FILE": "/tmp/pw",
+			"OPENGENT_IMAGE_BUILD__ENABLED": "true", "OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS": "false",
+		}, true},
+		{"production allows unsandboxed single-tenant builds", map[string]string{
+			"OPENGENT_AUTH__SIGNING_KEY": key, "OPENGENT_BOOTSTRAP__INITIAL_PASSWORD_FILE": "/tmp/pw",
+			"OPENGENT_IMAGE_BUILD__ENABLED": "true", "OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS": "false",
+			"OPENGENT_IMAGE_BUILD__ALLOW_TENANT_BUILDERS": "true",
+		}, false},
+		{"development allows an empty app role and unsandboxed builds", map[string]string{
+			"OPENGENT_MODE": "development", "OPENGENT_DATABASE__APP_ROLE": "",
+			"OPENGENT_IMAGE_BUILD__ENABLED": "true", "OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS": "false",
+		}, false},
 		{"development allows ephemeral key and logged password", map[string]string{
 			"OPENGENT_MODE": "development",
 		}, false},
@@ -218,7 +234,7 @@ func TestGatewayCacheValidation(t *testing.T) {
 	base := func() Gateway {
 		return Gateway{
 			Mode: ModeProduction, HTTP: GatewayHTTP{ShutdownTimeout: time.Second},
-			Database: Database{URL: "postgres://u:p@localhost/db", MaxConns: 1}, //nolint:gosec // 测试用连接串
+			Database: Database{URL: "postgres://u:p@localhost/db", MaxConns: 1, AppRole: "opengent_app"}, //nolint:gosec // 测试用连接串
 		}
 	}
 	cases := []struct {
@@ -243,6 +259,8 @@ func TestGatewayCacheValidation(t *testing.T) {
 		}, "tunnel.control_advertise_addr"},
 		{"bad advertised address", func(g *Gateway) { g.Tunnel.ControlAdvertiseAddr = "10.42.0.17" }, "host:port"},
 		{"unknown driver", func(g *Gateway) { g.Cache.Driver = "memcached" }, "cache.driver"},
+		{"production without an app role", func(g *Gateway) { g.Database.AppRole = "" }, "database.app_role"},
+		{"development without an app role", func(g *Gateway) { g.Mode, g.Database.AppRole = ModeDevelopment, "" }, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -130,6 +130,12 @@ func TestSSHInstall(t *testing.T) {
 	expect(t, install(w.memberB, target, body, h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, install(w.adminA, docker, body, h), http.StatusConflict, "INVALID_STATE")
 	expect(t, install(w.adminA, target, map[string]any{"host": host, "username": "ubuntu"}, h), http.StatusBadRequest, "INVALID_ARGUMENT")
+	// 非开发模式不做首次信任：主机密钥指纹必填（之前没有为该主机记录过指纹）。
+	if r := install(w.adminA, target, body, h); r.status != http.StatusBadRequest ||
+		r.body["error"].(map[string]any)["details"].(map[string]any)["field"] != "host_key_fingerprint" {
+		t.Fatalf("install without a fingerprint in production mode: %d %v", r.status, r.body)
+	}
+	body["host_key_fingerprint"] = srv.fingerprint
 
 	r := install(w.adminA, target, body, h)
 	expect(t, r, http.StatusAccepted, "")

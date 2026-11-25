@@ -126,8 +126,9 @@ def sync_detailed(
     注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
     `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-    `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-    必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+    `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+    否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+    之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALI
     D_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 
@@ -175,8 +176,9 @@ def sync(
     注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
     `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-    `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-    必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+    `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+    否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+    之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALI
     D_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 
@@ -219,8 +221,9 @@ async def asyncio_detailed(
     注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
     `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-    `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-    必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+    `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+    否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+    之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALI
     D_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 
@@ -268,8 +271,9 @@ async def asyncio(
     注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
     `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
-    `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
-    必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+    `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致。之前已为同一主机记录过指纹时可以省略，沿用记录的指纹；
+    否则生产模式下必填（`INVALID_ARGUMENT`，`details.field = host_key_fingerprint`），只有开发模式才信任首次连接的主机密钥并记录下来，
+    之后对同一主机的安装必须一致。同一目标同时只能有一个进行中的安装（`409`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALI
     D_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 

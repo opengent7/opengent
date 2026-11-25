@@ -28,7 +28,7 @@ class SSHInstallRequest:
             port (Union[Unset, int]): 省略时为 22。
             private_key (Union[Unset, str]): PEM / OpenSSH 格式私钥（与 password 二选一）；只写不读
             password (Union[Unset, str]): 登录密码（与 private_key 二选一）；只写不读
-            host_key_fingerprint (Union[Unset, str]): 主机密钥指纹（`SHA256:...`）；省略时信任首次连接并记录
+            host_key_fingerprint (Union[Unset, str]): 主机密钥指纹（`SHA256:...`）；生产模式下首次安装必填，开发模式省略时信任首次连接并记录
             keep_credential (Union[Unset, bool]): 省略时为 `false`。安装完成后保留加密的凭据（重装与升级时使用）
      """
 

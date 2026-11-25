@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
 // 端口预览（M6 P）：所有者经独立预览域名访问实例内端口；Gateway 以 ALPN / SNI 告诉 Runtime Agent 目标端口。
@@ -80,6 +82,19 @@ func TestPortPreview(t *testing.T) {
 	}
 	if resp, _ := gwRequest(t, gw, http.MethodPost, previewHost, "/api/save", cookie); resp.StatusCode != http.StatusOK {
 		t.Fatalf("preview POST with cookie: %d", resp.StatusCode)
+	}
+	// 其他实例的预览子域与本预览同站，SameSite=Lax 挡不住：凭 Cookie 的跨源状态变更请求与 WebSocket 升级被拒绝。
+	sibling := map[string]string{"Cookie": cookie["Cookie"], "Origin": "https://5173-" + ids.New(ids.Instance) + "." + previewDomain}
+	if resp, _ := gwRequest(t, gw, http.MethodPost, previewHost, "/api/save", sibling); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin preview POST with cookie: %d", resp.StatusCode)
+	}
+	sibling["Upgrade"], sibling["Connection"] = "websocket", "Upgrade"
+	if resp, _ := gwRequest(t, gw, http.MethodGet, previewHost, "/ws", sibling); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin preview websocket with cookie: %d", resp.StatusCode)
+	}
+	sameOrigin := map[string]string{"Cookie": cookie["Cookie"], "Origin": "https://" + previewHost, "Sec-Fetch-Site": "same-origin"}
+	if resp, _ := gwRequest(t, gw, http.MethodPost, previewHost, "/api/save", sameOrigin); resp.StatusCode != http.StatusOK {
+		t.Fatalf("same-origin preview POST with cookie: %d", resp.StatusCode)
 	}
 	// Cookie 绑定端口：换一个端口无效；没有凭据时 401；平台请求头也可以（被剥离）。
 	other := "5174-" + inst + "." + previewDomain
