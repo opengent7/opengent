@@ -4,7 +4,11 @@
     "config": "配置",
     "governance": "治理",
     "platform": "平台管理",
-    "resources": "资源"
+    "resources": "资源",
+    "tenancy": "租户与用户",
+    "capacity": "套餐与资源",
+    "runtime": "Agent 与运行时",
+    "system": "安全与系统"
   },
   "items": {
     "usage": "用量",

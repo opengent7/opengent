@@ -53,7 +53,7 @@ export function SpecSummary({ spec }: SpecSummaryProps) {
           <dt className="text-muted-foreground">{t("spec.files")}</dt>
           <dd className="flex flex-col gap-2">
             {files.map((f) => (
-              <details key={f.path} className="rounded-md border px-3 py-2">
+              <details key={f.path} className="rounded-md bg-muted/40 px-3 py-2">
                 <summary className="cursor-pointer font-mono text-xs">
                   {f.path} <span className="text-muted-foreground">{f.mode ?? "0644"}</span>
                 </summary>

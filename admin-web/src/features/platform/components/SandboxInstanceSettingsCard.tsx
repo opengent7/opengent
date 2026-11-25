@@ -54,7 +54,7 @@ export function SandboxInstanceSettingsCard() {
   const { t } = useTranslation("sandboxSwitches");
   const query = useQuery(sandboxInstanceSettingsQuery());
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("settings.title")}</CardTitle>
         <CardDescription>{t("settings.description")}</CardDescription>
@@ -140,7 +140,7 @@ function SandboxInstanceForm({ settings }: SandboxInstanceFormProps) {
           </Field>
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button disabled={!dirty || !valid || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}

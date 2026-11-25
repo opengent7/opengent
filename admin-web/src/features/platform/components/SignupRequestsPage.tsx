@@ -126,6 +126,7 @@ export function SignupRequestsPage({ search }: SignupRequestsPageProps) {
         empty={{ icon: UsersIcon, title: t("platform:signupRequests.empty") }}
         toolbar={
           <OptionSelect
+            className="w-48"
             label={t("platform:signupRequests.status")}
             value={search.status}
             options={[

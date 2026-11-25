@@ -48,15 +48,15 @@ export function ImageBuildSettings() {
   const query = useQuery(imageBuildSettingsQuery());
   return (
     <div className="flex flex-col gap-6">
-      <Alert className="max-w-2xl">
+      <Alert>
         <InfoIcon />
         <AlertTitle>{t("platform:imageBuild.deploymentTitle")}</AlertTitle>
         <AlertDescription>{t("platform:imageBuild.deployment")}</AlertDescription>
       </Alert>
       {query.isPending ? (
-        <Skeleton className="h-96 max-w-2xl" aria-busy="true" />
+        <Skeleton className="h-96" aria-busy="true" />
       ) : query.isError ? (
-        <ErrorAlert error={query.error} className="max-w-2xl" />
+        <ErrorAlert error={query.error} />
       ) : (
         <SettingsForm key={JSON.stringify(query.data)} settings={query.data} />
       )}
@@ -78,7 +78,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
     success: t("settings:saved"),
   });
   return (
-    <div className="flex max-w-2xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       {save.error ? <ErrorAlert error={save.error} /> : null}
       <Card>
         <CardHeader>

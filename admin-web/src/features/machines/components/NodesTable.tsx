@@ -35,6 +35,8 @@ type NodesTableProps = {
   showTarget?: boolean;
   targetId?: string;
   empty: { title: string; description?: string; action?: React.ReactNode };
+  /** 表格上方左侧的操作（如"添加节点"），与列显示按钮同一行。 */
+  toolbar?: React.ReactNode;
 };
 
 /** 节点列表：状态、版本、部署形态、资源、实例数、心跳、沙箱运行时；封锁 / 解除封锁、排空、移除（需求文档 §10.2.2）。 */
@@ -47,6 +49,7 @@ export function NodesTable({
   showTarget,
   targetId,
   empty,
+  toolbar,
 }: NodesTableProps) {
   const { t } = useTranslation(["machines", "common"]);
   const [removing, setRemoving] = useState<Node | null>(null);
@@ -253,6 +256,7 @@ export function NodesTable({
         onRetry={onRetry}
         getRowId={(n) => n.id}
         defaultHidden={["agent", "sandbox"]}
+        toolbar={toolbar}
         empty={{ icon: CpuIcon, ...empty }}
       />
       <ConfirmDialog

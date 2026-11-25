@@ -41,7 +41,7 @@ export function BrandingCard({ tenant }: BrandingCardProps) {
   const upload = (body: BrandAssetUpload) =>
     api.branding.createTenantBrandAsset({ path: { tenant: tenant.slug }, body });
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("settings:branding.title")}</CardTitle>
         <CardDescription>{t("settings:branding.description")}</CardDescription>
@@ -49,7 +49,7 @@ export function BrandingCard({ tenant }: BrandingCardProps) {
       <CardContent>
         <BrandingFields value={b} onChange={setB} fallbackName={tenant.name} upload={upload} />
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={!dirty || !brandingValid(b) || save.isPending}
           onClick={() => save.mutate()}

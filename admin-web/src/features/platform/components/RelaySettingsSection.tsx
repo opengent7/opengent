@@ -42,7 +42,7 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
  */
 export function RelaySettingsSection() {
   const query = useQuery(relaySettingsQuery());
-  if (query.isPending) return <Skeleton className="h-48 max-w-2xl" />;
+  if (query.isPending) return <Skeleton className="h-48" />;
   if (query.isError) return <ErrorAlert error={query.error} />;
   return (
     <>
@@ -68,7 +68,7 @@ export function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
     success: t("settings:saved"),
   });
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("platform:relay.title")}</CardTitle>
         <CardDescription>
@@ -107,7 +107,7 @@ export function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
           </Field>
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}
@@ -204,7 +204,7 @@ export function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
     },
   ];
   return (
-    <Card className="max-w-4xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("platform:relay.renewalsTitle")}</CardTitle>
         <CardDescription>{t("platform:relay.renewalsDescription")}</CardDescription>

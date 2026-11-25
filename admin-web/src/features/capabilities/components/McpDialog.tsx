@@ -205,7 +205,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
                   <FieldLabel>{t("capabilities:mcp.install")}</FieldLabel>
                   <div className="flex flex-wrap gap-2">
                     <OptionSelect
-                      className="w-28"
+                      className="w-auto min-w-28"
                       label={t("capabilities:mcp.installType")}
                       value={install?.type ?? NO_INSTALL}
                       options={[
@@ -323,7 +323,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
           </FieldGroup>
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

@@ -26,7 +26,7 @@ export function ProjectQuotaTab({ tenant, project }: ProjectQuotaTabProps) {
   const query = useQuery(projectQuotaQuery(tenant, project.id));
   const [editing, setEditing] = useState(false);
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader className="flex flex-row items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
           <CardTitle>{t("config:quotas.projectsTitle")}</CardTitle>

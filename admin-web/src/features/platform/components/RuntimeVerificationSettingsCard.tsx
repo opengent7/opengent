@@ -89,7 +89,7 @@ export function RuntimeVerificationSettingsCard({
   });
   const error = save.error ?? tenants.query.error ?? projects.error ?? users.error;
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("platform:verification.settingsTitle")}</CardTitle>
         <CardDescription>{t("platform:verification.settingsHelp")}</CardDescription>

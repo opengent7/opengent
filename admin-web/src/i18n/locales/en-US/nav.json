@@ -4,7 +4,11 @@
     "config": "Configuration",
     "governance": "Governance",
     "platform": "Platform",
-    "resources": "Resources"
+    "resources": "Resources",
+    "tenancy": "Tenants & users",
+    "capacity": "Plans & capacity",
+    "runtime": "Agents & runtime",
+    "system": "Security & system"
   },
   "items": {
     "usage": "Usage",

@@ -211,7 +211,7 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
           </FieldGroup>
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

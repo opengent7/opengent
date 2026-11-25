@@ -57,7 +57,7 @@ export function ReasonDialog({
           />
         </Field>
         <DialogFooter>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
             {t("actions.cancel")}
           </Button>
           <Button

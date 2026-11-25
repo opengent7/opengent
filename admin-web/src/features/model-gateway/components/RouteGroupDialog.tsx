@@ -151,7 +151,7 @@ export function RouteGroupDialog({ tenant, initial, onClose, onSaved }: RouteGro
             </Field>
           </FieldGroup>
           <DialogFooter className="mt-6">
-            <Button type="button" variant="ghost" disabled={save.isPending} onClick={onClose}>
+            <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
               {t("common:actions.cancel")}
             </Button>
             <Button type="submit" disabled={save.isPending}>

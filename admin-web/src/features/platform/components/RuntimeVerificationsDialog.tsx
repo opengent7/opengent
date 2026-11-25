@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -35,12 +34,12 @@ export function RuntimeVerificationsDialog({ version, onClose }: RuntimeVerifica
               id: "report",
               header: t("platform:verification.report"),
               cell: ({ row }) => (
-                <Card>
-                  <CardHeader>
-                    <CardTitle>
+                <div className="flex flex-col gap-3 py-1 whitespace-normal">
+                  <div className="flex flex-col gap-1">
+                    <div>
                       <StatusBadge kind="verification" status={row.original.status} />
-                    </CardTitle>
-                    <CardDescription>
+                    </div>
+                    <p className="text-muted-foreground">
                       {formatDateTime(row.original.created_at)}
                       {row.original.finished_at
                         ? t("platform:verification.finished", {
@@ -52,9 +51,9 @@ export function RuntimeVerificationsDialog({ version, onClose }: RuntimeVerifica
                             duration: formatNumber(row.original.report.duration_ms),
                           })
                         : null}
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="flex flex-col gap-3">
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-3">
                     {row.original.error ? (
                       <p className="text-destructive">
                         {t("platform:verification.failure", { error: row.original.error })}
@@ -79,8 +78,8 @@ export function RuntimeVerificationsDialog({ version, onClose }: RuntimeVerifica
                         ))}
                       </dl>
                     )}
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
               ),
             },
           ]}

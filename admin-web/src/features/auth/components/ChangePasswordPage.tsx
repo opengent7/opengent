@@ -88,7 +88,7 @@ export function ChangePasswordPage({ forced }: ChangePasswordPageProps) {
                 {forced ? t("auth:changePassword.forced") : t("auth:changePassword.description")}
               </CardDescription>
             </CardHeader>
-            <CardContent className="pt-4">
+            <CardContent>
               <FieldGroup>
                 {error ? <ErrorAlert error={error} /> : null}
                 <Field data-invalid={Boolean(errors.current)}>
@@ -128,7 +128,7 @@ export function ChangePasswordPage({ forced }: ChangePasswordPageProps) {
                 </Field>
               </FieldGroup>
             </CardContent>
-            <CardFooter className="flex justify-between gap-2 pt-4">
+            <CardFooter className="flex justify-between gap-2">
               {forced ? (
                 <Button type="button" variant="ghost" onClick={onSignOut}>
                   {t("common:actions.signOut")}

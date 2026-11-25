@@ -95,7 +95,7 @@ export function CredentialDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !isSubmitting && close()}>
-      <DialogContent className="sm:max-w-md" showCloseButton={false}>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description ?? t("apiTokens:once.warning")}</DialogDescription>
@@ -193,7 +193,7 @@ export function CredentialDialog({
               </Field>
             ) : null}
             <DialogFooter>
-              <Button type="button" variant="ghost" disabled={isSubmitting} onClick={close}>
+              <Button type="button" variant="outline" disabled={isSubmitting} onClick={close}>
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={isSubmitting}>

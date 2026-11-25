@@ -69,7 +69,7 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
   };
 
   return (
-    <Card>
+    <Card className="flex-1">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           {t("logs.title")}
@@ -101,7 +101,7 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      <CardContent className="flex flex-1 flex-col gap-3">
         {log.phase === "error" ? (
           <ErrorAlert error={log.error} message={imageErrorMessage(log.error, "logs")} />
         ) : null}
@@ -113,7 +113,7 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
             role="log"
             aria-label={t("logs.title")}
             tabIndex={0}
-            className="h-[28rem] overflow-auto rounded-md bg-muted p-3 font-mono text-xs/relaxed break-all whitespace-pre-wrap"
+            className="h-[28rem] overflow-auto xl:h-auto xl:min-h-[28rem] xl:flex-1 xl:basis-0 rounded-md bg-muted p-3 font-mono text-xs/relaxed break-all whitespace-pre-wrap"
           >
             {text || <span className="text-muted-foreground">{t("logs.empty")}</span>}
           </pre>

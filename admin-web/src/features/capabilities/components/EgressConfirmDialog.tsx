@@ -111,7 +111,7 @@ export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressC
           </ul>
         )}
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.close")}
           </Button>
           <Button

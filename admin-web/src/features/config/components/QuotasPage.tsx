@@ -106,7 +106,7 @@ function TenantCard({ tenant }: TenantScopedProps) {
             placeholders={q.member_defaults}
           />
         </CardContent>
-        <CardFooter className="justify-end pt-4">
+        <CardFooter className="justify-end">
           <Button
             disabled={!draft || !quotaValid(draft) || save.isPending}
             onClick={() => draft && save.mutate(draft)}

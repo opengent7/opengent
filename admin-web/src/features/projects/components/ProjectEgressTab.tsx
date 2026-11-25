@@ -26,12 +26,12 @@ export function ProjectEgressTab({ tenant, project }: ProjectEgressTabProps) {
   return (
     <div className="flex flex-col gap-6">
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium">{t("egress.projectRules")}</h2>
+        <h2 className="text-base font-semibold">{t("egress.projectRules")}</h2>
         <EgressRulesTable tenant={tenant} projectId={project.id} />
       </section>
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-medium">{t("egress.tabs.requests")}</h2>
+          <h2 className="text-base font-semibold">{t("egress.tabs.requests")}</h2>
           <Button size="sm" variant="outline" onClick={() => setRequesting(true)}>
             <SendIcon data-icon="inline-start" />
             {t("egress.request")}

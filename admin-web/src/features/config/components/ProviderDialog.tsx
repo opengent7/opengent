@@ -230,7 +230,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
           </FieldGroup>
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

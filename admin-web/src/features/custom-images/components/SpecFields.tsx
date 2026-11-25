@@ -103,7 +103,7 @@ export function SpecFields() {
         <FieldDescription>{t("customImages:spec.filesHelp")}</FieldDescription>
         <div className="flex flex-col gap-3">
           {files.fields.map((f, i) => (
-            <div key={f.id} className="flex flex-col gap-2 rounded-lg border p-3">
+            <div key={f.id} className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3">
               <div className="flex items-start gap-2">
                 <Input
                   aria-label={t("customImages:spec.filePath", { n: i + 1 })}

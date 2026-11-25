@@ -42,6 +42,7 @@ export function UploadArtifactDialog({
   const input = useRef<HTMLInputElement>(null);
   const [platform, setPlatform] = useState<Platform>("linux-x64");
   const [file, setFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
   const tooBig = file !== null && file.size > MAX_ARTIFACT_BYTES;
   const upload = useApiMutation({
     mutationFn: () => uploadAgentArtifact(agentKey, version, platform, file!),
@@ -77,18 +78,37 @@ export function UploadArtifactDialog({
               aria-label={t("platform:agents.artifacts.chooseFile")}
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
-            <Button variant="outline" className="self-start" onClick={() => input.current?.click()}>
-              <FileArchiveIcon data-icon="inline-start" />
-              {file
-                ? `${file.name} · ${formatBytes(file.size)}`
-                : t("platform:agents.artifacts.chooseFile")}
-            </Button>
+            <div
+              role="button"
+              tabIndex={0}
+              className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center transition-colors ${dragging ? "border-primary bg-primary/10" : "border-border hover:border-primary/60 hover:bg-muted/40"}`}
+              onClick={() => input.current?.click()}
+              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                setFile(e.dataTransfer.files[0] ?? null);
+              }}
+            >
+              <FileArchiveIcon className="size-6 text-muted-foreground" />
+              <span className="text-sm font-medium">
+                {file ? file.name : t("platform:agents.artifacts.chooseFile")}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {file ? formatBytes(file.size) : t("platform:agents.artifacts.fileHelp")}
+              </span>
+            </div>
             <FieldDescription>{t("platform:agents.artifacts.fileHelp")}</FieldDescription>
             {tooBig ? <FieldError>{t("platform:agents.artifacts.tooBig")}</FieldError> : null}
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

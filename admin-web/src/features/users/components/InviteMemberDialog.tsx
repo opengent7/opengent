@@ -197,7 +197,7 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
                 </FieldSet>
               ) : null}
               <DialogFooter>
-                <Button type="button" variant="ghost" onClick={() => close(false)}>
+                <Button type="button" variant="outline" onClick={() => close(false)}>
                   {t("common:actions.cancel")}
                 </Button>
                 <Button type="submit" disabled={invite.isPending}>

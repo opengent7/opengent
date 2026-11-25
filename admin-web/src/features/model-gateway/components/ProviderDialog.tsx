@@ -775,7 +775,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
             </FieldGroup>
           </div>
           <DialogFooter className="mt-6">
-            <Button type="button" variant="ghost" disabled={save.isPending} onClick={onClose}>
+            <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
               {t("common:actions.cancel")}
             </Button>
             <Button type="submit" disabled={save.isPending || !attested}>

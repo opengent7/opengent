@@ -55,6 +55,7 @@ export function VersionDialog({
   const [file, setFile] = useState<File | null>(null);
   const [git, setGit] = useState<GitSource>({ url: "" });
   const [error, setError] = useState<unknown>(null);
+  const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const secrets = useQuery({
     ...secretsQuery(tenant, { scope: "tenant" }),
@@ -103,16 +104,31 @@ export function VersionDialog({
                   aria-label={t("capabilities:version.chooseZip")}
                   onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 />
-                <Button
-                  variant="outline"
-                  className="self-start"
+                <div
+                  role="button"
+                  tabIndex={0}
+                  className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center transition-colors ${dragging ? "border-primary bg-primary/10" : "border-border hover:border-primary/60 hover:bg-muted/40"}`}
                   onClick={() => input.current?.click()}
+                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current?.click()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragging(false);
+                    setFile(e.dataTransfer.files[0] ?? null);
+                  }}
                 >
-                  <FileArchiveIcon data-icon="inline-start" />
-                  {file
-                    ? `${file.name} · ${formatBytes(file.size)}`
-                    : t("capabilities:version.chooseZip")}
-                </Button>
+                  <FileArchiveIcon className="size-6 text-muted-foreground" />
+                  <span className="text-sm font-medium">
+                    {file ? file.name : t("capabilities:version.chooseZip")}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {file ? formatBytes(file.size) : t(`capabilities:version.zipHelp.${kind}`)}
+                  </span>
+                </div>
                 <FieldDescription>{t(`capabilities:version.zipHelp.${kind}`)}</FieldDescription>
                 {tooBig ? <FieldError>{t("capabilities:version.tooBig")}</FieldError> : null}
               </Field>
@@ -191,7 +207,7 @@ export function VersionDialog({
           </TabsContent>
         </Tabs>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

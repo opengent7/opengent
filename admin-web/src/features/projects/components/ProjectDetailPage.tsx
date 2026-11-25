@@ -46,7 +46,7 @@ export function ProjectDetailPage({
       <div className="flex flex-col gap-2">
         <Button
           variant="link"
-          className="w-fit px-0 text-muted-foreground"
+          className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
           render={<Link to="/t/$tenantSlug/projects" params={{ tenantSlug: tenant }} />}
         >
           <ChevronLeftIcon data-icon="inline-start" />
@@ -58,7 +58,7 @@ export function ProjectDetailPage({
           <ErrorAlert error={query.error} />
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-xl font-semibold tracking-tight">{query.data.name}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">{query.data.name}</h1>
             <StatusBadge kind="project" status={query.data.status} />
             <span className="font-mono text-xs text-muted-foreground">{query.data.slug}</span>
           </div>
@@ -69,7 +69,7 @@ export function ProjectDetailPage({
           value={tab}
           onValueChange={(v) => void navigate({ search: { tab: v as ProjectTab }, replace: true })}
         >
-          <TabsList>
+          <TabsList variant="line">
             {PROJECT_TABS.map((x) => (
               <TabsTrigger key={x} value={x}>
                 {t(`projects:tabs.${x}`)}

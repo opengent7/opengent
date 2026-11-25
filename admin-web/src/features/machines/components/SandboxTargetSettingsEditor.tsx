@@ -100,7 +100,7 @@ export function SandboxTargetSettingsEditor({
     success: t("machines:targetSettings.saved"),
   });
   return (
-    <div className="flex flex-col gap-3 rounded-md border p-3">
+    <div className="flex flex-col gap-3">
       <div>
         <p className="text-xs font-medium">{t("machines:targetSettings.title")}</p>
         <p className="text-xs text-muted-foreground">{t("machines:targetSettings.description")}</p>

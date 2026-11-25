@@ -166,7 +166,7 @@ function ScanSummaryCard({ tenant, build: b, report, canManage }: ScanSummaryCar
             {waive.kind === "available" || waive.kind === "disabled" ? (
               <Button
                 size="sm"
-                variant="destructive"
+                variant="destructive-outline"
                 disabled={waive.kind === "disabled"}
                 onClick={() => setWaiving(true)}
               >
@@ -299,7 +299,7 @@ function ScanAlerts({ summary, status, waive }: ScanAlertsProps) {
 function SeverityMatrix({ summary }: { summary: ScanSummary }) {
   const { t } = useTranslation(["customImages", "status"]);
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="overflow-x-auto">
       <table className="w-full text-sm" aria-label={t("customImages:scan.summary")}>
         <thead>
           <tr className="border-b text-xs text-muted-foreground">
@@ -442,7 +442,7 @@ function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps)
   return (
     <section className="flex flex-col gap-3" aria-label={t("customImages:findings.title")}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-medium">{t("customImages:findings.title")}</h2>
+        <h2 className="text-base font-semibold">{t("customImages:findings.title")}</h2>
         <p className="text-xs text-muted-foreground tabular-nums">
           {report.truncated
             ? t("customImages:findings.truncated", {

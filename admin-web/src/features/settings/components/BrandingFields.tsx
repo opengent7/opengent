@@ -76,7 +76,7 @@ export function BrandingFields({
           <input
             type="color"
             aria-label={t("settings:branding.pickColor")}
-            className="size-7 shrink-0 cursor-pointer rounded-md border bg-transparent"
+            className="size-8 shrink-0 cursor-pointer rounded-md border bg-transparent"
             value={parseHex(color) ? color : "#000000"}
             onChange={(e) => setB({ ...b, primary_color: e.target.value })}
           />

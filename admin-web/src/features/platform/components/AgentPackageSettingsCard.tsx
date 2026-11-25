@@ -249,7 +249,7 @@ export function AgentPackageSettingsForm({ settings }: AgentPackageSettingsFormP
           ))}
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={!dirty || save.isPending || (form.start_wait === "bounded" && !secondsValid)}
           onClick={() => save.mutate()}

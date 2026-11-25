@@ -462,7 +462,7 @@ export function ConnectTargetWizard({
 
         <DialogFooter>
           {step !== "install" && index > 0 ? (
-            <Button variant="ghost" onClick={() => setStep(steps[index - 1]!)}>
+            <Button variant="outline" onClick={() => setStep(steps[index - 1]!)}>
               {t("common:actions.back")}
             </Button>
           ) : null}

@@ -59,7 +59,7 @@ export function PublishedBuildsCard({ tenant, image }: PublishedBuildsCardProps)
         ) : rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("customImages:targets.noRuntimes")}</p>
         ) : (
-          <div className="overflow-hidden rounded-lg border">
+          <div className="overflow-hidden">
             <Table aria-label={t("customImages:targets.table")}>
               <TableHeader>
                 <TableRow>

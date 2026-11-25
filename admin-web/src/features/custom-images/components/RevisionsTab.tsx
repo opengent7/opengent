@@ -313,7 +313,7 @@ export function RejectDialog({ tenant, image, revision, onClose }: RejectDialogP
             </Field>
           </FieldGroup>
           <DialogFooter className="mt-6">
-            <Button type="button" variant="ghost" disabled={reject.isPending} onClick={onClose}>
+            <Button type="button" variant="outline" disabled={reject.isPending} onClick={onClose}>
               {t("common:actions.cancel")}
             </Button>
             <Button type="submit" variant="destructive" disabled={reject.isPending}>

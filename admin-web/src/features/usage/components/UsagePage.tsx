@@ -216,7 +216,7 @@ function ResourceUsagePage({
       {valid ? (
         <>
           {totals && !report.isError ? (
-            <section aria-label={t("totals")} className="grid gap-3 sm:grid-cols-4 xl:grid-cols-8">
+            <section aria-label={t("totals")} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {(filters.group_by === "custom_image" ? IMAGE_METRICS : METRICS).map((metric) => (
                 <Card key={metric} size="sm">
                   <CardHeader>

@@ -53,7 +53,7 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
     onSuccess: () => setCurrentTimeZone(me.user.timezone, zone),
   });
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("settings:general.title")}</CardTitle>
         <CardDescription>{t("settings:general.description")}</CardDescription>
@@ -96,7 +96,7 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
           </div>
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={!dirty || name.trim() === "" || save.isPending}
           onClick={() => save.mutate()}

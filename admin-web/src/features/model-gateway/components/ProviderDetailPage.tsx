@@ -49,7 +49,7 @@ export function ProviderDetailPage(props: ProviderDetailPageProps) {
     <div className="flex flex-col gap-6">
       <Button
         variant="link"
-        className="w-fit px-0 text-muted-foreground"
+        className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
         render={
           <Link to="/t/$tenantSlug/config/model-gateway" params={{ tenantSlug: props.tenant }} />
         }
@@ -92,7 +92,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold tracking-tight">{p.name}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{p.name}</h1>
           <ProviderKindBadge kind={p.provider_kind} />
           <StatusBadge kind="gatewayProvider" status={p.status} />
           <span className="text-xs text-muted-foreground">
@@ -115,7 +115,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
       <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
       {external ? <ExternalUsageCard tenant={tenant} provider={p} /> : null}
       <Tabs value={current} onValueChange={(v) => onTabChange(v as ProviderTab)}>
-        <TabsList>
+        <TabsList variant="line">
           {tabs.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`modelGateway:providerTabs.${x}`)}

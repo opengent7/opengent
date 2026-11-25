@@ -58,7 +58,7 @@ export function ModelGatewaySettingsCard() {
   const { t } = useTranslation("gatewaySwitches");
   const query = useQuery(modelGatewaySettingsQuery());
   return (
-    <Card className="max-w-2xl" data-testid="model-gateway-settings">
+    <Card data-testid="model-gateway-settings">
       <CardHeader>
         <CardTitle>{t("platformSettings.title")}</CardTitle>
         <CardDescription>{t("platformSettings.description")}</CardDescription>
@@ -130,7 +130,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
           </Field>
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}

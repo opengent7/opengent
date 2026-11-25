@@ -98,7 +98,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
       <div className="flex flex-col gap-2">
         <Button
           variant="link"
-          className="w-fit px-0 text-muted-foreground"
+          className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
           render={
             managePool ? (
               <Link to="/platform/pool" />
@@ -116,7 +116,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
           <ErrorAlert error={query.error} />
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-xl font-semibold tracking-tight">{query.data.name}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">{query.data.name}</h1>
             <StatusBadge kind="target" status={query.data.status} />
             <span className="text-xs text-muted-foreground">
               {t(`machines:types.${query.data.type}`)}
@@ -132,7 +132,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
       {query.data && readOnly ? <PoolTargetCard target={query.data} /> : null}
       {query.data && !readOnly ? (
         <Tabs value={current} onValueChange={(v) => onTabChange(v as TargetTab)}>
-          <TabsList>
+          <TabsList variant="line">
             {tabs.map((x) => (
               <TabsTrigger key={x} value={x}>
                 {t(`machines:tabs.${x}`)}
@@ -152,18 +152,6 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
             {query.data.type === "sandbox" && query.data.sandbox?.egress_mode !== "platform" ? (
               <EgressReapplyCard tenant={tenant} targetId={targetId} />
             ) : null}
-            {query.data.access_mode !== "api" &&
-            query.data.type !== "sandbox" &&
-            (query.data.type !== "kubernetes" || (nodes.data && nodes.data.items.length === 0)) ? (
-              <div>
-                <Button size="sm" onClick={() => setAddNode(true)}>
-                  <PlusIcon data-icon="inline-start" />
-                  {query.data.type === "kubernetes"
-                    ? t("machines:wizard.issue")
-                    : t("machines:addNode")}
-                </Button>
-              </div>
-            ) : null}
             {query.data.type === "sandbox" ? null : (
               <NodesTable
                 tenant={tenant}
@@ -172,6 +160,18 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
                 isPending={nodes.isPending}
                 error={nodes.error}
                 onRetry={() => void nodes.refetch()}
+                toolbar={
+                  query.data.access_mode !== "api" &&
+                  (query.data.type !== "kubernetes" ||
+                    (nodes.data && nodes.data.items.length === 0)) ? (
+                    <Button size="sm" onClick={() => setAddNode(true)}>
+                      <PlusIcon data-icon="inline-start" />
+                      {query.data.type === "kubernetes"
+                        ? t("machines:wizard.issue")
+                        : t("machines:addNode")}
+                    </Button>
+                  ) : null
+                }
                 empty={{
                   title: t("machines:emptyNodes.title"),
                   description:
@@ -236,12 +236,12 @@ function PoolTargetCard({ target }: PoolTargetCardProps) {
     },
   ];
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("pool.detailTitle")}</CardTitle>
         <CardDescription>{t("pool.detailDescription")}</CardDescription>
       </CardHeader>
-      <CardContent className="pt-4">
+      <CardContent>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
           {rows.map((r) => (
             <div key={r.label} className="contents">
@@ -272,15 +272,15 @@ function AccessCard({ tenant, target }: AccessCardProps) {
     success: t("machines:visibility.saved"),
   });
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("machines:visibility.label")}</CardTitle>
         <CardDescription>{t("machines:visibility.description")}</CardDescription>
       </CardHeader>
-      <CardContent className="pt-4">
+      <CardContent>
         <VisibilityEditor tenant={tenant} value={value} onChange={setValue} />
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={save.isPending || (value.mode === "projects" && value.project_ids.length === 0)}
           onClick={() => save.mutate()}
@@ -326,7 +326,7 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
     onSuccess: onDeleted,
   });
   return (
-    <div className="flex max-w-2xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <Card>
         <CardHeader>
           <CardTitle>{t("machines:tabs.settings")}</CardTitle>
@@ -334,7 +334,7 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
             {t("machines:settingsDescription", { level: target.min_sandbox_level })}
           </CardDescription>
         </CardHeader>
-        <CardContent className="pt-4">
+        <CardContent>
           <FieldGroup>
             <Field data-invalid={name.trim() === ""}>
               <FieldLabel htmlFor="target-edit-name">{t("machines:fields.name")}</FieldLabel>
@@ -376,7 +376,7 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
             </Field>
           </FieldGroup>
         </CardContent>
-        <CardFooter className="justify-end pt-4">
+        <CardFooter className="justify-end">
           <Button
             disabled={name.trim() === "" || labels.invalid.length > 0 || update.isPending}
             onClick={() => update.mutate()}
@@ -389,14 +389,14 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
       {superAdmin && (target.type === "docker" || target.type === "kubernetes") ? (
         <BuilderCard tenant={tenant} target={target} pool={pool} />
       ) : null}
-      <Card className="border-destructive/30">
+      <Card className="ring-destructive/40">
         <CardHeader>
           <CardTitle>{t("machines:delete.title")}</CardTitle>
           <CardDescription>
             {hasNodes ? t("machines:delete.hasNodes") : t("machines:delete.description")}
           </CardDescription>
         </CardHeader>
-        <CardFooter className="pt-4">
+        <CardFooter className="justify-end border-destructive/30 bg-destructive/5">
           <Button variant="destructive" disabled={hasNodes} onClick={() => setDeleting(true)}>
             {t("machines:delete.action")}
           </Button>

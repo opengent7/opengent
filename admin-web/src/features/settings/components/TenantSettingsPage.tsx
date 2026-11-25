@@ -36,7 +36,7 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.settings")} description={t("nav:descriptions.settings")} />
       {query.isPending ? (
-        <Skeleton className="h-64 max-w-2xl" />
+        <Skeleton className="h-64" />
       ) : query.isError ? (
         <ErrorAlert error={query.error} />
       ) : (
@@ -44,7 +44,7 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
           value={tab}
           onValueChange={(v) => void navigate({ search: { tab: v as SettingsTab }, replace: true })}
         >
-          <TabsList>
+          <TabsList variant="line">
             {SETTINGS_TABS.map((x) => (
               <TabsTrigger key={x} value={x}>
                 {t(`settings:tabs.${x}`)}
@@ -89,7 +89,7 @@ function PlanCard({ tenant, planId }: PlanCardProps) {
   const { t } = useTranslation(["settings", "config"]);
   const query = useQuery(tenantQuotaQuery(tenant));
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("settings:plan.title")}</CardTitle>
         <CardDescription>{t("settings:plan.description", { plan: planId })}</CardDescription>

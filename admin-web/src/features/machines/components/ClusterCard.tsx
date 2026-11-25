@@ -33,7 +33,7 @@ export function ClusterCard({ cluster }: ClusterCardProps) {
           {t("cluster.summary", { version: cluster.version ?? "—", ready, total: nodes.length })}
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 pt-4">
+      <CardContent className="flex flex-col gap-4">
         <Table>
           <TableHeader>
             <TableRow>

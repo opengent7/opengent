@@ -160,11 +160,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
           </DialogTitle>
           <DialogDescription>{t("config:classes.description")}</DialogDescription>
         </DialogHeader>
-        <form
-          onSubmit={form.handleSubmit((v) => save.mutate(v))}
-          noValidate
-          className="max-h-[70vh] overflow-y-auto"
-        >
+        <form onSubmit={form.handleSubmit((v) => save.mutate(v))} noValidate>
           <FieldGroup>
             <div className="grid grid-cols-2 gap-3">
               <Field data-invalid={Boolean(errors.name)}>
@@ -341,7 +337,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
             </Field>
             <FieldError errors={[errors.default]} />
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={onClose}>
+              <Button type="button" variant="outline" onClick={onClose}>
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={save.isPending}>

@@ -40,7 +40,7 @@ export function ArchiveInstanceDialog({ name, onClose, onConfirm }: ArchiveInsta
 
   return (
     <Dialog open onOpenChange={(open) => !open && !isSubmitting && onClose()}>
-      <DialogContent className="sm:max-w-md" showCloseButton={false}>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("instances:actions.archive.title")}</DialogTitle>
           <DialogDescription>
@@ -75,7 +75,7 @@ export function ArchiveInstanceDialog({ name, onClose, onConfirm }: ArchiveInsta
               <FieldError id="archive-instance-reason-error" errors={[errors.reason]} />
             </Field>
             <DialogFooter>
-              <Button type="button" variant="ghost" disabled={isSubmitting} onClick={onClose}>
+              <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" variant="destructive" disabled={isSubmitting}>

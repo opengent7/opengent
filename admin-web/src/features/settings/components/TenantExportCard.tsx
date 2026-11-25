@@ -26,7 +26,7 @@ export function TenantExportCard({ tenant }: TenantExportCardProps) {
   const valid = exportRangeSchema.safeParse(range).success;
   const download = useApiMutation({ mutationFn: () => exportTenantData(tenant, range) });
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("export.title")}</CardTitle>
         <CardDescription>{t("export.description")}</CardDescription>

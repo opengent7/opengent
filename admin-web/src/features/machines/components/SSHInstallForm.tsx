@@ -305,7 +305,7 @@ export function SSHInstallForm({
               role="region"
               aria-labelledby={`${id}-output-label`}
               tabIndex={0}
-              className="max-h-64 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs whitespace-pre-wrap break-all"
+              className="max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap break-all"
             >
               {result.output || t("machines:sshInstall.noOutput")}
             </pre>

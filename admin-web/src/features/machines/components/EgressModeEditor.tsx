@@ -205,7 +205,7 @@ export function EgressTranslationPreview({
         <p className="text-xs text-muted-foreground">{t("machines:sandbox.egressMode.noLosses")}</p>
       ) : (
         <ul
-          className="flex flex-col divide-y rounded-md border text-xs"
+          className="flex flex-col divide-y border-y text-xs"
           aria-label={t("machines:sandbox.egressMode.lossesLabel")}
         >
           {data.losses.map((l) => (

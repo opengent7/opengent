@@ -163,7 +163,7 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
               ) : null}
               {s.addable.length > 0 ? (
                 <ul
-                  className="flex max-h-64 flex-col divide-y overflow-y-auto rounded-md border"
+                  className="flex max-h-64 flex-col divide-y overflow-y-auto border-y"
                   aria-label={t("modelGateway:modelSync.addableTitle")}
                 >
                   {s.addable.map((m) => (

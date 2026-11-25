@@ -40,7 +40,7 @@ export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
   if (tenant.status === "deleting" && tenant.delete_after) {
     const remainingDays = deletionRemainingDays(tenant.delete_after);
     return (
-      <Card className="max-w-2xl">
+      <Card>
         <CardHeader>
           <CardTitle>{t("danger.pendingTitle")}</CardTitle>
           <CardDescription>
@@ -68,12 +68,12 @@ export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
     );
   }
   return (
-    <Card className="max-w-2xl">
+    <Card className="ring-destructive/40">
       <CardHeader>
         <CardTitle>{t("danger.title")}</CardTitle>
         <CardDescription>{t("danger.description")}</CardDescription>
       </CardHeader>
-      <CardFooter className="justify-end">
+      <CardFooter className="justify-end border-destructive/30 bg-destructive/5">
         <Button variant="destructive" onClick={() => setOpen(true)}>
           {t("danger.delete")}
         </Button>
@@ -136,7 +136,7 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
             </Field>
             {remove.error ? <ErrorAlert error={remove.error} /> : null}
             <DialogFooter>
-              <Button type="button" variant="ghost" disabled={remove.isPending} onClick={onClose}>
+              <Button type="button" variant="outline" disabled={remove.isPending} onClick={onClose}>
                 {t("common:actions.cancel")}
               </Button>
               <Button

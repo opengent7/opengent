@@ -132,7 +132,7 @@ function TenantPolicyCard({ tenant }: TenantScopedProps) {
           />
         )}
       </CardContent>
-      <CardFooter className="justify-between gap-2 pt-4">
+      <CardFooter className="justify-between gap-2">
         <span className="text-xs text-muted-foreground">
           {saved?.updated_at
             ? t("config:lifecycle.updatedAt", { when: formatDateTime(saved.updated_at) })
@@ -332,7 +332,7 @@ function OverrideDialog({ tenant, initial, names, onClose }: OverrideDialogProps
           </FieldGroup>
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -407,7 +407,7 @@ function EffectiveCard({ tenant }: TenantScopedProps) {
         ) : query.isError ? (
           <ErrorAlert error={query.error} />
         ) : (
-          <div className="overflow-hidden rounded-lg border">
+          <div className="overflow-hidden">
             <Table aria-label={t("config:lifecycle.effectiveTitle")}>
               <TableHeader>
                 <TableRow>

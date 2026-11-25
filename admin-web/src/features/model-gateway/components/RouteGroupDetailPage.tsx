@@ -68,7 +68,7 @@ export function RouteGroupDetailPage(props: RouteGroupDetailPageProps) {
     <div className="flex flex-col gap-6">
       <Button
         variant="link"
-        className="w-fit px-0 text-muted-foreground"
+        className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
         render={
           <Link to="/t/$tenantSlug/config/route-groups" params={{ tenantSlug: props.tenant }} />
         }
@@ -113,7 +113,7 @@ function RouteGroupView({ tenant, group: g, tab, onTabChange }: RouteGroupViewPr
     <>
       <RouteGroupHeader tenant={tenant} group={g} dirty={dirty} />
       <Tabs value={tab} onValueChange={(v) => onTabChange(v as RouteGroupTab)}>
-        <TabsList>
+        <TabsList variant="line">
           {ROUTE_GROUP_TABS.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`routeGroupTabs.${x}`)}
@@ -207,7 +207,7 @@ function RouteGroupHeader({ tenant, group: g, dirty }: GroupProps & { dirty: boo
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold tracking-tight">{g.name}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{g.name}</h1>
           <StatusBadge kind="routeGroup" status={g.status} />
           {g.published_revision_id && unpublished ? (
             <Badge variant="outline">{t("modelGateway:routeGroups.unpublishedChanges")}</Badge>

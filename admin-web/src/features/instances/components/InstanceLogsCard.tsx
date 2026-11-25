@@ -53,7 +53,7 @@ export function InstanceLogsCard({ tenant, instance }: InstanceLogsCardProps) {
       <div className="flex flex-col gap-2">
         <pre
           aria-label={t("instances:logs.title")}
-          className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all"
+          className="max-h-96 overflow-auto rounded-md bg-muted/60 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all"
         >
           {query.data.lines.join("\n")}
         </pre>

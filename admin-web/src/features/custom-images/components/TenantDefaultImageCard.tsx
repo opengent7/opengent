@@ -45,7 +45,7 @@ export function TenantDefaultImageCard({ tenant }: TenantDefaultImageCardProps) 
   const { t } = useTranslation("customImages");
   const query = useQuery(customImagesQuery(tenant.slug));
   return (
-    <Card className="max-w-2xl" role="region" aria-label={t("tenantDefault.title")}>
+    <Card role="region" aria-label={t("tenantDefault.title")}>
       <CardHeader>
         <CardTitle>{t("tenantDefault.title")}</CardTitle>
         <CardDescription>{t("tenantDefault.description")}</CardDescription>
@@ -143,7 +143,7 @@ function TenantDefaultForm({ tenant, images }: TenantDefaultFormProps) {
           </Field>
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={value === saved || save.isPending}
           onClick={() => {

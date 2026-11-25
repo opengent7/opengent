@@ -26,7 +26,7 @@ export function CapabilitiesPage({ tenant, tab }: CapabilitiesPageProps) {
         value={tab}
         onValueChange={(v) => void navigate({ search: { tab: v as CapabilityTab }, replace: true })}
       >
-        <TabsList>
+        <TabsList variant="line">
           {CAPABILITY_TABS.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`capabilities:tabs.${x}`)}

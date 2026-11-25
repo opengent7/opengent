@@ -147,7 +147,7 @@ export function PoolPage() {
       id: "actions",
       header: t("common:table.actions"),
       cell: ({ row }) => (
-        <Button size="sm" variant="destructive" onClick={() => setRevoking(row.original)}>
+        <Button size="sm" variant="destructive-outline" onClick={() => setRevoking(row.original)}>
           {t("platform:pool.grants.revoke")}
         </Button>
       ),

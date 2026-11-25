@@ -75,7 +75,7 @@ export function BuilderCard({ tenant, target, pool }: BuilderCardProps) {
           {pool ? t("machines:builder.poolDescription") : t("machines:builder.tenantDescription")}
         </CardDescription>
       </CardHeader>
-      <CardContent className="pt-4">
+      <CardContent>
         <FieldGroup>
           {error ? <ErrorAlert error={error} message={builderErrorMessage(error)} /> : null}
           {target.type === "kubernetes" ? (
@@ -119,7 +119,7 @@ export function BuilderCard({ tenant, target, pool }: BuilderCardProps) {
           )}
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button
           disabled={!changed || save.isPending}
           onClick={() => {

@@ -82,7 +82,7 @@ export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
       }),
   });
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <form
         noValidate
         onSubmit={form.handleSubmit((v) => {
@@ -94,7 +94,7 @@ export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
           <CardTitle>{t("customImages:tabs.settings")}</CardTitle>
           <CardDescription>{t("customImages:settingsHelp")}</CardDescription>
         </CardHeader>
-        <CardContent className="pt-4">
+        <CardContent>
           <FieldGroup>
             {error ? (
               <ErrorAlert error={error} message={imageErrorMessage(error, "update")} />
@@ -159,7 +159,7 @@ export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
             ) : null}
           </FieldGroup>
         </CardContent>
-        <CardFooter className="justify-end pt-4">
+        <CardFooter className="justify-end">
           <Button type="submit" disabled={!isDirty || save.isPending}>
             {save.isPending ? <Spinner data-icon="inline-start" /> : null}
             {t("common:actions.save")}

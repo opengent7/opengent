@@ -183,7 +183,7 @@ export function MemberDialog({ tenant, existing, onAdd, onClose }: MemberDialogP
             </Field>
           </FieldGroup>
           <DialogFooter className="mt-6">
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose}>
               {t("common:actions.cancel")}
             </Button>
             <Button type="submit">{t("common:actions.add")}</Button>

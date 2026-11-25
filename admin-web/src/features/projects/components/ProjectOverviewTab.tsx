@@ -52,7 +52,7 @@ export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps)
   const { errors, isDirty } = form.formState;
 
   return (
-    <div className="flex max-w-2xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <Card>
         <form onSubmit={form.handleSubmit((v) => update.mutate(v))} noValidate>
           <CardHeader>
@@ -64,7 +64,7 @@ export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps)
               })}
             </CardDescription>
           </CardHeader>
-          <CardContent className="pt-4">
+          <CardContent>
             <FieldGroup>
               <Field data-invalid={Boolean(errors.name)}>
                 <FieldLabel htmlFor="project-edit-name">{t("projects:fields.name")}</FieldLabel>
@@ -87,7 +87,7 @@ export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps)
               </Field>
             </FieldGroup>
           </CardContent>
-          <CardFooter className="justify-end pt-4">
+          <CardFooter className="justify-end">
             <Button type="submit" disabled={!isDirty || update.isPending}>
               {update.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("common:actions.save")}
@@ -97,12 +97,12 @@ export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps)
       </Card>
       <ProjectModelKeysCard key={project.model_key_issuers} tenant={tenant} project={project} />
       {canAdmin ? (
-        <Card className="border-destructive/30">
+        <Card className="ring-destructive/40">
           <CardHeader>
             <CardTitle>{t("projects:overview.danger")}</CardTitle>
             <CardDescription>{t("projects:overview.dangerDescription")}</CardDescription>
           </CardHeader>
-          <CardFooter className="gap-2 pt-4">
+          <CardFooter className="justify-end border-destructive/30 bg-destructive/5">
             {project.status === "active" ? (
               <Button variant="outline" onClick={() => actions.request("archive", project)}>
                 {t("projects:archive.action")}

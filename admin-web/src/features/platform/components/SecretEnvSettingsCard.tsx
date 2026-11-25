@@ -47,7 +47,7 @@ export function SecretEnvSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(secretEnvSettingsQuery());
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardHeader>
         <CardTitle>{t("secretEnv.title")}</CardTitle>
         <CardDescription>{t("secretEnv.description")}</CardDescription>
@@ -111,7 +111,7 @@ function SecretEnvForm({ settings }: SecretEnvFormProps) {
           })}
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-end pt-4">
+      <CardFooter className="justify-end">
         <Button disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}

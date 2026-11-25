@@ -166,7 +166,7 @@ export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialo
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

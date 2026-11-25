@@ -15,18 +15,18 @@ export function TopBar() {
   const { t } = useTranslation("shell");
   const openCommand = useShellStore((s) => s.setCommandOpen);
   return (
-    <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur">
+    <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur-md">
       <SidebarTrigger aria-label={t("sidebar.toggle")} />
       <TenantSwitcher />
       <div className="flex-1" />
       <Button
         variant="outline"
-        className="w-56 justify-start text-muted-foreground"
+        className="w-8 justify-center px-0 font-normal text-muted-foreground shadow-none sm:w-48 sm:justify-start sm:px-3 lg:w-64"
         onClick={() => openCommand(true)}
       >
-        <SearchIcon data-icon="inline-start" />
-        <span className="flex-1 text-left">{t("command.open")}</span>
-        <Kbd>⌘K</Kbd>
+        <SearchIcon />
+        <span className="sr-only sm:not-sr-only sm:flex-1 sm:text-left">{t("command.open")}</span>
+        <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
       </Button>
       <LocaleThemeToggles />
       <NotificationsMenu />
