@@ -179,10 +179,7 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 
 	f.rt.revokeFailures.Store(2)
 	execPlatform(t, `UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, mustUserID(t, c, w.memberA))
-	_ = ws.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := wsReader.ReadByte(); err == nil {
-		t.Fatal("websocket remained open after its platform session was revoked")
-	}
+	expectConnClosed(t, ws, wsReader, 5*time.Second, "websocket remained open after its platform session was revoked")
 	eventually(t, "runtime session revocation retried", func() bool { return f.rt.revokeCalls.Load() == 3 })
 	if resp, _ := gwRequest(t, gw, http.MethodGet, host, "/", withCookie(nil)); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("cookie of a revoked session: %d", resp.StatusCode)
@@ -228,10 +225,7 @@ func TestProjectMemberRemovalRevokesRuntimeSessionsBeforeBackendStops(t *testing
 
 	memberID := mustUserID(t, c, w.memberA)
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
-	_ = ws.SetDeadline(time.Now().Add(10 * time.Second))
-	if _, err := reader.ReadByte(); err == nil {
-		t.Fatal("websocket remained open after authorization-driven backend stop")
-	}
+	expectConnClosed(t, ws, reader, 10*time.Second, "websocket remained open after authorization-driven backend stop")
 	lp.waitState(t, id, "stopped")
 
 	events := f.rt.eventSnapshot()

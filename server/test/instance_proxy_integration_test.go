@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -301,4 +302,14 @@ type closeNotifyConn struct {
 func (c *closeNotifyConn) Close() error {
 	c.once.Do(func() { close(c.done) })
 	return c.Conn.Close()
+}
+
+// expectConnClosed 断言 Gateway 在读超时前关闭了连接。读超时说明连接仍然打开，不能当作已关闭。
+func expectConnClosed(t *testing.T, conn net.Conn, r *bufio.Reader, wait time.Duration, msg string) {
+	t.Helper()
+	_ = conn.SetDeadline(time.Now().Add(wait))
+	var ne net.Error
+	if _, err := r.ReadByte(); err == nil || (errors.As(err, &ne) && ne.Timeout()) {
+		t.Fatalf("%s: %v", msg, err)
+	}
 }

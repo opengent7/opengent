@@ -4,7 +4,6 @@ package test
 
 import (
 	"bufio"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -176,10 +175,5 @@ func TestPortPreviewWebSocketReauthorization(t *testing.T) {
 	}
 
 	execPlatform(t, `UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, mustUserID(t, c, w.memberA))
-	_ = ws.SetDeadline(time.Now().Add(5 * time.Second))
-	// 读超时说明连接仍然打开；只有被 Gateway 关闭（EOF / 重置）才算通过。
-	var ne net.Error
-	if _, err := reader.ReadByte(); err == nil || (errors.As(err, &ne) && ne.Timeout()) {
-		t.Fatalf("preview websocket remained open after its platform session was revoked: %v", err)
-	}
+	expectConnClosed(t, ws, reader, 5*time.Second, "preview websocket remained open after its platform session was revoked")
 }
