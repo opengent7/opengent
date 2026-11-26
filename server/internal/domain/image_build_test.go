@@ -126,9 +126,20 @@ func TestSelectBuilder(t *testing.T) {
 		{"builder role outside the pool is ignored", []BuilderNode{big(BuilderNode{ID: "n1", TenantID: other, Role: "builder", Arch: "amd64", SandboxRuntimes: gv})}, nil, "", ""},
 		{"no sandbox runtime in multi-tenant mode", []BuilderNode{big(BuilderNode{ID: "n1", TenantID: pool, Role: "builder", Arch: "amd64", SandboxRuntimes: []string{"runc"}})}, nil, "", ""},
 		{
-			"runc allowed when not required",
+			"pool builder needs a sandbox even when not required",
 			[]BuilderNode{big(BuilderNode{ID: "n1", TenantID: pool, Role: "builder", Arch: "amd64", SandboxRuntimes: []string{"runc"}})},
-			func(r BuilderRequirements) BuilderRequirements { r.RequireSandbox = false; return r }, "n1", "",
+			func(r BuilderRequirements) BuilderRequirements {
+				r.RequireSandbox, r.AllowTenantBuilders = false, true
+				return r
+			}, "", "",
+		},
+		{
+			"tenant builder runs runc when not required",
+			[]BuilderNode{big(BuilderNode{ID: "n1", TenantID: tenant, Role: "instances", BuildEnabled: true, Arch: "amd64", SandboxRuntimes: []string{"runc"}})},
+			func(r BuilderRequirements) BuilderRequirements {
+				r.RequireSandbox, r.AllowTenantBuilders = false, true
+				return r
+			}, "n1", "",
 		},
 		{"arch mismatch", []BuilderNode{big(BuilderNode{ID: "n1", TenantID: pool, Role: "builder", Arch: "arm64", SandboxRuntimes: gv})}, nil, "", ""},
 		{
@@ -161,9 +172,12 @@ func TestSelectBuilder(t *testing.T) {
 			nil, "", "",
 		},
 		{
-			"docker builder with only kata runs runc when sandboxes are not required",
-			[]BuilderNode{big(BuilderNode{ID: "n1", TenantID: pool, TargetType: "docker", Role: "builder", Arch: "amd64", SandboxRuntimes: []string{"kata", "runc"}})},
-			func(r BuilderRequirements) BuilderRequirements { r.RequireSandbox = false; return r }, "n1", "",
+			"docker tenant builder with only kata runs runc when sandboxes are not required",
+			[]BuilderNode{big(BuilderNode{ID: "n1", TenantID: tenant, TargetType: "docker", BuildEnabled: true, Arch: "amd64", SandboxRuntimes: []string{"kata", "runc"}})},
+			func(r BuilderRequirements) BuilderRequirements {
+				r.RequireSandbox, r.AllowTenantBuilders = false, true
+				return r
+			}, "n1", "",
 		},
 		{
 			"tenant builder never builds for another tenant",

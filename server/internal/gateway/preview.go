@@ -44,6 +44,8 @@ type PreviewOptions struct {
 	PublicScheme string
 	Translator   *i18n.Translator
 	Now          func() time.Time
+	// WebSocketReauthorizeInterval 是已建立 WebSocket 的平台权限重验间隔；0 使用 30 秒（与实例代理相同）。
+	WebSocketReauthorizeInterval time.Duration
 }
 
 // DerivePreviewCookieKey 从平台签名密钥种子派生 og_pv 的签名密钥（与 og_gw 分开，Cookie 不能互换使用）。
@@ -77,6 +79,9 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.WebSocketReauthorizeInterval <= 0 {
+		o.WebSocketReauthorizeInterval = activityInterval
 	}
 	p := &previewProxy{
 		o: o, cookies: cookieCodec{key: o.CookieKey},
@@ -144,7 +149,40 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.errs.writeError(w, r, err)
 		return
 	}
-	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), previewRouteKey{}, previewRoute{Route: route, port: port})))
+	ctx := r.Context()
+	if isUpgrade(r) {
+		// 与实例 WebSocket 相同：登出、移出项目或实例转移后，已建立的预览连接也要关闭。
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go p.monitorWebSocket(ctx, cancel, route)
+	}
+	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(ctx, previewRouteKey{}, previewRoute{Route: route, port: port})))
+}
+
+// monitorWebSocket 定期重验预览连接的平台会话与实例归属，失败时取消请求上下文，ReverseProxy 随之关闭上下游连接。
+func (p *previewProxy) monitorWebSocket(ctx context.Context, cancel context.CancelFunc, route Route) {
+	ticker := time.NewTicker(p.o.WebSocketReauthorizeInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			checkCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+			_, err := owner(p.o.Authorizer.ReauthorizeSession(checkCtx, route.UserID, route.SessionID, route.InstanceID))
+			stop()
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				p.o.Logger.WarnContext(ctx, "closing unauthorized preview websocket", "instance_id", route.InstanceID,
+					"user_id", route.UserID, "code", errs.From(err).Code)
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 // owner 只放行实例所有者：受控访问与只读分享是只读的，不能打开实例内的任意服务。

@@ -584,6 +584,44 @@ func TestLoginRateLimitPerIP(t *testing.T) {
 	expect(t, c.login("nobody@example.com", "x", fromIP("198.51.100.2")), http.StatusUnauthorized, "INVALID_CREDENTIALS")
 }
 
+// 修改密码的旧密码校验也是一次 Argon2 计算：锁定期间不校验直接拒绝，并按用户限流。
+func TestChangePasswordLockoutAndRateLimit(t *testing.T) {
+	c := newClient(t, nil)
+	uid := createUser(t, "change-lock@example.com", "change-password-12")
+	login := c.login("change-lock@example.com", "change-password-12")
+	expect(t, login, http.StatusOK, "")
+	access := login.str("access_token")
+	change := func(current string) response {
+		return c.do(http.MethodPut, "/me/password", map[string]any{"current_password": current, "new_password": "another-password-12"}, bearer(access))
+	}
+	for range 5 {
+		expect(t, change("wrong-password"), http.StatusBadRequest, "INVALID_CURRENT_PASSWORD")
+	}
+	// 第 5 次错误触发锁定：之后即使旧密码正确也拒绝，且不再计入失败。
+	r := change("change-password-12")
+	expect(t, r, http.StatusForbidden, "ACCOUNT_LOCKED")
+	if r.header.Get("Retry-After") == "" {
+		t.Fatal("locked response must carry Retry-After")
+	}
+	if n := auditCount(t, "changeMyPassword", uid, "failure"); n != 5 {
+		t.Fatalf("changeMyPassword failure audits = %d, want 5", n)
+	}
+
+	limited := newClient(t, func(cfg *config.Server) { cfg.Auth.LoginRateLimit = 3 })
+	createUser(t, "change-rate@example.com", "change-password-12")
+	login = limited.login("change-rate@example.com", "change-password-12", fromIP("198.51.100.30"))
+	expect(t, login, http.StatusOK, "")
+	access = login.str("access_token")
+	for range 3 {
+		expect(t, limited.do(http.MethodPut, "/me/password", map[string]any{"current_password": "wrong-password", "new_password": "another-password-12"},
+			bearer(access), fromIP("198.51.100.30")), http.StatusBadRequest, "INVALID_CURRENT_PASSWORD")
+	}
+	// 按用户计数：换一个来源 IP 仍被限流。
+	r = limited.do(http.MethodPut, "/me/password", map[string]any{"current_password": "wrong-password", "new_password": "another-password-12"},
+		bearer(access), fromIP("198.51.100.31"))
+	expect(t, r, http.StatusTooManyRequests, "RATE_LIMITED")
+}
+
 func TestAnonymousRefreshFailuresAreRateLimitedPerIP(t *testing.T) {
 	c := newClient(t, func(cfg *config.Server) { cfg.Auth.LoginRateLimit = 3 })
 	unknown, _, err := auth.NewRefreshToken()

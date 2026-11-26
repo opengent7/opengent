@@ -273,7 +273,8 @@ export interface paths {
     /**
      * 修改密码
      * @description 修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
-     *     当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+     *     当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+     *     （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_LIMITED`、`UNAUTHENTICATED`。
      */
     put: operations["changeMyPassword"];
     post?: never;
@@ -15298,7 +15299,9 @@ export interface operations {
       };
       400: components["responses"]["Error"];
       401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      429: components["responses"]["Error"];
     };
   };
   listMySessions: {
