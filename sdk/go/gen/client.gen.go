@@ -21922,7 +21922,8 @@ type ClientInterface interface {
 	// ChangeMyPasswordWithBody 修改密码
 	//
 	// 修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
-	// 当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+	// 当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+	// （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_LIMITED`、`UNAUTHENTICATED`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -21932,7 +21933,8 @@ type ClientInterface interface {
 	// ChangeMyPassword 修改密码
 	//
 	// 修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
-	// 当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+	// 当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+	// （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_LIMITED`、`UNAUTHENTICATED`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -29407,7 +29409,8 @@ func (c *Client) MarkAllNotificationsRead(ctx context.Context, params *MarkAllNo
 // ChangeMyPasswordWithBody 修改密码
 //
 // 修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
-// 当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+// 当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+// （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_LIMITED`、`UNAUTHENTICATED`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -29427,7 +29430,8 @@ func (c *Client) ChangeMyPasswordWithBody(ctx context.Context, params *ChangeMyP
 // ChangeMyPassword 修改密码
 //
 // 修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
-// 当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+// 当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+// （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_LIMITED`、`UNAUTHENTICATED`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -60919,7 +60923,8 @@ type ClientWithResponsesInterface interface {
 	// ChangeMyPasswordWithBodyWithResponse 修改密码
 	//
 	// 修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
-	// 当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+	// 当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+	// （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_LIMITED`、`UNAUTHENTICATED`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -60929,7 +60934,8 @@ type ClientWithResponsesInterface interface {
 	// ChangeMyPasswordWithResponse 修改密码
 	//
 	// 修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
-	// 当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+	// 当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+	// （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_LIMITED`、`UNAUTHENTICATED`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -74890,8 +74896,12 @@ type ChangeMyPasswordResp struct {
 	JSON400 *Error
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
 }
 
 // GetJSON400 returns the response for an HTTP 400 `application/json` response
@@ -74904,9 +74914,19 @@ func (r ChangeMyPasswordResp) GetJSON401() *Error {
 	return r.JSON401
 }
 
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ChangeMyPasswordResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r ChangeMyPasswordResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r ChangeMyPasswordResp) GetJSON429() *Error {
+	return r.JSON429
 }
 
 // GetBody returns the raw response body bytes
@@ -93438,7 +93458,8 @@ func (c *ClientWithResponses) MarkAllNotificationsReadWithResponse(ctx context.C
 // ChangeMyPasswordWithBodyWithResponse 修改密码
 //
 // 修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
-// 当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+// 当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+// （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_LIMITED`、`UNAUTHENTICATED`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -93454,7 +93475,8 @@ func (c *ClientWithResponses) ChangeMyPasswordWithBodyWithResponse(ctx context.C
 // ChangeMyPasswordWithResponse 修改密码
 //
 // 修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
-// 当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+// 当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+// （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_LIMITED`、`UNAUTHENTICATED`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -106876,12 +106898,26 @@ func ParseChangeMyPasswordResp(rsp *http.Response) (*ChangeMyPasswordResp, error
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
 
 	}
 

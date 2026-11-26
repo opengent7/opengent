@@ -319,6 +319,7 @@ func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (
 		previews = gateway.NewPreviewProxy(gateway.PreviewOptions{
 			Logger: logger, PreviewDomain: cfg.HTTP.PreviewDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
 			ClientCert: cert, CookieKey: gateway.DerivePreviewCookieKey(seed), PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
+			WebSocketReauthorizeInterval: deps.WebSocketReauthorizeInterval,
 		})
 	}
 	return instances, previews, nil

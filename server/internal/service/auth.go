@@ -449,9 +449,16 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 	if err := domain.ValidateNewPassword(next, current); err != nil {
 		return weakPassword(err)
 	}
+	// 按用户限流并在锁定期间拒绝：每次校验都是一次 Argon2 计算，持有被盗 Access Token 的人不能借此消耗资源或猜测密码。
+	if ok, retry := s.limiter.Allow("change-password:user:" + id.UserID); !ok {
+		return rateLimited(retry)
+	}
 	user, err := s.store.Queries().GetUser(ctx, id.UserID)
 	if err != nil {
 		return fmt.Errorf("load user %s: %w", id.UserID, err)
+	}
+	if d := domain.LockedFor(timePtr(user.LockedUntil), s.clock.Now()); d > 0 {
+		return accountLocked(d)
 	}
 	ok := false
 	if user.PasswordHash.Valid {

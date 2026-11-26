@@ -60,12 +60,26 @@ def _parse_response(*, client: Union[AuthenticatedClient, Client], response: htt
 
         return response_401
 
+    if response.status_code == 403:
+        response_403 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_403
+
     if response.status_code == 409:
         response_409 = ErrorBody.from_dict(response.json())
 
 
 
         return response_409
+
+    if response.status_code == 429:
+        response_429 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_429
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -92,7 +106,9 @@ def sync_detailed(
     r""" 修改密码
 
      修改成功后清除\"需要修改初始密码\"标记，并吊销当前会话以外的全部登录会话。
-    当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+    当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+    （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_
+    LIMITED`、`UNAUTHENTICATED`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -129,7 +145,9 @@ def sync(
     r""" 修改密码
 
      修改成功后清除\"需要修改初始密码\"标记，并吊销当前会话以外的全部登录会话。
-    当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+    当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+    （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_
+    LIMITED`、`UNAUTHENTICATED`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -161,7 +179,9 @@ async def asyncio_detailed(
     r""" 修改密码
 
      修改成功后清除\"需要修改初始密码\"标记，并吊销当前会话以外的全部登录会话。
-    当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+    当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+    （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_
+    LIMITED`、`UNAUTHENTICATED`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -198,7 +218,9 @@ async def asyncio(
     r""" 修改密码
 
      修改成功后清除\"需要修改初始密码\"标记，并吊销当前会话以外的全部登录会话。
-    当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+    当前密码错误计入登录失败次数；锁定期间不校验密码，直接返回 `ACCOUNT_LOCKED`；按用户限流，超限返回 `RATE_LIMITED`
+    （details.retry_after_seconds）。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`RATE_
+    LIMITED`、`UNAUTHENTICATED`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.

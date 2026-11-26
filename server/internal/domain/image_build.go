@@ -140,7 +140,8 @@ type BuilderRequirements struct {
 	Platform     string
 	CPUMillis    int64
 	MemoryBytes  int64
-	// RequireSandbox 为真时只选择有 gVisor / Kata 运行时的节点（多租户部署的默认，D-081）。
+	// RequireSandbox 为真时只选择有 gVisor / Kata 运行时的节点（多租户部署的默认，D-081）；资源池构建机不受它影响，
+	// 总是要求沙箱运行时（SelectBuilder）。
 	RequireSandbox bool
 	// AllowTenantBuilders 为真时 build_enabled 的租户机器可以构建本租户的镜像。
 	AllowTenantBuilders bool
@@ -202,8 +203,11 @@ func SelectBuilder(nodes []BuilderNode, req BuilderRequirements) (BuilderNode, s
 		found   bool
 	)
 	for _, n := range nodes {
+		// 资源池构建机为全部租户执行不可信的 Dockerfile，始终要求沙箱运行时；关闭 RequireSandbox 只放宽本租户自己的机器。
+		requireSandbox := req.RequireSandbox
 		switch {
 		case n.Role == "builder" && n.TenantID == req.PoolTenantID:
+			requireSandbox = true
 		case n.BuildEnabled && req.AllowTenantBuilders && n.TenantID == req.TenantID:
 		default:
 			continue
@@ -211,7 +215,7 @@ func SelectBuilder(nodes []BuilderNode, req BuilderRequirements) (BuilderNode, s
 		if a := archOf(req.Platform); a != "" && n.Arch != a {
 			continue
 		}
-		rt, ok := BuilderSandboxRuntime(n.TargetType, n.SandboxRuntimes, req.RequireSandbox)
+		rt, ok := BuilderSandboxRuntime(n.TargetType, n.SandboxRuntimes, requireSandbox)
 		if !ok || n.ActiveBuilds >= BuilderSlots(n, req.CPUMillis, req.MemoryBytes) {
 			continue
 		}

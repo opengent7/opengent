@@ -159,8 +159,8 @@ type Registry struct {
 type ImageBuild struct {
 	Enabled bool `koanf:"enabled"`
 	// RequireSandboxedBuilders（默认 true）：构建容器只在上报了 gVisor（runsc）或 Kata 运行时的构建机上运行（D-081，多租户
-	// 部署的要求）。只有单租户部署或本地开发才应关闭，此时构建容器以 runc 运行（L1 隔离）；生产模式下只有同时开启
-	// AllowTenantBuilders（单租户部署）时才允许关闭。
+	// 部署的要求）。只有单租户部署或本地开发才应关闭，此时 build_enabled 的租户机器上的构建容器以 runc 运行（L1 隔离），
+	// 资源池构建机不受影响、总是要求沙箱运行时；生产模式下只有同时开启 AllowTenantBuilders（单租户部署）时才允许关闭。
 	RequireSandboxedBuilders bool `koanf:"require_sandboxed_builders"`
 	// AllowTenantBuilders（默认 false）：允许超级管理员标记 build_enabled 的租户机器构建本租户的镜像（单租户部署，同一主机
 	// 不能运行两套 Node Agent）。
