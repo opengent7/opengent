@@ -140,6 +140,10 @@ type OperatorEntrypoint struct {
 	BuildTrivyCacheClaim string
 	// Builds 决定本集群是否作为自定义镜像构建机（OPENGENT_OPERATOR_BUILDS_ENABLED，Chart 按 builds.enabled 设置）。
 	Builds OperatorBuilds
+	// ScheduleTimeout 是实例 Pod 无法调度（集群容量不足等）时等待的时间（OPENGENT_OPERATOR_SCHEDULE_TIMEOUT，默认 10m），
+	// 超时后启动以容量不足失败并撤回 Pod。应小于控制面的 lifecycle.ensure_timeout。模式 B 的调和在控制面进行，使用
+	// lifecycle.schedule_timeout。
+	ScheduleTimeout time.Duration
 }
 
 // OperatorBuilds 是 Operator 的自定义镜像构建开关（CI7a）。
@@ -168,8 +172,15 @@ func ParseOperatorBuilds(v string) OperatorBuilds {
 	}
 }
 
+// DefaultOperatorScheduleTimeout 是 Operator 等待实例 Pod 调度的默认时间，与控制面 lifecycle.schedule_timeout 的默认值相同。
+const DefaultOperatorScheduleTimeout = 10 * time.Minute
+
 // LoadOperatorEnv 读取 Operator 的环境配置。
-func LoadOperatorEnv() OperatorEntrypoint {
+func LoadOperatorEnv() (OperatorEntrypoint, error) {
+	scheduleTimeout, err := envDuration("OPENGENT_OPERATOR_SCHEDULE_TIMEOUT", DefaultOperatorScheduleTimeout)
+	if err != nil {
+		return OperatorEntrypoint{}, err
+	}
 	return OperatorEntrypoint{
 		LogLevel:             envValue("OPENGENT_OPERATOR_LOG_LEVEL", "info"),
 		Namespace:            envValue("OPENGENT_OPERATOR_NAMESPACE", "opengent-system"),
@@ -191,7 +202,8 @@ func LoadOperatorEnv() OperatorEntrypoint {
 		BuildBaseCacheClaim:  envValue("OPENGENT_OPERATOR_BUILD_BASE_CACHE_CLAIM", ""),
 		BuildTrivyCacheClaim: envValue("OPENGENT_OPERATOR_BUILD_TRIVY_CACHE_CLAIM", ""),
 		Builds:               ParseOperatorBuilds(envValue("OPENGENT_OPERATOR_BUILDS_ENABLED", "")),
-	}
+		ScheduleTimeout:      scheduleTimeout,
+	}, nil
 }
 
 // EgressEntrypoint 是出站代理入口的环境配置；同名命令行参数仍具有更高优先级。

@@ -1157,6 +1157,10 @@ type Operation struct {
 	ResumeState            string
 	RebuildTargetID        pgtype.Text
 	RebuildFallbackAllowed bool
+	WaitingReason          string
+	WaitingMessage         string
+	WaitingSince           pgtype.Timestamptz
+	CancelRequestedAt      pgtype.Timestamptz
 }
 
 type Plan struct {
@@ -1561,6 +1565,7 @@ type TargetNode struct {
 	FirewallStatus     string
 	Cluster            []byte
 	NodeSettingsHash   string
+	External           []byte
 }
 
 type TargetPoolGrant struct {

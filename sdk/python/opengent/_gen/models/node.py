@@ -56,6 +56,7 @@ class Node:
             firewall_status (NodeFirewallStatus): unknown 表示当前连接尚未收到明确健康报告（包括旧 Agent 未上报），需检查或升级 Node Agent；healthy
                 表示防护已确认，unhealthy 表示防护故障。
             created_at (datetime.datetime):
+            external (Union[Unset, NodeResources]):
             last_heartbeat_at (Union[Unset, datetime.datetime]):
             cluster (Union[Unset, ClusterInfo]): K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。节点只用于展示与
                 nodeSelector，容量以集群为单位。
@@ -80,6 +81,7 @@ class Node:
     firewall_healthy: bool
     firewall_status: NodeFirewallStatus
     created_at: datetime.datetime
+    external: Union[Unset, 'NodeResources'] = UNSET
     last_heartbeat_at: Union[Unset, datetime.datetime] = UNSET
     cluster: Union[Unset, 'ClusterInfo'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -131,6 +133,10 @@ class Node:
 
         created_at = self.created_at.isoformat()
 
+        external: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.external, Unset):
+            external = self.external.to_dict()
+
         last_heartbeat_at: Union[Unset, str] = UNSET
         if not isinstance(self.last_heartbeat_at, Unset):
             last_heartbeat_at = self.last_heartbeat_at.isoformat()
@@ -163,6 +169,8 @@ class Node:
             "firewall_status": firewall_status,
             "created_at": created_at,
         })
+        if external is not UNSET:
+            field_dict["external"] = external
         if last_heartbeat_at is not UNSET:
             field_dict["last_heartbeat_at"] = last_heartbeat_at
         if cluster is not UNSET:
@@ -231,6 +239,16 @@ class Node:
 
 
 
+        _external = d.pop("external", UNSET)
+        external: Union[Unset, NodeResources]
+        if isinstance(_external,  Unset):
+            external = UNSET
+        else:
+            external = NodeResources.from_dict(_external)
+
+
+
+
         _last_heartbeat_at = d.pop("last_heartbeat_at", UNSET)
         last_heartbeat_at: Union[Unset, datetime.datetime]
         if isinstance(_last_heartbeat_at,  Unset):
@@ -271,6 +289,7 @@ class Node:
             firewall_healthy=firewall_healthy,
             firewall_status=firewall_status,
             created_at=created_at,
+            external=external,
             last_heartbeat_at=last_heartbeat_at,
             cluster=cluster,
         )

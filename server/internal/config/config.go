@@ -313,6 +313,9 @@ type Lifecycle struct {
 	EnsureTimeout time.Duration `koanf:"ensure_timeout"`
 	// ReadyTimeout 是容器启动后等待 Runtime 就绪的上限。
 	ReadyTimeout time.Duration `koanf:"ready_timeout"`
+	// ScheduleTimeout 是等待容量的上限：创建实例时没有节点放得下，或模式 B 集群中的实例 Pod 无法调度时，等待其他实例释放
+	// 资源或集群扩容的时间，超过后以 NO_CAPACITY 失败。必须小于 ensure_timeout（Pod 等待调度计入启动时间）。
+	ScheduleTimeout time.Duration `koanf:"schedule_timeout"`
 	// StopGrace 是优雅停止的等待时间（需求文档 §5.3.2 graceful_timeout）。
 	StopGrace time.Duration `koanf:"stop_grace"`
 	// IdleCheckInterval 是空闲休眠检查的间隔。
@@ -581,6 +584,7 @@ var serverDefaults = map[string]any{
 	"lifecycle.workers":                      10,
 	"lifecycle.ensure_timeout":               "15m",
 	"lifecycle.ready_timeout":                "5m",
+	"lifecycle.schedule_timeout":             "10m",
 	"lifecycle.stop_grace":                   "60s",
 	"lifecycle.idle_check_interval":          "1m",
 	"sandbox.e2b_session_cap":                "24h",
@@ -1044,8 +1048,11 @@ func (c *Server) Validate() error {
 	if err := c.Tunnel.RelayEntry.validate(c.Tunnel.CredentialPublicAddr); err != nil {
 		errs = append(errs, err)
 	}
-	if c.Lifecycle.Workers <= 0 || c.Lifecycle.EnsureTimeout <= 0 || c.Lifecycle.ReadyTimeout <= 0 || c.Lifecycle.StopGrace <= 0 {
+	if c.Lifecycle.Workers <= 0 || c.Lifecycle.EnsureTimeout <= 0 || c.Lifecycle.ReadyTimeout <= 0 || c.Lifecycle.StopGrace <= 0 ||
+		c.Lifecycle.ScheduleTimeout <= 0 {
 		errs = append(errs, errors.New("lifecycle: workers and timeouts must be positive"))
+	} else if c.Lifecycle.ScheduleTimeout >= c.Lifecycle.EnsureTimeout {
+		errs = append(errs, errors.New("lifecycle.schedule_timeout must be shorter than lifecycle.ensure_timeout: waiting for a pod to be scheduled counts towards starting it"))
 	}
 	if err := c.ObjectStore.validate(); err != nil {
 		errs = append(errs, err)

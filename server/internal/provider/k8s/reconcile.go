@@ -38,6 +38,8 @@ const pendingRequeue = 5 * time.Second
 // 控制面（模式 B）共用；它只依赖 client.Client。
 type Reconciler struct {
 	Client client.Client
+	// ScheduleTimeout 是实例 Pod 无法调度时等待的时间；为 0 时使用 DefaultScheduleTimeout。
+	ScheduleTimeout time.Duration
 }
 
 // SetupWithManager 注册控制器：监听 AgentInstance、它拥有的 StatefulSet，以及实例 Pod（Pod 归 StatefulSet 所有，按
@@ -86,7 +88,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		}
 		pod = nil
 	}
-	phase, msg := observePhase(ai.Spec, sts, pod)
+	timeout := r.ScheduleTimeout
+	if timeout <= 0 {
+		timeout = DefaultScheduleTimeout
+	}
+	phase, msg := observePhase(ai.Spec, sts, pod, time.Now(), timeout)
 	if err := r.setStatus(ctx, ai, phase, msg); err != nil {
 		return reconcile.Result{}, err
 	}

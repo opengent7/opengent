@@ -4175,6 +4175,38 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/operations/{operation}:cancel": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        operation: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 取消等待容量的操作
+     * @description 取消正在等待容量的创建、重试、启动或唤醒（`cancellable=true`，D-115）：控制面没有找到放得下实例的节点（`waiting_reason=NO_CAPACITY`），
+     *     或 K8s / K3s 集群中实例的 Pod 正在等待调度（`UNSCHEDULABLE`）。取消异步完成：已在集群中创建的 Pod 先撤回（卷保留），然后操作以
+     *     `failed` + `error_code=CANCELLED` 结束，实例回到操作前的状态（创建、重试为 `failed`，启动为 `stopped`，唤醒为 `hibernated`）。
+     *     已离开等待（开始启动）的操作不再取消，照常完成。重复取消返回同一操作。
+     *     能对实例执行生命周期操作的用户（所有者、项目管理员、租户管理员）可以取消。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、
+     *     `PERMISSION_DENIED`、`INVALID_STATE`（操作已结束或没有在等待容量）。
+     */
+    post: operations["cancelOperation"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-provider-settings": {
     parameters: {
       query?: never;
@@ -10117,6 +10149,11 @@ export interface components {
       cgroup_version: string;
       capacity: components["schemas"]["NodeResources"];
       used: components["schemas"]["NodeResources"];
+      /**
+       * @description 不由 OpenGent 管理的负载占用的资源，调度时与已分配资源一起从容量中扣除。Docker 节点为非 OpenGent 容器的资源上限之和
+       *     （未设上限的容器不计入）；K8s / K3s 为各就绪节点上实例 Pod 以外的 Pod 的资源请求之和。旧版节点不上报，为 0。
+       */
+      external?: components["schemas"]["NodeResources"];
       running_instances: number;
       cordoned: boolean;
       draining: boolean;
@@ -10150,6 +10187,8 @@ export interface components {
       kernel: string;
       container_runtime: string;
       allocatable: components["schemas"]["NodeResources"];
+      /** @description 绑定到该节点、尚未结束的全部 Pod 的资源请求之和；实例必须能放进某个就绪节点的剩余资源（可分配减去请求）。 */
+      requested?: components["schemas"]["NodeResources"];
       labels?: {
         [key: string]: string;
       };
@@ -10640,6 +10679,28 @@ export interface components {
       actor_type?: "user" | "system";
       /** @description 发起操作的用户（`actor_type=user` 且用户仍存在时） */
       requested_by?: string;
+      /**
+       * @description 操作正在等待容量时的原因（D-115），不等待时省略：`NO_CAPACITY` 没有放得下实例的节点（创建、重试放置，或启动、唤醒时原节点剩余
+       *     容量不足）；`UNSCHEDULABLE` K8s / K3s 集群中实例的 Pod 正在等待调度。等待超过 `lifecycle.schedule_timeout`（默认 10 分钟）后
+       *     操作以 `NO_CAPACITY` 失败。
+       * @enum {string}
+       */
+      waiting_reason?: "NO_CAPACITY" | "UNSCHEDULABLE";
+      /** @description 等待原因的说明（例如调度器给出的原因），只用于展示 */
+      waiting_message?: string;
+      /**
+       * Format: date-time
+       * @description 开始等待的时间
+       */
+      waiting_since?: string;
+      /**
+       * Format: date-time
+       * @description 用户请求取消的时间（`cancelOperation`）；取消异步完成
+       */
+      cancel_requested_at?: string;
+      /** @description 现在能否取消（正在等待容量的创建、重试、启动、唤醒，且尚未请求取消）；不能取消时省略或为 false */
+      cancellable?: boolean;
+      /** @description 失败原因码，例如 `NO_CAPACITY`、`CANCELLED`（用户取消了等待容量的操作） */
       error_code: string;
       error_message: string;
       /** Format: date-time */
@@ -23409,6 +23470,54 @@ export interface operations {
       };
       401: components["responses"]["Error"];
       404: components["responses"]["Error"];
+    };
+  };
+  cancelOperation: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        operation: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已请求取消；操作结束后 `status=failed`、`error_code=CANCELLED` */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "op_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "type": "create",
+           *       "status": "running",
+           *       "waiting_reason": "NO_CAPACITY",
+           *       "waiting_message": "no available node has enough free capacity for this instance",
+           *       "waiting_since": "2026-10-11T08:00:01Z",
+           *       "cancel_requested_at": "2026-10-11T08:03:00Z",
+           *       "cancellable": false,
+           *       "error_code": "",
+           *       "error_message": "",
+           *       "created_at": "2026-10-11T08:00:00Z",
+           *       "started_at": "2026-10-11T08:00:01Z"
+           *     }
+           */
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   getModelProviderSettings: {

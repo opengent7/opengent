@@ -74,6 +74,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_LIFECYCLE__WORKERS` | `lifecycle.workers` | 数字 | `10` | Workers 是并发执行的操作数。 |
 | `OPENGENT_LIFECYCLE__ENSURE_TIMEOUT` | `lifecycle.ensure_timeout` | 时长 | `15m` | EnsureTimeout 是等待节点创建并启动容器（含拉取镜像）的上限。 |
 | `OPENGENT_LIFECYCLE__READY_TIMEOUT` | `lifecycle.ready_timeout` | 时长 | `5m` | ReadyTimeout 是容器启动后等待 Runtime 就绪的上限。 |
+| `OPENGENT_LIFECYCLE__SCHEDULE_TIMEOUT` | `lifecycle.schedule_timeout` | 时长 | `10m` | ScheduleTimeout 是等待容量的上限：创建实例时没有节点放得下，或模式 B 集群中的实例 Pod 无法调度时，等待其他实例释放资源或集群扩容的时间，超过后以 NO_CAPACITY 失败。 |
 | `OPENGENT_LIFECYCLE__STOP_GRACE` | `lifecycle.stop_grace` | 时长 | `60s` | StopGrace 是优雅停止的等待时间（需求文档 §5.3.2 graceful_timeout）。 |
 | `OPENGENT_LIFECYCLE__IDLE_CHECK_INTERVAL` | `lifecycle.idle_check_interval` | 时长 | `1m` | IdleCheckInterval 是空闲休眠检查的间隔。 |
 | `OPENGENT_OBJECTSTORE__ENDPOINT` | `objectstore.endpoint` | 字符串 | — | Endpoint 是 host[:port]，不含协议（例如 oss-cn-hangzhou.aliyuncs.com、minio:9000）。 |
@@ -269,6 +270,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
+| `OPENGENT_OPERATOR_SCHEDULE_TIMEOUT` | `10m0s` | ScheduleTimeout 是实例 Pod 无法调度（集群容量不足等）时等待的时间（OPENGENT_OPERATOR_SCHEDULE_TIMEOUT，默认 10m），超时后启动以容量不足失败并撤回 Pod。 |
 | `OPENGENT_OPERATOR_LOG_LEVEL` | `info` | LogLevel 取 debug / info / warn / error。 |
 | `OPENGENT_OPERATOR_NAMESPACE` | `opengent-system` | Namespace 是 Operator 所在的命名空间：身份 Secret 与选主 Lease 放在这里。 |
 | `OPENGENT_OPERATOR_IDENTITY_SECRET` | `opengent-operator-identity` | IdentitySecret 保存注册后的节点身份、证书与私钥。 |

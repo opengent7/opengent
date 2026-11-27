@@ -563,6 +563,11 @@ func (p *Provider) Info(ctx context.Context) (docker.Capacity, error) {
 	return c, nil
 }
 
+// ExternalUsage 对 SSH 主机始终为 0：宿主机上的其他进程没有可读取的资源上限。
+func (p *Provider) ExternalUsage(context.Context) (cpuMillis, memoryBytes int64, err error) {
+	return 0, 0, nil
+}
+
 // RunningUsage 返回运行中实例的资源之和。
 func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int64, running int, err error) {
 	p.mu.Lock()

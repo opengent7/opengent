@@ -26,7 +26,11 @@ func main() {
 	}
 	switch cmd {
 	case "run":
-		cfg := config.LoadOperatorEnv()
+		cfg, err := config.LoadOperatorEnv()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "opengent-operator:", err)
+			os.Exit(2)
+		}
 		logger := logx.New(os.Stdout, "json", cfg.LogLevel).With("component", "operator")
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

@@ -54,8 +54,10 @@ const (
 
 // 操作失败时写入实例 status_reason 与 operations.error_code 的原因码。
 const (
-	// ReasonNoCapacity 表示可见目标没有满足实例规格的容量。
+	// ReasonNoCapacity 表示可见目标没有满足实例规格的容量（等待 ScheduleTimeout 后仍没有）。
 	ReasonNoCapacity = "NO_CAPACITY"
+	// ReasonCancelled 表示用户取消了正在等待容量的操作（D-115）。
+	ReasonCancelled = "CANCELLED"
 	// ReasonNodeUnavailable 表示下发指令时目标不可达且重试次数已用完。
 	ReasonNodeUnavailable = "NODE_UNAVAILABLE"
 	// ReasonNodeFailed 表示目标执行实例指令失败且重试次数已用完。
@@ -153,6 +155,9 @@ type Options struct {
 	EnsureTimeout time.Duration
 	// ReadyTimeout 是容器启动后等待 Runtime 就绪的上限，默认 5 分钟。
 	ReadyTimeout time.Duration
+	// ScheduleTimeout 是放置实例时等待容量的上限，默认 10 分钟：没有节点放得下时保持等待，期间其他实例停止、休眠或机器
+	// 接入后即可放置；超过后以 NO_CAPACITY 失败。
+	ScheduleTimeout time.Duration
 	// StopTimeout 是等待节点停止或删除容器的上限，默认 3 分钟。
 	StopTimeout time.Duration
 	// StopGrace 是优雅停止的等待时间 graceful_timeout，默认 60 秒（需求文档 §5.3.2）。
@@ -360,6 +365,9 @@ func NewController(o Options) *Controller {
 	if o.StopTimeout <= 0 {
 		o.StopTimeout = 3 * time.Minute
 	}
+	if o.ScheduleTimeout <= 0 {
+		o.ScheduleTimeout = 10 * time.Minute
+	}
 	if o.StopGrace <= 0 {
 		o.StopGrace = 60 * time.Second
 	}
@@ -534,6 +542,11 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 	if gone {
 		return c.finishOp(ctx, op, OpStatusFailed, ReasonInstanceNotFound, "the instance no longer exists")
 	}
+	if op.CancelRequestedAt.Valid {
+		if handled, n, err := c.cancelWaiting(ctx, op, inst); handled || err != nil {
+			return n, err
+		}
+	}
 	if redirected, n, err := c.redirectStartupForDesiredState(ctx, op, inst); redirected || err != nil {
 		return n, err
 	}
@@ -617,6 +630,13 @@ func (c *Controller) redirectStartupForDesiredState(ctx context.Context, op sqlc
 		return false, next{}, nil
 	}
 	switch op.Phase {
+	case phaseSchedule:
+		// 启动、唤醒在检查原节点容量（可能正在等待容量）时还没有下发任何指令，直接按期望状态结束。
+		if op.Type != OpStart && op.Type != OpWake {
+			return false, next{}, nil
+		}
+		n, err := c.stopped(ctx, op, inst)
+		return true, n, err
 	case phaseEnsure, phaseRevokeBeforeConfigure, phaseConfigure, phaseAwaitReady:
 	case phaseAwaitEnsure:
 		if op.NodeResult == "" {
@@ -721,6 +741,10 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 	case OpStart, OpWake:
 		if !hasNode {
 			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
+		}
+		// 节点型目标先检查原节点的剩余容量（D-115）；沙箱目标的并发由平台限制，直接启动。
+		if inst.NodeID.Valid {
+			return c.setPhase(ctx, op, phaseSchedule, 0)
 		}
 		return c.setPhase(ctx, op, phaseEnsure, 0)
 	case OpRestart:
@@ -874,17 +898,16 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		cands := make([]domain.NodeCandidate, 0, len(nodes))
 		now := timeNow()
 		for _, n := range nodes {
-			var capacity struct {
-				CPUMillis   int64 `json:"cpu_millis"`
-				MemoryBytes int64 `json:"memory_bytes"`
-			}
+			var capacity, external nodeResources
 			_ = json.Unmarshal(n.Capacity, &capacity)
+			_ = json.Unmarshal(n.External, &external)
 			cand := domain.NodeCandidate{
 				NodeID: n.ID, TargetID: n.TargetID, Cordoned: n.Cordoned, Draining: n.Draining,
 				Ready:       domain.NodeStatus(timePtr(n.LastHeartbeatAt), now) == domain.NodeReady,
 				CapacityCPU: capacity.CPUMillis, CapacityMemory: capacity.MemoryBytes,
-				AllocatedCPU: n.AllocatedCpuMillis, AllocatedMemory: n.AllocatedMemoryBytes,
-				SandboxRuntimes: n.SandboxRuntimes,
+				// 不由 OpenGent 管理的负载（NodeInfo.external）同样占用节点资源。
+				AllocatedCPU: n.AllocatedCpuMillis + external.CPUMillis, AllocatedMemory: n.AllocatedMemoryBytes + external.MemoryBytes,
+				SandboxRuntimes: n.SandboxRuntimes, Members: clusterMembersFree(n.Cluster),
 			}
 			if inst.NodeID.Valid && inst.NodeID.String == n.ID {
 				// 重试时实例自身已计入该节点的已分配资源。
@@ -898,6 +921,17 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 				cand.Ready = false
 			}
 			cands = append(cands, cand)
+		}
+		// 启动与唤醒回到原节点，只检查原节点的剩余容量：节点离线或运行时不满足时照常下发，由节点回报结果（与没有容量检查时
+		// 一致）；封锁只阻止新的放置，不阻止原节点上的实例启动。
+		if op.Type == OpStart || op.Type == OpWake {
+			for _, cand := range cands {
+				if cand.NodeID == inst.NodeID.String && cand.Ready && !cand.Fits(inst.CpuMillis, inst.MemoryBytes) {
+					return domain.ErrNoCapacity
+				}
+			}
+			_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
+			return err
 		}
 		// 已放置实例只能回到原节点；本地持久卷不会随重试迁移。
 		var chosen domain.NodeCandidate
@@ -945,17 +979,17 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		return err
 	})
 	if errors.Is(err, errNoCustomImageSandbox) {
-		return c.fail(ctx, op, inst, ReasonNoCapacity,
+		return c.waitForCapacity(ctx, op, inst,
 			"no available node has enough free capacity for this instance, and no available sandbox target can run its custom image (the driver does not support custom images or the image architecture differs)")
 	}
 	var limitsErr *domain.SandboxLimitsError
 	if errors.As(err, &limitsErr) {
 		// 自有机器没有容量，可用的沙箱目标又都容不下这个规格（M7-1）或规格不符合它们要求的资源配比（第 129 项）：原因码不变，
 		// 消息写明超出的上限或配比。
-		return c.fail(ctx, op, inst, ReasonNoCapacity, "no available node has enough free capacity for this instance, and "+limitsErr.Error())
+		return c.waitForCapacity(ctx, op, inst, "no available node has enough free capacity for this instance, and "+limitsErr.Error())
 	}
 	if errors.Is(err, domain.ErrNoCapacity) {
-		return c.fail(ctx, op, inst, ReasonNoCapacity, "no available node has enough free capacity for this instance")
+		return c.waitForCapacity(ctx, op, inst, "no available node has enough free capacity for this instance")
 	}
 	if errors.Is(err, errInstanceClassDeleted) {
 		return c.fail(ctx, op, inst, ReasonInstanceClassDeleted,
@@ -965,6 +999,43 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		return next{}, fmt.Errorf("schedule %s: %w", inst.ID, err)
 	}
 	return proceed, nil
+}
+
+// scheduleRetryInterval 是等待容量时重新尝试放置的最长间隔。
+const scheduleRetryInterval = 5 * time.Second
+
+// waitForCapacity 在没有容量时保持操作等待（D-115）：期间其他实例停止、休眠或机器接入后，下一次尝试即可放置；从进入调度
+// 阶段起超过 ScheduleTimeout 后以 NO_CAPACITY 失败。等待原因写在操作上，客户端据此显示并允许取消。
+func (c *Controller) waitForCapacity(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, msg string) (next, error) {
+	if timeNow().Sub(op.PhaseStartedAt.Time) >= c.o.ScheduleTimeout {
+		return c.fail(ctx, op, inst, ReasonNoCapacity, fmt.Sprintf("%s (waited %s)", msg, c.o.ScheduleTimeout))
+	}
+	if op.WaitingReason != ReasonNoCapacity {
+		c.o.Logger.InfoContext(ctx, "instance waiting for capacity", "instance_id", inst.ID, "operation_id", op.ID,
+			"type", op.Type, "timeout", c.o.ScheduleTimeout.String())
+	}
+	if err := c.setWaiting(ctx, op, ReasonNoCapacity, msg); err != nil {
+		return next{}, err
+	}
+	return waitFor(min(scheduleRetryInterval, max(c.o.ScheduleTimeout/4, c.o.PollInterval))), nil
+}
+
+// setWaiting 记录（reason 为空时清除）操作等待容量的原因。
+func (c *Controller) setWaiting(ctx context.Context, op sqlc.Operation, reason, msg string) error {
+	if op.WaitingReason == reason && op.WaitingMessage == msg {
+		return nil
+	}
+	if r := []rune(msg); len(r) > 500 {
+		msg = string(r[:500])
+	}
+	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		return q.SetOperationWaiting(ctx, sqlc.SetOperationWaitingParams{
+			TenantID: op.TenantID, ID: op.ID, WaitingReason: reason, WaitingMessage: msg,
+		})
+	}); err != nil {
+		return fmt.Errorf("record waiting reason of %s: %w", op.ID, err)
+	}
+	return nil
 }
 
 // pickSandbox 在沙箱目标中选择凭据健康、未达并发限额的一个（M2 U5）。实例自身已占用的名额不计入。使用自定义镜像的实例
@@ -1237,7 +1308,24 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		if nodeErrorCode(op.NodeError) == provider.CodeImagePrepareFailed {
 			return c.retryOrFail(ctx, op, inst, retryPhase, ReasonImagePrepareFailed, op.NodeError)
 		}
+		// 执行目标已等待调度超时并撤回了这次启动（K8s Pod 在 schedule_timeout 内没有被调度，D-115）：重试只会再等一轮，
+		// 直接以容量不足失败。
+		if (retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure) && nodeErrorCode(op.NodeError) == provider.CodeUnschedulable {
+			return c.fail(ctx, op, inst, ReasonNoCapacity, op.NodeError)
+		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, op.NodeError)
+	}
+	if retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure {
+		// 执行目标回报实例正在等待调度（实际状态说明带 DetailWaitingForScheduling）时在操作上显示等待原因；开始调度后清除。
+		reason, msg := "", ""
+		if why, ok := provider.WaitingForScheduling(inst.ActualDetail); ok {
+			reason, msg = WaitingUnschedulable, why
+		}
+		if reason != "" || op.WaitingReason == WaitingUnschedulable {
+			if err := c.setWaiting(ctx, op, reason, msg); err != nil {
+				return next{}, err
+			}
+		}
 	}
 	if timeNow().Sub(op.PhaseStartedAt.Time) > timeout {
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeTimeout, "the node did not report a result in time")
@@ -1541,6 +1629,10 @@ func clearRebuildWarningOnSuccess(ctx context.Context, q *sqlc.Queries, op sqlc.
 // stopped 完成停止类操作：停止后为 Stopped，休眠后为 Hibernated；删除（释放计算资源）后保持 DeletePending，
 // 等待宽限期到期；重启在停止后继续启动阶段。休眠期间收到停止要求（停用租户等）时紧接着开始停止。
 func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	// 取消等待容量的启动时已撤回这次启动（cancelWaiting）。
+	if op.CancelRequestedAt.Valid && (op.Type == OpCreate || op.Type == OpRetry || op.Type == OpStart || op.Type == OpWake) {
+		return c.cancelled(ctx, op, inst)
+	}
 	if op.Type == OpRestart && inst.DesiredState == "running" {
 		return c.setPhase(ctx, op, phaseEnsure, 0)
 	}

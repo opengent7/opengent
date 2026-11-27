@@ -1,14 +1,22 @@
-import { useQuery } from "@tanstack/react-query";
+import type { components } from "@opengent/sdk";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
+import { api } from "~/api/client";
+import { errorMessage } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
-import { operationQuery } from "~/features/operations/api";
+import { toast } from "~/components/ui/toast";
+import { invalidateInstanceViews } from "~/features/instances/useInstanceAction";
+import { operationKeys, operationQuery } from "~/features/operations/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+
+type Operation = components["schemas"]["Operation"];
 
 type OperationDetailPageProps = { tenant: string; operationId: string };
 
@@ -33,6 +41,7 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
             <CardTitle className="flex items-center gap-2">
               <span className="font-mono text-base">{operation.id}</span>
               <StatusBadge kind="operation" status={operation.status} />
+              <CancelWaitingButton tenant={tenant} operation={operation} />
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -54,6 +63,21 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
               <Field label={t("operation.finished")}>
                 {operation.finished_at ? formatDateTime(operation.finished_at) : "—"}
               </Field>
+              {operation.waiting_reason ? (
+                <Field label={t("operation.waiting.label")}>
+                  <span>
+                    {t(`operation.waiting.reasons.${operation.waiting_reason}`)}
+                    {operation.waiting_since
+                      ? ` · ${t("operation.waiting.since", { time: formatDateTime(operation.waiting_since) })}`
+                      : ""}
+                  </span>
+                  {operation.waiting_message ? (
+                    <span className="block text-xs text-muted-foreground">
+                      {operation.waiting_message}
+                    </span>
+                  ) : null}
+                </Field>
+              ) : null}
               {operation.error_code ? (
                 <Field label={t("operation.error")}>
                   <span className="text-destructive">
@@ -66,6 +90,44 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
         </Card>
       ) : null}
     </div>
+  );
+}
+
+type CancelWaitingButtonProps = { tenant: string; operation: Operation };
+
+/** 取消正在等待容量的创建、重试、启动或唤醒（cancelOperation）；取消异步完成，请求后显示"正在取消"。 */
+function CancelWaitingButton({ tenant, operation }: CancelWaitingButtonProps) {
+  const { t } = useTranslation("instances");
+  const queryClient = useQueryClient();
+  const cancel = useMutation({
+    mutationFn: () => api.instances.cancelOperation({ path: { operation: operation.id } }),
+    onSuccess: (op) => {
+      queryClient.setQueryData(operationKeys.detail(tenant, op.id), op);
+      toast.add({ type: "success", title: t("operation.cancel.requested") });
+    },
+    onError: (err) => toast.add({ type: "error", title: errorMessage(err) }),
+    onSettled: () => void invalidateInstanceViews(queryClient, tenant),
+  });
+  if (operation.cancel_requested_at && ["pending", "running"].includes(operation.status)) {
+    return (
+      <span className="text-xs font-normal text-muted-foreground">
+        {t("operation.cancel.pending")}
+      </span>
+    );
+  }
+  if (!operation.cancellable) {
+    return null;
+  }
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="ml-auto"
+      disabled={cancel.isPending}
+      onClick={() => cancel.mutate()}
+    >
+      {t("operation.cancel.action")}
+    </Button>
   );
 }
 

@@ -110,6 +110,7 @@ IDEMPOTENT_WRITES: tuple[tuple[str, str], ...] = (
     ("DELETE", "/model-route-groups/{route_group}"),
     ("PATCH", "/model-route-groups/{route_group}"),
     ("POST", "/model-route-groups/{route_group}:publish"),
+    ("POST", "/operations/{operation}:cancel"),
     ("PATCH", "/plans/{plan}"),
     ("PUT", "/platform/agent-package-settings"),
     ("POST", "/platform/brand-assets"),

@@ -152,8 +152,27 @@ func TestLoadOperatorEnvBuilds(t *testing.T) {
 		"": OperatorBuildsAuto, "1": OperatorBuildsOn, "true": OperatorBuildsOn, "0": OperatorBuildsOff, "false": OperatorBuildsOff, "maybe": OperatorBuildsAuto,
 	} {
 		t.Setenv("OPENGENT_OPERATOR_BUILDS_ENABLED", env)
-		if got := LoadOperatorEnv().Builds; got != want {
+		cfg, err := LoadOperatorEnv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Builds; got != want {
 			t.Errorf("OPENGENT_OPERATOR_BUILDS_ENABLED=%q: got %q, want %q", env, got, want)
 		}
+	}
+}
+
+func TestLoadOperatorEnvScheduleTimeout(t *testing.T) {
+	cfg, err := LoadOperatorEnv()
+	if err != nil || cfg.ScheduleTimeout != 10*time.Minute {
+		t.Fatalf("default: %v %v", cfg.ScheduleTimeout, err)
+	}
+	t.Setenv("OPENGENT_OPERATOR_SCHEDULE_TIMEOUT", "3m")
+	if cfg, err = LoadOperatorEnv(); err != nil || cfg.ScheduleTimeout != 3*time.Minute {
+		t.Fatalf("3m: %v %v", cfg.ScheduleTimeout, err)
+	}
+	t.Setenv("OPENGENT_OPERATOR_SCHEDULE_TIMEOUT", "soon")
+	if _, err = LoadOperatorEnv(); err == nil {
+		t.Fatal("an invalid duration must be rejected")
 	}
 }

@@ -253,8 +253,9 @@ func (k *Cluster) Delete(ctx context.Context, instanceID string) error {
 	return nil
 }
 
-// WaitResult 等待 AgentInstance 回报 attemptID 的结果，直到 ctx 结束。
-func (k *Cluster) WaitResult(ctx context.Context, instanceID, attemptID string) (Result, error) {
+// WaitResult 等待 AgentInstance 回报 attemptID 的结果，直到 ctx 结束。progress 非空时，期望状态仍是这次尝试、结果未定时
+// 以当前阶段与消息调用它（每次轮询一次）。
+func (k *Cluster) WaitResult(ctx context.Context, instanceID, attemptID string, progress func(*v1alpha1.AgentInstance)) (Result, error) {
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
 	for {
@@ -264,6 +265,9 @@ func (k *Cluster) WaitResult(ctx context.Context, instanceID, attemptID string) 
 		}
 		if ai != nil && ai.Status.ObservedAttemptID == attemptID && settled(ai.Spec, ai.Status.Phase) {
 			return Result{Phase: ai.Status.Phase, Message: ai.Status.Message}, nil
+		}
+		if ai != nil && progress != nil && ai.Spec.AttemptID == attemptID {
+			progress(ai)
 		}
 		select {
 		case <-ctx.Done():

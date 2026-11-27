@@ -170,6 +170,7 @@ func (stubProvider) Info(context.Context) (docker.Capacity, error) {
 	return docker.Capacity{CPUMillis: 8000, MemoryBytes: 16 << 30, SandboxRuntimes: []string{"runc", "runsc"}}, nil
 }
 func (stubProvider) RunningUsage(context.Context) (int64, int64, int, error) { return 0, 0, 0, nil }
+func (stubProvider) ExternalUsage(context.Context) (int64, int64, error)     { return 0, 0, nil }
 
 // runBuilderNode 注册并运行一个构建机节点（真实的 nodeagent.Agent，构建步骤由 kit 代替）。
 func runBuilderNode(t *testing.T, np *nodePlatform, token string, kit nodeagent.Builder, scanner ...nodeagent.Scanner) string {

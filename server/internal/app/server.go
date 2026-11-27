@@ -546,7 +546,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if images.Egress == "" {
 		images.Egress = "registry.cn-hangzhou.aliyuncs.com/opengent/egress:" + version.Version
 	}
-	k8sAPI := service.NewK8sAPIRunner(targets, images, logger.With("component", "k8s-api"))
+	k8sAPI := service.NewK8sAPIRunner(targets, images, cfg.Lifecycle.ScheduleTimeout, logger.With("component", "k8s-api"))
 	pairing := service.NewTrustedIssuer(db, assertions, lc.Controller)
 	instances := service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
 		Pairing: pairing, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
@@ -797,7 +797,7 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 		Logger: logger.With("component", "lifecycle"), Store: db, Audit: rec, Nodes: offlineNodes{}, Config: config,
 		TunnelBootstrap: tunnelBootstrap,
 		EnsureTimeout:   cfg.Lifecycle.EnsureTimeout, ReadyTimeout: cfg.Lifecycle.ReadyTimeout, StopGrace: cfg.Lifecycle.StopGrace,
-		IdleCheckInterval: cfg.Lifecycle.IdleCheckInterval,
+		ScheduleTimeout: cfg.Lifecycle.ScheduleTimeout, IdleCheckInterval: cfg.Lifecycle.IdleCheckInterval,
 	}
 	if ca != nil {
 		cert, err := ca.IssuePlatformClient("control-plane", 90*24*time.Hour)

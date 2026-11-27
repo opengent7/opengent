@@ -1291,6 +1291,18 @@ func (r *InstancesResource) Archive(ctx context.Context, instance gen.InstancePa
 	return resp.JSON202, nil
 }
 
+// CancelOperation 调用 cancelOperation（POST /operations/{operation}:cancel）。
+func (r *InstancesResource) CancelOperation(ctx context.Context, operation string, reqEditors ...gen.RequestEditorFn) (*gen.Operation, error) {
+	resp, err := r.c.raw.CancelOperationWithResponse(ctx, operation, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON202, nil
+}
+
 // Connect 调用 connectInstance（POST /instances/{instance}:connect）。
 func (r *InstancesResource) Connect(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.ConnectResponse, error) {
 	resp, err := r.c.raw.ConnectInstanceWithResponse(ctx, instance, nil, reqEditors...)
@@ -4572,6 +4584,7 @@ var operationTable = map[string]struct {
 	"blockRuntime":                             {"POST", "/runtimes/{runtime_version}:block", true},
 	"buildCustomImage":                         {"POST", "/custom-images/{custom_image}:build", true},
 	"cancelCustomImageBuild":                   {"POST", "/custom-image-builds/{build}:cancel", true},
+	"cancelOperation":                          {"POST", "/operations/{operation}:cancel", true},
 	"cancelRuntimeRollout":                     {"POST", "/runtime-rollouts/{rollout}:cancel", true},
 	"changeMyPassword":                         {"PUT", "/me/password", true},
 	"changeTenantPlan":                         {"POST", "/tenants/{tenant}:change-plan", true},

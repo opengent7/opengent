@@ -1,7 +1,7 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-10-26（Operator 在连接期间每分钟重新读取集群信息，RuntimeClass 增删后 1 分钟内上报；早于该日期的 Operator 只在连接时上报，要重启 Operator）。此前同日（Kata 集群兼作自定义镜像构建机时的两项 Kata 配置，见 ops-image-build.md）。此前 2026-10-24（凭据告警显示在机器详情的凭据卡片中，只在开启构建服务时通知）。此前 2026-10-23（模式 B 隧道组件写入 `og-registry` 拉取 Secret 的权限与凭据检查告警）。此前 2026-10-20（Kata：kata-deploy 安装的 handler 映射与真实验证）
+> 最后核对：2026-11-27（D-115：Pod 无法调度时等待 `scheduleTimeout`（默认 10 分钟）再失败并撤回 Pod；Operator 上报每个节点已请求的资源与非实例 Pod 的占用）。此前 2026-10-26（Operator 在连接期间每分钟重新读取集群信息，RuntimeClass 增删后 1 分钟内上报；早于该日期的 Operator 只在连接时上报，要重启 Operator）。此前同日（Kata 集群兼作自定义镜像构建机时的两项 Kata 配置，见 ops-image-build.md）。此前 2026-10-24（凭据告警显示在机器详情的凭据卡片中，只在开启构建服务时通知）。此前 2026-10-23（模式 B 隧道组件写入 `og-registry` 拉取 Secret 的权限与凭据检查告警）。此前 2026-10-20（Kata：kata-deploy 安装的 handler 映射与真实验证）
 > 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/internal/service/k8s_api.go、server/internal/domain/instance.go、server/internal/operator/clusterinfo.go、deploy/helm/opengent-operator/
 
 接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
@@ -35,7 +35,8 @@ kubectl -n og-<租户>-<项目> describe pod ins-<实例 ULID>-0
 | --- | --- |
 | 实例失败，原因为镜像拉取失败 | 节点不能拉取 Runtime 镜像：检查镜像仓库可达性与凭据 |
 | 实例一直在启动中，PVC 为 Pending | 没有默认 StorageClass 或供给失败 |
-| 实例失败，原因为无法调度 | 规格的资源超过节点可分配量，或沙箱等级要求的 RuntimeClass 不存在 |
+| 实例一直在启动中，操作显示"等待调度"（`UNSCHEDULABLE`） | Pod 暂时不能被调度：集群剩余资源被其他负载占用、单个节点放不下规格，或沙箱等级要求的 RuntimeClass 不存在。`describe pod` 的事件给出调度器的说明；等待期间释放资源或扩容后自动继续，也可以在操作详情中取消 |
+| 实例失败，原因 `NO_CAPACITY`，消息为调度器的说明 | Pod 在调度等待时间内（模式 A 为 Chart 的 `scheduleTimeout`，即 `OPENGENT_OPERATOR_SCHEDULE_TIMEOUT`；模式 B 为控制面的 `lifecycle.schedule_timeout`；默认都是 10 分钟）没有被调度，Pod 已撤回、PVC 保留：处理上一行的原因后重新启动。节点自动扩缩器加节点较慢时调大等待时间 |
 | 机器一直未就绪（模式 A） | Operator 不能访问注册服务 / Tunnel Hub，或注册令牌已过期（24 小时）：重新生成安装命令 |
 | 机器变为未就绪（模式 B） | 凭据校验失败（Token 吊销、权限收回）：按机器详情列出的缺少权限补齐后重新校验 |
 | 使用自定义镜像的实例失败，原因 `REGISTRY_SECRET_FORBIDDEN`（模式 B） | RBAC 清单早于 2026-10-23，隧道组件不能写入 `og-registry`：重新获取并执行清单后重新启动实例；标准镜像的实例不受影响 |

@@ -149,6 +149,19 @@
     "started": "开始时间",
     "finished": "完成时间",
     "error": "错误",
+    "waiting": {
+      "label": "等待",
+      "since": "自 {time} 起",
+      "reasons": {
+        "NO_CAPACITY": "等待容量：没有放得下实例的节点",
+        "UNSCHEDULABLE": "等待调度：集群暂时放不下实例的 Pod"
+      }
+    },
+    "cancel": {
+      "action": "取消等待",
+      "requested": "已请求取消，实例将回到操作前的状态",
+      "pending": "正在取消…"
+    },
     "types": {
       "create": "创建",
       "start": "启动",

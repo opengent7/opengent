@@ -310,17 +310,36 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 SELECT * FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running');
 
 -- name: SetOperationPhase :one
--- 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
+-- 进入新阶段：清空上一阶段的节点结果与等待原因；attempts 表示当前阶段已发送指令的次数。
 UPDATE operations
 SET phase = sqlc.arg('phase'), status = 'running', attempts = sqlc.arg('attempts'),
-    node_result = '', node_error = '',
+    node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: SetOperationWaiting :exec
+-- 记录操作正在等待容量的原因（NO_CAPACITY：放置；UNSCHEDULABLE：K8s Pod 调度）；原因为空时清除。waiting_since 在原因不变时保持。
+UPDATE operations
+SET waiting_since = CASE
+        WHEN sqlc.arg('waiting_reason')::text = '' THEN NULL
+        WHEN waiting_reason = sqlc.arg('waiting_reason')::text THEN coalesce(waiting_since, now())
+        ELSE now() END,
+    waiting_reason = sqlc.arg('waiting_reason')::text, waiting_message = sqlc.arg('waiting_message')::text, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('pending', 'running')
+  AND (waiting_reason <> sqlc.arg('waiting_reason')::text OR waiting_message <> sqlc.arg('waiting_message')::text);
+
+-- name: RequestOperationCancel :one
+-- 请求取消进行中的操作；控制器下一步执行取消。重复请求保留第一次的时间。
+UPDATE operations
+SET cancel_requested_at = coalesce(cancel_requested_at, now()), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: FinishOperation :one
 UPDATE operations
 SET status = sqlc.arg('status'), error_code = sqlc.arg('error_code'), error_message = sqlc.arg('error_message'),
+    waiting_reason = '', waiting_message = '', waiting_since = NULL,
     started_at = coalesce(started_at, now()), finished_at = now(), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;

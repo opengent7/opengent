@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -62,9 +63,16 @@ type OperationView struct {
 	RestoreSnapshotID string
 	ActorType         string
 	RequestedBy       string
-	CreatedAt         time.Time
-	StartedAt         *time.Time
-	FinishedAt        *time.Time
+	// WaitingReason 是操作等待容量的原因（lifecycle.WaitingNoCapacity / WaitingUnschedulable），不等待时为空（D-115）。
+	WaitingReason     string
+	WaitingMessage    string
+	WaitingSince      *time.Time
+	CancelRequestedAt *time.Time
+	// Cancellable 表示现在可以取消（lifecycle.Cancellable 且尚未请求取消）。
+	Cancellable bool
+	CreatedAt   time.Time
+	StartedAt   *time.Time
+	FinishedAt  *time.Time
 }
 
 func newInstanceView(i sqlc.AgentInstance) InstanceView {
@@ -124,6 +132,8 @@ func newOperationView(o sqlc.Operation) OperationView {
 		ErrorCode: o.ErrorCode, ErrorMessage: o.ErrorMessage,
 		SnapshotID: o.SnapshotID.String, RestoreSnapshotID: o.RestoreSnapshotID.String,
 		ActorType: o.ActorType, RequestedBy: o.RequestedBy.String,
+		WaitingReason: o.WaitingReason, WaitingMessage: o.WaitingMessage, WaitingSince: utcTimePtr(o.WaitingSince),
+		CancelRequestedAt: utcTimePtr(o.CancelRequestedAt), Cancellable: !o.CancelRequestedAt.Valid && lifecycle.Cancellable(o),
 		CreatedAt: o.CreatedAt.Time.UTC(), StartedAt: utcTimePtr(o.StartedAt), FinishedAt: utcTimePtr(o.FinishedAt),
 	}
 }

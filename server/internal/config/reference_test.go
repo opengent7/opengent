@@ -343,6 +343,7 @@ var identDefaults = map[string]string{
 	"DefaultAgentPackageConnectTimeout": "`" + DefaultAgentPackageConnectTimeout.String() + "`",
 	"DefaultAgentPackageHeaderTimeout":  "`" + DefaultAgentPackageHeaderTimeout.String() + "`",
 	"defaultEgressImage":                "与组件版本相同的出站代理镜像",
+	"DefaultOperatorScheduleTimeout":    "`" + DefaultOperatorScheduleTimeout.String() + "`",
 }
 
 // defaultText 把默认值表达式转为文档中的文字：字面量原样显示，空字符串为"—"，c.<字段> 表示与该字段的变量相同。

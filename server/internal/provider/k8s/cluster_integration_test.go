@@ -5,6 +5,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -20,9 +21,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -38,33 +41,7 @@ const pauseImage = "docker.io/rancher/mirrored-pause:3.6@sha256:74c4244427b7312c
 func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 	cfg := testClusterConfig(t)
 	kube := kubernetes.NewForConfigOrDie(cfg)
-	ctrl.SetLogger(logr.FromSlogHandler(slog.New(slog.NewTextHandler(io.Discard, nil)).Handler()))
-	scheme := runtime.NewScheme()
-	_ = clientgoscheme.AddToScheme(scheme)
-	_ = v1alpha1.AddToScheme(scheme)
-	managed := labels.SelectorFromSet(labels.Set{LabelManagedBy: ManagedBy})
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
-		Scheme:  scheme,
-		Metrics: metricsserver.Options{BindAddress: "0"},
-		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
-			&corev1.Pod{}: {Label: managed}, &appsv1.StatefulSet{}: {Label: managed},
-		}},
-		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := (&Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
-		t.Fatal(err)
-	}
-	mctx, stop := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- mgr.Start(mctx) }()
-	t.Cleanup(func() { stop(); <-done })
-	if !mgr.GetCache().WaitForCacheSync(mctx) {
-		t.Fatal("cache did not sync")
-	}
-
+	mgr := startTestReconciler(t, cfg, 0)
 	k := NewCluster(mgr.GetClient())
 	tenant, project, instance := ids.New(ids.Tenant), ids.New(ids.Project), ids.New(ids.Instance)
 	ns, _ := NamespaceName(tenant, project)
@@ -79,7 +56,7 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		r, err := k.WaitResult(ctx, instance, attempt)
+		r, err := k.WaitResult(ctx, instance, attempt, nil)
 		if err != nil {
 			ai, _ := k.Find(context.Background(), instance)
 			t.Fatalf("attempt %s: %v (status %+v)", attempt, err, ai)
@@ -260,4 +237,145 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 			t.Fatalf("stop after delete: %v", err)
 		}
 	})
+}
+
+// TestCapacityAcceptanceOnARealAPIServer 是 Compute Fleet K8s / K3s 首期的验收（D-115）：两个实例各有自己的 Pod 与 PVC；
+// 休眠（缩到 0）后唤醒复用原来的 PVC；集群放不下的 Pod 先报告等待调度，超过等待时间后以不可调度失败。文件内容在休眠后
+// 保留由 Provider 一致性测试（TestProviderConformanceKubernetes*）以 Runtime 镜像验证。
+func TestCapacityAcceptanceOnARealAPIServer(t *testing.T) {
+	cfg := testClusterConfig(t)
+	kube := kubernetes.NewForConfigOrDie(cfg)
+	const scheduleTimeout = 20 * time.Second
+	k := NewCluster(startTestReconciler(t, cfg, scheduleTimeout).GetClient())
+	tenant, project := ids.New(ids.Tenant), ids.New(ids.Project)
+	ns, _ := NamespaceName(tenant, project)
+	t.Cleanup(func() { _ = kube.CoreV1().Namespaces().Delete(context.Background(), ns, metav1.DeleteOptions{}) })
+	ctx := context.Background()
+	newSpec := func(cpuMillis int64) EnsureSpec {
+		id := ids.New(ids.Instance)
+		return EnsureSpec{
+			InstanceID: id, TenantID: tenant, ProjectID: project, Image: pauseImage,
+			Resources: v1alpha1.InstanceResources{CPUMillis: cpuMillis, MemoryBytes: 64 << 20, DiskBytes: 1 << 30},
+			Env:       map[string]string{"OPENGENT_INSTANCE_ID": id},
+		}
+	}
+	ensure := func(t *testing.T, s EnsureSpec, attempt string, timeout time.Duration, progress func(*v1alpha1.AgentInstance)) Result {
+		t.Helper()
+		s.AttemptID = attempt
+		if _, err := k.Ensure(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		wctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		r, err := k.WaitResult(wctx, s.InstanceID, attempt, progress)
+		if err != nil {
+			t.Fatalf("attempt %s: %v", attempt, err)
+		}
+		return r
+	}
+	pvcOf := func(t *testing.T, instanceID string) string {
+		t.Helper()
+		name, _ := InstanceName(instanceID)
+		pvc, err := kube.CoreV1().PersistentVolumeClaims(ns).Get(ctx, name+"-home", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(pvc.UID)
+	}
+
+	a, b := newSpec(100), newSpec(100)
+	pvcs := map[string]string{}
+	t.Run("two instances each get their own pod and volume", func(t *testing.T) {
+		for i, s := range []EnsureSpec{a, b} {
+			if r := ensure(t, s, fmt.Sprintf("op_two.%d", i+1), 3*time.Minute, nil); r.Phase != v1alpha1.PhaseRunning {
+				t.Fatalf("instance %d: %+v", i, r)
+			}
+		}
+		for _, s := range []EnsureSpec{a, b} {
+			name, _ := InstanceName(s.InstanceID)
+			pod, err := kube.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{})
+			if err != nil || pod.Labels[LabelInstance] != s.InstanceID {
+				t.Fatalf("pod of %s: %v", s.InstanceID, err)
+			}
+			pvcs[s.InstanceID] = pvcOf(t, s.InstanceID)
+		}
+		if pvcs[a.InstanceID] == pvcs[b.InstanceID] {
+			t.Fatal("the instances share a volume")
+		}
+	})
+
+	t.Run("hibernate and wake reuse the volume", func(t *testing.T) {
+		if _, err := k.Stop(ctx, a.InstanceID, "op_hibernate.1", 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		wctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		if r, err := k.WaitResult(wctx, a.InstanceID, "op_hibernate.1", nil); err != nil || r.Phase != v1alpha1.PhaseStopped {
+			t.Fatalf("hibernate: %+v %v", r, err)
+		}
+		if r := ensure(t, a, "op_wake.1", 2*time.Minute, nil); r.Phase != v1alpha1.PhaseRunning {
+			t.Fatalf("wake: %+v", r)
+		}
+		if got := pvcOf(t, a.InstanceID); got != pvcs[a.InstanceID] {
+			t.Fatalf("volume replaced: %s -> %s", pvcs[a.InstanceID], got)
+		}
+		if got := pvcOf(t, b.InstanceID); got != pvcs[b.InstanceID] {
+			t.Fatal("the other instance's volume changed")
+		}
+	})
+
+	t.Run("an unschedulable pod waits and then fails", func(t *testing.T) {
+		huge := newSpec(1_000_000) // 1000 核：任何测试集群都放不下
+		start := time.Now()
+		var waiting string
+		r := ensure(t, huge, "op_huge.1", scheduleTimeout+2*time.Minute, func(ai *v1alpha1.AgentInstance) {
+			if strings.HasPrefix(ai.Status.Message, MessageWaitingForScheduling) {
+				waiting = ai.Status.Message
+			}
+		})
+		if !r.Unschedulable() {
+			t.Fatalf("result %+v, want unschedulable", r)
+		}
+		if waiting == "" {
+			t.Fatal("the pod never reported that it was waiting for scheduling")
+		}
+		if elapsed := time.Since(start); elapsed < scheduleTimeout {
+			t.Fatalf("failed after %s, before the %s schedule timeout", elapsed, scheduleTimeout)
+		}
+		t.Logf("waited %s; waiting message %q; failure %q", time.Since(start).Round(time.Second), waiting, r.Message)
+	})
+}
+
+// startTestReconciler 在测试进程中运行与 Operator 相同的 Reconciler（scheduleTimeout 为 0 时使用默认值），直到测试结束。
+func startTestReconciler(t *testing.T, cfg *rest.Config, scheduleTimeout time.Duration) ctrl.Manager {
+	t.Helper()
+	ctrl.SetLogger(logr.FromSlogHandler(slog.New(slog.NewTextHandler(io.Discard, nil)).Handler()))
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	managed := labels.SelectorFromSet(labels.Set{LabelManagedBy: ManagedBy})
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+		Scheme:  scheme,
+		Metrics: metricsserver.Options{BindAddress: "0"},
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&corev1.Pod{}: {Label: managed}, &appsv1.StatefulSet{}: {Label: managed},
+		}},
+		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
+		// 同一进程中的测试先后各起一个 manager，控制器名称不需要全局唯一（与 RunPlatformReconciler 相同）。
+		Controller: ctrlconfig.Controller{SkipNameValidation: ptr(true)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Reconciler{Client: mgr.GetClient(), ScheduleTimeout: scheduleTimeout}).SetupWithManager(mgr); err != nil {
+		t.Fatal(err)
+	}
+	mctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- mgr.Start(mctx) }()
+	t.Cleanup(func() { stop(); <-done })
+	if !mgr.GetCache().WaitForCacheSync(mctx) {
+		t.Fatal("cache did not sync")
+	}
+	return mgr
 }

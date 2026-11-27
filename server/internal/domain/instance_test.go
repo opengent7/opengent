@@ -253,6 +253,38 @@ func TestPickNode(t *testing.T) {
 	}
 }
 
+func TestNodeCandidateFitsClusterMembers(t *testing.T) {
+	gi := int64(1 << 30)
+	// 集群总量 8c16g、已分配 2c4g；两个成员各剩 3c6g。
+	cluster := NodeCandidate{
+		NodeID: "k", Ready: true, CapacityCPU: 8000, CapacityMemory: 16 * gi, AllocatedCPU: 2000, AllocatedMemory: 4 * gi,
+		Members: []Resources{{CPUMillis: 3000, MemoryBytes: 6 * gi}, {CPUMillis: 3000, MemoryBytes: 6 * gi}},
+	}
+	for _, tc := range []struct {
+		name     string
+		cpu, mem int64
+		want     bool
+	}{
+		{"fits one member", 3000, 6 * gi, true},
+		{"total is enough but no member is", 4000, 8 * gi, false},
+		{"member cpu enough, memory not", 1000, 7 * gi, false},
+		{"exceeds the cluster total", 7000, 13 * gi, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cluster.Fits(tc.cpu, tc.mem); got != tc.want {
+				t.Fatalf("Fits(%d, %d) = %v, want %v", tc.cpu, tc.mem, got, tc.want)
+			}
+		})
+	}
+	if _, err := PickNode([]NodeCandidate{cluster}, 4000, 8*gi, ""); !errors.Is(err, ErrNoCapacity) {
+		t.Fatalf("PickNode must reject a pod that fits no member: %v", err)
+	}
+	docker := NodeCandidate{NodeID: "d", Ready: true, CapacityCPU: 8000, CapacityMemory: 16 * gi}
+	if !docker.Fits(8000, 16*gi) {
+		t.Fatal("a node without members is checked by its total only")
+	}
+}
+
 func TestPickSandboxTarget(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

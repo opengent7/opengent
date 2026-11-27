@@ -31,6 +31,7 @@ type Provider interface {
 	Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error)
 	Info(ctx context.Context) (docker.Capacity, error)
 	RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int64, running int, err error)
+	ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes int64, err error)
 }
 
 // Sender 经隧道发送消息（*tunnel.Agent 满足该接口）。
@@ -376,6 +377,12 @@ func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
 		n.Capacity = &tunnelv1.Resources{CpuMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes, DiskBytes: diskBytes(c.DockerRootDir)}
 	} else {
 		a.logger.Warn("docker info", "error", err)
+	}
+	// 读取失败时不上报外部占用，调度退回只扣除 OpenGent 实例的估算。
+	if cpu, mem, err := a.prov.ExternalUsage(ctx); err == nil {
+		n.External = &tunnelv1.Resources{CpuMillis: cpu, MemoryBytes: mem}
+	} else {
+		a.logger.Warn("collect external usage", "error", err)
 	}
 	return n
 }

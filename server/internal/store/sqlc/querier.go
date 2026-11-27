@@ -1130,6 +1130,8 @@ type Querier interface {
 	RequestAgentArtifactFetch(ctx context.Context, arg RequestAgentArtifactFetchParams) (AgentArtifact, error)
 	// 取消进行中的构建：先记录请求，构建机回报 cancelled 或宽限期过后由清扫任务结束。
 	RequestImageBuildCancel(ctx context.Context, arg RequestImageBuildCancelParams) (CustomImageBuild, error)
+	// 请求取消进行中的操作；控制器下一步执行取消。重复请求保留第一次的时间。
+	RequestOperationCancel(ctx context.Context, arg RequestOperationCancelParams) (Operation, error)
 	// 指令没有送达构建机（节点离线）：放回队列，下一次派发重新选择构建机。
 	RequeueImageBuild(ctx context.Context, arg RequeueImageBuildParams) (int64, error)
 	// 修改生命周期策略后，从修改时刻重新计算受影响的运行中实例的空闲时长（需求文档 §5.3.1）。为空的条件不过滤。
@@ -1232,12 +1234,14 @@ type Querier interface {
 	SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingParams) (TargetNode, error)
 	SetNodeSettingsHash(ctx context.Context, arg SetNodeSettingsHashParams) error
 	SetOperationIdempotencyFingerprint(ctx context.Context, arg SetOperationIdempotencyFingerprintParams) error
-	// 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
+	// 进入新阶段：清空上一阶段的节点结果与等待原因；attempts 表示当前阶段已发送指令的次数。
 	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)
 	// 重建发起时固定能否回退到历史快照（租户策略 rebuild_snapshot_fallback 与请求的 confirm_snapshot_fallback，待确认第 30 项）。
 	SetOperationRebuildFallbackAllowed(ctx context.Context, arg SetOperationRebuildFallbackAllowedParams) error
 	// 快照与重建的参数，在开始操作的同一事务中写入。
 	SetOperationSnapshotParams(ctx context.Context, arg SetOperationSnapshotParamsParams) (Operation, error)
+	// 记录操作正在等待容量的原因（NO_CAPACITY：放置；UNSCHEDULABLE：K8s Pod 调度）；原因为空时清除。waiting_since 在原因不变时保持。
+	SetOperationWaiting(ctx context.Context, arg SetOperationWaitingParams) error
 	// 记录（或清除）待生效的镜像变更：{"custom_image_id": "cim_…"} 或 {"custom_image_id": null}（换回标准镜像）。
 	// 记录换到自定义镜像的变更时清除镜像警告。
 	SetPendingImage(ctx context.Context, arg SetPendingImageParams) (AgentInstance, error)

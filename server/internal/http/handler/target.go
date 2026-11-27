@@ -474,6 +474,13 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 		Cordoned: n.Cordoned, Draining: n.Draining, CreatedAt: n.CreatedAt, LastHeartbeatAt: n.LastHeartbeatAt,
 		FirewallHealthy: n.FirewallHealthy, FirewallStatus: gen.NodeFirewallStatus(n.FirewallStatus),
 	}
+	if len(n.External) > 2 { // 旧版节点为 {}
+		var external gen.NodeResources
+		if err := json.Unmarshal(n.External, &external); err != nil {
+			return gen.Node{}, err
+		}
+		out.External = &external
+	}
 	if len(n.Cluster) > 2 { // Docker 节点为 {}
 		var cluster gen.ClusterInfo
 		if err := json.Unmarshal(n.Cluster, &cluster); err != nil {

@@ -97,6 +97,8 @@ func testConfig() *config.Server {
 			NativeRedirectURIs: []string{"opengent://auth/callback"},
 		},
 		Signup: config.Signup{Mode: config.SignupDisabled, RateLimit: 1000},
+		// 没有容量时等待的时间（D-115）：缩短后期望 NO_CAPACITY 的用例不必等默认的 10 分钟。
+		Lifecycle: config.Lifecycle{ScheduleTimeout: 3 * time.Second},
 		Bootstrap: config.Bootstrap{
 			AdminEmail: "admin@opengent.test", AdminName: "Admin", InitialPasswordFile: initialPasswordFile,
 		},

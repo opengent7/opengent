@@ -466,6 +466,46 @@ func TestRunningUsageSkipsManagedNonInstanceContainers(t *testing.T) {
 	}
 }
 
+func TestExternalUsageCountsLimitsOfUnmanagedContainers(t *testing.T) {
+	var inspected []string
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && path == "/containers/json":
+			_, _ = w.Write([]byte(`[
+				{"Id":"instance","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a"}},
+				{"Id":"db","Labels":{}},
+				{"Id":"quota","Labels":{"com.example":"x"}},
+				{"Id":"unlimited"},
+				{"Id":"gone"}
+			]`))
+		case r.Method == http.MethodGet && path == "/containers/db/json":
+			inspected = append(inspected, "db")
+			_, _ = w.Write([]byte(`{"HostConfig":{"NanoCpus":2000000000,"Memory":1073741824}}`))
+		case r.Method == http.MethodGet && path == "/containers/quota/json":
+			inspected = append(inspected, "quota")
+			_, _ = w.Write([]byte(`{"HostConfig":{"CpuQuota":50000,"CpuPeriod":100000,"Memory":536870912}}`))
+		case r.Method == http.MethodGet && path == "/containers/unlimited/json":
+			inspected = append(inspected, "unlimited")
+			_, _ = w.Write([]byte(`{"HostConfig":{}}`))
+		case r.Method == http.MethodGet && path == "/containers/gone/json":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"no such container"}`))
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{})
+	cpu, memory, err := p.ExternalUsage(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cpu != 2500 || memory != 1536<<20 || fmt.Sprint(inspected) != "[db quota unlimited]" {
+		t.Fatalf("external = cpu:%d memory:%d inspected:%v", cpu, memory, inspected)
+	}
+}
+
 // 调度依据已分配量：查询容器失败时必须报错，不能少算后当作成功；列出后已删除的容器跳过。
 func TestRunningUsageReportsInspectFailures(t *testing.T) {
 	inspectStatus := http.StatusInternalServerError
