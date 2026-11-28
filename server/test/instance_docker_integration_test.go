@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -136,7 +137,7 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	done := make(chan struct{})
 	runErr := make(chan error, 1)
 	go func() {
-		runErr <- app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
+		runErr <- app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: app.EgressOpen, Development: true, Scope: testNodeScope()}, discard)
 		close(done)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
@@ -262,13 +263,14 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 // 分开，同一台宿主机上运行的其他节点（例如本机开发环境）的主机防火墙会丢弃默认地址池访问宿主机的流量。
 var reachableSubnetPool = netip.MustParsePrefix("10.218.0.0/16")
 
-// reachableFromContainers 选一个空闲端口，返回注册服务的监听地址与实例容器访问它的地址（宿主机在 Docker 默认网桥上的
-// 地址；测试进程以 host 网络运行）。
+// reachableFromContainers 选一个空闲端口，返回注册服务的监听地址与实例容器访问它的地址。Linux 上是宿主机在 Docker 默认
+// 网桥上的地址（测试进程以 host 网络运行）；macOS 上 Docker 运行在虚拟机里（Docker Desktop、OrbStack），网桥网关是虚拟机
+// 而不是宿主机，容器经 host.docker.internal 访问宿主机。
 func reachableFromContainers(t *testing.T) (listen, public string) {
 	t.Helper()
-	out, err := exec.Command("docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").Output()
-	if err != nil {
-		t.Fatalf("docker bridge gateway: %v", err)
+	host := "host.docker.internal"
+	if runtime.GOOS == "linux" {
+		host = dockerBridgeGateway(t)
 	}
 	lis, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
@@ -276,5 +278,15 @@ func reachableFromContainers(t *testing.T) (listen, public string) {
 	}
 	port := lis.Addr().(*net.TCPAddr).Port
 	_ = lis.Close()
-	return fmt.Sprintf("0.0.0.0:%d", port), net.JoinHostPort(strings.TrimSpace(string(out)), strconv.Itoa(port))
+	return fmt.Sprintf("0.0.0.0:%d", port), net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+// dockerBridgeGateway 返回 Docker 默认网桥的网关地址。容器发布的端口在这个地址上对宿主机与容器都可达（macOS 上也是）。
+func dockerBridgeGateway(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").Output()
+	if err != nil {
+		t.Fatalf("docker bridge gateway: %v", err)
+	}
+	return strings.TrimSpace(string(out))
 }

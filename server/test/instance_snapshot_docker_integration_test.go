@@ -55,9 +55,7 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, hostAddr := reachableFromContainers(t)
-	gw, _, _ := net.SplitHostPort(hostAddr)
-	endpoint := net.JoinHostPort(gw, mapped.Port())
+	endpoint := net.JoinHostPort(dockerBridgeGateway(t), mapped.Port())
 	objects, err := objectstore.New(objectstore.Config{
 		Endpoint: endpoint, Bucket: bucket, AccessKey: "opengent", SecretKey: "opengent-secret",
 		Region: "us-east-1", AddressingStyle: objectstore.AddressingPath, PresignTTL: 10 * time.Minute,
@@ -91,7 +89,7 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
-		_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
+		_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: app.EgressOpen, Development: true, Scope: testNodeScope()}, discard)
 		close(done)
 	}()
 	t.Cleanup(func() { cancel(); <-done })

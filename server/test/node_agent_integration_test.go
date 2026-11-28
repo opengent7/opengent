@@ -29,6 +29,10 @@ const echoImage = "opengent-test-echo:latest"
 // testSubnetPool 固定租户网络的地址池：Docker 默认池在部分开发机（macOS 上的 OrbStack 等）分配到宿主机无法路由的网段。
 var testSubnetPool = netip.MustParsePrefix("10.213.0.0/16")
 
+// testNodeScope 返回测试 Node Agent 独有的 Docker Scope（docker.Options.Scope）：同一主机上其他实例容器（测试超时中断时
+// 没有清理的遗留容器、本机开发环境的实例）不计入本节点的实例列表与已分配量。
+func testNodeScope() string { return "it-" + ids.New(ids.Node) }
+
 // buildEchoImage 在本机构建测试镜像：默认命令在 7443 端口回显（模拟 Runtime Agent 的转发端口）。
 func buildEchoImage(t *testing.T, cli *dockerclient.Client) {
 	t.Helper()
@@ -105,6 +109,7 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 	}
 
 	// 运行：与 systemd 单元执行的 `opengent-node run` 相同。
+	scope := testNodeScope()
 	var runMu sync.Mutex
 	var stopRun func()
 	var runErr <-chan error
@@ -113,7 +118,7 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 		done := make(chan struct{})
 		errs := make(chan error, 1)
 		go func() {
-			errs <- app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
+			errs <- app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true, Scope: scope}, discard)
 			close(done)
 		}()
 		runMu.Lock()
