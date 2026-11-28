@@ -408,12 +408,32 @@ type NodeCandidate struct {
 	AllocatedCPU    int64
 	AllocatedMemory int64
 	SandboxRuntimes []string
+	// Members 是 K8s / K3s 集群（作为一个节点接入）中各就绪成员节点的剩余资源（可分配减去已有 Pod 的请求）。非空时实例
+	// 还必须能放进其中一个成员节点：集群总量够但被分散在各节点上时 Pod 无法调度。Docker 节点为空。
+	Members []Resources
+}
+
+// Resources 是一组 CPU 与内存资源。
+type Resources struct {
+	CPUMillis   int64
+	MemoryBytes int64
+}
+
+// Fits 报告节点（集群节点还包括其成员节点之一）的剩余资源能否放下给定的 CPU 与内存，不检查状态与沙箱运行时。
+func (n NodeCandidate) Fits(cpu, memory int64) bool {
+	if n.CapacityCPU-n.AllocatedCPU < cpu || n.CapacityMemory-n.AllocatedMemory < memory {
+		return false
+	}
+	if len(n.Members) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(n.Members, func(m Resources) bool { return m.CPUMillis >= cpu && m.MemoryBytes >= memory })
 }
 
 // ErrNoCapacity 表示没有满足条件的节点。
 var ErrNoCapacity = errors.New("no node has enough free capacity")
 
-// PickNode 从候选节点中选择一个：节点必须 Ready、未封锁、未排空、剩余 CPU 与内存满足规格，
+// PickNode 从候选节点中选择一个：节点必须 Ready、未封锁、未排空、剩余 CPU 与内存满足规格（Fits），
 // 需要特定沙箱运行时时必须支持；满足条件的节点中选剩余内存最多的（同分时按节点 ID，保证结果确定）。
 func PickNode(nodes []NodeCandidate, cpu, memory int64, sandboxRuntime string) (NodeCandidate, error) {
 	var best NodeCandidate
@@ -426,10 +446,10 @@ func PickNode(nodes []NodeCandidate, cpu, memory int64, sandboxRuntime string) (
 		if sandboxRuntime != "" && !slices.Contains(n.SandboxRuntimes, sandboxRuntime) {
 			continue
 		}
-		freeCPU, freeMem := n.CapacityCPU-n.AllocatedCPU, n.CapacityMemory-n.AllocatedMemory
-		if freeCPU < cpu || freeMem < memory {
+		if !n.Fits(cpu, memory) {
 			continue
 		}
+		freeMem := n.CapacityMemory - n.AllocatedMemory
 		if !found || freeMem > bestFree || (freeMem == bestFree && n.NodeID < best.NodeID) {
 			best, bestFree, found = n, freeMem, true
 		}

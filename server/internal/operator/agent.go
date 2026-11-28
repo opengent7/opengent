@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,7 +24,7 @@ type Instances interface {
 	Ensure(ctx context.Context, s k8s.EnsureSpec) (*v1alpha1.AgentInstance, error)
 	Stop(ctx context.Context, instanceID, attemptID string, grace time.Duration) (*v1alpha1.AgentInstance, error)
 	Delete(ctx context.Context, instanceID string) error
-	WaitResult(ctx context.Context, instanceID, attemptID string) (k8s.Result, error)
+	WaitResult(ctx context.Context, instanceID, attemptID string, progress func(*v1alpha1.AgentInstance)) (k8s.Result, error)
 	WaitGone(ctx context.Context, instanceID string) error
 	Find(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error)
 	List(ctx context.Context) ([]v1alpha1.AgentInstance, error)
@@ -57,7 +58,10 @@ type Agent struct {
 	mu     sync.Mutex
 	sender Sender
 	locks  map[string]*sync.Mutex
-	wg     sync.WaitGroup
+	// ensuring 是各实例进行中的启动的取消函数：停止或删除同一实例时先结束它的等待（例如 Pod 正在等待调度时取消启动，D-115），
+	// 而不是排在它后面等到超时。
+	ensuring map[string]*context.CancelFunc
+	wg       sync.WaitGroup
 	// reconcileMu 与 Node Agent 相同：保证全量对账快照不会排在更新的操作结果之后（见 nodeagent.Agent）。
 	reconcileMu sync.RWMutex
 
@@ -78,7 +82,7 @@ func (a *Agent) SetEgress(setPolicy func(*tunnelv1.EgressPolicy), proxy func(con
 
 // New 创建 Agent。info 返回 Hello 中上报的集群信息。
 func New(inst Instances, info func(ctx context.Context) *tunnelv1.NodeInfo, logger *slog.Logger) *Agent {
-	return &Agent{inst: inst, info: info, logger: logger, locks: map[string]*sync.Mutex{}}
+	return &Agent{inst: inst, info: info, logger: logger, locks: map[string]*sync.Mutex{}, ensuring: map[string]*context.CancelFunc{}}
 }
 
 // SetSender 设置回报结果用的发送方。
@@ -111,6 +115,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	var (
 		opID, instanceID string
 		run              func(ctx context.Context) error
+		ensure, preempt  bool
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
@@ -126,6 +131,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		if ra := e.GetRegistryAuth(); ra.GetUsername() != "" {
 			spec.Registry = &k8s.RegistryCredential{Server: ra.GetServer(), Username: ra.GetUsername(), Password: ra.GetPassword()}
 		}
+		ensure = true
 		run = func(ctx context.Context) error {
 			if a.egressProxy != nil {
 				spec.EgressProxy = a.egressProxy(ctx)
@@ -133,11 +139,12 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			if _, err := a.inst.Ensure(ctx, spec); err != nil {
 				return err
 			}
-			return a.wait(ctx, instanceID, opID)
+			return a.waitStarted(ctx, instanceID, opID)
 		}
 	case *tunnelv1.ControlMessage_Stop:
 		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
+		preempt = true
 		run = func(ctx context.Context) error {
 			if _, err := a.inst.Stop(ctx, instanceID, opID, grace); err != nil {
 				if errors.Is(err, k8s.ErrNotFound) {
@@ -145,10 +152,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				}
 				return err
 			}
-			return a.wait(ctx, instanceID, opID)
+			return a.wait(ctx, instanceID, opID, nil)
 		}
 	case *tunnelv1.ControlMessage_Delete:
 		opID, instanceID = m.Delete.GetOperationId(), m.Delete.GetInstanceId()
+		preempt = true
 		run = func(ctx context.Context) error {
 			if err := a.inst.Delete(ctx, instanceID); err != nil {
 				return err
@@ -179,11 +187,17 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
+		if preempt {
+			a.cancelEnsure(instanceID)
+		}
 		l := a.lock(instanceID)
 		l.Lock()
 		defer l.Unlock()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), operationTimeout)
 		defer cancel()
+		if ensure {
+			defer a.trackEnsure(instanceID, &cancel)()
+		}
 		err := run(ctx)
 		res := &tunnelv1.OperationResult{OperationId: opID, Ok: err == nil}
 		if err != nil {
@@ -194,19 +208,73 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	}()
 }
 
+// trackEnsure 登记实例进行中的启动，返回的函数注销它。
+func (a *Agent) trackEnsure(instanceID string, cancel *context.CancelFunc) func() {
+	a.mu.Lock()
+	a.ensuring[instanceID] = cancel
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.ensuring[instanceID] == cancel {
+			delete(a.ensuring, instanceID)
+		}
+	}
+}
+
+// cancelEnsure 结束实例进行中的启动。被结束的启动以失败回报，控制面已在等待更新的尝试，不会采用这个结果。
+func (a *Agent) cancelEnsure(instanceID string) {
+	a.mu.Lock()
+	cancel := a.ensuring[instanceID]
+	a.mu.Unlock()
+	if cancel != nil {
+		(*cancel)()
+	}
+}
+
 // errFailed 包装 AgentInstance 回报的失败阶段。
 var errFailed = errors.New("instance failed")
 
-func (a *Agent) wait(ctx context.Context, instanceID, attemptID string) error {
-	r, err := a.inst.WaitResult(ctx, instanceID, attemptID)
+// errUnschedulable 表示实例 Pod 在等待时间内没有被调度。
+var errUnschedulable = errors.New("instance pod was not scheduled in time")
+
+func (a *Agent) wait(ctx context.Context, instanceID, attemptID string, progress func(*v1alpha1.AgentInstance)) error {
+	r, err := a.inst.WaitResult(ctx, instanceID, attemptID, progress)
 	if err != nil {
 		return err
+	}
+	if r.Unschedulable() {
+		return fmt.Errorf("%w: %s", errUnschedulable, r.Message)
 	}
 	if !r.OK() {
 		return fmt.Errorf("%w: %s", errFailed, r.Message)
 	}
 	return nil
 }
+
+// waitStarted 等待启动结果。Pod 开始等待调度时立即回报一次实例状态，控制面据此显示正在等待集群容量，而不必等下一次对账。
+// 等待超时后撤回这次启动（StatefulSet 缩到 0，卷保留）：控制面以容量不足结束操作，之后集群有了容量也不会自行启动一个
+// 没有操作跟踪的实例。
+func (a *Agent) waitStarted(ctx context.Context, instanceID, attemptID string) error {
+	reported := ""
+	err := a.wait(ctx, instanceID, attemptID, func(ai *v1alpha1.AgentInstance) {
+		if !strings.HasPrefix(ai.Status.Message, k8s.MessageWaitingForScheduling) || ai.Status.Message == reported {
+			return
+		}
+		reported = ai.Status.Message
+		a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusOf(ai)}})
+	})
+	if !errors.Is(err, errUnschedulable) {
+		return err
+	}
+	if _, stopErr := a.inst.Stop(ctx, instanceID, attemptID+withdrawSuffix, 0); stopErr != nil {
+		return errors.Join(err, fmt.Errorf("withdraw the unscheduled pod: %w", stopErr))
+	}
+	return err
+}
+
+// withdrawSuffix 区分撤回启动的尝试编号与控制面下发的尝试编号。
+const withdrawSuffix = "-withdraw"
 
 // statusTimeout 限制操作结束后读取实例状态的时间。
 const statusTimeout = 10 * time.Second
@@ -320,6 +388,8 @@ func errorCode(err error) string {
 		return "INSTANCE_NOT_FOUND"
 	case errors.Is(err, k8s.ErrRegistrySecretForbidden):
 		return provider.CodeRegistrySecretForbidden
+	case errors.Is(err, errUnschedulable):
+		return provider.CodeUnschedulable
 	case errors.Is(err, context.DeadlineExceeded):
 		return "TIMEOUT"
 	}

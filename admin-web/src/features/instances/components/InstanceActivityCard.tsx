@@ -150,7 +150,11 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
               </TableCell>
               <TableCell className="max-w-40 truncate">{actor(op)}</TableCell>
               <TableCell className="max-w-72 truncate text-xs text-muted-foreground">
-                {op.error_code ? `${op.error_code}: ${op.error_message}` : ""}
+                {op.error_code
+                  ? `${op.error_code}: ${op.error_message}`
+                  : op.waiting_reason
+                    ? t(`instances:operation.waiting.reasons.${op.waiting_reason}`)
+                    : ""}
               </TableCell>
             </TableRow>
           ))}

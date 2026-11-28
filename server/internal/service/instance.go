@@ -295,6 +295,57 @@ func (s *InstanceService) Get(ctx context.Context, instanceID string) (InstanceV
 	return newInstanceView(out), nil
 }
 
+// CancelOperation 请求取消正在等待容量的创建、重试、启动或唤醒（D-115）；取消由控制器异步完成。调用者须能对实例执行生命周期
+// 操作；看不到实例时 NOT_FOUND。已请求过取消时返回同一操作。
+func (s *InstanceService) CancelOperation(ctx context.Context, operationID string) (OperationView, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return OperationView{}, err
+	}
+	var out sqlc.Operation
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		op, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: sc.TenantID, ID: operationID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("operation")
+		}
+		if err != nil {
+			return err
+		}
+		inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: sc.TenantID, ID: op.InstanceID})
+		if err != nil {
+			return err
+		}
+		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
+			var denied *errs.Error
+			if errors.As(err, &denied) && denied.Code == errs.CodeNotFound {
+				return errs.NotFound("operation")
+			}
+			return err
+		}
+		repeated := op.CancelRequestedAt.Valid
+		switch {
+		case repeated:
+			out = op
+		case !lifecycle.Cancellable(op):
+			return errs.New(errs.CodeInvalidState, "the operation is not waiting for capacity").WithDetails(map[string]any{
+				"status": op.Status, "type": op.Type,
+			})
+		default:
+			if out, err = q.RequestOperationCancel(ctx, sqlc.RequestOperationCancelParams{TenantID: sc.TenantID, ID: op.ID}); err != nil {
+				return err
+			}
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "cancelOperation", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{"operation_id": op.ID, "type": op.Type, "waiting_reason": op.WaitingReason, "repeated": repeated},
+		})
+	})
+	if err != nil {
+		return OperationView{}, fmt.Errorf("cancel operation %s: %w", operationID, err)
+	}
+	return newOperationView(out), nil
+}
+
 // GetOperation 返回操作进度；调用者须能看到对应实例（含已清除的实例）。
 func (s *InstanceService) GetOperation(ctx context.Context, operationID string) (OperationView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)

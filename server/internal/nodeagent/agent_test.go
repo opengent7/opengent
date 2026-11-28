@@ -138,6 +138,10 @@ func (f *fakeProvider) RunningUsage(context.Context) (int64, int64, int, error) 
 	return 1500, 1 << 30, 2, nil
 }
 
+func (f *fakeProvider) ExternalUsage(context.Context) (int64, int64, error) {
+	return 500, 1 << 29, nil
+}
+
 // sink 收集 Agent 发送的消息。
 type sink struct{ ch chan *tunnelv1.AgentMessage }
 
@@ -340,7 +344,7 @@ func TestReconcileHeartbeatAndNodeInfo(t *testing.T) {
 	}
 	n := a.NodeInfo()
 	if n.GetAgentVersion() != "1.2.3" || n.GetCapacity().GetCpuMillis() != 4000 || len(n.GetSandboxRuntimes()) != 2 || n.GetFormFactor() == "" ||
-		n.GetCapacity().GetDiskBytes() <= 0 {
+		n.GetCapacity().GetDiskBytes() <= 0 || n.GetExternal().GetCpuMillis() != 500 || n.GetExternal().GetMemoryBytes() != 1<<29 {
 		t.Fatalf("node info: %v", n)
 	}
 }

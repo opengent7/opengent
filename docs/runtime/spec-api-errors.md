@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-11-17（补上 `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED`、`MODEL_GATEWAY_BACKEND_SHARED`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；错误码与 openapi.yaml 枚举一致由 `errs.TestCodesMatchContract` 检查）。此前 2026-10-25（Agent 制品开关的错误原因：`member_version_choice_disabled`、`version_not_verified`、`tenant_override_not_allowed`，确认事项 243、249、252）。此前同日（`CONTINUATION_UNSUPPORTED`：外部连接撤销“后端只有一个上游账户”确认后，已登记的绑定继续时返回（第 195 项）。此前同日（`OBJECT_STORAGE_NOT_CONFIGURED`：没有对象存储时不能把 Agent CLI 来源改为制品，确认事项 276）。此前同日（`ADDRESS_NOT_ALLOWED`：管理员配置的出站地址指向云元数据 / 链路本地地址）。此前同日（外部连接不提供有状态 continuation：经外部连接的回复不登记绑定（`CONTINUATION_EXPIRED`），此前登记的外部绑定 `CONTINUATION_UNSUPPORTED`）。此前同日（模型网关有状态 continuation：`CONTINUATION_EXPIRED`、`CONTINUATION_REVOKED`、`CONTINUATION_UNSUPPORTED`，只出现在 `/m/responses/` 的协议错误中）。此前 2026-10-24（模型网关开关：模型 API Key 的 `PERMISSION_DENIED` 原因 `personal_token` / `project_admins_only` / `tenant_admin_required`，插件 `digest_mismatch` 时为 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`；同日自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
+> 最后核对：2026-11-27（D-115：`NO_CAPACITY` 在等待 `lifecycle.schedule_timeout` 后才出现；新增失败原因 `CANCELLED`）。此前 2026-11-17（补上 `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED`、`MODEL_GATEWAY_BACKEND_SHARED`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；错误码与 openapi.yaml 枚举一致由 `errs.TestCodesMatchContract` 检查）。此前 2026-10-25（Agent 制品开关的错误原因：`member_version_choice_disabled`、`version_not_verified`、`tenant_override_not_allowed`，确认事项 243、249、252）。此前同日（`CONTINUATION_UNSUPPORTED`：外部连接撤销“后端只有一个上游账户”确认后，已登记的绑定继续时返回（第 195 项）。此前同日（`OBJECT_STORAGE_NOT_CONFIGURED`：没有对象存储时不能把 Agent CLI 来源改为制品，确认事项 276）。此前同日（`ADDRESS_NOT_ALLOWED`：管理员配置的出站地址指向云元数据 / 链路本地地址）。此前同日（外部连接不提供有状态 continuation：经外部连接的回复不登记绑定（`CONTINUATION_EXPIRED`），此前登记的外部绑定 `CONTINUATION_UNSUPPORTED`）。此前同日（模型网关有状态 continuation：`CONTINUATION_EXPIRED`、`CONTINUATION_REVOKED`、`CONTINUATION_UNSUPPORTED`，只出现在 `/m/responses/` 的协议错误中）。此前 2026-10-24（模型网关开关：模型 API Key 的 `PERMISSION_DENIED` 原因 `personal_token` / `project_admins_only` / `tenant_admin_required`，插件 `digest_mismatch` 时为 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`；同日自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -72,7 +72,8 @@
 
 | 原因 | 含义 |
 | --- | --- |
-| `NO_CAPACITY` | 项目可用的机器中没有 Ready、防火墙健康、未封锁且剩余资源足够的节点 |
+| `NO_CAPACITY` | 项目可用的机器中没有 Ready、防火墙健康、未封锁且剩余资源足够的节点（启动 / 唤醒为原节点剩余资源不足），或 K8s / K3s 集群中实例的 Pod 不能被调度；在等待 `lifecycle.schedule_timeout`（默认 10 分钟，K8s 模式 A 为 Operator 的 `scheduleTimeout`）后仍是如此才失败，等待期间操作的 `waiting_reason` 为 `NO_CAPACITY` 或 `UNSCHEDULABLE`（`spec-instance-state-machine.md`"调度"） |
+| `CANCELLED` | 等待容量的创建、重试、启动或唤醒被 `POST /operations/{operation}:cancel` 取消；只有创建与重试的实例进入 `failed`，启动、唤醒的实例回到 `stopped` / `hibernated`，操作的 `error_code` 均为 `CANCELLED` |
 | `NODE_UNAVAILABLE` | 节点未连接，指令多次发送失败 |
 | `NODE_OPERATION_FAILED` | 节点执行失败（拉取镜像、建卷、启动容器等），`status_message` 带节点给出的说明 |
 | `NODE_TIMEOUT` | 节点未在时限内回报结果 |

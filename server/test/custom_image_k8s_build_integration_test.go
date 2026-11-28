@@ -387,7 +387,7 @@ func (noInstances) Stop(context.Context, string, string, time.Duration) (*v1alph
 	return nil, fmt.Errorf("not used")
 }
 func (noInstances) Delete(context.Context, string) error { return nil }
-func (noInstances) WaitResult(context.Context, string, string) (k8s.Result, error) {
+func (noInstances) WaitResult(context.Context, string, string, func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
 	return k8s.Result{}, fmt.Errorf("not used")
 }
 func (noInstances) WaitGone(context.Context, string) error { return nil }

@@ -380,6 +380,11 @@ export const operations = {
       path: "/instances/{instance}:archive",
       operationId: "archiveInstance",
     },
+    cancelOperation: {
+      method: "post",
+      path: "/operations/{operation}:cancel",
+      operationId: "cancelOperation",
+    },
     connect: {
       method: "post",
       path: "/instances/{instance}:connect",

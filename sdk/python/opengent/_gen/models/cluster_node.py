@@ -39,6 +39,7 @@ class ClusterNode:
             kernel (str):
             container_runtime (str):
             allocatable (NodeResources):
+            requested (Union[Unset, NodeResources]):
             labels (Union[Unset, ClusterNodeLabels]):
      """
 
@@ -49,6 +50,7 @@ class ClusterNode:
     kernel: str
     container_runtime: str
     allocatable: 'NodeResources'
+    requested: Union[Unset, 'NodeResources'] = UNSET
     labels: Union[Unset, 'ClusterNodeLabels'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -73,6 +75,10 @@ class ClusterNode:
 
         allocatable = self.allocatable.to_dict()
 
+        requested: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.requested, Unset):
+            requested = self.requested.to_dict()
+
         labels: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.labels, Unset):
             labels = self.labels.to_dict()
@@ -89,6 +95,8 @@ class ClusterNode:
             "container_runtime": container_runtime,
             "allocatable": allocatable,
         })
+        if requested is not UNSET:
+            field_dict["requested"] = requested
         if labels is not UNSET:
             field_dict["labels"] = labels
 
@@ -118,6 +126,16 @@ class ClusterNode:
 
 
 
+        _requested = d.pop("requested", UNSET)
+        requested: Union[Unset, NodeResources]
+        if isinstance(_requested,  Unset):
+            requested = UNSET
+        else:
+            requested = NodeResources.from_dict(_requested)
+
+
+
+
         _labels = d.pop("labels", UNSET)
         labels: Union[Unset, ClusterNodeLabels]
         if isinstance(_labels,  Unset):
@@ -136,6 +154,7 @@ class ClusterNode:
             kernel=kernel,
             container_runtime=container_runtime,
             allocatable=allocatable,
+            requested=requested,
             labels=labels,
         )
 

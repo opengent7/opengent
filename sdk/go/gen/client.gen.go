@@ -4899,6 +4899,24 @@ func (e OperationType) Valid() bool {
 	}
 }
 
+// Defines values for OperationWaitingReason.
+const (
+	NOCAPACITY    OperationWaitingReason = "NO_CAPACITY"
+	UNSCHEDULABLE OperationWaitingReason = "UNSCHEDULABLE"
+)
+
+// Valid indicates whether the value is a known member of the OperationWaitingReason enum.
+func (e OperationWaitingReason) Valid() bool {
+	switch e {
+	case NOCAPACITY:
+		return true
+	case UNSCHEDULABLE:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PackageSourceType.
 const (
 	PackageSourceTypeGit    PackageSourceType = "git"
@@ -9073,6 +9091,9 @@ type ClusterNode struct {
 
 	// Ready 就绪且可调度；只有就绪节点计入集群容量
 	Ready bool `json:"ready"`
+
+	// Requested 绑定到该节点、尚未结束的全部 Pod 的资源请求之和；实例必须能放进某个就绪节点的剩余资源（可分配减去请求）。
+	Requested *NodeResources `json:"requested,omitempty"`
 }
 
 // ClusterRuntimeClass defines model for ClusterRuntimeClass.
@@ -13195,6 +13216,10 @@ type Node struct {
 	CreatedAt time.Time    `json:"created_at"`
 	Draining  bool         `json:"draining"`
 
+	// External 不由 OpenGent 管理的负载占用的资源，调度时与已分配资源一起从容量中扣除。Docker 节点为非 OpenGent 容器的资源上限之和
+	// （未设上限的容器不计入）；K8s / K3s 为各就绪节点上实例 Pod 以外的 Pod 的资源请求之和。旧版节点不上报，为 0。
+	External *NodeResources `json:"external,omitempty"`
+
 	// FirewallHealthy 当前连接已确认出站防护健康；未知或故障均为 false，节点禁止新调度及自动恢复。
 	FirewallHealthy bool `json:"firewall_healthy"`
 
@@ -13299,13 +13324,21 @@ type OIDCVerificationTokenRequest struct {
 // Operation defines model for Operation.
 type Operation struct {
 	// ActorType 发起方：用户（含服务账号）或系统（空闲休眠、回收、恢复等）
-	ActorType    *OperationActorType `json:"actor_type,omitempty"`
-	CreatedAt    time.Time           `json:"created_at"`
-	ErrorCode    string              `json:"error_code"`
-	ErrorMessage string              `json:"error_message"`
-	FinishedAt   *time.Time          `json:"finished_at,omitempty"`
-	Id           string              `json:"id"`
-	InstanceId   string              `json:"instance_id"`
+	ActorType *OperationActorType `json:"actor_type,omitempty"`
+
+	// CancelRequestedAt 用户请求取消的时间（`cancelOperation`）；取消异步完成
+	CancelRequestedAt *time.Time `json:"cancel_requested_at,omitempty"`
+
+	// Cancellable 现在能否取消（正在等待容量的创建、重试、启动、唤醒，且尚未请求取消）；不能取消时省略或为 false
+	Cancellable *bool     `json:"cancellable,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+
+	// ErrorCode 失败原因码，例如 `NO_CAPACITY`、`CANCELLED`（用户取消了等待容量的操作）
+	ErrorCode    string     `json:"error_code"`
+	ErrorMessage string     `json:"error_message"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	Id           string     `json:"id"`
+	InstanceId   string     `json:"instance_id"`
 
 	// RequestedBy 发起操作的用户（`actor_type=user` 且用户仍存在时）
 	RequestedBy *string `json:"requested_by,omitempty"`
@@ -13318,6 +13351,17 @@ type Operation struct {
 	StartedAt  *time.Time      `json:"started_at,omitempty"`
 	Status     OperationStatus `json:"status"`
 	Type       OperationType   `json:"type"`
+
+	// WaitingMessage 等待原因的说明（例如调度器给出的原因），只用于展示
+	WaitingMessage *string `json:"waiting_message,omitempty"`
+
+	// WaitingReason 操作正在等待容量时的原因（D-115），不等待时省略：`NO_CAPACITY` 没有放得下实例的节点（创建、重试放置，或启动、唤醒时原节点剩余
+	// 容量不足）；`UNSCHEDULABLE` K8s / K3s 集群中实例的 Pod 正在等待调度。等待超过 `lifecycle.schedule_timeout`（默认 10 分钟）后
+	// 操作以 `NO_CAPACITY` 失败。
+	WaitingReason *OperationWaitingReason `json:"waiting_reason,omitempty"`
+
+	// WaitingSince 开始等待的时间
+	WaitingSince *time.Time `json:"waiting_since,omitempty"`
 }
 
 // OperationActorType 发起方：用户（含服务账号）或系统（空闲休眠、回收、恢复等）
@@ -13328,6 +13372,11 @@ type OperationStatus string
 
 // OperationType defines model for Operation.Type.
 type OperationType string
+
+// OperationWaitingReason 操作正在等待容量时的原因（D-115），不等待时省略：`NO_CAPACITY` 没有放得下实例的节点（创建、重试放置，或启动、唤醒时原节点剩余
+// 容量不足）；`UNSCHEDULABLE` K8s / K3s 集群中实例的 Pod 正在等待调度。等待超过 `lifecycle.schedule_timeout`（默认 10 分钟）后
+// 操作以 `NO_CAPACITY` 失败。
+type OperationWaitingReason string
 
 // OperationList defines model for OperationList.
 type OperationList struct {
@@ -17824,6 +17873,15 @@ type PublishModelRouteGroupParams struct {
 type GetOperationParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CancelOperationParams defines parameters for CancelOperation.
+type CancelOperationParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdatePlanParams defines parameters for UpdatePlan.
@@ -22677,6 +22735,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /operations/{operation} (the `GetOperation` operationId).
 	GetOperation(ctx context.Context, operation string, params *GetOperationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CancelOperation 取消等待容量的操作
+	//
+	// 取消正在等待容量的创建、重试、启动或唤醒（`cancellable=true`，D-115）：控制面没有找到放得下实例的节点（`waiting_reason=NO_CAPACITY`），
+	// 或 K8s / K3s 集群中实例的 Pod 正在等待调度（`UNSCHEDULABLE`）。取消异步完成：已在集群中创建的 Pod 先撤回（卷保留），然后操作以
+	// `failed` + `error_code=CANCELLED` 结束，实例回到操作前的状态（创建、重试为 `failed`，启动为 `stopped`，唤醒为 `hibernated`）。
+	// 已离开等待（开始启动）的操作不再取消，照常完成。重复取消返回同一操作。
+	// 能对实例执行生命周期操作的用户（所有者、项目管理员、租户管理员）可以取消。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、
+	// `PERMISSION_DENIED`、`INVALID_STATE`（操作已结束或没有在等待容量）。
+	//
+	// Corresponds with POST /operations/{operation}:cancel (the `CancelOperation` operationId).
+	CancelOperation(ctx context.Context, operation string, params *CancelOperationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlans 套餐列表
 	//
@@ -30855,6 +30925,28 @@ func (c *Client) PublishModelRouteGroup(ctx context.Context, routeGroup ModelRou
 // Corresponds with GET /operations/{operation} (the `GetOperation` operationId).
 func (c *Client) GetOperation(ctx context.Context, operation string, params *GetOperationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetOperationRequest(c.Server, operation, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CancelOperation 取消等待容量的操作
+//
+// 取消正在等待容量的创建、重试、启动或唤醒（`cancellable=true`，D-115）：控制面没有找到放得下实例的节点（`waiting_reason=NO_CAPACITY`），
+// 或 K8s / K3s 集群中实例的 Pod 正在等待调度（`UNSCHEDULABLE`）。取消异步完成：已在集群中创建的 Pod 先撤回（卷保留），然后操作以
+// `failed` + `error_code=CANCELLED` 结束，实例回到操作前的状态（创建、重试为 `failed`，启动为 `stopped`，唤醒为 `hibernated`）。
+// 已离开等待（开始启动）的操作不再取消，照常完成。重复取消返回同一操作。
+// 能对实例执行生命周期操作的用户（所有者、项目管理员、租户管理员）可以取消。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、
+// `PERMISSION_DENIED`、`INVALID_STATE`（操作已结束或没有在等待容量）。
+//
+// Corresponds with POST /operations/{operation}:cancel (the `CancelOperation` operationId).
+func (c *Client) CancelOperation(ctx context.Context, operation string, params *CancelOperationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelOperationRequest(c.Server, operation, params)
 	if err != nil {
 		return nil, err
 	}
@@ -48635,6 +48727,64 @@ func NewGetOperationRequest(server string, operation string, params *GetOperatio
 	return req, nil
 }
 
+// NewCancelOperationRequest constructs an http.Request for the CancelOperation method
+func NewCancelOperationRequest(server string, operation string, params *CancelOperationParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "operation", operation, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/operations/%s:cancel", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+		if params.IdempotencyKey != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListPlansRequest constructs an http.Request for the ListPlans method
 func NewListPlansRequest(server string) (*http.Request, error) {
 	var err error
@@ -61762,6 +61912,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /operations/{operation} (the `GetOperation` operationId).
 	GetOperationWithResponse(ctx context.Context, operation string, params *GetOperationParams, reqEditors ...RequestEditorFn) (*GetOperationResp, error)
+
+	// CancelOperationWithResponse 取消等待容量的操作
+	//
+	// 取消正在等待容量的创建、重试、启动或唤醒（`cancellable=true`，D-115）：控制面没有找到放得下实例的节点（`waiting_reason=NO_CAPACITY`），
+	// 或 K8s / K3s 集群中实例的 Pod 正在等待调度（`UNSCHEDULABLE`）。取消异步完成：已在集群中创建的 Pod 先撤回（卷保留），然后操作以
+	// `failed` + `error_code=CANCELLED` 结束，实例回到操作前的状态（创建、重试为 `failed`，启动为 `stopped`，唤醒为 `hibernated`）。
+	// 已离开等待（开始启动）的操作不再取消，照常完成。重复取消返回同一操作。
+	// 能对实例执行生命周期操作的用户（所有者、项目管理员、租户管理员）可以取消。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、
+	// `PERMISSION_DENIED`、`INVALID_STATE`（操作已结束或没有在等待容量）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /operations/{operation}:cancel (the `CancelOperation` operationId).
+	CancelOperationWithResponse(ctx context.Context, operation string, params *CancelOperationParams, reqEditors ...RequestEditorFn) (*CancelOperationResp, error)
 
 	// ListPlansWithResponse 套餐列表
 	//
@@ -78722,6 +78886,75 @@ func (r GetOperationResp) ContentType() string {
 	return ""
 }
 
+type CancelOperationResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Operation
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r CancelOperationResp) GetJSON202() *Operation {
+	return r.JSON202
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CancelOperationResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CancelOperationResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CancelOperationResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CancelOperationResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CancelOperationResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CancelOperationResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CancelOperationResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CancelOperationResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPlansResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -94718,6 +94951,26 @@ func (c *ClientWithResponses) GetOperationWithResponse(ctx context.Context, oper
 	return ParseGetOperationResp(rsp)
 }
 
+// CancelOperationWithResponse 取消等待容量的操作
+//
+// 取消正在等待容量的创建、重试、启动或唤醒（`cancellable=true`，D-115）：控制面没有找到放得下实例的节点（`waiting_reason=NO_CAPACITY`），
+// 或 K8s / K3s 集群中实例的 Pod 正在等待调度（`UNSCHEDULABLE`）。取消异步完成：已在集群中创建的 Pod 先撤回（卷保留），然后操作以
+// `failed` + `error_code=CANCELLED` 结束，实例回到操作前的状态（创建、重试为 `failed`，启动为 `stopped`，唤醒为 `hibernated`）。
+// 已离开等待（开始启动）的操作不再取消，照常完成。重复取消返回同一操作。
+// 能对实例执行生命周期操作的用户（所有者、项目管理员、租户管理员）可以取消。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、
+// `PERMISSION_DENIED`、`INVALID_STATE`（操作已结束或没有在等待容量）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /operations/{operation}:cancel (the `CancelOperation` operationId).
+func (c *ClientWithResponses) CancelOperationWithResponse(ctx context.Context, operation string, params *CancelOperationParams, reqEditors ...RequestEditorFn) (*CancelOperationResp, error) {
+	rsp, err := c.CancelOperation(ctx, operation, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCancelOperationResp(rsp)
+}
+
 // ListPlansWithResponse 套餐列表
 //
 // 超级管理员。错误码：`PERMISSION_DENIED`、`UNAUTHENTICATED`。.
@@ -109873,6 +110126,60 @@ func ParseGetOperationResp(rsp *http.Response) (*GetOperationResp, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCancelOperationResp parses an HTTP response from a CancelOperationWithResponse call
+func ParseCancelOperationResp(rsp *http.Response) (*CancelOperationResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CancelOperationResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Operation
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 

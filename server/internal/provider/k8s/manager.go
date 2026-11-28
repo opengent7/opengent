@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
@@ -26,8 +27,8 @@ import (
 const PlatformReconcilerLease = "opengent-platform-reconciler"
 
 // RunPlatformReconciler 在控制面以 API 直连调和一个模式 B 集群中的 AgentInstance（需求文档 §8.3.1；M2 B2），与 Operator
-// 共用 Reconciler；直到 ctx 取消。leaderNamespace 为空时使用 SystemNamespace。
-func RunPlatformReconciler(ctx context.Context, cfg *rest.Config, leaderNamespace string, logger *slog.Logger) error {
+// 共用 Reconciler；直到 ctx 取消。leaderNamespace 为空时使用 SystemNamespace；scheduleTimeout 为 0 时使用 DefaultScheduleTimeout。
+func RunPlatformReconciler(ctx context.Context, cfg *rest.Config, leaderNamespace string, scheduleTimeout time.Duration, logger *slog.Logger) error {
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
 		return err
@@ -60,7 +61,7 @@ func RunPlatformReconciler(ctx context.Context, cfg *rest.Config, leaderNamespac
 	if err != nil {
 		return fmt.Errorf("create manager: %w", err)
 	}
-	if err := (&Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+	if err := (&Reconciler{Client: mgr.GetClient(), ScheduleTimeout: scheduleTimeout}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	// 自定义镜像构建（CI7a）：可选，独立的缓存与控制器；集群没有 CRD、构建命名空间或权限时不监视 ImageBuild，具备后

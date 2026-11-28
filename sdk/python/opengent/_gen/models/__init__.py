@@ -661,6 +661,7 @@ from .operation_actor_type import OperationActorType
 from .operation_list import OperationList
 from .operation_status import OperationStatus
 from .operation_type import OperationType
+from .operation_waiting_reason import OperationWaitingReason
 from .package_source import PackageSource
 from .package_source_type import PackageSourceType
 from .pending_instance_image import PendingInstanceImage
@@ -1591,6 +1592,7 @@ __all__ = (
     "OperationList",
     "OperationStatus",
     "OperationType",
+    "OperationWaitingReason",
     "PackageSource",
     "PackageSourceType",
     "PendingInstanceImage",

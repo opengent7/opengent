@@ -149,6 +149,19 @@
     "started": "Started",
     "finished": "Finished",
     "error": "Error",
+    "waiting": {
+      "label": "Waiting",
+      "since": "since {time}",
+      "reasons": {
+        "NO_CAPACITY": "Waiting for capacity: no node has room for the instance",
+        "UNSCHEDULABLE": "Waiting for scheduling: the cluster cannot fit the instance's pod yet"
+      }
+    },
+    "cancel": {
+      "action": "Cancel waiting",
+      "requested": "Cancellation requested; the instance returns to its previous state",
+      "pending": "Cancelling…"
+    },
     "types": {
       "create": "Create",
       "start": "Start",

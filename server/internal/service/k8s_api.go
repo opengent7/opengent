@@ -55,8 +55,8 @@ type apiCluster struct {
 // registrationRetry 是隧道组件未能使用注册令牌（令牌过期、组件未能启动）时重新签发的间隔。
 const registrationRetry = 30 * time.Minute
 
-// NewK8sAPIRunner 创建 K8sAPIRunner。
-func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, logger *slog.Logger) *K8sAPIRunner {
+// NewK8sAPIRunner 创建 K8sAPIRunner。scheduleTimeout 是实例 Pod 无法调度时等待的时间（lifecycle.schedule_timeout）。
+func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, scheduleTimeout time.Duration, logger *slog.Logger) *K8sAPIRunner {
 	return &K8sAPIRunner{
 		targets:  targets,
 		images:   images,
@@ -65,7 +65,7 @@ func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, logger *
 		logger:   logger,
 		running:  map[string]*apiCluster{},
 		reconcile: func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error {
-			return k8s.RunPlatformReconciler(ctx, p.Config, "", logger)
+			return k8s.RunPlatformReconciler(ctx, p.Config, "", scheduleTimeout, logger)
 		},
 	}
 }

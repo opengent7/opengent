@@ -1335,6 +1335,35 @@ func (p *Provider) Info(ctx context.Context) (Capacity, error) {
 	}, nil
 }
 
+// ExternalUsage 汇总运行中、没有 OpenGent 管理标签的容器的资源上限（调度时从节点容量中扣除）。未设上限的容器无法估算，
+// 不计入；CPU 上限取 --cpus，未设时取 --cpu-quota / --cpu-period。
+func (p *Provider) ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes int64, err error) {
+	res, err := p.cli.ContainerList(ctx, client.ContainerListOptions{})
+	if err != nil {
+		return 0, 0, fmt.Errorf("list containers: %w", err)
+	}
+	for _, c := range res.Items {
+		if c.Labels[LabelManaged] == "true" {
+			continue
+		}
+		insp, err := p.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+		if errdefs.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return 0, 0, fmt.Errorf("inspect container %s: %w", c.ID, err)
+		}
+		hc := insp.Container.HostConfig
+		cpu := hc.NanoCPUs / 1_000_000
+		if cpu == 0 && hc.CPUQuota > 0 && hc.CPUPeriod > 0 {
+			cpu = hc.CPUQuota * 1000 / hc.CPUPeriod
+		}
+		cpuMillis += cpu
+		memoryBytes += hc.Memory
+	}
+	return cpuMillis, memoryBytes, nil
+}
+
 // RunningUsage 汇总运行中实例的资源上限（调度用的已分配量，不是实时用量）。
 func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int64, running int, err error) {
 	filters := client.Filters{}.

@@ -1,7 +1,9 @@
 package k8s
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -32,6 +34,15 @@ func TestObservePhase(t *testing.T) {
 			p.Status.ContainerStatuses = []corev1.ContainerStatus{{State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason}}}}
 		}
 	}
+	now := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
+	unschedulable := func(age time.Duration) func(*corev1.Pod) {
+		return func(p *corev1.Pod) {
+			p.CreationTimestamp = metav1.NewTime(now.Add(-age))
+			p.Status.Conditions = []corev1.PodCondition{{
+				Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "0/3 nodes are available",
+			}}
+		}
+	}
 	running := v1alpha1.AgentInstanceSpec{Running: true}
 	stopped := v1alpha1.AgentInstanceSpec{Running: false}
 	cases := []struct {
@@ -51,9 +62,8 @@ func TestObservePhase(t *testing.T) {
 		{"image pull failure", running, sts(1, 1, 1, "r1"), pod("r1", waiting("ImagePullBackOff")), v1alpha1.PhaseFailed},
 		{"crash loop", running, sts(1, 1, 1, "r1"), pod("r1", waiting("CrashLoopBackOff")), v1alpha1.PhaseFailed},
 		{"still creating the container", running, sts(1, 1, 1, "r1"), pod("r1", waiting("ContainerCreating")), v1alpha1.PhasePending},
-		{"unschedulable", running, sts(1, 1, 1, "r1"), pod("r1", func(p *corev1.Pod) {
-			p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable}}
-		}), v1alpha1.PhaseFailed},
+		{"unschedulable within the wait", running, sts(1, 1, 1, "r1"), pod("r1", unschedulable(time.Minute)), v1alpha1.PhasePending},
+		{"unschedulable past the wait", running, sts(1, 1, 1, "r1"), pod("r1", unschedulable(11*time.Minute)), v1alpha1.PhaseFailed},
 		{"stopped", stopped, sts(2, 2, 0, "r1"), nil, v1alpha1.PhaseStopped},
 		{"stopping: pod still present", stopped, sts(2, 2, 0, "r1"), pod("r1", ready), v1alpha1.PhasePending},
 		{"stopping: replicas not yet zero", stopped, sts(2, 2, 1, "r1"), nil, v1alpha1.PhasePending},
@@ -61,11 +71,43 @@ func TestObservePhase(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, msg := observePhase(c.spec, c.sts, c.pod)
+			got, msg := observePhase(c.spec, c.sts, c.pod, now, DefaultScheduleTimeout)
 			if got != c.phase {
 				t.Fatalf("phase = %s (%s), want %s", got, msg, c.phase)
 			}
 		})
+	}
+}
+
+// TestObservePhaseUnschedulableMessages：等待期间与超时后的消息带调度器给出的原因，前缀供控制面与隧道组件识别。
+func TestObservePhaseUnschedulableMessages(t *testing.T) {
+	now := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
+	sts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Generation: 1},
+		Status:     appsv1.StatefulSetStatus{ObservedGeneration: 1, Replicas: 1, UpdateRevision: "r1"},
+	}
+	pod := func(age time.Duration) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{appsv1.ControllerRevisionHashLabelKey: "r1"}, CreationTimestamp: metav1.NewTime(now.Add(-age))},
+			Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{
+				Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "0/3 nodes: Insufficient memory",
+			}}},
+		}
+	}
+	running := v1alpha1.AgentInstanceSpec{Running: true}
+	phase, msg := observePhase(running, sts, pod(4*time.Minute), now, 5*time.Minute)
+	if phase != v1alpha1.PhasePending || msg != MessageWaitingForScheduling+"0/3 nodes: Insufficient memory" {
+		t.Fatalf("waiting: %s %q", phase, msg)
+	}
+	phase, msg = observePhase(running, sts, pod(5*time.Minute), now, 5*time.Minute)
+	if phase != v1alpha1.PhaseFailed || !strings.HasPrefix(msg, MessageUnschedulable) || !strings.Contains(msg, "Insufficient memory") {
+		t.Fatalf("timed out: %s %q", phase, msg)
+	}
+	if r := (Result{Phase: phase, Message: msg}); !r.Unschedulable() {
+		t.Fatalf("result %+v should be unschedulable", r)
+	}
+	if r := (Result{Phase: v1alpha1.PhaseFailed, Message: "CrashLoopBackOff: back-off"}); r.Unschedulable() {
+		t.Fatalf("result %+v is not unschedulable", r)
 	}
 }
 

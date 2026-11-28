@@ -11,6 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -18,7 +19,8 @@ import (
 const defaultStorageClassAnnotation = "storageclass.kubernetes.io/is-default-class"
 
 // ClusterInfo 汇总 Hello 中上报的集群信息（需求文档 §8.7"能力上报"）：集群作为一个节点，容量为各就绪节点可分配
-// 资源之和（磁盘由 StorageClass 提供，不计入）；可用的沙箱运行时为 runc 加上各 RuntimeClass 的 handler。
+// 资源之和（磁盘由 StorageClass 提供，不计入），外部占用为这些节点上实例 Pod 以外的 Pod 的资源请求之和；每个节点另报
+// 全部 Pod 的资源请求，供控制面判断单个节点能否放下实例。可用的沙箱运行时为 runc 加上各 RuntimeClass 的 handler。
 type ClusterInfo struct {
 	Reader        client.Reader
 	ServerVersion func() (string, error)
@@ -44,12 +46,17 @@ func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 	if err := c.Reader.List(ctx, nodes); err != nil {
 		c.Logger.WarnContext(ctx, "list nodes", "error", err)
 	}
+	requested, external := c.podRequests(ctx)
+	n.External = &tunnelv1.Resources{}
 	for i := range nodes.Items {
 		cn := clusterNode(&nodes.Items[i])
+		cn.Requested = requested[cn.GetName()]
 		n.Cluster.Nodes = append(n.Cluster.Nodes, cn)
 		if cn.GetReady() {
 			n.Capacity.CpuMillis += cn.GetAllocatable().GetCpuMillis()
 			n.Capacity.MemoryBytes += cn.GetAllocatable().GetMemoryBytes()
+			n.External.CpuMillis += external[cn.GetName()].GetCpuMillis()
+			n.External.MemoryBytes += external[cn.GetName()].GetMemoryBytes()
 		}
 		if n.Arch == "" {
 			n.Arch, n.Kernel = cn.GetArch(), cn.GetKernel()
@@ -84,6 +91,59 @@ func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 	}
 	sort.Strings(n.SandboxRuntimes[1:])
 	return n
+}
+
+// podRequests 按节点汇总已绑定、尚未结束的 Pod 的资源请求：requested 含全部 Pod，external 不含实例 Pod。读取失败时
+// 记录日志并返回空结果（调度退回只按集群总量估算）。
+func (c *ClusterInfo) podRequests(ctx context.Context) (requested, external map[string]*tunnelv1.Resources) {
+	requested, external = map[string]*tunnelv1.Resources{}, map[string]*tunnelv1.Resources{}
+	pods := &corev1.PodList{}
+	if err := c.Reader.List(ctx, pods); err != nil {
+		c.Logger.WarnContext(ctx, "list pods", "error", err)
+		return requested, external
+	}
+	add := func(m map[string]*tunnelv1.Resources, node string, cpu, mem int64) {
+		if m[node] == nil {
+			m[node] = &tunnelv1.Resources{}
+		}
+		m[node].CpuMillis += cpu
+		m[node].MemoryBytes += mem
+	}
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		if p.Spec.NodeName == "" || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		cpu, mem := podRequest(p)
+		add(requested, p.Spec.NodeName, cpu, mem)
+		if p.Labels[k8s.LabelManagedBy] != k8s.ManagedBy || p.Labels[k8s.LabelInstance] == "" {
+			add(external, p.Spec.NodeName, cpu, mem)
+		}
+	}
+	return requested, external
+}
+
+// podRequest 按调度器的口径计算 Pod 的资源请求：各容器（含边车式 init 容器）之和与普通 init 容器的最大值取大，
+// 再加上 RuntimeClass 的 overhead。
+func podRequest(p *corev1.Pod) (cpuMillis, memoryBytes int64) {
+	var initCPU, initMem int64
+	for _, c := range p.Spec.InitContainers {
+		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			cpuMillis += c.Resources.Requests.Cpu().MilliValue()
+			memoryBytes += c.Resources.Requests.Memory().Value()
+			continue
+		}
+		initCPU = max(initCPU, cpuMillis+c.Resources.Requests.Cpu().MilliValue())
+		initMem = max(initMem, memoryBytes+c.Resources.Requests.Memory().Value())
+	}
+	for _, c := range p.Spec.Containers {
+		cpuMillis += c.Resources.Requests.Cpu().MilliValue()
+		memoryBytes += c.Resources.Requests.Memory().Value()
+	}
+	cpuMillis, memoryBytes = max(cpuMillis, initCPU), max(memoryBytes, initMem)
+	cpuMillis += p.Spec.Overhead.Cpu().MilliValue()
+	memoryBytes += p.Spec.Overhead.Memory().Value()
+	return cpuMillis, memoryBytes
 }
 
 func clusterNode(node *corev1.Node) *tunnelv1.ClusterNode {

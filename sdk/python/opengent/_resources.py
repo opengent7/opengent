@@ -702,6 +702,10 @@ from ._gen.api.instances.archive_instance import (
     sync_detailed as _archive_instance_sync,
     asyncio_detailed as _archive_instance_async,
 )
+from ._gen.api.instances.cancel_operation import (
+    sync_detailed as _cancel_operation_sync,
+    asyncio_detailed as _cancel_operation_async,
+)
 from ._gen.api.instances.connect_instance import (
     sync_detailed as _connect_instance_sync,
     asyncio_detailed as _connect_instance_async,
@@ -2827,6 +2831,17 @@ class InstancesResource:
                 instance,
                 client=self._c._raw,
                 body=body,
+                x_open_gent_tenant=self._c._tenant_value(),
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
+
+    def cancel_operation(self, operation: str, *, idempotency_key: Union[Unset, str] = UNSET) -> Operation:
+        """cancelOperation（POST /operations/{operation}:cancel）。"""
+        return _ok(
+            _cancel_operation_sync(
+                operation,
+                client=self._c._raw,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -6656,6 +6671,17 @@ class AsyncInstancesResource:
             )
         )  # type: ignore[return-value]
 
+    async def cancel_operation(self, operation: str, *, idempotency_key: Union[Unset, str] = UNSET) -> Operation:
+        """cancelOperation（POST /operations/{operation}:cancel）。"""
+        return _ok(
+            await _cancel_operation_async(
+                operation,
+                client=self._c._raw,
+                x_open_gent_tenant=self._c._tenant_value(),
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
+
     async def connect(self, instance: str) -> ConnectResponse:
         """connectInstance（POST /instances/{instance}:connect）。"""
         return _ok(
@@ -9667,6 +9693,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
     "openInstancePreview": ("POST", "/instances/{instance}/previews"),
     "getOperation": ("GET", "/operations/{operation}"),
+    "cancelOperation": ("POST", "/operations/{operation}:cancel"),
     "getModelProviderSettings": ("GET", "/model-provider-settings"),
     "updateModelProviderSettings": ("PUT", "/model-provider-settings"),
     "listModelProviders": ("GET", "/model-providers"),

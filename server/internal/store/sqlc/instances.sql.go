@@ -406,7 +406,7 @@ INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, ph
                         started_at, finished_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (instance_id) WHERE status IN ('pending', 'running') DO NOTHING
-RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at
 `
 
 type CreateOperationParams struct {
@@ -470,6 +470,10 @@ func (q *Queries) CreateOperation(ctx context.Context, arg CreateOperationParams
 		&i.ResumeState,
 		&i.RebuildTargetID,
 		&i.RebuildFallbackAllowed,
+		&i.WaitingReason,
+		&i.WaitingMessage,
+		&i.WaitingSince,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
@@ -477,9 +481,10 @@ func (q *Queries) CreateOperation(ctx context.Context, arg CreateOperationParams
 const finishOperation = `-- name: FinishOperation :one
 UPDATE operations
 SET status = $1, error_code = $2, error_message = $3,
+    waiting_reason = '', waiting_message = '', waiting_since = NULL,
     started_at = coalesce(started_at, now()), finished_at = now(), updated_at = now()
 WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at
 `
 
 type FinishOperationParams struct {
@@ -527,12 +532,16 @@ func (q *Queries) FinishOperation(ctx context.Context, arg FinishOperationParams
 		&i.ResumeState,
 		&i.RebuildTargetID,
 		&i.RebuildFallbackAllowed,
+		&i.WaitingReason,
+		&i.WaitingMessage,
+		&i.WaitingSince,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
 
 const getActiveOperation = `-- name: GetActiveOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running')
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running')
 `
 
 type GetActiveOperationParams struct {
@@ -571,6 +580,10 @@ func (q *Queries) GetActiveOperation(ctx context.Context, arg GetActiveOperation
 		&i.ResumeState,
 		&i.RebuildTargetID,
 		&i.RebuildFallbackAllowed,
+		&i.WaitingReason,
+		&i.WaitingMessage,
+		&i.WaitingSince,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
@@ -788,7 +801,7 @@ func (q *Queries) GetInstanceRoute(ctx context.Context, id string) (GetInstanceR
 }
 
 const getLatestOperation = `-- name: GetLatestOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1
 `
 
 type GetLatestOperationParams struct {
@@ -828,6 +841,10 @@ func (q *Queries) GetLatestOperation(ctx context.Context, arg GetLatestOperation
 		&i.ResumeState,
 		&i.RebuildTargetID,
 		&i.RebuildFallbackAllowed,
+		&i.WaitingReason,
+		&i.WaitingMessage,
+		&i.WaitingSince,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
@@ -849,7 +866,7 @@ func (q *Queries) GetNodeArch(ctx context.Context, arg GetNodeArchParams) (strin
 }
 
 const getOperation = `-- name: GetOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed FROM operations WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at FROM operations WHERE tenant_id = $1 AND id = $2
 `
 
 type GetOperationParams struct {
@@ -888,12 +905,16 @@ func (q *Queries) GetOperation(ctx context.Context, arg GetOperationParams) (Ope
 		&i.ResumeState,
 		&i.RebuildTargetID,
 		&i.RebuildFallbackAllowed,
+		&i.WaitingReason,
+		&i.WaitingMessage,
+		&i.WaitingSince,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
 
 const getOperationByIdempotencyKey = `-- name: GetOperationByIdempotencyKey :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed FROM operations
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at FROM operations
 WHERE tenant_id = $1 AND requested_by = $2 AND idempotency_key = $3
   AND created_at > $4
 ORDER BY created_at DESC
@@ -944,6 +965,10 @@ func (q *Queries) GetOperationByIdempotencyKey(ctx context.Context, arg GetOpera
 		&i.ResumeState,
 		&i.RebuildTargetID,
 		&i.RebuildFallbackAllowed,
+		&i.WaitingReason,
+		&i.WaitingMessage,
+		&i.WaitingSince,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
@@ -1239,7 +1264,7 @@ func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidates
 }
 
 const listInstanceOperationsPage = `-- name: ListInstanceOperationsPage :many
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed FROM operations
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at FROM operations
 WHERE tenant_id = $1 AND instance_id = $2
   AND ($3::timestamptz IS NULL
        OR (created_at, id) < ($3::timestamptz, $4::text))
@@ -1299,6 +1324,10 @@ func (q *Queries) ListInstanceOperationsPage(ctx context.Context, arg ListInstan
 			&i.ResumeState,
 			&i.RebuildTargetID,
 			&i.RebuildFallbackAllowed,
+			&i.WaitingReason,
+			&i.WaitingMessage,
+			&i.WaitingSince,
+			&i.CancelRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1726,7 +1755,7 @@ func (q *Queries) ListReclaimCandidates(ctx context.Context, arg ListReclaimCand
 }
 
 const listSchedulableNodes = `-- name: ListSchedulableNodes :many
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash,
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external,
        coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
                  WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY($1::text[])), 0)::bigint AS allocated_cpu_millis,
        coalesce((SELECT sum(i.memory_bytes) FROM agent_instances i
@@ -1779,6 +1808,7 @@ type ListSchedulableNodesRow struct {
 	FirewallStatus       string
 	Cluster              []byte
 	NodeSettingsHash     string
+	External             []byte
 	AllocatedCpuMillis   int64
 	AllocatedMemoryBytes int64
 }
@@ -1822,6 +1852,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 			&i.FirewallStatus,
 			&i.Cluster,
 			&i.NodeSettingsHash,
+			&i.External,
 			&i.AllocatedCpuMillis,
 			&i.AllocatedMemoryBytes,
 		); err != nil {
@@ -1836,7 +1867,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 }
 
 const listSchedulablePoolNodes = `-- name: ListSchedulablePoolNodes :many
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, coalesce(a.cpu_millis, 0)::bigint AS allocated_cpu_millis, coalesce(a.memory_bytes, 0)::bigint AS allocated_memory_bytes
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, coalesce(a.cpu_millis, 0)::bigint AS allocated_cpu_millis, coalesce(a.memory_bytes, 0)::bigint AS allocated_memory_bytes
 FROM target_nodes n
 CROSS JOIN LATERAL app_pool_node_allocated(n.id, $1::text[]) a
 WHERE n.tenant_id = app_pool_tenant() AND $2::text <> app_pool_tenant()
@@ -1881,6 +1912,7 @@ type ListSchedulablePoolNodesRow struct {
 	FirewallStatus       string
 	Cluster              []byte
 	NodeSettingsHash     string
+	External             []byte
 	AllocatedCpuMillis   int64
 	AllocatedMemoryBytes int64
 }
@@ -1925,6 +1957,7 @@ func (q *Queries) ListSchedulablePoolNodes(ctx context.Context, arg ListSchedula
 			&i.FirewallStatus,
 			&i.Cluster,
 			&i.NodeSettingsHash,
+			&i.External,
 			&i.AllocatedCpuMillis,
 			&i.AllocatedMemoryBytes,
 		); err != nil {
@@ -2202,7 +2235,7 @@ func (q *Queries) LockInstanceIdempotencyKey(ctx context.Context, arg LockInstan
 }
 
 const lockOperation = `-- name: LockOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed FROM operations WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at FROM operations WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockOperationParams struct {
@@ -2241,6 +2274,10 @@ func (q *Queries) LockOperation(ctx context.Context, arg LockOperationParams) (O
 		&i.ResumeState,
 		&i.RebuildTargetID,
 		&i.RebuildFallbackAllowed,
+		&i.WaitingReason,
+		&i.WaitingMessage,
+		&i.WaitingSince,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
@@ -2565,6 +2602,58 @@ func (q *Queries) RenameInstance(ctx context.Context, arg RenameInstanceParams) 
 		&i.ModelRestartRequiredAt,
 		&i.AgentVersions,
 		&i.ModelPlatformRestartedAt,
+	)
+	return i, err
+}
+
+const requestOperationCancel = `-- name: RequestOperationCancel :one
+UPDATE operations
+SET cancel_requested_at = coalesce(cancel_requested_at, now()), updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at
+`
+
+type RequestOperationCancelParams struct {
+	TenantID string
+	ID       string
+}
+
+// 请求取消进行中的操作；控制器下一步执行取消。重复请求保留第一次的时间。
+func (q *Queries) RequestOperationCancel(ctx context.Context, arg RequestOperationCancelParams) (Operation, error) {
+	row := q.db.QueryRow(ctx, requestOperationCancel, arg.TenantID, arg.ID)
+	var i Operation
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.InstanceID,
+		&i.Type,
+		&i.Status,
+		&i.Phase,
+		&i.PhaseStartedAt,
+		&i.ActorType,
+		&i.RequestedBy,
+		&i.IdempotencyKey,
+		&i.Attempts,
+		&i.NodeResult,
+		&i.NodeError,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.UpdatedAt,
+		&i.StopGraceSeconds,
+		&i.IdempotencyFingerprint,
+		&i.SnapshotID,
+		&i.RestoreSnapshotID,
+		&i.ResumeState,
+		&i.RebuildTargetID,
+		&i.RebuildFallbackAllowed,
+		&i.WaitingReason,
+		&i.WaitingMessage,
+		&i.WaitingSince,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
@@ -3240,10 +3329,10 @@ func (q *Queries) SetOperationIdempotencyFingerprint(ctx context.Context, arg Se
 const setOperationPhase = `-- name: SetOperationPhase :one
 UPDATE operations
 SET phase = $1, status = 'running', attempts = $2,
-    node_result = '', node_error = '',
+    node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = $3 AND id = $4
-RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at
 `
 
 type SetOperationPhaseParams struct {
@@ -3253,7 +3342,7 @@ type SetOperationPhaseParams struct {
 	ID       string
 }
 
-// 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
+// 进入新阶段：清空上一阶段的节点结果与等待原因；attempts 表示当前阶段已发送指令的次数。
 func (q *Queries) SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error) {
 	row := q.db.QueryRow(ctx, setOperationPhase,
 		arg.Phase,
@@ -3290,6 +3379,10 @@ func (q *Queries) SetOperationPhase(ctx context.Context, arg SetOperationPhasePa
 		&i.ResumeState,
 		&i.RebuildTargetID,
 		&i.RebuildFallbackAllowed,
+		&i.WaitingReason,
+		&i.WaitingMessage,
+		&i.WaitingSince,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
@@ -3316,7 +3409,7 @@ UPDATE operations
 SET snapshot_id = $1, restore_snapshot_id = $2,
     resume_state = $3, rebuild_target_id = $4, updated_at = now()
 WHERE tenant_id = $5 AND id = $6
-RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at
 `
 
 type SetOperationSnapshotParamsParams struct {
@@ -3367,8 +3460,41 @@ func (q *Queries) SetOperationSnapshotParams(ctx context.Context, arg SetOperati
 		&i.ResumeState,
 		&i.RebuildTargetID,
 		&i.RebuildFallbackAllowed,
+		&i.WaitingReason,
+		&i.WaitingMessage,
+		&i.WaitingSince,
+		&i.CancelRequestedAt,
 	)
 	return i, err
+}
+
+const setOperationWaiting = `-- name: SetOperationWaiting :exec
+UPDATE operations
+SET waiting_since = CASE
+        WHEN $1::text = '' THEN NULL
+        WHEN waiting_reason = $1::text THEN coalesce(waiting_since, now())
+        ELSE now() END,
+    waiting_reason = $1::text, waiting_message = $2::text, updated_at = now()
+WHERE tenant_id = $3 AND id = $4 AND status IN ('pending', 'running')
+  AND (waiting_reason <> $1::text OR waiting_message <> $2::text)
+`
+
+type SetOperationWaitingParams struct {
+	WaitingReason  string
+	WaitingMessage string
+	TenantID       string
+	ID             string
+}
+
+// 记录操作正在等待容量的原因（NO_CAPACITY：放置；UNSCHEDULABLE：K8s Pod 调度）；原因为空时清除。waiting_since 在原因不变时保持。
+func (q *Queries) SetOperationWaiting(ctx context.Context, arg SetOperationWaitingParams) error {
+	_, err := q.db.Exec(ctx, setOperationWaiting,
+		arg.WaitingReason,
+		arg.WaitingMessage,
+		arg.TenantID,
+		arg.ID,
+	)
+	return err
 }
 
 const setPendingImage = `-- name: SetPendingImage :one

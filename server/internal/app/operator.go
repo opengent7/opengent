@@ -78,7 +78,7 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		return fmt.Errorf("create manager: %w", err)
 	}
 	if !opts.TunnelOnly {
-		if err := (&k8s.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		if err := (&k8s.Reconciler{Client: mgr.GetClient(), ScheduleTimeout: opts.ScheduleTimeout}).SetupWithManager(mgr); err != nil {
 			return err
 		}
 		// 自定义镜像构建（CI7a）：Chart 默认 builds.enabled=false，没有构建命名空间与其中的权限，即使集群装有 ImageBuild CRD

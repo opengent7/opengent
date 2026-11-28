@@ -19,6 +19,7 @@ type InstanceService interface {
 	Stats(ctx context.Context) (*service.InstanceStats, error)
 	Get(ctx context.Context, instanceID string) (service.InstanceView, error)
 	GetOperation(ctx context.Context, operationID string) (service.OperationView, error)
+	CancelOperation(ctx context.Context, operationID string) (service.OperationView, error)
 	Create(ctx context.Context, in service.CreateInstanceInput) (*service.InstanceOp, error)
 	Act(ctx context.Context, instanceID string, action domain.InstanceAction, opts service.ActionOptions) (*service.InstanceOp, error)
 	Snapshot(ctx context.Context, instanceID, idempotencyKey string) (*service.InstanceOp, error)
@@ -230,6 +231,15 @@ func (a *API) GetOperation(ctx context.Context, req gen.GetOperationRequestObjec
 		return nil, err
 	}
 	return gen.GetOperation200JSONResponse(operationDTO(op)), nil
+}
+
+// CancelOperation 请求取消等待容量的操作。
+func (a *API) CancelOperation(ctx context.Context, req gen.CancelOperationRequestObject) (gen.CancelOperationResponseObject, error) {
+	op, err := a.Instances.CancelOperation(ctx, req.Operation)
+	if err != nil {
+		return nil, err
+	}
+	return gen.CancelOperation202JSONResponse(operationDTO(op)), nil
 }
 
 // withLifecycleTimes 填入预计休眠与回收时间、沙箱会话上限与计划内 / 强制重启时间，以及沙箱目标上的唤醒方式（由
@@ -483,6 +493,14 @@ func operationDTO(o service.OperationView) gen.Operation {
 	if o.ActorType != "" {
 		at := gen.OperationActorType(o.ActorType)
 		out.ActorType = &at
+	}
+	if o.WaitingReason != "" {
+		wr := gen.OperationWaitingReason(o.WaitingReason)
+		out.WaitingReason, out.WaitingMessage, out.WaitingSince = &wr, optString(o.WaitingMessage), o.WaitingSince
+	}
+	out.CancelRequestedAt = o.CancelRequestedAt
+	if o.Cancellable {
+		out.Cancellable = &o.Cancellable
 	}
 	return out
 }

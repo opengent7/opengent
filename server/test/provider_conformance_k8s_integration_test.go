@@ -189,7 +189,7 @@ func runK8sConformance(t *testing.T, tunnelOnly bool) {
 	if tunnelOnly {
 		reconciled := make(chan struct{})
 		go func() {
-			_ = k8s.RunPlatformReconciler(runCtx, rest.CopyConfig(restCfg), opNS, discard)
+			_ = k8s.RunPlatformReconciler(runCtx, rest.CopyConfig(restCfg), opNS, 0, discard)
 			close(reconciled)
 		}()
 		t.Cleanup(func() { cancel(); <-reconciled })

@@ -127,7 +127,7 @@ func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 	runCtx, stop := context.WithCancel(ctx)
 	reconciled := make(chan struct{})
 	go func() {
-		_ = k8s.RunPlatformReconciler(runCtx, rest.CopyConfig(restCfg), k8s.SystemNamespace, discard)
+		_ = k8s.RunPlatformReconciler(runCtx, rest.CopyConfig(restCfg), k8s.SystemNamespace, 0, discard)
 		close(reconciled)
 	}()
 	t.Cleanup(func() { stop(); <-reconciled })

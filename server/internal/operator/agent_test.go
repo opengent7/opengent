@@ -30,6 +30,8 @@ type fakeInstances struct {
 	ensureErr error
 	// last 是最近一次 Ensure 的期望状态。
 	last k8s.EnsureSpec
+	// waiting 非空时 Ensure 后实例停在 Pending（消息为 waiting），WaitResult 一直等到 ctx 结束（Pod 等待调度）。
+	waiting string
 }
 
 func newFake() *fakeInstances { return &fakeInstances{items: map[string]*v1alpha1.AgentInstance{}} }
@@ -49,6 +51,9 @@ func (f *fakeInstances) Ensure(_ context.Context, s k8s.EnsureSpec) (*v1alpha1.A
 	ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: s.AttemptID}
 	if f.fail != "" {
 		ai.Status.Phase, ai.Status.Message = v1alpha1.PhaseFailed, f.fail
+	}
+	if f.waiting != "" {
+		ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhasePending, Message: f.waiting}
 	}
 	f.items[s.InstanceID] = ai
 	return ai, nil
@@ -73,10 +78,20 @@ func (f *fakeInstances) Delete(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeInstances) WaitResult(_ context.Context, id, attempt string) (k8s.Result, error) {
+func (f *fakeInstances) WaitResult(ctx context.Context, id, attempt string, progress func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ai := f.items[id]
+	if ai != nil && ai.Spec.AttemptID == attempt && ai.Status.Phase == v1alpha1.PhasePending {
+		cur := ai.DeepCopy()
+		f.mu.Unlock()
+		if progress != nil {
+			progress(cur)
+		}
+		<-ctx.Done()
+		f.mu.Lock()
+		return k8s.Result{}, ctx.Err()
+	}
 	if ai == nil || ai.Status.ObservedAttemptID != attempt {
 		return k8s.Result{}, context.DeadlineExceeded
 	}
@@ -204,6 +219,73 @@ func TestEnsureFailureIsReported(t *testing.T) {
 	res, st := run(t, a, r, ensureMsg("op_1.1"))
 	if res.GetOk() || res.GetErrorCode() != "PROVIDER_ERROR" || st.GetState() != StateStopped {
 		t.Fatalf("result %v status %v", res, st)
+	}
+}
+
+// TestUnschedulableEnsureIsWithdrawn：Pod 等待调度超时后以 UNSCHEDULABLE 回报（控制面不再重试），并撤回这次启动，
+// 集群之后有了容量也不会自行启动实例。
+func TestUnschedulableEnsureIsWithdrawn(t *testing.T) {
+	f := newFake()
+	f.fail = k8s.MessageUnschedulable + "0/3 nodes are available: 3 Insufficient memory"
+	a, r := newAgent(f)
+	res, st := run(t, a, r, ensureMsg("op_1.1"))
+	if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable || !strings.Contains(res.GetMessage(), "Insufficient memory") {
+		t.Fatalf("result %v", res)
+	}
+	ai, err := f.Find(context.Background(), instID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ai.Spec.Running || ai.Spec.AttemptID != "op_1.1"+withdrawSuffix || st.GetState() != StateStopped {
+		t.Fatalf("spec %+v status %v: the start must be withdrawn", ai.Spec, st)
+	}
+}
+
+// TestStopPreemptsWaitingEnsure：Pod 等待调度期间回报一次等待状态；同一实例的停止（取消启动，D-115）不排在等待后面，
+// 而是结束等待并立即执行，被结束的启动以失败回报。
+func TestStopPreemptsWaitingEnsure(t *testing.T) {
+	f := newFake()
+	f.waiting = k8s.MessageWaitingForScheduling + "0/3 nodes are available: 3 Insufficient memory"
+	a, r := newAgent(f)
+	a.HandleControl(context.Background(), ensureMsg("op_1.1"))
+	deadline := time.Now().Add(5 * time.Second)
+	var waiting *tunnelv1.InstanceStatus
+	for waiting == nil && time.Now().Before(deadline) {
+		for _, m := range r.take() {
+			if st := m.GetStatus(); st != nil && strings.Contains(st.GetDetail(), provider.DetailWaitingForScheduling) {
+				waiting = st
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if waiting == nil {
+		t.Fatal("no waiting status was reported")
+	}
+	done := make(chan struct{})
+	go func() {
+		a.HandleControl(context.Background(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_1.2", InstanceId: instID}}})
+		a.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop waited behind the pending ensure")
+	}
+	results := map[string]*tunnelv1.OperationResult{}
+	for _, m := range r.take() {
+		if res := m.GetResult(); res != nil {
+			results[res.GetOperationId()] = res
+		}
+	}
+	if res := results["op_1.1"]; res == nil || res.GetOk() {
+		t.Fatalf("ensure result %v: the preempted ensure must fail", res)
+	}
+	if res := results["op_1.2"]; res == nil || !res.GetOk() {
+		t.Fatalf("stop result %v", res)
+	}
+	if f.items[instID].Spec.Running {
+		t.Fatal("instance still running after stop")
 	}
 }
 

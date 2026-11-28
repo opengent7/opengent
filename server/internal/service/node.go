@@ -107,7 +107,7 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 		n, err := q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
 			ID: c.ID, Hostname: c.Hostname, AgentVersion: c.AgentVersion, Os: c.Os, Arch: c.Arch, Kernel: c.Kernel,
 			FormFactor: c.FormFactor, Kvm: c.Kvm, SandboxRuntimes: c.SandboxRuntimes, CgroupVersion: c.CgroupVersion,
-			Capacity: c.Capacity, ConnectedAt: ts(connectedAt), Cluster: c.Cluster,
+			Capacity: c.Capacity, ConnectedAt: ts(connectedAt), Cluster: c.Cluster, External: c.External,
 		})
 		if err != nil {
 			return err
@@ -156,11 +156,15 @@ func nodeCapabilitiesOf(nodeID string, n *tunnelv1.NodeInfo) (sqlc.UpdateNodeInf
 	if err != nil {
 		return sqlc.UpdateNodeInfoParams{}, err
 	}
+	external, err := json.Marshal(resources(n.GetExternal()))
+	if err != nil {
+		return sqlc.UpdateNodeInfoParams{}, err
+	}
 	return sqlc.UpdateNodeInfoParams{
 		ID: nodeID, Hostname: truncate(n.GetHostname(), 255), AgentVersion: truncate(n.GetAgentVersion(), 64),
 		Os: truncate(n.GetOs(), 64), Arch: truncate(n.GetArch(), 32), Kernel: truncate(n.GetKernel(), 128),
 		FormFactor: truncate(n.GetFormFactor(), 32), Kvm: n.GetKvm(), SandboxRuntimes: runtimes,
-		CgroupVersion: truncate(n.GetCgroupVersion(), 16), Capacity: capacity, Cluster: cluster,
+		CgroupVersion: truncate(n.GetCgroupVersion(), 16), Capacity: capacity, Cluster: cluster, External: external,
 	}, nil
 }
 
@@ -555,6 +559,8 @@ type ClusterNode struct {
 	ContainerRuntime string            `json:"container_runtime"`
 	Allocatable      resourceJSON      `json:"allocatable"`
 	Labels           map[string]string `json:"labels,omitempty"`
+	// Requested 是绑定到该节点的 Pod 的资源请求之和（旧版 Operator 不上报，为 0）。
+	Requested resourceJSON `json:"requested"`
 }
 
 // ClusterStorageClass 是集群中的 StorageClass。
@@ -594,7 +600,7 @@ func clusterInfo(c *tunnelv1.ClusterInfo) ClusterInfo {
 		out.Nodes = append(out.Nodes, ClusterNode{
 			Name: truncate(n.GetName(), 253), Ready: n.GetReady(), Arch: truncate(n.GetArch(), 32), OSImage: truncate(n.GetOsImage(), 128),
 			Kernel: truncate(n.GetKernel(), 128), ContainerRuntime: truncate(n.GetContainerRuntime(), 128),
-			Allocatable: resources(n.GetAllocatable()), Labels: labels,
+			Allocatable: resources(n.GetAllocatable()), Labels: labels, Requested: resources(n.GetRequested()),
 		})
 	}
 	for _, sc := range c.GetStorageClasses()[:min(len(c.GetStorageClasses()), maxClusterClasses)] {

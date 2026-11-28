@@ -5,6 +5,7 @@ package provider
 
 import (
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -16,6 +17,20 @@ const CodeRegistrySecretForbidden = "REGISTRY_SECRET_FORBIDDEN"
 // Daytona 的镜像仓库登记与 snapshot、E2B / CubeSandbox 的模板构建）：控制器按次数重试，用完后以同名原因使实例失败，
 // 消息带平台给出的原因（例如平台仓库不可达、凭据被拒绝）。
 const CodeImagePrepareFailed = "IMAGE_PREPARE_FAILED"
+
+// CodeUnschedulable 是实例在执行目标上等待调度超时（K8s Pod 在等待时间内没有被调度）时回报的错误前缀：等待已经发生过，
+// 控制器不再重试，以 NO_CAPACITY 使实例失败。回报前执行目标已撤回这次启动，容量出现后不会再自行启动。
+const CodeUnschedulable = "UNSCHEDULABLE"
+
+// DetailWaitingForScheduling 是实例实际状态说明中表示正在等待执行目标调度的片段（K8s Pod 尚未被调度、仍在等待时间内）。
+const DetailWaitingForScheduling = "waiting for scheduling: "
+
+// WaitingForScheduling 从实例的实际状态说明（可能带阶段前缀，例如 "Pending: waiting for scheduling: …"）中取出等待调度的
+// 原因；不在等待调度时 ok 为 false。
+func WaitingForScheduling(detail string) (reason string, ok bool) {
+	_, reason, ok = strings.Cut(detail, DetailWaitingForScheduling)
+	return reason, ok
+}
 
 // CodeDataNotProtected 是 Provider 拒绝删除未备份的持久数据时的错误前缀（经异步回报的错误文本以它开头）。
 const CodeDataNotProtected = "DATA_NOT_PROTECTED"

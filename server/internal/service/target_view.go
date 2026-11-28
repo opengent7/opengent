@@ -47,7 +47,7 @@ func newTargetView(t sqlc.ExecutionTarget) (*TargetView, error) {
 	}, nil
 }
 
-// NodeInfo 是节点及其按心跳计算的状态。Capacity、Used 与 Cluster 是节点上报的 JSON（字段与 openapi.yaml 的
+// NodeInfo 是节点及其按心跳计算的状态。Capacity、Used、External 与 Cluster 是节点上报的 JSON（字段与 openapi.yaml 的
 // NodeResources / ClusterInfo 一致；Docker 节点的 Cluster 为 {}）。
 type NodeInfo struct {
 	ID               string
@@ -63,6 +63,7 @@ type NodeInfo struct {
 	CgroupVersion    string
 	Capacity         json.RawMessage
 	Used             json.RawMessage
+	External         json.RawMessage
 	Cluster          json.RawMessage
 	RunningInstances int32
 	Cordoned         bool
@@ -77,7 +78,7 @@ func newNodeInfo(n sqlc.TargetNode, status string) NodeInfo {
 	return NodeInfo{
 		ID: n.ID, Hostname: n.Hostname, Status: status, AgentVersion: n.AgentVersion, OS: n.Os, Arch: n.Arch,
 		Kernel: n.Kernel, FormFactor: n.FormFactor, KVM: n.Kvm, SandboxRuntimes: n.SandboxRuntimes,
-		CgroupVersion: n.CgroupVersion, Capacity: n.Capacity, Used: n.Used, Cluster: n.Cluster,
+		CgroupVersion: n.CgroupVersion, Capacity: n.Capacity, Used: n.Used, External: n.External, Cluster: n.Cluster,
 		RunningInstances: n.RunningInstances, Cordoned: n.Cordoned, Draining: n.Draining,
 		FirewallHealthy: n.FirewallHealthy, FirewallStatus: n.FirewallStatus,
 		LastHeartbeatAt: utcTimePtr(n.LastHeartbeatAt), CreatedAt: n.CreatedAt.Time.UTC(),
