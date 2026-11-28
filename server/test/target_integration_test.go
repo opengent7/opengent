@@ -108,7 +108,13 @@ func startNodePlatformListen(t *testing.T, built *app.Server, handler tunnel.Nod
 	if err != nil {
 		t.Fatal(err)
 	}
-	np.enrollAddr = lis.Addr().String()
+	// 监听所有地址时 Addr() 是未指定地址（[::]）。连接未指定地址在 macOS 上不可靠：装有网络扩展（代理、VPN）时握手被重置，
+	// 而连接 127.0.0.1 正常，因此节点连接回环地址。
+	enrollAddr := lis.Addr().(*net.TCPAddr)
+	if enrollAddr.IP.IsUnspecified() {
+		enrollAddr = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: enrollAddr.Port}
+	}
+	np.enrollAddr = enrollAddr.String()
 	go func() { _ = enroll.Serve(lis) }()
 	t.Cleanup(enroll.Stop)
 
