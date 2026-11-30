@@ -10381,6 +10381,12 @@ export interface components {
       forced_restart_at?: string;
       sandbox?: components["schemas"]["InstanceSandbox"];
       /**
+       * @description 预计唤醒耗时（秒，客户端融合方案 6.13 W2）：同一目标、同一唤醒方式（冷 / 热）最近 5 次成功且未等待容量的唤醒，
+       *     从发起到运行的耗时中位数。只对 `hibernated`、`waking` 且样本不少于 3 条的实例给出；只作参考，不是倒计时。
+       * @example 12
+       */
+      readonly wake_estimate_seconds?: number;
+      /**
        * Format: date-time
        * @description 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
        */

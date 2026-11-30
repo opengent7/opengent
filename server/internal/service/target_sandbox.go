@@ -142,6 +142,22 @@ func (s *TargetService) SandboxCapabilities(ctx context.Context, q *sqlc.Queries
 	return sandbox.CapabilitiesFor(s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")), true, nil
 }
 
+// SandboxWakeKind 返回沙箱目标已核实的唤醒方式（domain.WakeKind，6.13 W2）：驱动已注册时按目标能力计算；驱动未注册
+// 或目标不是本租户的沙箱目标时返回空串（不能确认唤醒方式，唤醒耗时估计跳过）。
+func (s *TargetService) SandboxWakeKind(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error) {
+	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: tenantID, TargetID: targetID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, ok := s.sandboxDrivers[cfg.Driver]; !ok {
+		return "", nil
+	}
+	return domain.WakeKind(sandbox.CapabilitiesFor(s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, ""))), nil
+}
+
 // sandboxConfigTarget 把目标配置转换为驱动使用的 sandbox.Target（apiKey 可为空：只计算能力与上限时不需要）。
 func sandboxConfigTarget(cfg sqlc.TargetSandboxConfig, apiKey string) sandbox.Target {
 	return sandbox.Target{
