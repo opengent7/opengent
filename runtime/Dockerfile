@@ -17,7 +17,7 @@
 FROM ghcr.io/tencentcloud/cubesandbox-base:2026.16@sha256:a1dd972a4eef85448f967daed3bda42c6be2b7f42bf64c1f4d38e63b3e935472 AS cube-envd
 
 FROM node:24-trixie-slim@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
-ARG T3_VERSION=0.1.12
+ARG T3_VERSION=0.1.13
 ARG CODEX_VERSION=0.162.1
 ARG CLAUDE_CODE_VERSION=2.1.300
 # libatomic1：npm 发布的 t3 是原生二进制，依赖它（M0 发现 1）；bubblewrap：Codex 在 Linux 上的自带沙箱。
