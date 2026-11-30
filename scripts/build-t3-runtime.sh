@@ -7,17 +7,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 platform=${1:-linux/$(docker version -f '{{.Server.Arch}}')}
-rev=$(git -C t3code rev-parse --short=10 HEAD)
-base=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' t3code/apps/server/package.json | head -n 1)
-[ -n "$base" ] || { echo "cannot read the version from t3code/apps/server/package.json" >&2; exit 1; }
-if git -C t3code tag --points-at HEAD | grep -qx "v$base"; then
+sha=$(git -C t3code rev-parse HEAD)
+rev=${sha:0:10}
+base=$(git -C t3code show "$sha:apps/server/package.json" | sed -n 's/^  "version": "\(.*\)",$/\1/p' | head -n 1)
+[ -n "$base" ] || { echo "cannot read the version from t3code/apps/server/package.json at $rev" >&2; exit 1; }
+if git -C t3code tag --points-at "$sha" | grep -qxF "v$base"; then
   version=$base
 else
   case "$base" in *-*) version="$base.og-$rev" ;; *) version="$base-og-$rev" ;; esac
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git -C t3code archive --format=tar HEAD -- . ':!.repos' | tar -x -C "$work"
+git -C t3code archive --format=tar "$sha" -- . ':!.repos' | tar -x -C "$work"
 cp runtime/t3/build.Dockerfile "$work/.opengent-build.Dockerfile"
 mkdir -p runtime/.build
 echo "==> building t3 $version ($platform) from t3code $rev"
