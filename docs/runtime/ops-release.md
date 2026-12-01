@@ -69,6 +69,11 @@ opengent-server rollout environment-id pending  [--config FILE]   # 仅用于在
 两条命令幂等（重复执行输出 `noop`），在 `platform_settings` 行锁下执行，并写审计 `setEnvironmentIdRollout`（来源 `cli:用户@主机`、
 切换前后状态、`changed` / `noop`、受影响实例数）。`complete` 之后不支持回滚到不含本功能的版本承接流量或作业。
 
+**升级顺序（不兼容）**：`Instance` 新增的 `environment_id`、`environment_id_status`、`environment_id_pending` 是必填字段。
+先升级平台，再升级客户端与三种 SDK；新版 SDK 连旧版平台时：Python SDK 解析 `Instance` 失败；TypeScript 得到 `undefined`；
+Go SDK 得到零值（`EnvironmentIdPending == false`、`EnvironmentIdStatus == ""`）。因此判断能否自动连接时一律以
+`environment_id_status == "applied"` 为准（旧平台的缺省值不会满足），不要只看 `environment_id_pending == false`。
+
 ## 发布说明
 
 发布说明写在 GitHub Release 中：新功能、不兼容变更（接口、配置项、迁移）、升级步骤与已知问题。不另建 CHANGELOG 文件。

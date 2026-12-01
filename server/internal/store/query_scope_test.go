@@ -54,6 +54,8 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 	nameRE := regexp.MustCompile(`^-- name: (\w+)`)
 	scopeRE := regexp.MustCompile(`(?m)^-- scope: (\w+) \S`)
 	commentRE := regexp.MustCompile(`--[^\n]*`)
+	// 按租户过滤是 tenant_id 的等值或 IN 条件；只出现在列表、排序或游标中不算。
+	tenantFilterRE := regexp.MustCompile(`(?i)\btenant_id\s*(=|IN\b)|=\s*(\w+\.)?tenant_id\b`)
 	checked := 0
 	for _, file := range files {
 		raw, err := os.ReadFile(file) //nolint:gosec // 测试读取仓库内的查询文件
@@ -76,10 +78,14 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 			checked++
 			scope := scopeRE.FindStringSubmatch(q)
 			switch {
-			case strings.Contains(body, "tenant_id"):
-				if scope != nil {
-					t.Errorf("%s %s filters by tenant_id; remove its -- scope: comment", file, name)
+			case scope != nil && tenantFilterRE.MatchString(body):
+				t.Errorf("%s %s filters by tenant_id; remove its -- scope: comment", file, name)
+			case scope != nil:
+				// tenant_id 只出现在列表、排序或游标中，跨租户的查询仍需声明作用域。
+				if !slices.Contains(queryScopes, scope[1]) {
+					t.Errorf("%s %s: unknown scope %q (one of %v)", file, name, scope[1], queryScopes)
 				}
+			case strings.Contains(body, "tenant_id"):
 			case scope == nil:
 				slices.Sort(used)
 				t.Errorf("%s %s reads or writes %v without a tenant_id condition: add one, or declare why with \"-- scope: <%s> <reason>\"",

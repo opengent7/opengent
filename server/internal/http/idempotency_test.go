@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -241,4 +242,24 @@ func serveIdempotentOperationKey(
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestRegateEnvironmentOnReplay(t *testing.T) {
+	body := `{"instance":{"id":"ins_1","disk_bytes":9007199254740993,"environment_id":"x","environment_id_status":"applied","environment_id_pending":false},` +
+		`"operation":{"id":"op_1"}}`
+	got := regateEnvironment(service.CachedHTTPResponse{Status: http.StatusAccepted, Header: http.Header{"Content-Length": {"1"}}, Body: []byte(body)})
+	var doc struct {
+		Instance map[string]json.RawMessage `json:"instance"`
+	}
+	if err := json.Unmarshal(got.Body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if string(doc.Instance["environment_id_status"]) != `"confirming"` || string(doc.Instance["environment_id_pending"]) != "true" ||
+		string(doc.Instance["disk_bytes"]) != "9007199254740993" || got.Header.Get("Content-Length") != "" {
+		t.Fatalf("regated: %s %v", got.Body, got.Header)
+	}
+	plain := service.CachedHTTPResponse{Status: http.StatusOK, Body: []byte(`{"id":"prj_1"}`)}
+	if out := regateEnvironment(plain); string(out.Body) != string(plain.Body) {
+		t.Fatalf("unrelated body changed: %s", out.Body)
+	}
 }

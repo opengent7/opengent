@@ -60,7 +60,8 @@ class Instance:
             environment_id_status (InstanceEnvironmentIdStatus): T3 是否已采用 `environment_id`：`confirming`
                 尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID
                 （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布时一律为 `confirming`。
-            environment_id_pending (bool): 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。
+            environment_id_pending (bool): 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID
+                自动连接实例。旧版平台不返回该字段，缺少时按 `true` 处理（以 `environment_id_status == applied` 判断）。
             project_id (str):
             owner_id (str):
             name (str):

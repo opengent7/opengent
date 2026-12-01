@@ -1,6 +1,9 @@
 package oginit
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // T3Runtime 用 Proc 以 agent 身份运行 T3 Runtime（实现 Runtime 接口）。
 type T3Runtime struct {
@@ -11,8 +14,16 @@ type T3Runtime struct {
 }
 
 // Start 以给定环境变量（重新）启动 T3 Runtime。
-func (r *T3Runtime) Start(env map[string]string) error {
-	r.Proc.Run(r.Agent.RuntimeSpec(env), r.Grace)
+func (r *T3Runtime) Start(env map[string]string, prelaunch []File) error {
+	spec := r.Agent.RuntimeSpec(env)
+	if len(prelaunch) > 0 {
+		spec.BeforeStart = func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return r.Agent.WriteFiles(ctx, prelaunch)
+		}
+	}
+	r.Proc.Run(spec, r.Grace)
 	return nil
 }
 

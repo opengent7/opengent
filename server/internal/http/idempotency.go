@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -139,7 +140,7 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 				c.Abort()
 				return
 			}
-			writeCached(c, *cached)
+			writeCached(c, regateEnvironment(*cached))
 			if cached.Status >= http.StatusBadRequest {
 				// The outer audit middleware uses the returned error to distinguish failed writes.
 				// The response is already complete, so the guard will not replace the cached body.
@@ -271,3 +272,45 @@ func (w *bufferedResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 var _ gin.ResponseWriter = (*bufferedResponseWriter)(nil)
+
+// regateEnvironment 让重放的缓存响应不携带过期的环境 ID 采用状态（plan-client-instance-environment §6.2）：缓存期间发布闸门或
+// 实例状态可能已变，重放中的实例一律改为 environment_id_status=confirming、environment_id_pending=true，客户端随后以
+// GET 取得当前值。缓存时间长达 24 小时，不按当时的值放行自动连接。
+func regateEnvironment(resp service.CachedHTTPResponse) service.CachedHTTPResponse {
+	if resp.Status >= http.StatusBadRequest || !bytes.Contains(resp.Body, []byte(`"environment_id_pending"`)) {
+		return resp
+	}
+	var doc any
+	dec := json.NewDecoder(bytes.NewReader(resp.Body))
+	dec.UseNumber() // 保留大整数（字节数等）的精度
+	if err := dec.Decode(&doc); err != nil {
+		return resp
+	}
+	var walk func(v any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			if _, ok := t["environment_id_pending"]; ok {
+				t["environment_id_pending"], t["environment_id_status"] = true, "confirming"
+			}
+			for _, child := range t {
+				walk(child)
+			}
+		case []any:
+			for _, child := range t {
+				walk(child)
+			}
+		}
+	}
+	walk(doc)
+	body, err := json.Marshal(doc)
+	if err != nil {
+		return resp
+	}
+	resp.Body = body
+	if resp.Header != nil {
+		resp.Header = resp.Header.Clone()
+		resp.Header.Del("Content-Length")
+	}
+	return resp
+}

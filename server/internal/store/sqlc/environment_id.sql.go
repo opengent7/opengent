@@ -26,8 +26,16 @@ func (q *Queries) GetEnvironmentIDRollout(ctx context.Context) (string, error) {
 const listEnvironmentConfirmingInstances = `-- name: ListEnvironmentConfirmingInstances :many
 SELECT tenant_id, id, environment_id_run_op_id::text AS run_id FROM agent_instances
 WHERE state = 'running' AND environment_id_status = 'confirming' AND environment_id_run_op_id IS NOT NULL
+  AND (tenant_id, id) > ($1::text, $2::text)
 ORDER BY tenant_id, id
+LIMIT $3
 `
+
+type ListEnvironmentConfirmingInstancesParams struct {
+	AfterTenantID string
+	AfterID       string
+	PageLimit     int32
+}
 
 type ListEnvironmentConfirmingInstancesRow struct {
 	TenantID string
@@ -35,9 +43,9 @@ type ListEnvironmentConfirmingInstancesRow struct {
 	RunID    string
 }
 
-// 以显式平台作用域调用：后台补采扫描全部租户中仍待确认环境 ID 的运行实例。
-func (q *Queries) ListEnvironmentConfirmingInstances(ctx context.Context) ([]ListEnvironmentConfirmingInstancesRow, error) {
-	rows, err := q.db.Query(ctx, listEnvironmentConfirmingInstances)
+// scope: platform 后台补采按 (tenant_id, id) 游标分批扫描全部租户中仍待确认环境 ID 的运行实例。
+func (q *Queries) ListEnvironmentConfirmingInstances(ctx context.Context, arg ListEnvironmentConfirmingInstancesParams) ([]ListEnvironmentConfirmingInstancesRow, error) {
+	rows, err := q.db.Query(ctx, listEnvironmentConfirmingInstances, arg.AfterTenantID, arg.AfterID, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +86,19 @@ UPDATE platform_settings SET environment_id_rollout = $1, updated_at = now() WHE
 func (q *Queries) SetEnvironmentIDRollout(ctx context.Context, rollout string) error {
 	_, err := q.db.Exec(ctx, setEnvironmentIDRollout, rollout)
 	return err
+}
+
+const shareEnvironmentIDRollout = `-- name: ShareEnvironmentIDRollout :one
+SELECT environment_id_rollout FROM platform_settings WHERE id = 'default' FOR SHARE
+`
+
+// 写回前以共享锁读取闸门：发布命令以 LockPlatformSettings（FOR UPDATE）切换，写回事务在其提交前等待，提交后读到新值。
+// 锁顺序与发布命令一致（先 platform_settings、后实例行），不会互相死锁。
+func (q *Queries) ShareEnvironmentIDRollout(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, shareEnvironmentIDRollout)
+	var environment_id_rollout string
+	err := row.Scan(&environment_id_rollout)
+	return environment_id_rollout, err
 }
 
 const startInstanceEnvironmentRun = `-- name: StartInstanceEnvironmentRun :exec

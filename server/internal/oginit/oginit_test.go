@@ -19,14 +19,15 @@ import (
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 type fakeRuntime struct {
-	env     map[string]string
-	running bool
-	starts  int
-	stops   int
+	env       map[string]string
+	prelaunch []File
+	running   bool
+	starts    int
+	stops     int
 }
 
-func (f *fakeRuntime) Start(env map[string]string) error {
-	f.env, f.running = env, true
+func (f *fakeRuntime) Start(env map[string]string, prelaunch []File) error {
+	f.env, f.prelaunch, f.running = env, prelaunch, true
 	f.starts++
 	return nil
 }
@@ -288,7 +289,7 @@ type blockingRuntime struct {
 	once    sync.Once
 }
 
-func (r *blockingRuntime) Start(map[string]string) error {
+func (r *blockingRuntime) Start(map[string]string, []File) error {
 	r.once.Do(func() { close(r.started) })
 	<-r.release
 	return nil
@@ -696,5 +697,26 @@ func TestSyncModelsWritesOnlyProviderInstances(t *testing.T) {
 	}
 	if ag.fileWrites != 1 {
 		t.Fatalf("rejected requests must not write: %d", ag.fileWrites)
+	}
+}
+
+// start_runtime 把环境 ID 文件交给 Runtime，在每次启动 T3 前重写（plan-client-instance-environment §6.2）。
+func TestStartRuntimePassesEnvironmentIDAsPrelaunch(t *testing.T) {
+	runtime, agent := &fakeRuntime{}, &fakeAgent{}
+	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
+	envFile := File{Path: EnvironmentIDFilePath, Content: "id-2\n", Mode: 0o600}
+	response := server.Handle(context.Background(), Request{Op: OpStartRuntime, Files: []File{
+		{Path: EnvironmentIDFilePath, Content: "id-1\n", Mode: 0o600},
+		{Path: ".t3/userdata/settings.json", Content: "{}", MergeJSON: true},
+		envFile,
+	}})
+	if !response.OK {
+		t.Fatalf("start runtime: %+v", response)
+	}
+	if len(runtime.prelaunch) != 1 || runtime.prelaunch[0].Content != envFile.Content {
+		t.Fatalf("prelaunch = %+v", runtime.prelaunch)
+	}
+	if response := server.Handle(context.Background(), Request{Op: OpStartRuntime}); !response.OK || runtime.prelaunch != nil {
+		t.Fatalf("without the file: %+v prelaunch=%+v", response, runtime.prelaunch)
 	}
 }

@@ -10302,7 +10302,7 @@ export interface components {
        * @enum {string}
        */
       environment_id_status: "confirming" | "outdated" | "applied";
-      /** @description 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。 */
+      /** @description 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。旧版平台不返回该字段，缺少时按 `true` 处理（以 `environment_id_status == applied` 判断）。 */
       environment_id_pending: boolean;
       project_id: string;
       owner_id: string;

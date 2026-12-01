@@ -39,3 +39,17 @@ func TestCopyProcessOutputFiltersCredentials(t *testing.T) {
 	require.Equal(t, "ready\ndone\n", out.String())
 	require.NoError(t, copyProcessOutput(strings.NewReader(""), io.Discard, nil))
 }
+
+// 每次启动尝试前都执行 BeforeStart（监管循环的自动重启同样经过 runOnce）；失败时不启动进程。
+func TestRunOnceCallsBeforeStartEveryAttempt(t *testing.T) {
+	p := NewProc("t3", io.Discard, quiet)
+	calls := 0
+	spec := ProcSpec{Path: "/nonexistent/og-test-binary", BeforeStart: func() error { calls++; return nil }}
+	require.Error(t, p.runOnce(0, spec))
+	require.Error(t, p.runOnce(0, spec))
+	require.Equal(t, 2, calls)
+
+	prepErr := errors.New("write failed")
+	spec.BeforeStart = func() error { return prepErr }
+	require.ErrorIs(t, p.runOnce(0, spec), prepErr)
+}

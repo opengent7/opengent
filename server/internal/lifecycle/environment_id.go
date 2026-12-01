@@ -128,7 +128,8 @@ func (c *Controller) probeEnvironment(ctx context.Context, args EnvironmentProbe
 func RecordEnvironmentObservation(ctx context.Context, s Store, tenantID, instanceID, runID, observed string) (status string, written bool, err error) {
 	status = domain.EnvironmentIDObserved(envid.ForInstance(instanceID), observed)
 	err = s.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		rollout, err := q.GetEnvironmentIDRollout(ctx)
+		// 共享锁持有到提交：并发的发布命令在写回提交后才能切换闸门，切换后的写回读到新值（锁顺序与发布命令一致）。
+		rollout, err := q.ShareEnvironmentIDRollout(ctx)
 		if err != nil {
 			return err
 		}
@@ -153,27 +154,41 @@ func RecordEnvironmentObservation(ctx context.Context, s Store, tenantID, instan
 	return status, written, nil
 }
 
-// backfillEnvironment 为仍待确认的运行实例重新放入采集任务；闸门为 pending 时暂停。
+// environmentBackfillBatch 是补采每个事务放入的任务数。
+const environmentBackfillBatch = 500
+
+// backfillEnvironment 为仍待确认的运行实例重新放入采集任务，按批提交；闸门为 pending 时暂停。
 func (c *Controller) backfillEnvironment(ctx context.Context) error {
-	return c.o.Store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		rollout, err := q.GetEnvironmentIDRollout(ctx)
-		if err != nil {
-			return err
-		}
-		if rollout != domain.EnvironmentIDRolloutComplete {
-			return nil
-		}
-		rows, err := q.ListEnvironmentConfirmingInstances(ctx)
-		if err != nil {
-			return fmt.Errorf("list instances to confirm environment id: %w", err)
-		}
-		for _, r := range rows {
-			if err := c.queue.EnqueueEnvironmentProbe(ctx, tx, r.TenantID, r.ID, r.RunID); err != nil {
+	var afterTenant, afterID string
+	for {
+		var n int
+		err := c.o.Store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			rollout, err := q.GetEnvironmentIDRollout(ctx)
+			if err != nil {
 				return err
 			}
+			if rollout != domain.EnvironmentIDRolloutComplete {
+				return nil
+			}
+			rows, err := q.ListEnvironmentConfirmingInstances(ctx, sqlc.ListEnvironmentConfirmingInstancesParams{
+				AfterTenantID: afterTenant, AfterID: afterID, PageLimit: environmentBackfillBatch,
+			})
+			if err != nil {
+				return fmt.Errorf("list instances to confirm environment id: %w", err)
+			}
+			for _, r := range rows {
+				if err := c.queue.EnqueueEnvironmentProbe(ctx, tx, r.TenantID, r.ID, r.RunID); err != nil {
+					return err
+				}
+				afterTenant, afterID = r.TenantID, r.ID
+			}
+			n = len(rows)
+			return nil
+		})
+		if err != nil || n < environmentBackfillBatch {
+			return err
 		}
-		return nil
-	})
+	}
 }
 
 type environmentProbeWorker struct {
@@ -205,4 +220,9 @@ type environmentBackfillWorker struct {
 // Work 执行一轮补采扫描。
 func (w *environmentBackfillWorker) Work(ctx context.Context, _ *river.Job[EnvironmentBackfillArgs]) error {
 	return w.c.backfillEnvironment(ctx)
+}
+
+// Timeout 为大量实例的分批扫描预留时间（默认 1 分钟不够）。
+func (*environmentBackfillWorker) Timeout(*river.Job[EnvironmentBackfillArgs]) time.Duration {
+	return 10 * time.Minute
 }

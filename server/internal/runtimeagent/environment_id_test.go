@@ -1,7 +1,11 @@
 package runtimeagent
 
 import (
+	"context"
 	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -37,4 +41,55 @@ func TestEnvironmentIDFileWrittenByOgInit(t *testing.T) {
 	info, err := os.Stat(dst)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func descriptorClient(t *testing.T, h http.HandlerFunc) *Client {
+	t.Helper()
+	srv := httptest.NewTLSServer(h)
+	t.Cleanup(srv.Close)
+	return &Client{Dial: func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+	}}
+}
+
+func TestEnvironmentIDDescriptor(t *testing.T) {
+	ctx := context.Background()
+	ok := descriptorClient(t, func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, EnvironmentDescriptorPath, r.URL.Path)
+		_, _ = w.Write([]byte(`{"environmentId":"env-1","label":"x"}`))
+	})
+	id, err := ok.EnvironmentID(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "env-1", id)
+
+	// 不跟随重定向；错误不带实例返回的正文。
+	followed := false
+	redirect := descriptorClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != EnvironmentDescriptorPath {
+			followed = true
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	})
+	_, err = redirect.EnvironmentID(ctx)
+	var de *DescriptorError
+	require.ErrorAs(t, err, &de)
+	require.Equal(t, "status", de.Category)
+	require.Equal(t, http.StatusFound, de.Status)
+	require.False(t, followed)
+
+	leaky := descriptorClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "SECRET-BODY", http.StatusInternalServerError)
+	})
+	_, err = leaky.EnvironmentID(ctx)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "SECRET")
+
+	invalid := descriptorClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`SECRET-NOT-JSON`))
+	})
+	_, err = invalid.EnvironmentID(ctx)
+	require.ErrorAs(t, err, &de)
+	require.Equal(t, "invalid_descriptor", de.Category)
+	require.NotContains(t, err.Error(), "SECRET")
 }

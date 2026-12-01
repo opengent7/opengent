@@ -656,8 +656,8 @@ type Querier interface {
 	ListEgressRules(ctx context.Context, arg ListEgressRulesParams) ([]EgressRule, error)
 	// 若干项目适用的规则（租户级 + 这些项目的项目级），生成节点策略时使用。
 	ListEgressRulesForProjects(ctx context.Context, arg ListEgressRulesForProjectsParams) ([]EgressRule, error)
-	// 以显式平台作用域调用：后台补采扫描全部租户中仍待确认环境 ID 的运行实例。
-	ListEnvironmentConfirmingInstances(ctx context.Context) ([]ListEnvironmentConfirmingInstancesRow, error)
+	// scope: platform 后台补采按 (tenant_id, id) 游标分批扫描全部租户中仍待确认环境 ID 的运行实例。
+	ListEnvironmentConfirmingInstances(ctx context.Context, arg ListEnvironmentConfirmingInstancesParams) ([]ListEnvironmentConfirmingInstancesRow, error)
 	// 超出保留份数的可用定时快照（最新的 keep 份之外），从最旧的开始删除。
 	ListExcessScheduledSnapshots(ctx context.Context, arg ListExcessScheduledSnapshotsParams) ([]Snapshot, error)
 	// scope: platform 回收任务扫描到期的归档实例。
@@ -1297,6 +1297,9 @@ type Querier interface {
 	SetTenantModelProviderAutoTest(ctx context.Context, arg SetTenantModelProviderAutoTestParams) error
 	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
 	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
+	// 写回前以共享锁读取闸门：发布命令以 LockPlatformSettings（FOR UPDATE）切换，写回事务在其提交前等待，提交后读到新值。
+	// 锁顺序与发布命令一致（先 platform_settings、后实例行），不会互相死锁。
+	ShareEnvironmentIDRollout(ctx context.Context) (string, error)
 	// 各 Skill 当前版本的版本号。
 	SkillVersionNumbers(ctx context.Context, tenantID string) ([]SkillVersionNumbersRow, error)
 	// 待审批的申请占用 slug，避免两个申请都通过验证后冲突。

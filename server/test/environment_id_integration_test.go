@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -119,6 +120,51 @@ func TestEnvironmentIDRolloutAndWriteback(t *testing.T) {
 	if body := get(); body["environment_id_status"] != "applied" || body["environment_id_pending"] != false {
 		t.Fatalf("applied: %v", body)
 	}
+
+	// 写回与发布命令串行：发布命令持有 platform_settings 行锁期间写回等待，切到 pending 提交后写回读到新值并丢弃。
+	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
+		return q.StartInstanceEnvironmentRun(ctx, sqlc.StartInstanceEnvironmentRunParams{TenantID: w.tenantA, ID: instID, RunID: pgtype.Text{String: "op_envtest3", Valid: true}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	locked, release := make(chan struct{}), make(chan struct{})
+	lockDone := make(chan error, 1)
+	go func() {
+		lockDone <- db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			if err := q.LockPlatformSettings(ctx); err != nil {
+				return err
+			}
+			close(locked)
+			<-release
+			return q.SetEnvironmentIDRollout(ctx, domain.EnvironmentIDRolloutPending)
+		})
+	}()
+	<-locked
+	type result struct {
+		written bool
+		err     error
+	}
+	writeback := make(chan result, 1)
+	go func() {
+		_, written, err := lifecycle.RecordEnvironmentObservation(ctx, db, w.tenantA, instID, "op_envtest3", envid.ForInstance(instID))
+		writeback <- result{written, err}
+	}()
+	select {
+	case r := <-writeback:
+		t.Fatalf("writeback did not wait for the rollout lock: %+v", r)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	if err := <-lockDone; err != nil {
+		t.Fatal(err)
+	}
+	if r := <-writeback; r.err != nil || r.written {
+		t.Fatalf("writeback after pending: %+v", r)
+	}
+	if cur := row(); cur.EnvironmentIDStatus != "confirming" {
+		t.Fatalf("status after serialized pending: %s", cur.EnvironmentIDStatus)
+	}
+	rollout(domain.EnvironmentIDRolloutComplete)
 
 	// 回到 pending：接口重新一律 pending；重复执行为 noop。审计记下 changed 与 noop。
 	if res := rollout(domain.EnvironmentIDRolloutPending); !res.Changed {

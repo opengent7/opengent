@@ -10550,7 +10550,7 @@ type Instance struct {
 	// `$T3CODE_HOME/userdata/environment-id`。客户端仍需校验描述符中的 `environmentId` 与之一致。
 	EnvironmentId string `json:"environment_id"`
 
-	// EnvironmentIdPending 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。
+	// EnvironmentIdPending 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。旧版平台不返回该字段，缺少时按 `true` 处理（以 `environment_id_status == applied` 判断）。
 	EnvironmentIdPending bool `json:"environment_id_pending"`
 
 	// EnvironmentIdStatus T3 是否已采用 `environment_id`：`confirming` 尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID

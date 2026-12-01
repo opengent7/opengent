@@ -24,6 +24,8 @@ type ProcSpec struct {
 	Dir  string
 	// DropLine 返回 true 的输出行不转发到容器日志（例如 T3 启动时打印的配对凭据）。
 	DropLine func(line string) bool
+	// BeforeStart 在每次启动子进程前执行（含退出后的自动重启）；失败时本次不启动，按退避重试。
+	BeforeStart func() error
 }
 
 // Signaler 向以 uid/gid 运行的进程组发送信号。og-init 没有 CAP_KILL，不能直接向其他用户的进程发信号，
@@ -105,6 +107,11 @@ func (p *Proc) loop(gen int, spec ProcSpec) {
 }
 
 func (p *Proc) runOnce(gen int, spec ProcSpec) error {
+	if spec.BeforeStart != nil {
+		if err := spec.BeforeStart(); err != nil {
+			return fmt.Errorf("prepare %s: %w", p.name, err)
+		}
+	}
 	cmd := exec.Command(spec.Path, spec.Args...) //nolint:gosec // 规格来自 og-init 内部，不来自外部输入
 	cmd.Env = spec.Env
 	cmd.Dir = spec.Dir

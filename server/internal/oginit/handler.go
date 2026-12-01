@@ -11,14 +11,16 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"path"
 	"sync"
 	"time"
 )
 
 // Runtime 管理 T3 Runtime 进程。
 type Runtime interface {
-	// Start 以给定环境变量（重新）启动 T3 Runtime。
-	Start(env map[string]string) error
+	// Start 以给定环境变量（重新）启动 T3 Runtime。prelaunch 是每次启动 T3 进程前（含崩溃后的自动重启）重新写入的
+	// 文件（环境 ID，plan-client-instance-environment §6.2），成员在两次启动之间的修改不会被 T3 读到。
+	Start(env map[string]string, prelaunch []File) error
 	// Stop 停止 T3 Runtime，直到下一次 Start（快照打包前，M2 S3）。
 	Stop()
 	// Status 返回子进程是否运行及累计重启次数。
@@ -223,7 +225,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			response.Warnings, response.Removed = report.Warnings, report.Removed
 			return response
 		}
-		if err := s.Runtime.Start(req.Env); err != nil {
+		if err := s.Runtime.Start(req.Env, prelaunchFiles(req.Files)); err != nil {
 			s.appliedPlan = ""
 			response := fail(err)
 			response.Warnings, response.Removed = report.Warnings, report.Removed
@@ -485,4 +487,14 @@ func (s *Server) syncCapabilities(ctx context.Context, plan json.RawMessage) (Ca
 		s.Logger.Info("capabilities synced")
 	}
 	return report, nil
+}
+
+// prelaunchFiles 返回每次启动 T3 前都要重写的文件：start_runtime 中最后一个环境 ID 文件。
+func prelaunchFiles(files []File) []File {
+	for i := len(files) - 1; i >= 0; i-- {
+		if path.Clean(files[i].Path) == EnvironmentIDFilePath && !files[i].Delete && !files[i].MergeJSON {
+			return []File{files[i]}
+		}
+	}
+	return nil
 }
