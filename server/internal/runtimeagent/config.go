@@ -16,6 +16,15 @@ import (
 // T3SettingsPath 是 T3 服务端设置文件相对 agent 家目录的路径（T3CODE_HOME=~/.t3）。
 const T3SettingsPath = ".t3/userdata/settings.json"
 
+// T3EnvironmentIDPath 是 T3 环境 ID 文件相对 agent 家目录的路径：T3 启动时读取 $T3CODE_HOME/userdata/environment-id，
+// 非空就作为环境 ID（plan-client-instance-environment §6.2）。
+const T3EnvironmentIDPath = ".t3/userdata/environment-id"
+
+// EnvironmentIDFile 返回写入平台分配的环境 ID 的文件（每次启动覆盖，成员的修改不保留）。
+func EnvironmentIDFile(environmentID string) oginit.File {
+	return oginit.File{Path: T3EnvironmentIDPath, Content: environmentID + "\n", Mode: 0o600}
+}
+
 // Expanded 是展开后的配置：T3 进程环境、写入家目录的文件、Skill / MCP / 插件与 Codex 供应商的同步计划（不含密钥的值）
 // 以及展开中的警告。
 type Expanded struct {

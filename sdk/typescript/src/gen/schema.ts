@@ -10279,11 +10279,31 @@ export interface components {
      *       "status_reason": "",
      *       "status_message": "",
      *       "created_at": "2026-10-11T08:00:00Z",
-     *       "updated_at": "2026-10-11T08:01:00Z"
+     *       "updated_at": "2026-10-11T08:01:00Z",
+     *       "environment_id": "ea59a095-3a71-56f1-bba3-3f5fb120672c",
+     *       "environment_url": "https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com",
+     *       "environment_id_status": "confirming",
+     *       "environment_id_pending": true
      *     }
      */
     Instance: {
       id: string;
+      /**
+       * Format: uuid
+       * @description 平台分配的 T3 环境 ID：UUIDv5（OpenGent 固定命名空间，输入为实例 ID），og-init 每次启动 T3 前写入
+       *     `$T3CODE_HOME/userdata/environment-id`。客户端仍需校验描述符中的 `environmentId` 与之一致。
+       */
+      environment_id: string;
+      /** @description 实例的 Gateway 地址 `{scheme}://{instance_id}.{env_domain}`；部署未配置实例域名时省略。 */
+      environment_url?: string;
+      /**
+       * @description T3 是否已采用 `environment_id`：`confirming` 尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID
+       *     （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布时一律为 `confirming`。
+       * @enum {string}
+       */
+      environment_id_status: "confirming" | "outdated" | "applied";
+      /** @description 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。 */
+      environment_id_pending: boolean;
       project_id: string;
       owner_id: string;
       name: string;
@@ -14668,6 +14688,9 @@ export interface components {
          *         "state": "stopping",
          *         "desired_state": "running",
          *         "instance_class": "standard-2c4g",
+         *         "environment_id": "ea59a095-3a71-56f1-bba3-3f5fb120672c",
+         *         "environment_id_status": "confirming",
+         *         "environment_id_pending": true,
          *         "resources": {
          *           "cpu_millis": 2000,
          *           "memory_bytes": 4294967296,
@@ -22121,6 +22144,9 @@ export interface operations {
            *           "state": "running",
            *           "desired_state": "running",
            *           "instance_class": "standard-2c4g",
+           *           "environment_id": "ea59a095-3a71-56f1-bba3-3f5fb120672c",
+           *           "environment_id_status": "confirming",
+           *           "environment_id_pending": true,
            *           "resources": {
            *             "cpu_millis": 2000,
            *             "memory_bytes": 4294967296,
@@ -22187,6 +22213,9 @@ export interface operations {
            *         "state": "pending",
            *         "desired_state": "running",
            *         "instance_class": "standard-2c4g",
+           *         "environment_id": "ea59a095-3a71-56f1-bba3-3f5fb120672c",
+           *         "environment_id_status": "confirming",
+           *         "environment_id_pending": true,
            *         "resources": {
            *           "cpu_millis": 2000,
            *           "memory_bytes": 4294967296,
@@ -22250,6 +22279,9 @@ export interface operations {
            *       "state": "running",
            *       "desired_state": "running",
            *       "instance_class": "standard-2c4g",
+           *       "environment_id": "ea59a095-3a71-56f1-bba3-3f5fb120672c",
+           *       "environment_id_status": "confirming",
+           *       "environment_id_pending": true,
            *       "resources": {
            *         "cpu_millis": 2000,
            *         "memory_bytes": 4294967296,
@@ -22495,6 +22527,9 @@ export interface operations {
            *         "state": "running",
            *         "desired_state": "running",
            *         "instance_class": "standard-2c4g",
+           *         "environment_id": "ea59a095-3a71-56f1-bba3-3f5fb120672c",
+           *         "environment_id_status": "confirming",
+           *         "environment_id_pending": true,
            *         "resources": {
            *           "cpu_millis": 2000,
            *           "memory_bytes": 4294967296,
@@ -22531,6 +22566,9 @@ export interface operations {
            *         "state": "restarting",
            *         "desired_state": "running",
            *         "instance_class": "standard-2c4g",
+           *         "environment_id": "ea59a095-3a71-56f1-bba3-3f5fb120672c",
+           *         "environment_id_status": "confirming",
+           *         "environment_id_pending": true,
            *         "resources": {
            *           "cpu_millis": 2000,
            *           "memory_bytes": 4294967296,
@@ -22631,6 +22669,9 @@ export interface operations {
            *       "state": "hibernated",
            *       "desired_state": "running",
            *       "instance_class": "standard-2c4g",
+           *       "environment_id": "ea59a095-3a71-56f1-bba3-3f5fb120672c",
+           *       "environment_id_status": "confirming",
+           *       "environment_id_pending": true,
            *       "resources": {
            *         "cpu_millis": 2000,
            *         "memory_bytes": 4294967296,
@@ -22684,6 +22725,9 @@ export interface operations {
            *       "state": "hibernated",
            *       "desired_state": "running",
            *       "instance_class": "standard-2c4g",
+           *       "environment_id": "ea59a095-3a71-56f1-bba3-3f5fb120672c",
+           *       "environment_id_status": "confirming",
+           *       "environment_id_pending": true,
            *       "resources": {
            *         "cpu_millis": 2000,
            *         "memory_bytes": 4294967296,

@@ -20,6 +20,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/envid"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/node"
@@ -417,6 +418,10 @@ func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.Agent
 	c.configMu.Unlock()
 
 	cfg, err := c.o.Config(ctx, inst, opts)
+	if err == nil {
+		// 平台分配的环境 ID 随每次配置下发，og-init 在（重新）启动 T3 前写入（plan-client-instance-environment §6.2）。
+		cfg.Files = append(cfg.Files, runtimeagent.EnvironmentIDFile(envid.ForInstance(inst.ID)))
+	}
 	c.configMu.Lock()
 	entry.cfg, entry.err = cfg, err
 	close(entry.ready)
@@ -1601,6 +1606,10 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		}
 		// 启动类操作已按新的配置启动 T3：需要重启的模型变更已生效（第 219 项）。
 		if err := q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+			return err
+		}
+		// 本次运行的 T3 可能仍用旧的环境 ID（沙箱热恢复、启动已有容器）：重新确认，运行标识为就绪操作的 ID（§6.2）。
+		if err := c.startEnvironmentRun(ctx, q, tx, cur, op.ID); err != nil {
 			return err
 		}
 		switch cur.DesiredState {

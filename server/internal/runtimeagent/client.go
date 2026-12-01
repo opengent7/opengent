@@ -277,3 +277,20 @@ func (c *Client) SelfCheck(ctx context.Context) ([]Check, error) {
 	err := c.do(ctx, http.MethodGet, "/v1/selfcheck", nil, &out, http.StatusOK)
 	return out, err
 }
+
+// EnvironmentDescriptorPath 是 T3 的环境描述符（经转发端口读取，plan-client-instance-environment §6.2）。
+const EnvironmentDescriptorPath = "/.well-known/t3/environment"
+
+// EnvironmentID 读取 T3 实际使用的环境 ID（描述符的 environmentId）。Client 的 Dial 必须连到 ForwardPort。
+func (c *Client) EnvironmentID(ctx context.Context) (string, error) {
+	var out struct {
+		EnvironmentID string `json:"environmentId"`
+	}
+	if err := c.do(ctx, http.MethodGet, EnvironmentDescriptorPath, nil, &out, http.StatusOK); err != nil {
+		return "", err
+	}
+	if out.EnvironmentID == "" {
+		return "", errors.New("environment descriptor has no environmentId")
+	}
+	return out.EnvironmentID, nil
+}

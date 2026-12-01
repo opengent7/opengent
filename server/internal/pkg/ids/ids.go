@@ -63,6 +63,9 @@ const (
 	RuntimeVerification Kind = "rvf"
 	// RuntimeRollout is a platform Runtime release plan.
 	RuntimeRollout Kind = "rlo"
+	// EnvironmentRun 是发布命令为实例环境 ID 确认更换的运行标识（plan-client-instance-environment §6.2；就绪时运行标识
+	// 是操作 ID）。
+	EnvironmentRun Kind = "erun"
 	// DesktopRelease 是桌面端版本。
 	DesktopRelease Kind = "drl"
 	// SSOProvider 标识租户单点登录配置。
@@ -166,7 +169,7 @@ var prefixes = map[Kind]bool{
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
 	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
 	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, ModelContinuation: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
-	RelayCertRenewal: true, AgentArtifact: true,
+	RelayCertRenewal: true, AgentArtifact: true, EnvironmentRun: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

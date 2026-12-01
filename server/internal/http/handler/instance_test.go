@@ -71,7 +71,7 @@ func TestInstanceDTORebuildWarning(t *testing.T) {
 		Code: "rebuild_data_not_protected", Reason: domain.RebuildWarningConfirmationRequired, SnapshotID: "snp_1",
 		SnapshotCompletedAt: &snapAt, OperationID: "op_1", OccurredAt: at,
 	}}
-	b, err := json.Marshal(instanceDTO(inst))
+	b, err := json.Marshal(instanceDTO(inst, service.EnvironmentGate{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,11 +81,11 @@ func TestInstanceDTORebuildWarning(t *testing.T) {
 		t.Fatalf("instance JSON = %s, want %s", b, want)
 	}
 	inst.RebuildWarning = &domain.InstanceRebuildWarning{Code: "rebuild_data_not_protected", Reason: domain.RebuildWarningNoSnapshot, OccurredAt: at}
-	if w := instanceDTO(inst).RebuildWarning; w == nil || w.SnapshotId != nil || w.SnapshotCompletedAt != nil || w.OperationId != nil {
+	if w := instanceDTO(inst, service.EnvironmentGate{}).RebuildWarning; w == nil || w.SnapshotId != nil || w.SnapshotCompletedAt != nil || w.OperationId != nil {
 		t.Fatalf("no-snapshot warning = %+v", w)
 	}
 	inst.RebuildWarning = nil
-	if w := instanceDTO(inst).RebuildWarning; w != nil {
+	if w := instanceDTO(inst, service.EnvironmentGate{}).RebuildWarning; w != nil {
 		t.Fatalf("rebuild_warning without a warning = %+v, want omitted", w)
 	}
 }
