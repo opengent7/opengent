@@ -17,8 +17,8 @@ type T3Runtime struct {
 func (r *T3Runtime) Start(env map[string]string, prelaunch []File) error {
 	spec := r.Agent.RuntimeSpec(env)
 	if len(prelaunch) > 0 {
-		spec.BeforeStart = func() error {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		spec.BeforeStart = func(ctx context.Context) error {
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			return r.Agent.WriteFiles(ctx, prelaunch)
 		}

@@ -318,11 +318,25 @@ func (c *Client) EnvironmentID(ctx context.Context) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", &DescriptorError{Category: "status", Status: resp.StatusCode}
 	}
+	const limit = 64 << 10
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return "", &DescriptorError{Category: "transport", Status: resp.StatusCode, err: err}
+	}
+	invalid := &DescriptorError{Category: "invalid_descriptor", Status: resp.StatusCode}
+	if len(body) > limit {
+		return "", invalid
+	}
+	// 正文必须恰好是一个 JSON 值。
 	var out struct {
 		EnvironmentID string `json:"environmentId"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil || out.EnvironmentID == "" {
-		return "", &DescriptorError{Category: "invalid_descriptor", Status: resp.StatusCode, err: err}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if err := dec.Decode(&out); err != nil || out.EnvironmentID == "" {
+		return "", invalid
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return "", invalid
 	}
 	return out.EnvironmentID, nil
 }

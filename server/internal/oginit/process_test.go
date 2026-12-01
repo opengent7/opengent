@@ -3,10 +3,12 @@ package oginit
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -44,12 +46,47 @@ func TestCopyProcessOutputFiltersCredentials(t *testing.T) {
 func TestRunOnceCallsBeforeStartEveryAttempt(t *testing.T) {
 	p := NewProc("t3", io.Discard, quiet)
 	calls := 0
-	spec := ProcSpec{Path: "/nonexistent/og-test-binary", BeforeStart: func() error { calls++; return nil }}
+	spec := ProcSpec{Path: "/nonexistent/og-test-binary", BeforeStart: func(context.Context) error { calls++; return nil }}
 	require.Error(t, p.runOnce(0, spec))
 	require.Error(t, p.runOnce(0, spec))
 	require.Equal(t, 2, calls)
 
 	prepErr := errors.New("write failed")
-	spec.BeforeStart = func() error { return prepErr }
+	spec.BeforeStart = func(context.Context) error { return prepErr }
 	require.ErrorIs(t, p.runOnce(0, spec), prepErr)
+}
+
+// Stop 取消并等待进行中的启动准备：返回后准备不再产生副作用，也不会启动进程。
+func TestStopCancelsPendingLaunchPreparation(t *testing.T) {
+	p := NewProc("t3", io.Discard, quiet)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var wrote, started bool
+	spec := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "exit 0"}, BeforeStart: func(ctx context.Context) error {
+		close(entered)
+		<-release
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		wrote = true
+		return nil
+	}}
+	done := make(chan error, 1)
+	go func() { done <- p.runOnce(0, spec) }()
+	<-entered
+	stopped := make(chan struct{})
+	go func() { p.Stop(time.Second); close(stopped) }()
+	select {
+	case <-stopped:
+		t.Fatal("Stop returned while launch preparation was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	<-stopped
+	err := <-done
+	p.mu.Lock()
+	started = p.cmd != nil
+	p.mu.Unlock()
+	require.False(t, wrote, "preparation must not write after Stop")
+	require.False(t, started, "no process may start after Stop")
+	require.ErrorIs(t, err, context.Canceled)
 }

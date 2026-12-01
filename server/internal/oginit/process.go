@@ -2,6 +2,7 @@ package oginit
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -24,8 +25,9 @@ type ProcSpec struct {
 	Dir  string
 	// DropLine 返回 true 的输出行不转发到容器日志（例如 T3 启动时打印的配对凭据）。
 	DropLine func(line string) bool
-	// BeforeStart 在每次启动子进程前执行（含退出后的自动重启）；失败时本次不启动，按退避重试。
-	BeforeStart func() error
+	// BeforeStart 在每次启动子进程前执行（含退出后的自动重启）；失败时本次不启动，按退避重试。Stop 会取消 ctx 并等待它返回，
+	// 实现必须尊重 ctx，取消后不得再产生副作用。
+	BeforeStart func(ctx context.Context) error
 }
 
 // Signaler 向以 uid/gid 运行的进程组发送信号。og-init 没有 CAP_KILL，不能直接向其他用户的进程发信号，
@@ -51,6 +53,11 @@ type Proc struct {
 	logger *slog.Logger
 	// Signal 用于停止子进程；默认 DirectSignal。
 	Signal Signaler
+
+	// launchMu 在一次启动准备（BeforeStart 到进程登记）期间持有；Stop 取消准备并等待它结束，返回后不会再有本代的副作用或进程。
+	launchMu sync.Mutex
+	// cancelLaunch 取消进行中的 BeforeStart，由 mu 保护。
+	cancelLaunch context.CancelFunc
 
 	mu       sync.Mutex
 	gen      int
@@ -107,8 +114,28 @@ func (p *Proc) loop(gen int, spec ProcSpec) {
 }
 
 func (p *Proc) runOnce(gen int, spec ProcSpec) error {
+	p.launchMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			p.launchMu.Unlock()
+		}
+	}()
 	if spec.BeforeStart != nil {
-		if err := spec.BeforeStart(); err != nil {
+		p.mu.Lock()
+		if p.gen != gen {
+			p.mu.Unlock()
+			return nil
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		p.cancelLaunch = cancel
+		p.mu.Unlock()
+		err := spec.BeforeStart(ctx)
+		p.mu.Lock()
+		p.cancelLaunch = nil
+		p.mu.Unlock()
+		cancel()
+		if err != nil {
 			return fmt.Errorf("prepare %s: %w", p.name, err)
 		}
 	}
@@ -124,19 +151,21 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 		return err
 	}
 	cmd.Stderr = cmd.Stdout
-	if err := cmd.Start(); err != nil {
-		return err
-	}
 	exited := make(chan struct{})
+	// 代检查、启动与登记在 mu 内完成：Stop 递增代数也要取得 mu，二者不会交错。
 	p.mu.Lock()
 	if p.gen != gen {
 		p.mu.Unlock()
-		_ = p.signaler()(cmd.Process.Pid, syscall.SIGKILL, spec.UID, spec.GID)
-		_ = cmd.Wait()
 		return nil
+	}
+	if err := cmd.Start(); err != nil {
+		p.mu.Unlock()
+		return err
 	}
 	p.cmd, p.spec, p.running, p.exited = cmd, spec, true, exited
 	p.mu.Unlock()
+	p.launchMu.Unlock()
+	locked = false
 	p.logger.Info("process started", "process", p.name, "pid", cmd.Process.Pid, "uid", spec.UID)
 
 	outputErr := copyProcessOutput(stdout, p.out, spec.DropLine)
@@ -181,6 +210,14 @@ func (p *Proc) signaler() Signaler {
 func (p *Proc) Stop(grace time.Duration) {
 	p.mu.Lock()
 	p.gen++
+	if p.cancelLaunch != nil {
+		p.cancelLaunch()
+	}
+	p.mu.Unlock()
+	// 等待进行中的启动准备结束：之后不会再启动本代进程，BeforeStart 也已返回。
+	p.launchMu.Lock()
+	p.launchMu.Unlock() //nolint:staticcheck // 只用于等待进行中的启动准备
+	p.mu.Lock()
 	cmd, exited, spec := p.cmd, p.exited, p.spec
 	p.cmd, p.running = nil, false
 	p.mu.Unlock()

@@ -57,6 +57,8 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 	// 按租户过滤是 tenant_id 的等值或 IN 条件；只出现在列表、排序或游标中不算。
 	tenantFilterRE := regexp.MustCompile(`(?i)\btenant_id\s*(=|IN\b)|=\s*(\w+\.)?tenant_id\b`)
 	checked := 0
+	// 跨租户扫描必须声明作用域：tenant_id 只出现在列表、排序或游标中，不能代替作用域声明（回归：删去注释时检查失败）。
+	mustScope := map[string]bool{"ListEnvironmentConfirmingInstances": false, "ResetInstanceEnvironmentRuns": false}
 	for _, file := range files {
 		raw, err := os.ReadFile(file) //nolint:gosec // 测试读取仓库内的查询文件
 		if err != nil {
@@ -77,6 +79,12 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 			}
 			checked++
 			scope := scopeRE.FindStringSubmatch(q)
+			if _, ok := mustScope[name]; ok {
+				mustScope[name] = true
+				if scope == nil {
+					t.Errorf("%s %s scans across tenants and must declare -- scope:", file, name)
+				}
+			}
 			switch {
 			case scope != nil && tenantFilterRE.MatchString(body):
 				t.Errorf("%s %s filters by tenant_id; remove its -- scope: comment", file, name)
@@ -93,6 +101,11 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 			case !slices.Contains(queryScopes, scope[1]):
 				t.Errorf("%s %s: unknown scope %q (one of %v)", file, name, scope[1], queryScopes)
 			}
+		}
+	}
+	for name, seen := range mustScope {
+		if !seen {
+			t.Errorf("query %s not found", name)
 		}
 	}
 	if checked < 100 {

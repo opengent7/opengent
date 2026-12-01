@@ -13,12 +13,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/pkg/envid"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/tenant"
@@ -275,34 +277,30 @@ var _ gin.ResponseWriter = (*bufferedResponseWriter)(nil)
 
 // regateEnvironment 让重放的缓存响应不携带过期的环境 ID 采用状态（plan-client-instance-environment §6.2）：缓存期间发布闸门或
 // 实例状态可能已变，重放中的实例一律改为 environment_id_status=confirming、environment_id_pending=true，客户端随后以
-// GET 取得当前值。缓存时间长达 24 小时，不按当时的值放行自动连接。
+// GET 取得当前值；升级前缓存的响应缺少这些必填字段，同时补齐 environment_id（由实例 ID 派生）。只处理已知位置：顶层是
+// Instance，或顶层的 instance 字段（InstanceOperation、UpgradeInstanceResponse）；其他对象（例如标签）不改。
 func regateEnvironment(resp service.CachedHTTPResponse) service.CachedHTTPResponse {
-	if resp.Status >= http.StatusBadRequest || !bytes.Contains(resp.Body, []byte(`"environment_id_pending"`)) {
+	if resp.Status >= http.StatusBadRequest || !bytes.Contains(resp.Body, []byte(`"ins_`)) {
 		return resp
 	}
-	var doc any
-	dec := json.NewDecoder(bytes.NewReader(resp.Body))
-	dec.UseNumber() // 保留大整数（字节数等）的精度
-	if err := dec.Decode(&doc); err != nil {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(resp.Body, &doc); err != nil {
 		return resp
 	}
-	var walk func(v any)
-	walk = func(v any) {
-		switch t := v.(type) {
-		case map[string]any:
-			if _, ok := t["environment_id_pending"]; ok {
-				t["environment_id_pending"], t["environment_id_status"] = true, "confirming"
+	changed := regateInstance(doc)
+	if raw, ok := doc["instance"]; ok {
+		var inst map[string]json.RawMessage
+		if json.Unmarshal(raw, &inst) == nil && regateInstance(inst) {
+			b, err := json.Marshal(inst)
+			if err != nil {
+				return resp
 			}
-			for _, child := range t {
-				walk(child)
-			}
-		case []any:
-			for _, child := range t {
-				walk(child)
-			}
+			doc["instance"], changed = b, true
 		}
 	}
-	walk(doc)
+	if !changed {
+		return resp
+	}
 	body, err := json.Marshal(doc)
 	if err != nil {
 		return resp
@@ -313,4 +311,18 @@ func regateEnvironment(resp service.CachedHTTPResponse) service.CachedHTTPRespon
 		resp.Header.Del("Content-Length")
 	}
 	return resp
+}
+
+// regateInstance 在 obj 是 Instance（id 以 ins_ 开头且带 desired_state）时改写环境 ID 字段，返回是否改写。
+func regateInstance(obj map[string]json.RawMessage) bool {
+	var id string
+	if _, ok := obj["desired_state"]; !ok || json.Unmarshal(obj["id"], &id) != nil || !strings.HasPrefix(id, "ins_") {
+		return false
+	}
+	if _, ok := obj["environment_id"]; !ok {
+		obj["environment_id"], _ = json.Marshal(envid.ForInstance(id))
+	}
+	obj["environment_id_status"] = json.RawMessage(`"confirming"`)
+	obj["environment_id_pending"] = json.RawMessage(`true`)
+	return true
 }

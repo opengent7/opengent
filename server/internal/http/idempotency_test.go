@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -245,21 +246,37 @@ func serveIdempotentOperationKey(
 }
 
 func TestRegateEnvironmentOnReplay(t *testing.T) {
-	body := `{"instance":{"id":"ins_1","disk_bytes":9007199254740993,"environment_id":"x","environment_id_status":"applied","environment_id_pending":false},` +
-		`"operation":{"id":"op_1"}}`
-	got := regateEnvironment(service.CachedHTTPResponse{Status: http.StatusAccepted, Header: http.Header{"Content-Length": {"1"}}, Body: []byte(body)})
-	var doc struct {
-		Instance map[string]json.RawMessage `json:"instance"`
+	decode := func(t *testing.T, body []byte) map[string]json.RawMessage {
+		t.Helper()
+		var doc map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(body, &doc))
+		return doc
 	}
-	if err := json.Unmarshal(got.Body, &doc); err != nil {
-		t.Fatal(err)
-	}
-	if string(doc.Instance["environment_id_status"]) != `"confirming"` || string(doc.Instance["environment_id_pending"]) != "true" ||
-		string(doc.Instance["disk_bytes"]) != "9007199254740993" || got.Header.Get("Content-Length") != "" {
-		t.Fatalf("regated: %s %v", got.Body, got.Header)
-	}
-	plain := service.CachedHTTPResponse{Status: http.StatusOK, Body: []byte(`{"id":"prj_1"}`)}
-	if out := regateEnvironment(plain); string(out.Body) != string(plain.Body) {
-		t.Fatalf("unrelated body changed: %s", out.Body)
+	// 嵌套的 instance：改写；大整数保持精度；Content-Length 去掉。
+	nested := `{"instance":{"id":"ins_1","desired_state":"running","disk_bytes":9007199254740993,"environment_id":"x",` +
+		`"environment_id_status":"applied","environment_id_pending":false},"operation":{"id":"op_1"}}`
+	got := regateEnvironment(service.CachedHTTPResponse{Status: http.StatusAccepted, Header: http.Header{"Content-Length": {"1"}}, Body: []byte(nested)})
+	inst := decode(t, decode(t, got.Body)["instance"])
+	require.JSONEq(t, `"confirming"`, string(inst["environment_id_status"]))
+	require.JSONEq(t, `true`, string(inst["environment_id_pending"]))
+	require.JSONEq(t, `"x"`, string(inst["environment_id"]))
+	require.Equal(t, "9007199254740993", string(inst["disk_bytes"]))
+	require.Empty(t, got.Header.Get("Content-Length"))
+
+	// 升级前缓存的顶层 Instance：补齐必填字段。
+	legacy := `{"id":"ins_01j9z3k6x8q2w5e7r9t1y3u5i7","desired_state":"running","labels":{"environment_id_pending":"blue"}}`
+	top := decode(t, regateEnvironment(service.CachedHTTPResponse{Status: http.StatusOK, Body: []byte(legacy)}).Body)
+	require.JSONEq(t, `"ea59a095-3a71-56f1-bba3-3f5fb120672c"`, string(top["environment_id"]))
+	require.JSONEq(t, `"confirming"`, string(top["environment_id_status"]))
+	require.JSONEq(t, `true`, string(top["environment_id_pending"]))
+	require.JSONEq(t, `{"environment_id_pending":"blue"}`, string(top["labels"]), "other maps must not be rewritten")
+
+	// 不是 Instance 的对象（例如带同名标签的机器）不改。
+	for _, body := range []string{
+		`{"id":"tgt_1","labels":{"environment_id_pending":"blue"},"note":"ins_x"}`,
+		`{"items":[{"id":"ins_1","desired_state":"running","environment_id_pending":false}]}`,
+	} {
+		out := regateEnvironment(service.CachedHTTPResponse{Status: http.StatusOK, Body: []byte(body)})
+		require.Equal(t, body, string(out.Body))
 	}
 }

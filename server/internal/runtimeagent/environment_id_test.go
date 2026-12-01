@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -92,4 +93,21 @@ func TestEnvironmentIDDescriptor(t *testing.T) {
 	require.ErrorAs(t, err, &de)
 	require.Equal(t, "invalid_descriptor", de.Category)
 	require.NotContains(t, err.Error(), "SECRET")
+
+	for _, body := range []string{
+		`{"environmentId":"env-1"} trailing`,
+		`{"environmentId":"env-1"}{"environmentId":"env-2"}`,
+		`{"environmentId":"env-1","pad":"` + strings.Repeat("x", 64<<10) + `"}`,
+	} {
+		c := descriptorClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+		_, err = c.EnvironmentID(ctx)
+		require.ErrorAs(t, err, &de)
+		require.Equal(t, "invalid_descriptor", de.Category)
+	}
+	ws := descriptorClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{\"environmentId\":\"env-1\"}\n"))
+	})
+	id, err = ws.EnvironmentID(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "env-1", id)
 }
