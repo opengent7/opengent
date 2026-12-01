@@ -159,6 +159,10 @@ func insertOperation(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstan
 	if idempotencyKey != "" {
 		arg.IdempotencyKey = pgtype.Text{String: idempotencyKey, Valid: true}
 	}
+	// 唤醒在创建时记录所在目标（6.13 W2）：完成时只为本版本创建的唤醒记录样本，旧版本创建的唤醒不作为样本。
+	if opType == OpWake && inst.TargetID.Valid {
+		arg.TargetID = inst.TargetID
+	}
 	if status == OpStatusSucceeded {
 		now := pgtype.Timestamptz{Time: timeNow(), Valid: true}
 		arg.StartedAt, arg.FinishedAt = now, now

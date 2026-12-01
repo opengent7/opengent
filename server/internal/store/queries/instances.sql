@@ -253,8 +253,8 @@ WHERE tenant_id = sqlc.arg('tenant_id')
 -- 同一实例已有进行中的操作时不插入、不返回行（调用方得到 ErrNoRows）：用 ON CONFLICT 而不是让唯一约束报错，
 -- 否则 PostgreSQL 会中止整个事务，调用方即使跳过这个实例，事务也无法提交。
 INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type, requested_by, idempotency_key,
-                        started_at, finished_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                        started_at, finished_at, target_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (instance_id) WHERE status IN ('pending', 'running') DO NOTHING
 RETURNING *;
 
@@ -325,7 +325,8 @@ SET waiting_since = CASE
         WHEN sqlc.arg('waiting_reason')::text = '' THEN NULL
         WHEN waiting_reason = sqlc.arg('waiting_reason')::text THEN coalesce(waiting_since, now())
         ELSE now() END,
-    waiting_reason = sqlc.arg('waiting_reason')::text, waiting_message = sqlc.arg('waiting_message')::text, updated_at = now()
+    waiting_reason = sqlc.arg('waiting_reason')::text, waiting_message = sqlc.arg('waiting_message')::text,
+    updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('pending', 'running')
   AND (waiting_reason <> sqlc.arg('waiting_reason')::text OR waiting_message <> sqlc.arg('waiting_message')::text);
 
@@ -581,3 +582,28 @@ LIMIT sqlc.arg('page_limit');
 UPDATE agent_instances SET agent_versions = sqlc.arg('agent_versions'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
+
+-- name: RecordWakeSample :exec
+-- 成功的唤醒操作记录唤醒方式（6.13 W2），与结束操作在同一事务中写入。只有创建时已记录 target_id 的操作（本版本创建，
+-- 从一开始就记录容量等待）才记录，且目标须与创建时相同：旧版本创建的唤醒可能等待过容量却没有记录，不作为样本。
+UPDATE operations
+SET wake_kind = sqlc.arg('wake_kind')::text, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND type = 'wake'
+  AND target_id IS NOT NULL AND target_id = sqlc.arg('target_id')::text;
+
+-- name: ListWakeSamples :many
+-- 一组目标上最近的唤醒耗时样本：每个目标与唤醒方式最多 5 条，按完成时间倒序（每组沿部分索引取满即停）；只取成功、未等待
+-- 容量（capacity_waited 由触发器 og_operation_capacity_waited 锁存）、目标与方式都已记录的唤醒；耗时为
+-- finished_at - created_at（微秒，保留 PostgreSQL 精度，转秒时统一向上取整）。
+SELECT g.tid::text AS target_id, k.kind::text AS wake_kind, s.duration_us::bigint AS duration_us
+FROM unnest(sqlc.arg('target_ids')::text[]) AS g(tid)
+CROSS JOIN unnest(ARRAY['warm', 'cold']::text[]) AS k(kind)
+CROSS JOIN LATERAL (
+    SELECT (extract(epoch FROM o.finished_at - o.created_at) * 1000000)::bigint AS duration_us
+    FROM operations o
+    WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.target_id = g.tid AND o.wake_kind = k.kind
+      AND o.type = 'wake' AND o.status = 'succeeded' AND o.capacity_waited = false AND o.finished_at IS NOT NULL
+    ORDER BY o.finished_at DESC
+    LIMIT 5
+) s
+ORDER BY g.tid, k.kind;

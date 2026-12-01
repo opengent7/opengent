@@ -924,6 +924,10 @@ type Querier interface {
 	// 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
 	// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目；再加上分配给该租户（或其套餐）的平台资源池机器（M6 R）。
 	ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error)
+	// 一组目标上最近的唤醒耗时样本：每个目标与唤醒方式最多 5 条，按完成时间倒序（每组沿部分索引取满即停）；只取成功、未等待
+	// 容量（capacity_waited 由触发器 og_operation_capacity_waited 锁存）、目标与方式都已记录的唤醒；耗时为
+	// finished_at - created_at（微秒，保留 PostgreSQL 精度，转秒时统一向上取整）。
+	ListWakeSamples(ctx context.Context, arg ListWakeSamplesParams) ([]ListWakeSamplesRow, error)
 	// 平台作用域：带 when_idle 待生效镜像变更的运行中实例（修订发布的 when_idle，第 78 项），按 ID 分页。
 	ListWhenIdleImageInstances(ctx context.Context, arg ListWhenIdleImageInstancesParams) ([]AgentInstance, error)
 	// 模型网关虚拟 Key（P1，plan-model-gateway-plugins.md §5.3）。除 LocateModelVirtualKey 外都在租户作用域内执行，WHERE 带 tenant_id。
@@ -1121,6 +1125,9 @@ type Querier interface {
 	// 定期校验的结果写入（平台作用域）。返回写入前的 healthy 与校验结果：与新结果不同说明由这一次翻转（健康状态或告警），由它负责
 	// 通知；行锁让多个控制面副本串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
 	RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (RecordTargetK8sCredentialCheckRow, error)
+	// 成功的唤醒操作记录唤醒方式（6.13 W2），与结束操作在同一事务中写入。只有创建时已记录 target_id 的操作（本版本创建，
+	// 从一开始就记录容量等待）才记录，且目标须与创建时相同：旧版本创建的唤醒可能等待过容量却没有记录，不作为样本。
+	RecordWakeSample(ctx context.Context, arg RecordWakeSampleParams) error
 	// 等待镜像的实例也可能已经升级（例如成员手动 :upgrade）。
 	RefreshPendingRuntimeRolloutProgress(ctx context.Context, arg RefreshPendingRuntimeRolloutProgressParams) error
 	RefreshRuntimeRolloutProgress(ctx context.Context, arg RefreshRuntimeRolloutProgressParams) error

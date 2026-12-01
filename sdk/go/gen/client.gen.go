@@ -10630,6 +10630,10 @@ type Instance struct {
 	StatusReason string    `json:"status_reason"`
 	TargetId     *string   `json:"target_id,omitempty"`
 	UpdatedAt    time.Time `json:"updated_at"`
+
+	// WakeEstimateSeconds 预计唤醒耗时（秒，客户端融合方案 6.13 W2）：同一目标、同一唤醒方式（冷 / 热）最近 5 次成功且未等待容量的唤醒，
+	// 从发起到运行的耗时中位数。只对 `hibernated`、`waking` 且样本不少于 3 条的实例给出；只作参考，不是倒计时。
+	WakeEstimateSeconds *int `json:"wake_estimate_seconds,omitempty"`
 }
 
 // InstanceDesiredState defines model for Instance.DesiredState.

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/node"
@@ -59,6 +60,21 @@ func (c *Controller) capabilitiesFor(ctx context.Context, inst sqlc.AgentInstanc
 		caps.UserIsolation = false
 	}
 	return caps
+}
+
+// wakeKindFor 返回实例当次唤醒的耗时分组（domain.WakeKind）。按目标回答能力的 Provider 读取目标失败（例如驱动未注册）
+// 时返回空串：不能确认唤醒方式的唤醒不作为样本，避免把默认能力误记为 warm。
+func (c *Controller) wakeKindFor(ctx context.Context, inst sqlc.AgentInstance) string {
+	p := c.providerFor(ctx, inst)
+	tc, ok := p.(TargetCapabilities)
+	if !ok {
+		return domain.WakeKind(p.Capabilities())
+	}
+	caps, err := tc.CapabilitiesFor(ctx, instanceRef(inst))
+	if err != nil {
+		return ""
+	}
+	return domain.WakeKind(caps)
 }
 
 // providerFor 返回实例所在目标的 Provider。未配置 Options.ProviderFor 时，所有实例使用 Options.Nodes 包装的节点型实现。

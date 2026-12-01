@@ -124,6 +124,9 @@ class Instance:
                 （`sandbox.session_force_margin`，默认 5 分钟）。与 `session_deadline`、`planned_restart_at` 同时给出。
             sandbox (Union[Unset, InstanceSandbox]): 实例所在沙箱平台目标对成员可见的提示（只对位于沙箱目标（`type=sandbox`）上的实例给出，其他实例省略）。按目标驱动的能力
                 计算，不暴露目标的其他配置：目标未分配给实例所在项目、成员无权查看目标时也给出。实例可见的角色（含所有者）都能读取。
+            wake_estimate_seconds (Union[Unset, int]): 预计唤醒耗时（秒，客户端融合方案 6.13 W2）：同一目标、同一唤醒方式（冷 / 热）最近 5 次成功且未等待容量的唤醒，
+                从发起到运行的耗时中位数。只对 `hibernated`、`waking` 且样本不少于 3 条的实例给出；只作参考，不是倒计时。
+                 Example: 12.
             archive_expires_at (Union[Unset, datetime.datetime]): 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
      """
 
@@ -164,6 +167,7 @@ class Instance:
     planned_restart_at: Union[Unset, datetime.datetime] = UNSET
     forced_restart_at: Union[Unset, datetime.datetime] = UNSET
     sandbox: Union[Unset, 'InstanceSandbox'] = UNSET
+    wake_estimate_seconds: Union[Unset, int] = UNSET
     archive_expires_at: Union[Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -281,6 +285,8 @@ class Instance:
         if not isinstance(self.sandbox, Unset):
             sandbox = self.sandbox.to_dict()
 
+        wake_estimate_seconds = self.wake_estimate_seconds
+
         archive_expires_at: Union[Unset, str] = UNSET
         if not isinstance(self.archive_expires_at, Unset):
             archive_expires_at = self.archive_expires_at.isoformat()
@@ -347,6 +353,8 @@ class Instance:
             field_dict["forced_restart_at"] = forced_restart_at
         if sandbox is not UNSET:
             field_dict["sandbox"] = sandbox
+        if wake_estimate_seconds is not UNSET:
+            field_dict["wake_estimate_seconds"] = wake_estimate_seconds
         if archive_expires_at is not UNSET:
             field_dict["archive_expires_at"] = archive_expires_at
 
@@ -571,6 +579,8 @@ class Instance:
 
 
 
+        wake_estimate_seconds = d.pop("wake_estimate_seconds", UNSET)
+
         _archive_expires_at = d.pop("archive_expires_at", UNSET)
         archive_expires_at: Union[Unset, datetime.datetime]
         if isinstance(_archive_expires_at,  Unset):
@@ -619,6 +629,7 @@ class Instance:
             planned_restart_at=planned_restart_at,
             forced_restart_at=forced_restart_at,
             sandbox=sandbox,
+            wake_estimate_seconds=wake_estimate_seconds,
             archive_expires_at=archive_expires_at,
         )
 

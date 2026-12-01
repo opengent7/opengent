@@ -1163,6 +1163,9 @@ type Operation struct {
 	WaitingMessage         string
 	WaitingSince           pgtype.Timestamptz
 	CancelRequestedAt      pgtype.Timestamptz
+	TargetID               pgtype.Text
+	WakeKind               pgtype.Text
+	CapacityWaited         bool
 }
 
 type Plan struct {
