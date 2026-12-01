@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -56,18 +59,13 @@ func TestRunOnceCallsBeforeStartEveryAttempt(t *testing.T) {
 	require.ErrorIs(t, p.runOnce(0, spec), prepErr)
 }
 
-// Stop 取消并等待进行中的启动准备：返回后准备不再产生副作用，也不会启动进程。
-func TestStopCancelsPendingLaunchPreparation(t *testing.T) {
+// Stop 不等待进行中的启动准备（它可能以 og-init 无权终止的身份运行）；准备随后返回时看到代数已过期，不启动进程。
+func TestStopDoesNotWaitForLaunchPreparation(t *testing.T) {
 	p := NewProc("t3", io.Discard, quiet)
 	entered, release := make(chan struct{}), make(chan struct{})
-	var wrote, started bool
-	spec := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "exit 0"}, BeforeStart: func(ctx context.Context) error {
+	spec := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "sleep 30"}, BeforeStart: func(context.Context) error {
 		close(entered)
-		<-release
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		wrote = true
+		<-release // 模拟不响应取消的写入
 		return nil
 	}}
 	done := make(chan error, 1)
@@ -77,16 +75,55 @@ func TestStopCancelsPendingLaunchPreparation(t *testing.T) {
 	go func() { p.Stop(time.Second); close(stopped) }()
 	select {
 	case <-stopped:
-		t.Fatal("Stop returned while launch preparation was still running")
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(time.Second):
+		t.Fatal("Stop waited for launch preparation")
 	}
 	close(release)
-	<-stopped
-	err := <-done
+	require.NoError(t, <-done)
 	p.mu.Lock()
-	started = p.cmd != nil
+	defer p.mu.Unlock()
+	require.Nil(t, p.cmd, "no process may start after Stop")
+}
+
+// 旧的 Stop 只终止它取走的进程：与之并发的 Run 登记的新一代进程不受影响。
+func TestStopDoesNotKillNextGeneration(t *testing.T) {
+	uid, gid := uint32(os.Getuid()), uint32(os.Getgid()) //nolint:gosec // 测试进程的 uid / gid
+	probe := exec.Command("/bin/sh", "-c", "exit 0")
+	probe.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}}}
+	if err := probe.Run(); err != nil {
+		t.Skipf("cannot start a process with explicit credentials here: %v", err)
+	}
+	p := NewProc("t3", io.Discard, quiet)
+	// 第一代忽略 SIGTERM，使旧的 Stop 停在宽限期内。
+	old := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "trap '' TERM; sleep 30"}, UID: uid, GID: gid}
+	p.Run(old, time.Second)
+	waitRunning := func(prev *exec.Cmd) *exec.Cmd {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			p.mu.Lock()
+			cmd := p.cmd
+			p.mu.Unlock()
+			if cmd != nil && cmd != prev {
+				return cmd
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("process did not start")
+		return nil
+	}
+	first := waitRunning(nil)
+	stopped := make(chan struct{})
+	go func() { p.Stop(500 * time.Millisecond); close(stopped) }()
+	time.Sleep(50 * time.Millisecond)
+	p.Run(ProcSpec{Path: "/bin/sh", Args: []string{"-c", "sleep 30"}, UID: uid, GID: gid}, 0)
+	next := waitRunning(first)
+	<-stopped
+	time.Sleep(100 * time.Millisecond)
+	p.mu.Lock()
+	cur := p.cmd
 	p.mu.Unlock()
-	require.False(t, wrote, "preparation must not write after Stop")
-	require.False(t, started, "no process may start after Stop")
-	require.ErrorIs(t, err, context.Canceled)
+	require.Same(t, next, cur)
+	require.NoError(t, syscall.Kill(next.Process.Pid, 0), "the next generation must still be running")
+	p.Stop(time.Second)
 }

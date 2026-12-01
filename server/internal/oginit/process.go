@@ -25,8 +25,8 @@ type ProcSpec struct {
 	Dir  string
 	// DropLine 返回 true 的输出行不转发到容器日志（例如 T3 启动时打印的配对凭据）。
 	DropLine func(line string) bool
-	// BeforeStart 在每次启动子进程前执行（含退出后的自动重启）；失败时本次不启动，按退避重试。Stop 会取消 ctx 并等待它返回，
-	// 实现必须尊重 ctx，取消后不得再产生副作用。
+	// BeforeStart 在每次启动子进程前执行（含退出后的自动重启）；失败时本次不启动，按退避重试。Stop 会取消 ctx 但不等待它
+	// 返回，因此 Stop 之后仍可能完成一次写入：实现必须幂等（环境 ID 文件每次内容相同，迟到的写入对快照无害）。
 	BeforeStart func(ctx context.Context) error
 }
 
@@ -54,8 +54,6 @@ type Proc struct {
 	// Signal 用于停止子进程；默认 DirectSignal。
 	Signal Signaler
 
-	// launchMu 在一次启动准备（BeforeStart 到进程登记）期间持有；Stop 取消准备并等待它结束，返回后不会再有本代的副作用或进程。
-	launchMu sync.Mutex
 	// cancelLaunch 取消进行中的 BeforeStart，由 mu 保护。
 	cancelLaunch context.CancelFunc
 
@@ -114,13 +112,6 @@ func (p *Proc) loop(gen int, spec ProcSpec) {
 }
 
 func (p *Proc) runOnce(gen int, spec ProcSpec) error {
-	p.launchMu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			p.launchMu.Unlock()
-		}
-	}()
 	if spec.BeforeStart != nil {
 		p.mu.Lock()
 		if p.gen != gen {
@@ -132,7 +123,9 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 		p.mu.Unlock()
 		err := spec.BeforeStart(ctx)
 		p.mu.Lock()
-		p.cancelLaunch = nil
+		if p.gen == gen {
+			p.cancelLaunch = nil
+		}
 		p.mu.Unlock()
 		cancel()
 		if err != nil {
@@ -152,7 +145,7 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 	}
 	cmd.Stderr = cmd.Stdout
 	exited := make(chan struct{})
-	// 代检查、启动与登记在 mu 内完成：Stop 递增代数也要取得 mu，二者不会交错。
+	// 代检查、启动与登记在 mu 内完成：Stop 递增代数并取走进程句柄也在 mu 内，二者不会交错；代数已过期时不启动。
 	p.mu.Lock()
 	if p.gen != gen {
 		p.mu.Unlock()
@@ -164,8 +157,6 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 	}
 	p.cmd, p.spec, p.running, p.exited = cmd, spec, true, exited
 	p.mu.Unlock()
-	p.launchMu.Unlock()
-	locked = false
 	p.logger.Info("process started", "process", p.name, "pid", cmd.Process.Pid, "uid", spec.UID)
 
 	outputErr := copyProcessOutput(stdout, p.out, spec.DropLine)
@@ -208,16 +199,14 @@ func (p *Proc) signaler() Signaler {
 
 // Stop 停止子进程：先发 SIGTERM，grace 后仍未退出则 SIGKILL。停止后不再重启。
 func (p *Proc) Stop(grace time.Duration) {
+	// 递增代数与取走当前进程句柄在同一次持锁内完成：之后登记的只能是新一代的进程，不会被这次 Stop 终止。
+	// 进行中的 BeforeStart 只取消、不等待（它以 agent 身份运行，og-init 可能无权终止它）；它返回后看到代数已过期，不会启动进程。
 	p.mu.Lock()
 	p.gen++
 	if p.cancelLaunch != nil {
 		p.cancelLaunch()
+		p.cancelLaunch = nil
 	}
-	p.mu.Unlock()
-	// 等待进行中的启动准备结束：之后不会再启动本代进程，BeforeStart 也已返回。
-	p.launchMu.Lock()
-	p.launchMu.Unlock() //nolint:staticcheck // 只用于等待进行中的启动准备
-	p.mu.Lock()
 	cmd, exited, spec := p.cmd, p.exited, p.spec
 	p.cmd, p.running = nil, false
 	p.mu.Unlock()
