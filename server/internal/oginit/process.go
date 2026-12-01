@@ -56,6 +56,8 @@ type Proc struct {
 
 	// cancelLaunch 取消进行中的 BeforeStart，由 mu 保护。
 	cancelLaunch context.CancelFunc
+	// stopHook 只供测试：Stop 释放 mu 之后、终止取走的进程之前调用一次，由 mu 保护。
+	stopHook func()
 
 	mu       sync.Mutex
 	gen      int
@@ -209,7 +211,12 @@ func (p *Proc) Stop(grace time.Duration) {
 	}
 	cmd, exited, spec := p.cmd, p.exited, p.spec
 	p.cmd, p.running = nil, false
+	hook := p.stopHook
+	p.stopHook = nil
 	p.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if cmd == nil || cmd.Process == nil {
 		return
 	}

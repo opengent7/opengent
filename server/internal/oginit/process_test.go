@@ -85,7 +85,7 @@ func TestStopDoesNotWaitForLaunchPreparation(t *testing.T) {
 	require.Nil(t, p.cmd, "no process may start after Stop")
 }
 
-// 旧的 Stop 只终止它取走的进程：与之并发的 Run 登记的新一代进程不受影响。
+// 旧的 Stop 只终止它取走的进程：在它释放锁之后登记的新一代进程不受影响。stopHook 让新一代恰好在这个窗口内登记。
 func TestStopDoesNotKillNextGeneration(t *testing.T) {
 	uid, gid := uint32(os.Getuid()), uint32(os.Getgid()) //nolint:gosec // 测试进程的 uid / gid
 	probe := exec.Command("/bin/sh", "-c", "exit 0")
@@ -94,36 +94,38 @@ func TestStopDoesNotKillNextGeneration(t *testing.T) {
 		t.Skipf("cannot start a process with explicit credentials here: %v", err)
 	}
 	p := NewProc("t3", io.Discard, quiet)
-	// 第一代忽略 SIGTERM，使旧的 Stop 停在宽限期内。
-	old := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "trap '' TERM; sleep 30"}, UID: uid, GID: gid}
-	p.Run(old, time.Second)
-	waitRunning := func(prev *exec.Cmd) *exec.Cmd {
+	current := func() *exec.Cmd {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.cmd
+	}
+	waitRegistered := func(prev *exec.Cmd) *exec.Cmd {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			p.mu.Lock()
-			cmd := p.cmd
-			p.mu.Unlock()
-			if cmd != nil && cmd != prev {
+			if cmd := current(); cmd != nil && cmd != prev {
 				return cmd
 			}
-			time.Sleep(10 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
-		t.Fatal("process did not start")
+		t.Fatal("process was not registered")
 		return nil
 	}
-	first := waitRunning(nil)
-	stopped := make(chan struct{})
-	go func() { p.Stop(500 * time.Millisecond); close(stopped) }()
-	time.Sleep(50 * time.Millisecond)
-	p.Run(ProcSpec{Path: "/bin/sh", Args: []string{"-c", "sleep 30"}, UID: uid, GID: gid}, 0)
-	next := waitRunning(first)
-	<-stopped
-	time.Sleep(100 * time.Millisecond)
+	sleeper := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "exec sleep 30"}, UID: uid, GID: gid}
+	p.Run(sleeper, time.Second)
+	first := waitRegistered(nil)
+
+	var next *exec.Cmd
 	p.mu.Lock()
-	cur := p.cmd
+	p.stopHook = func() {
+		p.Run(sleeper, time.Second)
+		next = waitRegistered(first)
+	}
 	p.mu.Unlock()
-	require.Same(t, next, cur)
+	p.Stop(time.Second)
+
+	require.NotNil(t, next)
+	require.Same(t, next, current(), "the next generation must stay registered")
 	require.NoError(t, syscall.Kill(next.Process.Pid, 0), "the next generation must still be running")
 	p.Stop(time.Second)
 }
