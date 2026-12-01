@@ -296,6 +296,7 @@ from .instance_class_sandbox_level import InstanceClassSandboxLevel
 from .instance_desired_state import InstanceDesiredState
 from .instance_egress_warning import InstanceEgressWarning
 from .instance_egress_warning_code import InstanceEgressWarningCode
+from .instance_environment_id_status import InstanceEnvironmentIdStatus
 from .instance_event import InstanceEvent
 from .instance_event_data import InstanceEventData
 from .instance_event_list import InstanceEventList
@@ -1291,6 +1292,7 @@ __all__ = (
     "InstanceDesiredState",
     "InstanceEgressWarning",
     "InstanceEgressWarningCode",
+    "InstanceEnvironmentIdStatus",
     "InstanceEvent",
     "InstanceEventData",
     "InstanceEventList",

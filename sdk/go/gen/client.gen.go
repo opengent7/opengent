@@ -1908,6 +1908,27 @@ func (e InstanceDesiredState) Valid() bool {
 	}
 }
 
+// Defines values for InstanceEnvironmentIdStatus.
+const (
+	InstanceEnvironmentIdStatusApplied    InstanceEnvironmentIdStatus = "applied"
+	InstanceEnvironmentIdStatusConfirming InstanceEnvironmentIdStatus = "confirming"
+	InstanceEnvironmentIdStatusOutdated   InstanceEnvironmentIdStatus = "outdated"
+)
+
+// Valid indicates whether the value is a known member of the InstanceEnvironmentIdStatus enum.
+func (e InstanceEnvironmentIdStatus) Valid() bool {
+	switch e {
+	case InstanceEnvironmentIdStatusApplied:
+		return true
+	case InstanceEnvironmentIdStatusConfirming:
+		return true
+	case InstanceEnvironmentIdStatusOutdated:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceState.
 const (
 	InstanceStateArchived      InstanceState = "archived"
@@ -10525,6 +10546,20 @@ type Instance struct {
 	// 没能下发，实例已被停止，`reason=minimal_policy_failed`）。策略重新下发成功（含下次启动时随创建 / 恢复下发）时清除；没有时省略。
 	EgressWarning *InstanceEgressWarning `json:"egress_warning,omitempty"`
 
+	// EnvironmentId 平台分配的 T3 环境 ID：UUIDv5（OpenGent 固定命名空间，输入为实例 ID），og-init 每次启动 T3 前写入
+	// `$T3CODE_HOME/userdata/environment-id`。客户端仍需校验描述符中的 `environmentId` 与之一致。
+	EnvironmentId string `json:"environment_id"`
+
+	// EnvironmentIdPending 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。旧版平台不返回该字段，缺少时按 `true` 处理（以 `environment_id_status == applied` 判断）。
+	EnvironmentIdPending bool `json:"environment_id_pending"`
+
+	// EnvironmentIdStatus T3 是否已采用 `environment_id`：`confirming` 尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID
+	// （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布时一律为 `confirming`。
+	EnvironmentIdStatus InstanceEnvironmentIdStatus `json:"environment_id_status"`
+
+	// EnvironmentUrl 实例的 Gateway 地址 `{scheme}://{instance_id}.{env_domain}`；部署未配置实例域名时省略。
+	EnvironmentUrl *string `json:"environment_url,omitempty"`
+
 	// ForcedRestartAt 实例一直不空闲时，计划内重启最迟在这一时刻排空后强制进行（M7-5）：`session_deadline` 减去部署配置的强制余量
 	// （`sandbox.session_force_margin`，默认 5 分钟）。与 `session_deadline`、`planned_restart_at` 同时给出。
 	ForcedRestartAt *time.Time `json:"forced_restart_at,omitempty"`
@@ -10603,6 +10638,10 @@ type Instance struct {
 
 // InstanceDesiredState defines model for Instance.DesiredState.
 type InstanceDesiredState string
+
+// InstanceEnvironmentIdStatus T3 是否已采用 `environment_id`：`confirming` 尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID
+// （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布时一律为 `confirming`。
+type InstanceEnvironmentIdStatus string
 
 // InstanceState 实例状态（需求文档 §5.2），小写下划线形式
 type InstanceState string

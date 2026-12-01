@@ -172,6 +172,9 @@ func ValidateSecrets(files []SecretFile) error {
 	return nil
 }
 
+// EnvironmentIDFilePath 是 T3 环境 ID 文件相对 agent 家目录的路径（T3 读取 $T3CODE_HOME/userdata/environment-id）。
+const EnvironmentIDFilePath = ".t3/userdata/environment-id"
+
 // File 描述对 agent 家目录文件的写入、JSON 合并或删除；Path 是相对家目录的路径。
 type File struct {
 	Path      string `json:"path"`

@@ -277,3 +277,66 @@ func (c *Client) SelfCheck(ctx context.Context) ([]Check, error) {
 	err := c.do(ctx, http.MethodGet, "/v1/selfcheck", nil, &out, http.StatusOK)
 	return out, err
 }
+
+// EnvironmentDescriptorPath 是 T3 的环境描述符（经转发端口读取，plan-client-instance-environment §6.2）。
+const EnvironmentDescriptorPath = "/.well-known/t3/environment"
+
+// DescriptorError 是读取环境描述符的失败。描述符来自成员可控的实例，错误只含固定的类别与 HTTP 状态，不含响应正文或
+// 底层错误文本（错误会持久化在任务队列中）；底层错误可经 Unwrap 取得，不得记录。
+type DescriptorError struct {
+	// Category 是 transport、status、invalid_descriptor 之一。
+	Category string
+	Status   int
+	err      error
+}
+
+// Error 返回类别与状态。
+func (e *DescriptorError) Error() string {
+	if e.Status != 0 {
+		return fmt.Sprintf("GET %s: %s (status %d)", EnvironmentDescriptorPath, e.Category, e.Status)
+	}
+	return fmt.Sprintf("GET %s: %s", EnvironmentDescriptorPath, e.Category)
+}
+
+// Unwrap 返回底层错误（不得写入日志或任务队列）。
+func (e *DescriptorError) Unwrap() error { return e.err }
+
+// EnvironmentID 读取 T3 实际使用的环境 ID（描述符的 environmentId）。Client 的 Dial 必须连到 ForwardPort。不跟随重定向，
+// 只接受直接的 200。
+func (c *Client) EnvironmentID(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://runtime-agent"+EnvironmentDescriptorPath, nil)
+	if err != nil {
+		return "", err
+	}
+	hc := c.http()
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := hc.Do(req)
+	if err != nil {
+		return "", &DescriptorError{Category: "transport", err: err}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", &DescriptorError{Category: "status", Status: resp.StatusCode}
+	}
+	const limit = 64 << 10
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return "", &DescriptorError{Category: "transport", Status: resp.StatusCode, err: err}
+	}
+	invalid := &DescriptorError{Category: "invalid_descriptor", Status: resp.StatusCode}
+	if len(body) > limit {
+		return "", invalid
+	}
+	// 正文必须恰好是一个 JSON 值。
+	var out struct {
+		EnvironmentID string `json:"environmentId"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if err := dec.Decode(&out); err != nil || out.EnvironmentID == "" {
+		return "", invalid
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return "", invalid
+	}
+	return out.EnvironmentID, nil
+}

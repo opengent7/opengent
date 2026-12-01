@@ -160,6 +160,8 @@ type AgentInstance struct {
 	ModelRestartRequiredAt   pgtype.Timestamptz
 	AgentVersions            []byte
 	ModelPlatformRestartedAt pgtype.Timestamptz
+	EnvironmentIDStatus      string
+	EnvironmentIDRunOpID     pgtype.Text
 }
 
 type AgentPlugin struct {
@@ -1183,22 +1185,23 @@ type Plan struct {
 }
 
 type PlatformSetting struct {
-	ID                  string
-	Branding            []byte
-	DefaultLocale       string
-	DefaultTimezone     string
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	Verification        []byte
-	ImageBuild          []byte
-	Relay               []byte
-	SecretEnv           []byte
-	ImageBuildServiceOn bool
-	SandboxDrivers      []byte
-	SandboxInstance     []byte
-	ModelGateway        []byte
-	AgentPackages       []byte
-	InstanceLogs        []byte
+	ID                   string
+	Branding             []byte
+	DefaultLocale        string
+	DefaultTimezone      string
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	Verification         []byte
+	ImageBuild           []byte
+	Relay                []byte
+	SecretEnv            []byte
+	ImageBuildServiceOn  bool
+	SandboxDrivers       []byte
+	SandboxInstance      []byte
+	ModelGateway         []byte
+	AgentPackages        []byte
+	InstanceLogs         []byte
+	EnvironmentIDRollout string
 }
 
 type Project struct {

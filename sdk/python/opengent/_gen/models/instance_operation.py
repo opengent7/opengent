@@ -37,7 +37,9 @@ class InstanceOperation:
                 2000, 'memory_bytes': 4294967296, 'disk_bytes': 21474836480}, 'target_id': 'tgt_01j9z3k6x8q2w5e7r9t1y3u5i7',
                 'node_id': 'nod_01j9z3k6x8q2w5e7r9t1y3u5i7', 'runtime_version_id': 'rtv_01j9z3k6x8q2w5e7r9t1y3u5i7',
                 'status_reason': '', 'status_message': '', 'created_at': '2026-10-11T08:00:00Z', 'updated_at':
-                '2026-10-11T08:01:00Z'}.
+                '2026-10-11T08:01:00Z', 'environment_id': 'ea59a095-3a71-56f1-bba3-3f5fb120672c', 'environment_url':
+                'https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com', 'environment_id_status': 'confirming',
+                'environment_id_pending': True}.
             operation (Operation):
      """
 

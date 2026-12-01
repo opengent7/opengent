@@ -450,6 +450,8 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &agentArtifactSweepWorker{c: c})
 	river.AddWorker(ws, &backendCostSweepWorker{c: c})
 	river.AddWorker(ws, &agentArtifactGCWorker{c: c})
+	river.AddWorker(ws, &environmentProbeWorker{c: c})
+	river.AddWorker(ws, &environmentBackfillWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -528,6 +530,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			river.PeriodicInterval(AgentArtifactGCInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return AgentArtifactGCArgs{}, nil },
 			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(EnvironmentBackfillInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return EnvironmentBackfillArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
 		)}
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), cfg)

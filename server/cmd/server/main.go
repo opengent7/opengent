@@ -2,6 +2,7 @@
 //
 //	opengent-server [--config FILE]                          运行控制面
 //	opengent-server relay sign --name NAME [--csr-file FILE] 为公网中继签发证书（D-080，需要平台 CA 私钥）
+//	opengent-server rollout environment-id complete|pending  切换环境 ID 发布闸门（幂等，写审计）
 package main
 
 import (
@@ -21,6 +22,9 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "relay" {
 		os.Exit(relayCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "rollout" {
+		os.Exit(rolloutCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	configFile := flag.String("config", "", "optional YAML config file; environment variables take precedence")
 	flag.Parse()

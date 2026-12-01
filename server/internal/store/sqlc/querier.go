@@ -351,6 +351,8 @@ type Querier interface {
 	GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error)
 	GetEgressRequest(ctx context.Context, arg GetEgressRequestParams) (EgressRuleRequest, error)
 	GetEgressRule(ctx context.Context, arg GetEgressRuleParams) (EgressRule, error)
+	// 环境 ID 发布闸门（platform_settings 没有租户 RLS，任何作用域都能读取）。
+	GetEnvironmentIDRollout(ctx context.Context) (string, error)
 	GetHTTPIdempotency(ctx context.Context, arg GetHTTPIdempotencyParams) (HttpIdempotencyRecord, error)
 	// 构建机回报时读取（加锁）：只能是派发给该节点的构建。
 	GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error)
@@ -654,6 +656,8 @@ type Querier interface {
 	ListEgressRules(ctx context.Context, arg ListEgressRulesParams) ([]EgressRule, error)
 	// 若干项目适用的规则（租户级 + 这些项目的项目级），生成节点策略时使用。
 	ListEgressRulesForProjects(ctx context.Context, arg ListEgressRulesForProjectsParams) ([]EgressRule, error)
+	// scope: platform 后台补采按 (tenant_id, id) 游标分批扫描全部租户中仍待确认环境 ID 的运行实例。
+	ListEnvironmentConfirmingInstances(ctx context.Context, arg ListEnvironmentConfirmingInstancesParams) ([]ListEnvironmentConfirmingInstancesRow, error)
 	// 超出保留份数的可用定时快照（最新的 keep 份之外），从最旧的开始删除。
 	ListExcessScheduledSnapshots(ctx context.Context, arg ListExcessScheduledSnapshotsParams) ([]Snapshot, error)
 	// scope: platform 回收任务扫描到期的归档实例。
@@ -1143,6 +1147,8 @@ type Querier interface {
 	RequeueImageBuild(ctx context.Context, arg RequeueImageBuildParams) (int64, error)
 	// 修改生命周期策略后，从修改时刻重新计算受影响的运行中实例的空闲时长（需求文档 §5.3.1）。为空的条件不过滤。
 	ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error
+	// scope: platform 发布命令 complete：所有实例重置为待确认并更换运行标识，旧版本写下的确认结果因此作废。
+	ResetInstanceEnvironmentRuns(ctx context.Context, runID pgtype.Text) (int64, error)
 	RestoreDeletingTenant(ctx context.Context, arg RestoreDeletingTenantParams) (Tenant, error)
 	// 构建就绪后继续：waiting_image → pending。
 	ResumeWaitingRuntimeRolloutInstance(ctx context.Context, arg ResumeWaitingRuntimeRolloutInstanceParams) (int64, error)
@@ -1178,6 +1184,8 @@ type Querier interface {
 	SetDefaultInstanceClass(ctx context.Context, arg SetDefaultInstanceClassParams) (int64, error)
 	SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
 	SetEgressPresetSetting(ctx context.Context, arg SetEgressPresetSettingParams) error
+	// 调用方已持有 LockPlatformSettings 行锁。
+	SetEnvironmentIDRollout(ctx context.Context, rollout string) error
 	// 判定结果：succeeded（扫描通过或已豁免、验证通过或不需要）、verifying（等待验证实例）、rejected（扫描、配额或验证不通过）。
 	SetImageBuildOutcome(ctx context.Context, arg SetImageBuildOutcomeParams) (CustomImageBuild, error)
 	// ---------- 扫描、验证与发布（CI4，plan-custom-images.md 第六节） ----------
@@ -1296,6 +1304,9 @@ type Querier interface {
 	SetTenantModelProviderAutoTest(ctx context.Context, arg SetTenantModelProviderAutoTestParams) error
 	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
 	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
+	// 写回前以共享锁读取闸门：发布命令以 LockPlatformSettings（FOR UPDATE）切换，写回事务在其提交前等待，提交后读到新值。
+	// 锁顺序与发布命令一致（先 platform_settings、后实例行），不会互相死锁。
+	ShareEnvironmentIDRollout(ctx context.Context) (string, error)
 	// 各 Skill 当前版本的版本号。
 	SkillVersionNumbers(ctx context.Context, tenantID string) ([]SkillVersionNumbersRow, error)
 	// 待审批的申请占用 slug，避免两个申请都通过验证后冲突。
@@ -1306,6 +1317,8 @@ type Querier interface {
 	// 快照占用的存储（需求文档 §5.3.7"配额"，D-058）：租户、项目、成员（实例所有者）三级。v1 快照计密文大小，v2 快照计
 	// 去重后的 pack 大小（每个 pack 只计一次）与各自的索引大小。
 	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
+	// 实例进入 running 的就绪事务中调用（plan-client-instance-environment §6.2）：环境 ID 待重新确认，记下本次运行标识。
+	StartInstanceEnvironmentRun(ctx context.Context, arg StartInstanceEnvironmentRunParams) error
 	// 调用上游之前写入的尝试记录（M6 L 阶段 1）：状态 dispatching，只有归属、路由与账户等元数据。
 	StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams) error
 	// pending → running（phase rotating）；已经开始或结束的操作不变（0 行）。
@@ -1438,6 +1451,8 @@ type Querier interface {
 	VerifyTenantDomain(ctx context.Context, arg VerifyTenantDomainParams) (TenantDomain, error)
 	// 豁免扫描阻断（租户管理员，必须填写原因）：只对被扫描策略拒绝的这一个构建有效。
 	WaiveImageBuildScan(ctx context.Context, arg WaiveImageBuildScanParams) (CustomImageBuild, error)
+	// 写回描述符的比较结果：只在实例仍在运行、仍是同一次运行且仍待确认时生效（迟到的写回返回 0）。调用方已持有实例行锁。
+	WriteInstanceEnvironmentStatus(ctx context.Context, arg WriteInstanceEnvironmentStatusParams) (int64, error)
 }
 
 var _ Querier = (*Queries)(nil)

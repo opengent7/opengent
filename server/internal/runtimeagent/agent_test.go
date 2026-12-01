@@ -32,7 +32,7 @@ type directRuntime struct {
 	running bool
 }
 
-func (r *directRuntime) Start(map[string]string) error {
+func (r *directRuntime) Start(map[string]string, []oginit.File) error {
 	r.running = true
 	return nil
 }

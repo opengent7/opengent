@@ -103,3 +103,18 @@ func TestConfigForErrorIsNotCached(t *testing.T) {
 		t.Fatalf("Config calls = %d, want 2", calls)
 	}
 }
+
+// 每次配置都带平台分配的环境 ID 文件（plan-client-instance-environment §6.2）。
+func TestConfigForAddsEnvironmentIDFile(t *testing.T) {
+	c := NewController(Options{Config: func(context.Context, sqlc.AgentInstance, ConfigOptions) (runtimeagent.ConfigRequest, error) {
+		return runtimeagent.ConfigRequest{Env: map[string]string{}}, nil
+	}})
+	cfg, err := c.configFor(context.Background(), "op_env", sqlc.AgentInstance{ID: "ins_01j9z3k6x8q2w5e7r9t1y3u5i7"}, ConfigOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := runtimeagent.EnvironmentIDFile("ea59a095-3a71-56f1-bba3-3f5fb120672c")
+	if len(cfg.Files) != 1 || !reflect.DeepEqual(cfg.Files[0], want) {
+		t.Fatalf("files = %+v, want %+v", cfg.Files, want)
+	}
+}

@@ -55,8 +55,26 @@ func PackTar(w io.Writer, roots Roots) error {
 	return tw.Close()
 }
 
+// WriterTempPrefix 是 og-init 写入家目录文件时临时文件名的前缀（先写临时文件再改名，oginit.writeAtomicFile）。
+// 打包时只有这类条目允许在遍历后消失。
+const WriterTempPrefix = ".og-tmp-"
+
+// vanished 报告 p 是在遍历后被改名或删除的写入临时文件（目录项类型为普通文件且名称带 WriterTempPrefix）：只有它可以
+// 跳过；同名前缀的目录或符号链接、其他条目消失（例如整个目录被移走）以及读取目录失败仍然失败。
+func vanished(p string, d fs.DirEntry, err error) bool {
+	return d != nil && d.Type().IsRegular() && errors.Is(err, fs.ErrNotExist) && strings.HasPrefix(filepath.Base(p), WriterTempPrefix)
+}
+
+// packEntryHook 只供测试：在处理每个遍历到的条目前调用，用来模拟条目在遍历后消失。
+var packEntryHook func(path string)
+
+// packRoot 打包一个根目录。遍历到之后、读取之前消失的写入临时文件跳过：停止 T3 后迟到的环境 ID 写入会创建再改名
+// .og-tmp-* 临时文件，内容每次相同，跳过不影响快照。
 func packRoot(tw *tar.Writer, name, dir string) error {
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if packEntryHook != nil {
+			packEntryHook(p)
+		}
 		if walkErr != nil {
 			return walkErr
 		}
@@ -66,6 +84,9 @@ func packRoot(tw *tar.Writer, name, dir string) error {
 		}
 		entry := path.Join(name, filepath.ToSlash(rel))
 		info, err := d.Info() // Lstat：不跟随符号链接
+		if vanished(p, d, err) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -78,6 +99,16 @@ func packRoot(tw *tar.Writer, name, dir string) error {
 			}
 		default:
 			return nil // 套接字、设备、命名管道
+		}
+		// 普通文件先打开再写头：打开前消失时跳过，不留下没有内容的头。
+		var f *os.File
+		if info.Mode().IsRegular() {
+			if f, err = os.Open(p); vanished(p, d, err) { //nolint:gosec // 路径来自遍历快照目录
+				return nil
+			} else if err != nil {
+				return err
+			}
+			defer func() { _ = f.Close() }()
 		}
 		hdr, err := tar.FileInfoHeader(info, link)
 		if err != nil {
@@ -92,14 +123,9 @@ func packRoot(tw *tar.Writer, name, dir string) error {
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() {
+		if f == nil {
 			return nil
 		}
-		f, err := os.Open(p) //nolint:gosec // 路径来自遍历快照目录
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
 		// 只写入头中声明的长度：文件在打包期间被截断或追加时不破坏归档（实例在打包前已停止服务，这只是防御）。
 		if _, err := io.CopyN(tw, f, hdr.Size); err != nil {
 			return fmt.Errorf("%s: %w", entry, err)

@@ -3,10 +3,15 @@ package oginit
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -38,4 +43,89 @@ func TestCopyProcessOutputFiltersCredentials(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ready\ndone\n", out.String())
 	require.NoError(t, copyProcessOutput(strings.NewReader(""), io.Discard, nil))
+}
+
+// 每次启动尝试前都执行 BeforeStart（监管循环的自动重启同样经过 runOnce）；失败时不启动进程。
+func TestRunOnceCallsBeforeStartEveryAttempt(t *testing.T) {
+	p := NewProc("t3", io.Discard, quiet)
+	calls := 0
+	spec := ProcSpec{Path: "/nonexistent/og-test-binary", BeforeStart: func(context.Context) error { calls++; return nil }}
+	require.Error(t, p.runOnce(0, spec))
+	require.Error(t, p.runOnce(0, spec))
+	require.Equal(t, 2, calls)
+
+	prepErr := errors.New("write failed")
+	spec.BeforeStart = func(context.Context) error { return prepErr }
+	require.ErrorIs(t, p.runOnce(0, spec), prepErr)
+}
+
+// Stop 不等待进行中的启动准备（它可能以 og-init 无权终止的身份运行）；准备随后返回时看到代数已过期，不启动进程。
+func TestStopDoesNotWaitForLaunchPreparation(t *testing.T) {
+	p := NewProc("t3", io.Discard, quiet)
+	entered, release := make(chan struct{}), make(chan struct{})
+	spec := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "sleep 30"}, BeforeStart: func(context.Context) error {
+		close(entered)
+		<-release // 模拟不响应取消的写入
+		return nil
+	}}
+	done := make(chan error, 1)
+	go func() { done <- p.runOnce(0, spec) }()
+	<-entered
+	stopped := make(chan struct{})
+	go func() { p.Stop(time.Second); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("Stop waited for launch preparation")
+	}
+	close(release)
+	require.NoError(t, <-done)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	require.Nil(t, p.cmd, "no process may start after Stop")
+}
+
+// 旧的 Stop 只终止它取走的进程：在它释放锁之后登记的新一代进程不受影响。stopHook 让新一代恰好在这个窗口内登记。
+func TestStopDoesNotKillNextGeneration(t *testing.T) {
+	uid, gid := uint32(os.Getuid()), uint32(os.Getgid()) //nolint:gosec // 测试进程的 uid / gid
+	probe := exec.Command("/bin/sh", "-c", "exit 0")
+	probe.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}}}
+	if err := probe.Run(); err != nil {
+		t.Skipf("cannot start a process with explicit credentials here: %v", err)
+	}
+	p := NewProc("t3", io.Discard, quiet)
+	current := func() *exec.Cmd {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.cmd
+	}
+	waitRegistered := func(prev *exec.Cmd) *exec.Cmd {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if cmd := current(); cmd != nil && cmd != prev {
+				return cmd
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("process was not registered")
+		return nil
+	}
+	sleeper := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "exec sleep 30"}, UID: uid, GID: gid}
+	p.Run(sleeper, time.Second)
+	first := waitRegistered(nil)
+
+	var next *exec.Cmd
+	p.mu.Lock()
+	p.stopHook = func() {
+		p.Run(sleeper, time.Second)
+		next = waitRegistered(first)
+	}
+	p.mu.Unlock()
+	p.Stop(time.Second)
+
+	require.NotNil(t, next)
+	require.Same(t, next, current(), "the next generation must stay registered")
+	require.NoError(t, syscall.Kill(next.Process.Pid, 0), "the next generation must still be running")
+	p.Stop(time.Second)
 }

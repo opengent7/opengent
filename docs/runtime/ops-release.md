@@ -1,7 +1,7 @@
 # 版本与发布
 
 > 状态：有效
-> 最后核对：2026-11-19（发布前检查加入 `make test-race`，`govulncheck` 改为 `make vuln`，D-105）。此前 2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
+> 最后核对：2026-12-01（增加环境 ID 发布命令）。此前 2026-11-19（发布前检查加入 `make test-race`，`govulncheck` 改为 `make vuln`，D-105）。此前 2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
 > 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、deploy/docker/docker-bake.hcl、scripts/build-image-binaries.sh、scripts/package-charts.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、sdk/go/version.go、sdk/python/pyproject.toml、sdk/typescript/package.json、deploy/helm/*/Chart.yaml
 
 ## 版本号
@@ -51,6 +51,28 @@ git push origin v0.1.7 sdk/go/v0.1.7
 Python 与 TypeScript SDK 发布到 PyPI / npm 只在 CI 中进行（AGENTS.md §7），Actions 不可用时这一步顺延，源码与 Go SDK 标签照常发布。
 
 v0.1.7 的实际发布、验收和交付物清单已归档到 [release-v0.1.7.md](../archive/release-v0.1.7.md)。
+
+## 一次性发布闸门
+
+### 环境 ID（`environment_id_rollout`）
+
+平台为每个实例分配 T3 环境 ID（plan-client-instance-environment §6.2）。升级后闸门默认为 `pending`：`Instance` 响应一律返回
+`environment_id_status: confirming`、`environment_id_pending: true`，控制面读取描述符的结果不写回，补采扫描暂停。
+
+所有 worker、Gateway 与配对 API 副本都已升级到支持"被动访问不唤醒"的版本、旧请求与在途操作已排空后，执行一次：
+
+```bash
+opengent-server rollout environment-id complete [--config FILE]   # 重置所有实例为 confirming 并更换运行标识
+opengent-server rollout environment-id pending  [--config FILE]   # 仅用于在兼容版本之间暂停
+```
+
+两条命令幂等（重复执行输出 `noop`），在 `platform_settings` 行锁下执行，并写审计 `setEnvironmentIdRollout`（来源 `cli:用户@主机`、
+切换前后状态、`changed` / `noop`、受影响实例数）。`complete` 之后不支持回滚到不含本功能的版本承接流量或作业。
+
+**升级顺序（不兼容）**：`Instance` 新增的 `environment_id`、`environment_id_status`、`environment_id_pending` 是必填字段。
+先升级平台，再升级客户端与三种 SDK；新版 SDK 连旧版平台时：Python SDK 解析 `Instance` 失败；TypeScript 得到 `undefined`；
+Go SDK 得到零值（`EnvironmentIdPending == false`、`EnvironmentIdStatus == ""`）。因此判断能否自动连接时一律以
+`environment_id_status == "applied"` 为准（旧平台的缺省值不会满足），不要只看 `environment_id_pending == false`。
 
 ## 发布说明
 
