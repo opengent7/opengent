@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/snapshot"
 )
 
 // AgentExec 以 agent 身份执行命令（T3 CLI 与写入家目录文件）。root 没有 CAP_DAC_OVERRIDE，进不了 agent 的 0700
@@ -338,7 +340,7 @@ func WriteFilesFromStdin(home, t3Home string) error {
 
 // writeAtomicFile 使用独占创建的临时文件，避免复用旧文件的权限或跟随预置的符号链接。
 func writeAtomicFile(dst string, content []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(dst), ".og-tmp-*")
+	f, err := os.CreateTemp(filepath.Dir(dst), snapshot.WriterTempPrefix+"*")
 	if err != nil {
 		return fmt.Errorf("create temporary file: %w", err)
 	}

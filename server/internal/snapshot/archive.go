@@ -55,18 +55,27 @@ func PackTar(w io.Writer, roots Roots) error {
 	return tw.Close()
 }
 
+// WriterTempPrefix 是 og-init 写入家目录文件时临时文件名的前缀（先写临时文件再改名，oginit.writeAtomicFile）。
+// 打包时只有这类条目允许在遍历后消失。
+const WriterTempPrefix = ".og-tmp-"
+
+// vanished 报告 p 是在遍历后被改名或删除的写入临时文件：只有它可以跳过，其他条目消失（例如整个目录被移走）仍然失败。
+func vanished(p string, err error) bool {
+	return errors.Is(err, fs.ErrNotExist) && strings.HasPrefix(filepath.Base(p), WriterTempPrefix)
+}
+
 // packEntryHook 只供测试：在处理每个遍历到的条目前调用，用来模拟条目在遍历后消失。
 var packEntryHook func(path string)
 
-// packRoot 打包一个根目录。遍历到之后、读取之前消失的条目跳过（与 GNU tar 的 "file removed before we read it" 相同）：
-// 停止 T3 后迟到的环境 ID 写入会创建再改名 .og-tmp-* 临时文件，内容每次相同，跳过不影响快照。
+// packRoot 打包一个根目录。遍历到之后、读取之前消失的写入临时文件跳过：停止 T3 后迟到的环境 ID 写入会创建再改名
+// .og-tmp-* 临时文件，内容每次相同，跳过不影响快照。
 func packRoot(tw *tar.Writer, name, dir string) error {
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
 		if packEntryHook != nil {
 			packEntryHook(p)
 		}
 		if walkErr != nil {
-			if p != dir && errors.Is(walkErr, fs.ErrNotExist) {
+			if p != dir && vanished(p, walkErr) {
 				return nil
 			}
 			return walkErr
@@ -77,7 +86,7 @@ func packRoot(tw *tar.Writer, name, dir string) error {
 		}
 		entry := path.Join(name, filepath.ToSlash(rel))
 		info, err := d.Info() // Lstat：不跟随符号链接
-		if errors.Is(err, fs.ErrNotExist) {
+		if vanished(p, err) {
 			return nil
 		}
 		if err != nil {
@@ -87,9 +96,7 @@ func packRoot(tw *tar.Writer, name, dir string) error {
 		switch mode := info.Mode(); {
 		case mode.IsDir(), mode.IsRegular():
 		case mode&fs.ModeSymlink != 0:
-			if link, err = os.Readlink(p); errors.Is(err, fs.ErrNotExist) {
-				return nil
-			} else if err != nil {
+			if link, err = os.Readlink(p); err != nil {
 				return err
 			}
 		default:
@@ -98,7 +105,7 @@ func packRoot(tw *tar.Writer, name, dir string) error {
 		// 普通文件先打开再写头：打开前消失时跳过，不留下没有内容的头。
 		var f *os.File
 		if info.Mode().IsRegular() {
-			if f, err = os.Open(p); errors.Is(err, fs.ErrNotExist) { //nolint:gosec // 路径来自遍历快照目录
+			if f, err = os.Open(p); vanished(p, err) { //nolint:gosec // 路径来自遍历快照目录
 				return nil
 			} else if err != nil {
 				return err
