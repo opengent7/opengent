@@ -19,6 +19,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/t3-archive"
 cp $archives "$web" "$work/t3-archive/"
 printf 'FROM scratch\nCOPY t3-archive/ /t3-archive/\n' > "$work/Dockerfile"
-docker build -q --label "org.opengent.t3code.commit=$(git -C t3code rev-parse HEAD)" -t "$repo:$rev" "$work" >/dev/null
+# 阿里云镜像仓库不接受 BuildKit 默认附带的证明清单（application/vnd.oci.empty.v1+json），关闭 provenance 与 SBOM。
+docker build -q --provenance=false --sbom=false --label "org.opengent.t3code.commit=$(git -C t3code rev-parse HEAD)" -t "$repo:$rev" "$work" >/dev/null
 docker push -q "$repo:$rev"
 echo "published $repo:$rev"
