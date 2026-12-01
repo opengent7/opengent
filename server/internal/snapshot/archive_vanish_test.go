@@ -93,3 +93,56 @@ func TestPackTarFailsWhenRootRenamed(t *testing.T) {
 		t.Fatal("pack must fail when the root is renamed")
 	}
 }
+
+// 带临时文件前缀的目录或符号链接消失仍然失败：只有 og-init 写入的普通临时文件可以跳过。
+func TestPackTarFailsWhenTempPrefixedDirOrLinkVanishes(t *testing.T) {
+	t.Run("directory child moved", func(t *testing.T) {
+		dir := t.TempDir()
+		proj := filepath.Join(dir, WriterTempPrefix+"project")
+		if err := os.MkdirAll(filepath.Join(proj, "src"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		child := filepath.Join(proj, "src")
+		packEntryHook = func(p string) {
+			if p == child {
+				_ = os.Rename(p, filepath.Join(t.TempDir(), "moved"))
+			}
+		}
+		t.Cleanup(func() { packEntryHook = nil })
+		if err := PackTar(io.Discard, Roots{"home": dir}); err == nil {
+			t.Fatal("pack must fail when a child of a temp-prefixed directory vanishes")
+		}
+	})
+	t.Run("directory moved", func(t *testing.T) {
+		dir := t.TempDir()
+		proj := filepath.Join(dir, WriterTempPrefix+"project")
+		if err := os.MkdirAll(filepath.Join(proj, "src"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		packEntryHook = func(p string) {
+			if p == proj {
+				_ = os.Rename(p, filepath.Join(t.TempDir(), "moved"))
+			}
+		}
+		t.Cleanup(func() { packEntryHook = nil })
+		if err := PackTar(io.Discard, Roots{"home": dir}); err == nil {
+			t.Fatal("pack must fail when a temp-prefixed directory vanishes")
+		}
+	})
+	t.Run("symlink removed", func(t *testing.T) {
+		dir := t.TempDir()
+		link := filepath.Join(dir, WriterTempPrefix+"link")
+		if err := os.Symlink("target", link); err != nil {
+			t.Fatal(err)
+		}
+		packEntryHook = func(p string) {
+			if p == link {
+				_ = os.Remove(p)
+			}
+		}
+		t.Cleanup(func() { packEntryHook = nil })
+		if err := PackTar(io.Discard, Roots{"home": dir}); err == nil {
+			t.Fatal("pack must fail when a temp-prefixed symlink vanishes")
+		}
+	})
+}
