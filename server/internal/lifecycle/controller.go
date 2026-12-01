@@ -1577,6 +1577,10 @@ func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sql
 
 // running 完成创建 / 启动类操作。期间收到停止要求（停用租户等）时紧接着开始停止。
 func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	wakeKind := ""
+	if op.Type == OpWake && inst.TargetID.Valid {
+		wakeKind = c.wakeKindFor(ctx, inst)
+	}
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
@@ -1598,6 +1602,13 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		}
 		if err := clearRebuildWarningOnSuccess(ctx, q, op, inst, status); err != nil {
 			return err
+		}
+		if wakeKind != "" && status == OpStatusSucceeded {
+			if err := q.RecordWakeSample(ctx, sqlc.RecordWakeSampleParams{
+				TenantID: op.TenantID, ID: op.ID, TargetID: inst.TargetID.String, WakeKind: wakeKind,
+			}); err != nil {
+				return err
+			}
 		}
 		// 启动类操作已按新的配置启动 T3：需要重启的模型变更已生效（第 219 项）。
 		if err := q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {

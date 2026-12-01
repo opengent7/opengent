@@ -41,6 +41,9 @@ type InstanceService struct {
 	snapshots bool
 	// sessionPolicy 计算实例响应中的 planned_restart_at（M7-5；与 SandboxSessionService 使用同一组参数）。
 	sessionPolicy domain.SessionRestartPolicy
+	// sandboxWakeKind 返回沙箱目标已核实的唤醒方式（6.13 W2，TargetService.SandboxWakeKind）：驱动未注册时为空串，唤醒耗时
+	// 估计据此跳过；与 sandbox.wake 的展示规则（未注册时退回默认能力）分开。为空时沙箱目标不给估计。
+	sandboxWakeKind func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)
 	// sandboxCaps 返回沙箱目标的能力（按驱动）：判断能否运行自定义镜像（M7-8）与实例响应的唤醒方式（sandbox.wake）。
 	// 为空时沙箱目标都不能运行自定义镜像，实例响应不带 sandbox。
 	sandboxCaps SandboxCapabilities
@@ -53,6 +56,11 @@ type InstanceService struct {
 
 // SandboxCapabilities 返回沙箱目标的能力；目标不是 tenantID 的沙箱目标时 ok 为 false（TargetService.SandboxCapabilities）。
 type SandboxCapabilities func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (caps provider.Capabilities, ok bool, err error)
+
+// SetSandboxWakeKind 设置沙箱目标已核实唤醒方式的读取（TargetService.SandboxWakeKind，应用组装时注入）。
+func (s *InstanceService) SetSandboxWakeKind(fn func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)) {
+	s.sandboxWakeKind = fn
+}
 
 // SetSandboxCapabilities 设置沙箱目标能力的读取（TargetService.SandboxCapabilities，应用组装时注入）。
 func (s *InstanceService) SetSandboxCapabilities(fn SandboxCapabilities) {
@@ -1000,7 +1008,35 @@ type InstanceTimes struct {
 	SandboxUpgradeApply string
 	// SandboxUpgrade 是沙箱目标上"Runtime 版本或镜像待重建后生效"的提示（sandbox.upgrade_pending，第 145 项）；没有时为 nil。
 	SandboxUpgrade *SandboxUpgradeView
+	// WakeEstimateSeconds 是休眠或唤醒中实例的预计唤醒耗时（wake_estimate_seconds，客户端融合方案 6.13 W2）：同一目标、
+	// 同一唤醒方式最近 5 次合格唤醒的中位数，样本少于 3 条时为 nil。
+	WakeEstimateSeconds *int
 }
+
+// wakeEstimateMinSamples 是给出唤醒耗时估计所需的最少样本数（6.13 W2）。
+const wakeEstimateMinSamples = 3
+
+// wakeEstimate 返回样本（微秒）的中位数，向上取整到秒；样本不足时返回 nil。
+func wakeEstimate(samplesUs []int64) *int {
+	if len(samplesUs) < wakeEstimateMinSamples {
+		return nil
+	}
+	sorted := slices.Clone(samplesUs)
+	slices.Sort(sorted)
+	n := len(sorted)
+	const us = 1_000_000
+	var sec int
+	if n%2 == 1 {
+		sec = int((sorted[n/2] + us - 1) / us)
+	} else {
+		// 中位数为两项之和的一半：直接对和除以 2 秒向上取整，避免先整除丢掉半个单位。
+		sec = int((sorted[n/2-1] + sorted[n/2] + 2*us - 1) / (2 * us))
+	}
+	return &sec
+}
+
+// wakeGroupKey 是唤醒耗时样本的分组：目标与唤醒方式。
+type wakeGroupKey struct{ targetID, kind string }
 
 // LifecycleTimes 返回实例按生效策略预计的休眠与回收时间、沙箱会话上限与计划内重启时间，以及沙箱目标上的唤醒方式。休眠与
 // 回收只对运行中、休眠或停止的实例计算；同一请求内缓存规格与目标能力的查找。
@@ -1025,9 +1061,14 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceVi
 		return false
 	}
 	placed := func(inst sqlc.AgentInstance) bool { return s.sandboxCaps != nil && inst.TargetID.Valid }
+	// estimable：休眠或唤醒中、已放置在目标上的实例给出唤醒耗时估计。
+	estimable := func(inst sqlc.AgentInstance) bool {
+		st := domain.InstanceState(inst.State)
+		return inst.TargetID.Valid && (st == domain.StateHibernated || st == domain.StateWaking)
+	}
 	need := false
 	for _, inst := range insts {
-		need = need || relevant(inst) || placed(inst)
+		need = need || relevant(inst) || placed(inst) || estimable(inst)
 	}
 	if !need {
 		return out, nil
@@ -1091,12 +1132,68 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceVi
 			t.Hibernate, t.Reclaim = HibernateAt(inst, policy), ReclaimAt(inst, policy)
 			out[inst.ID] = t
 		}
-		return nil
+		return s.wakeEstimates(ctx, q, sc.TenantID, insts, wakes, estimable, out)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle times: %w", err)
 	}
 	return out, nil
+}
+
+// wakeEstimates 为可估计的实例填入唤醒耗时估计：一次查询这组目标的样本，按目标与唤醒方式分组取中位数。沙箱目标的唤醒
+// 方式取 sandboxWakeKind 已核实的结果（驱动未注册时不给估计），其余目标（节点型：休眠即停止）为 cold。
+func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, tenantID string, insts []sqlc.AgentInstance,
+	wakes map[string]string, estimable func(sqlc.AgentInstance) bool, out map[string]InstanceTimes,
+) error {
+	targets := []string{}
+	seen := map[string]bool{}
+	for _, inst := range insts {
+		if estimable(inst) && !seen[inst.TargetID.String] {
+			seen[inst.TargetID.String] = true
+			targets = append(targets, inst.TargetID.String)
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	rows, err := q.ListWakeSamples(ctx, sqlc.ListWakeSamplesParams{TenantID: tenantID, TargetIds: targets})
+	if err != nil {
+		return err
+	}
+	verified := map[string]string{}
+	samples := map[wakeGroupKey][]int64{}
+	for _, r := range rows {
+		k := wakeGroupKey{r.TargetID, r.WakeKind}
+		samples[k] = append(samples[k], r.DurationUs)
+	}
+	for _, inst := range insts {
+		if !estimable(inst) {
+			continue
+		}
+		kind := domain.SandboxWakeCold         // 节点型目标：休眠即停止
+		if wakes[inst.TargetID.String] != "" { // 沙箱目标：与写入样本时相同，只认已核实的唤醒方式
+			k, ok := verified[inst.TargetID.String]
+			if !ok {
+				if s.sandboxWakeKind != nil {
+					var err error
+					if k, err = s.sandboxWakeKind(ctx, q, tenantID, inst.TargetID.String); err != nil {
+						return err
+					}
+				}
+				verified[inst.TargetID.String] = k
+			}
+			if k == "" {
+				continue
+			}
+			kind = k
+		}
+		if est := wakeEstimate(samples[wakeGroupKey{inst.TargetID.String, kind}]); est != nil {
+			t := out[inst.ID]
+			t.WakeEstimateSeconds = est
+			out[inst.ID] = t
+		}
+	}
+	return nil
 }
 
 // createInTx is shared by member creation and platform verification. The caller owns the transaction,

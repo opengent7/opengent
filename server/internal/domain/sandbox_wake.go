@@ -18,3 +18,15 @@ func SandboxWake(c provider.Capabilities) string {
 	}
 	return SandboxWakeWarm
 }
+
+// WakeKind 返回按目标能力判断的唤醒耗时分组（客户端融合方案 6.13 W2）：休眠为停止计算资源的（Node 的 HibernateStop、SSH
+// 停服务、K8s 缩到零、停止型沙箱）为 cold，平台暂停为 warm；能力未声明休眠方式时返回空串，该次唤醒不作为样本。
+func WakeKind(c provider.Capabilities) string {
+	switch c.Hibernate {
+	case provider.HibernateStop:
+		return SandboxWakeCold
+	case provider.HibernatePause:
+		return SandboxWakeWarm
+	}
+	return ""
+}

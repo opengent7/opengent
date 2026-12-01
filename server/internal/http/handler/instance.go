@@ -258,6 +258,7 @@ func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes
 		d, p, f := t.SessionDeadline.UTC(), t.PlannedRestart.UTC(), t.ForcedRestart.UTC()
 		out.SessionDeadline, out.PlannedRestartAt, out.ForcedRestartAt = &d, &p, &f
 	}
+	out.WakeEstimateSeconds = t.WakeEstimateSeconds
 	if t.SandboxWake != "" {
 		out.Sandbox = &gen.InstanceSandbox{Wake: gen.InstanceSandboxWake(t.SandboxWake), UpgradeApply: gen.SandboxUpgradeApply(t.SandboxUpgradeApply)}
 	}
