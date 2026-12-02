@@ -61,10 +61,11 @@ func (q *Queries) DailyUsage(ctx context.Context, arg DailyUsageParams) ([]Daily
 
 const dailyWakeDuration = `-- name: DailyWakeDuration :many
 SELECT (finished_at AT TIME ZONE $1::text)::date AS day,
-       sum(greatest(0, extract(epoch FROM (finished_at - created_at))) * 1000)::float8 AS duration_ms,
-       count(*)::bigint AS sample_count
+       coalesce(sum(greatest(0, extract(epoch FROM (finished_at - created_at))) * 1000) FILTER (WHERE status = 'succeeded'), 0)::float8 AS duration_ms,
+       count(*) FILTER (WHERE status = 'succeeded')::bigint AS sample_count,
+       count(*) FILTER (WHERE status = 'failed' AND error_code <> 'CANCELLED')::bigint AS failed_count
 FROM operations
-WHERE tenant_id = $2 AND type = 'wake' AND status = 'succeeded'
+WHERE tenant_id = $2 AND type = 'wake' AND status IN ('succeeded', 'failed')
   AND finished_at >= $3::timestamptz
   AND ($4::text IS NULL OR project_id = $4)
 GROUP BY day ORDER BY day
@@ -81,6 +82,7 @@ type DailyWakeDurationRow struct {
 	Day         pgtype.Date
 	DurationMs  float64
 	SampleCount int64
+	FailedCount int64
 }
 
 func (q *Queries) DailyWakeDuration(ctx context.Context, arg DailyWakeDurationParams) ([]DailyWakeDurationRow, error) {
@@ -97,7 +99,12 @@ func (q *Queries) DailyWakeDuration(ctx context.Context, arg DailyWakeDurationPa
 	items := []DailyWakeDurationRow{}
 	for rows.Next() {
 		var i DailyWakeDurationRow
-		if err := rows.Scan(&i.Day, &i.DurationMs, &i.SampleCount); err != nil {
+		if err := rows.Scan(
+			&i.Day,
+			&i.DurationMs,
+			&i.SampleCount,
+			&i.FailedCount,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

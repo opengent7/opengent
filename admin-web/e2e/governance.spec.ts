@@ -14,6 +14,12 @@ test.describe("dashboard, audit and settings", () => {
     await expect(alerts).toContainText("main 的节点 worker-2 离线");
     await expect(alerts).toContainText("1 个实例失败或不可用");
     await expect(alerts).toContainText("2 个出站申请待审批");
+    await expect(page.getByText("平台服务", { exact: true })).toBeVisible();
+    await expect(page.getByText(/唤醒 · bob-dev/)).toBeVisible();
+    await expect(page.getByText(/休眠 · alice-api/)).toHaveCount(0);
+    await page.getByRole("button", { name: "全部", exact: true }).click();
+    await expect(page.getByText(/休眠 · alice-api/)).toBeVisible();
+    await expect(page.getByText("创建项目")).toBeVisible();
   });
 
   test("audit log filters through the URL and opens the detail drawer", async ({ page }) => {

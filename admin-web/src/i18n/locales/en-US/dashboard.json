@@ -8,13 +8,30 @@
     "instances": "Instances",
     "instancesBreakdown": "{running} running · {hibernated} hibernated · {stopped} stopped",
     "resources": "Running usage",
-    "memory": "Memory {memory}"
+    "memory": "Memory {memory}",
+    "capabilities": "Skills & tools",
+    "capabilitiesActive": "{active} active"
   },
   "trend": {
-    "title": "Running time, last 7 days",
+    "title": "Running time, last {days} days",
     "description": "Hours run by all instances per day.",
-    "today": "{wakes} wake-ups today · {average}s average wake over 7 days",
+    "rangeLabel": "Trend range",
+    "ranges": {
+      "7": "7d",
+      "30": "30d"
+    },
+    "today": "{wakes} wake-ups today · {average}s avg wake ({days}d) · {rate} wake success",
     "hours": "Hours"
+  },
+  "stateBreakdown": {
+    "title": "Instances by state",
+    "description": "Current share of instances across states.",
+    "empty": "No instances yet.",
+    "running": "Running",
+    "hibernated": "Hibernated",
+    "stopped": "Stopped",
+    "failed": "Failed / unavailable",
+    "other": "Other"
   },
   "capacity": {
     "title": "Machine capacity",
@@ -22,6 +39,24 @@
     "cpu": "CPU %",
     "memory": "Memory %",
     "empty": "No nodes yet."
+  },
+  "systemStatus": {
+    "title": "System status",
+    "description": "Health of platform services and tenant components.",
+    "readyCount": "{ready} / {total} ready",
+    "items": {
+      "platform": "Platform services",
+      "database": "Database",
+      "queue": "Task queue",
+      "tunnel": "Tunnel hub",
+      "targets": "Execution targets",
+      "model_gateway": "Model gateway",
+      "egress": "Outbound protection",
+      "object_store": "Object storage",
+      "registry": "Container registry",
+      "image_build": "Image build service",
+      "pool_targets": "Resource pool"
+    }
   },
   "alerts": {
     "title": "Alerts",
@@ -32,5 +67,22 @@
     "failedInstances": "{count, plural, one {# instance has} other {# instances have}} failed or are unavailable",
     "pendingDeletion": "{count, plural, one {# instance is} other {# instances are}} pending deletion",
     "pendingEgress": "{count, plural, one {# egress request is} other {# egress requests are}} waiting for approval"
+  },
+  "feeds": {
+    "tasks": "Recent tasks",
+    "taskScope": {
+      "label": "Task scope",
+      "user": "Manual",
+      "all": "All"
+    },
+    "capabilities": "Recently updated Skills / MCP / plugins",
+    "activity": "Latest activity",
+    "viewAll": "View all",
+    "empty": "Nothing yet.",
+    "kind": {
+      "skill": "Skill",
+      "mcp": "MCP server",
+      "plugin": "Agent plugin"
+    }
   }
 }

@@ -34,6 +34,7 @@ type resources struct {
 	ModelProviders      *ModelProvidersResource
 	ModelRouteGroups    *ModelRouteGroupsResource
 	ModelVirtualKeys    *ModelVirtualKeysResource
+	Operations          *OperationsResource
 	Plans               *PlansResource
 	Platform            *PlatformResource
 	PoolGrants          *PoolGrantsResource
@@ -77,6 +78,7 @@ func newResources(c *Client) resources {
 		ModelProviders:      &ModelProvidersResource{c: c},
 		ModelRouteGroups:    &ModelRouteGroupsResource{c: c},
 		ModelVirtualKeys:    &ModelVirtualKeysResource{c: c},
+		Operations:          &OperationsResource{c: c},
 		Plans:               &PlansResource{c: c},
 		Platform:            &PlatformResource{c: c},
 		PoolGrants:          &PoolGrantsResource{c: c},
@@ -2890,6 +2892,21 @@ func (r *ModelVirtualKeysResource) RotateMyModelKey(ctx context.Context, key gen
 	return resp.JSON200, nil
 }
 
+// OperationsResource 是 Operations 命名空间的接口。
+type OperationsResource struct{ c *Client }
+
+// List 调用 listOperations（GET /operations）。
+func (r *OperationsResource) List(ctx context.Context, params *gen.ListOperationsParams, reqEditors ...gen.RequestEditorFn) (*gen.OperationList, error) {
+	resp, err := r.c.raw.ListOperationsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // PlansResource 是 Plans 命名空间的接口。
 type PlansResource struct{ c *Client }
 
@@ -2994,6 +3011,18 @@ func (r *PlatformResource) GetInstanceLogSettings(ctx context.Context, reqEditor
 // GetModelGatewaySettings 调用 getModelGatewaySettings（GET /platform/model-gateway-settings）。
 func (r *PlatformResource) GetModelGatewaySettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewaySettings, error) {
 	resp, err := r.c.raw.GetModelGatewaySettingsWithResponse(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetOverview 调用 getPlatformOverview（GET /platform/overview）。
+func (r *PlatformResource) GetOverview(ctx context.Context, params *gen.GetPlatformOverviewParams, reqEditors ...gen.RequestEditorFn) (*gen.PlatformOverview, error) {
+	resp, err := r.c.raw.GetPlatformOverviewWithResponse(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4022,6 +4051,18 @@ func (r *SystemResource) GetHealth(ctx context.Context, reqEditors ...gen.Reques
 	return resp.JSON200, nil
 }
 
+// GetStatus 调用 getSystemStatus（GET /system-status）。
+func (r *SystemResource) GetStatus(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SystemStatus, error) {
+	resp, err := r.c.raw.GetSystemStatusWithResponse(ctx, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // TargetsResource 是 Targets 命名空间的接口。
 type TargetsResource struct{ c *Client }
 
@@ -4716,6 +4757,7 @@ var operationTable = map[string]struct {
 	"getMyLlmUsage":                            {"GET", "/me/llm-usage", false},
 	"getOIDCVerificationInfo":                  {"POST", "/auth/oidc:verification-info", false},
 	"getOperation":                             {"GET", "/operations/{operation}", false},
+	"getPlatformOverview":                      {"GET", "/platform/overview", false},
 	"getProject":                               {"GET", "/projects/{project}", false},
 	"getProjectQuota":                          {"GET", "/projects/{project}/quota", false},
 	"getPublicBranding":                        {"GET", "/branding", false},
@@ -4731,6 +4773,7 @@ var operationTable = map[string]struct {
 	"getSignupOptions":                         {"GET", "/auth/signup-options", false},
 	"getSkill":                                 {"GET", "/skills/{skill}", false},
 	"getSystemSettings":                        {"GET", "/settings", false},
+	"getSystemStatus":                          {"GET", "/system-status", false},
 	"getTarget":                                {"GET", "/targets/{target}", false},
 	"getTargetEgressTranslation":               {"GET", "/targets/{target}/egress-translation", false},
 	"getTargetK8sCredential":                   {"GET", "/targets/{target}/k8s-credential", false},
@@ -4790,6 +4833,7 @@ var operationTable = map[string]struct {
 	"listMyModelKeys":                          {"GET", "/me/model-keys", false},
 	"listMyNotifications":                      {"GET", "/me/notifications", false},
 	"listMySessions":                           {"GET", "/me/sessions", false},
+	"listOperations":                           {"GET", "/operations", false},
 	"listPlans":                                {"GET", "/plans", false},
 	"listPlatformAuditLogs":                    {"GET", "/platform/audit-logs", false},
 	"listPlatformImageBuilds":                  {"GET", "/platform/image-builds", false},

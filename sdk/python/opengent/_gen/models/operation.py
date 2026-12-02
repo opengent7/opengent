@@ -37,6 +37,8 @@ class Operation:
             error_code (str): 失败原因码，例如 `NO_CAPACITY`、`CANCELLED`（用户取消了等待容量的操作）
             error_message (str):
             created_at (datetime.datetime):
+            project_id (Union[Unset, str]):
+            instance_name (Union[Unset, str]): 实例名称（`listOperations` 列表返回）
             snapshot_id (Union[Unset, str]): 本次操作创建的快照（`snapshot` 的手动快照、`rebuild` 的重建前快照）
             restore_snapshot_id (Union[Unset, str]): 重建时恢复的快照（`rebuild`）
             actor_type (Union[Unset, OperationActorType]): 发起方：用户（含服务账号）或系统（空闲休眠、回收、恢复等）
@@ -60,6 +62,8 @@ class Operation:
     error_code: str
     error_message: str
     created_at: datetime.datetime
+    project_id: Union[Unset, str] = UNSET
+    instance_name: Union[Unset, str] = UNSET
     snapshot_id: Union[Unset, str] = UNSET
     restore_snapshot_id: Union[Unset, str] = UNSET
     actor_type: Union[Unset, OperationActorType] = UNSET
@@ -91,6 +95,10 @@ class Operation:
         error_message = self.error_message
 
         created_at = self.created_at.isoformat()
+
+        project_id = self.project_id
+
+        instance_name = self.instance_name
 
         snapshot_id = self.snapshot_id
 
@@ -140,6 +148,10 @@ class Operation:
             "error_message": error_message,
             "created_at": created_at,
         })
+        if project_id is not UNSET:
+            field_dict["project_id"] = project_id
+        if instance_name is not UNSET:
+            field_dict["instance_name"] = instance_name
         if snapshot_id is not UNSET:
             field_dict["snapshot_id"] = snapshot_id
         if restore_snapshot_id is not UNSET:
@@ -192,6 +204,10 @@ class Operation:
 
 
 
+
+        project_id = d.pop("project_id", UNSET)
+
+        instance_name = d.pop("instance_name", UNSET)
 
         snapshot_id = d.pop("snapshot_id", UNSET)
 
@@ -271,6 +287,8 @@ class Operation:
             error_code=error_code,
             error_message=error_message,
             created_at=created_at,
+            project_id=project_id,
+            instance_name=instance_name,
             snapshot_id=snapshot_id,
             restore_snapshot_id=restore_snapshot_id,
             actor_type=actor_type,

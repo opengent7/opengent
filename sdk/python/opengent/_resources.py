@@ -145,6 +145,8 @@ from ._gen.models.list_llm_usage_requests_status import ListLlmUsageRequestsStat
 from ._gen.models.list_my_api_tokens_response_200 import ListMyAPITokensResponse200
 from ._gen.models.list_my_llm_usage_requests_status import ListMyLlmUsageRequestsStatus
 from ._gen.models.list_my_sessions_response_200 import ListMySessionsResponse200
+from ._gen.models.list_operations_actor_type import ListOperationsActorType
+from ._gen.models.list_operations_status import ListOperationsStatus
 from ._gen.models.list_plans_response_200 import ListPlansResponse200
 from ._gen.models.list_platform_audit_logs_result import ListPlatformAuditLogsResult
 from ._gen.models.list_platform_image_builds_status_item import ListPlatformImageBuildsStatusItem
@@ -225,6 +227,7 @@ from ._gen.models.operation_list import OperationList
 from ._gen.models.plan import Plan
 from ._gen.models.plan_update import PlanUpdate
 from ._gen.models.platform_image_build_list import PlatformImageBuildList
+from ._gen.models.platform_overview import PlatformOverview
 from ._gen.models.platform_project_list import PlatformProjectList
 from ._gen.models.platform_user_list import PlatformUserList
 from ._gen.models.pool_grant import PoolGrant
@@ -297,6 +300,7 @@ from ._gen.models.sso_test_result import SSOTestResult
 from ._gen.models.sync_backend_costs_request import SyncBackendCostsRequest
 from ._gen.models.system_settings import SystemSettings
 from ._gen.models.system_settings_update import SystemSettingsUpdate
+from ._gen.models.system_status import SystemStatus
 from ._gen.models.target import Target
 from ._gen.models.tenant import Tenant
 from ._gen.models.tenant_agent import TenantAgent
@@ -1228,6 +1232,10 @@ from ._gen.api.model_virtual_keys.rotate_my_model_key import (
     sync_detailed as _rotate_my_model_key_sync,
     asyncio_detailed as _rotate_my_model_key_async,
 )
+from ._gen.api.operations.list_operations import (
+    sync_detailed as _list_operations_sync,
+    asyncio_detailed as _list_operations_async,
+)
 from ._gen.api.plans.list_plans import sync_detailed as _list_plans_sync, asyncio_detailed as _list_plans_async
 from ._gen.api.platform.approve_relay_cert_renewal import (
     sync_detailed as _approve_relay_cert_renewal_sync,
@@ -1260,6 +1268,10 @@ from ._gen.api.platform.get_instance_log_settings import (
 from ._gen.api.platform.get_model_gateway_settings import (
     sync_detailed as _get_model_gateway_settings_sync,
     asyncio_detailed as _get_model_gateway_settings_async,
+)
+from ._gen.api.platform.get_platform_overview import (
+    sync_detailed as _get_platform_overview_sync,
+    asyncio_detailed as _get_platform_overview_async,
 )
 from ._gen.api.platform.get_relay_settings import (
     sync_detailed as _get_relay_settings_sync,
@@ -1566,6 +1578,10 @@ from ._gen.api.snapshots.list_instance_snapshots import (
     asyncio_detailed as _list_instance_snapshots_async,
 )
 from ._gen.api.system.get_health import sync_detailed as _get_health_sync, asyncio_detailed as _get_health_async
+from ._gen.api.system.get_system_status import (
+    sync_detailed as _get_system_status_sync,
+    asyncio_detailed as _get_system_status_async,
+)
 from ._gen.api.targets.cordon_node import sync_detailed as _cordon_node_sync, asyncio_detailed as _cordon_node_async
 from ._gen.api.targets.create_registration_token import (
     sync_detailed as _create_registration_token_sync,
@@ -1754,6 +1770,7 @@ class _Resources:
         self.model_providers = ModelProvidersResource(self)  # type: ignore[arg-type]
         self.model_route_groups = ModelRouteGroupsResource(self)  # type: ignore[arg-type]
         self.model_virtual_keys = ModelVirtualKeysResource(self)  # type: ignore[arg-type]
+        self.operations = OperationsResource(self)  # type: ignore[arg-type]
         self.plans = PlansResource(self)  # type: ignore[arg-type]
         self.platform = PlatformResource(self)  # type: ignore[arg-type]
         self.pool_grants = PoolGrantsResource(self)  # type: ignore[arg-type]
@@ -4339,6 +4356,35 @@ class ModelVirtualKeysResource:
         )  # type: ignore[return-value]
 
 
+class OperationsResource:
+    """operations 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def list(
+        self,
+        *,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListOperationsStatus] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        actor_type: Union[Unset, ListOperationsActorType] = UNSET,
+    ) -> OperationList:
+        """listOperations（GET /operations）。"""
+        return _ok(
+            _list_operations_sync(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                status=status,
+                project_id=project_id,
+                actor_type=actor_type,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
 class PlansResource:
     """plans 命名空间。"""
 
@@ -4391,6 +4437,10 @@ class PlatformResource:
     def get_model_gateway_settings(self) -> ModelGatewaySettings:
         """getModelGatewaySettings（GET /platform/model-gateway-settings）。"""
         return _ok(_get_model_gateway_settings_sync(client=self._c._raw))  # type: ignore[return-value]
+
+    def get_overview(self, *, days: Union[Unset, int] = 7, tz: Union[Unset, str] = "UTC") -> PlatformOverview:
+        """getPlatformOverview（GET /platform/overview）。"""
+        return _ok(_get_platform_overview_sync(client=self._c._raw, days=days, tz=tz))  # type: ignore[return-value]
 
     def get_relay_settings(self) -> RelaySettings:
         """getRelaySettings（GET /platform/relay-settings）。"""
@@ -5145,6 +5195,10 @@ class SystemResource:
         """getHealth（GET /healthz）。"""
         return _ok(_get_health_sync(client=self._c._raw))  # type: ignore[return-value]
 
+    def get_status(self) -> SystemStatus:
+        """getSystemStatus（GET /system-status）。"""
+        return _ok(_get_system_status_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
 
 class TargetsResource:
     """targets 命名空间。"""
@@ -5549,6 +5603,7 @@ class _AsyncResources:
         self.model_providers = AsyncModelProvidersResource(self)  # type: ignore[arg-type]
         self.model_route_groups = AsyncModelRouteGroupsResource(self)  # type: ignore[arg-type]
         self.model_virtual_keys = AsyncModelVirtualKeysResource(self)  # type: ignore[arg-type]
+        self.operations = AsyncOperationsResource(self)  # type: ignore[arg-type]
         self.plans = AsyncPlansResource(self)  # type: ignore[arg-type]
         self.platform = AsyncPlatformResource(self)  # type: ignore[arg-type]
         self.pool_grants = AsyncPoolGrantsResource(self)  # type: ignore[arg-type]
@@ -8230,6 +8285,35 @@ class AsyncModelVirtualKeysResource:
         )  # type: ignore[return-value]
 
 
+class AsyncOperationsResource:
+    """operations 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def list(
+        self,
+        *,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListOperationsStatus] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        actor_type: Union[Unset, ListOperationsActorType] = UNSET,
+    ) -> OperationList:
+        """listOperations（GET /operations）。"""
+        return _ok(
+            await _list_operations_async(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                status=status,
+                project_id=project_id,
+                actor_type=actor_type,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
 class AsyncPlansResource:
     """plans 命名空间。"""
 
@@ -8290,6 +8374,10 @@ class AsyncPlatformResource:
     async def get_model_gateway_settings(self) -> ModelGatewaySettings:
         """getModelGatewaySettings（GET /platform/model-gateway-settings）。"""
         return _ok(await _get_model_gateway_settings_async(client=self._c._raw))  # type: ignore[return-value]
+
+    async def get_overview(self, *, days: Union[Unset, int] = 7, tz: Union[Unset, str] = "UTC") -> PlatformOverview:
+        """getPlatformOverview（GET /platform/overview）。"""
+        return _ok(await _get_platform_overview_async(client=self._c._raw, days=days, tz=tz))  # type: ignore[return-value]
 
     async def get_relay_settings(self) -> RelaySettings:
         """getRelaySettings（GET /platform/relay-settings）。"""
@@ -9090,6 +9178,10 @@ class AsyncSystemResource:
         """getHealth（GET /healthz）。"""
         return _ok(await _get_health_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def get_status(self) -> SystemStatus:
+        """getSystemStatus（GET /system-status）。"""
+        return _ok(await _get_system_status_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
 
 class AsyncTargetsResource:
     """targets 命名空间。"""
@@ -9501,6 +9593,7 @@ class AsyncUsageResource:
 # operationId → (HTTP 方法, 路径模板)，契约测试与 Client.request 使用。
 OPERATIONS: dict[str, tuple[str, str]] = {
     "getHealth": ("GET", "/healthz"),
+    "getSystemStatus": ("GET", "/system-status"),
     "getSSORoute": ("GET", "/auth/sso-route"),
     "listTenantDomains": ("GET", "/tenant-domains"),
     "createTenantDomain": ("POST", "/tenant-domains"),
@@ -9692,6 +9785,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "setInstanceAgentVersions": ("PUT", "/instances/{instance}/agent-versions"),
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
     "openInstancePreview": ("POST", "/instances/{instance}/previews"),
+    "listOperations": ("GET", "/operations"),
     "getOperation": ("GET", "/operations/{operation}"),
     "cancelOperation": ("POST", "/operations/{operation}:cancel"),
     "getModelProviderSettings": ("GET", "/model-provider-settings"),
@@ -9811,6 +9905,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listAuditLogs": ("GET", "/audit-logs"),
     "listPlatformAuditLogs": ("GET", "/platform/audit-logs"),
     "enterTenantView": ("POST", "/tenants/{tenant}:enter-view"),
+    "getPlatformOverview": ("GET", "/platform/overview"),
     "listPlatformProjects": ("GET", "/platform/projects"),
     "listPlatformUsers": ("GET", "/platform/users"),
     "getSecretEnvSettings": ("GET", "/platform/secret-env-settings"),

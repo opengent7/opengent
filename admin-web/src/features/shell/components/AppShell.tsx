@@ -18,7 +18,7 @@ export function AppShell() {
       <SidebarInset>
         <TopBar />
         <TenantViewBanner />
-        <div className="flex w-full min-w-0 flex-1 flex-col gap-8 px-6 py-8 lg:px-10">
+        <div className="flex w-full min-w-0 flex-1 flex-col gap-6 px-6 py-8 lg:px-10">
           <SectionTabs />
           <Outlet />
         </div>

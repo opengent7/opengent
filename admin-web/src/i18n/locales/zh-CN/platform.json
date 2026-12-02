@@ -16,18 +16,90 @@
   "overview": {
     "tenants": "租户",
     "tenantsHint": "{active} 个正常，{suspended} 个已暂停",
-    "defaultRuntime": "默认 Runtime",
-    "runtimesHint": "共 {count, plural, other {# 个版本}}，{blocked} 个已拉黑",
+    "projectsAndUsers": "全平台项目与用户",
+    "projectsAndUsersHint": "{activeProjects} 个活跃项目 · {activeUsers} / {totalUsers} 位用户",
+    "instances": "全平台实例",
+    "instancesBreakdown": "运行 {running} · 休眠 {hibernated} · 停止 {stopped}",
+    "resources": "全平台运行占用",
+    "resourcesHint": "内存 {memory} · 机器 {readyTargets}/{totalTargets} 就绪",
+    "defaultRuntime": "Runtime 与 Agent",
+    "runtimesHint": "共 {count, plural, other {# 个版本}} · {agents} 个 Agent",
+    "runtimesBlockedHint": "共 {count} 个版本（{blocked} 个拉黑） · {agents} 个 Agent",
     "noDefaultRuntime": "尚未设置默认 Runtime 版本，新实例无法创建",
+    "blockedRuntimes": "{count} 个 Runtime 版本已被拉黑",
     "agents": "Agent",
     "agentsHint": "平台目录中的 Agent",
     "alertsCount": "待处理",
-    "alerts": "需要关注",
-    "alertsDescription": "影响新实例创建或租户使用的平台问题",
+    "alerts": "平台告警",
+    "alertsDescription": "跨租户治理、基础设施与版本风险事项",
     "allGood": "一切正常",
     "needsAttention": "需要处理",
     "suspended": "租户 {name} 已暂停",
-    "moreSuspended": "另有 {count} 个租户已暂停，可在租户列表中查看"
+    "moreSuspended": "另有 {count} 个租户已暂停，可在租户列表中查看",
+    "pendingSignups": "{count} 条新租户注册申请待审批",
+    "degradedComponents": "平台底层组件存在降级，请检查组件状态",
+    "abnormalTargets": "全平台有 {count} 台执行目标未就绪",
+    "failedInstances": "全平台有 {count} 个实例处于失败或不可用状态",
+    "failedImageBuilds": "近 24 小时有 {count} 次自定义镜像构建失败或未通过检查",
+    "trend": {
+      "title": "全平台近 {days} 天运行时长",
+      "description": "跨全部租户每天实例运行小时数。",
+      "rangeLabel": "全平台趋势时间范围",
+      "ranges": {
+        "7": "7 天",
+        "30": "30 天"
+      },
+      "today": "今日全平台唤醒 {wakes} 次 · 近 {days} 天平均唤醒 {average} 秒 · 唤醒成功率 {rate}",
+      "hours": "运行小时"
+    },
+    "stateBreakdown": {
+      "title": "全平台实例状态分布",
+      "description": "跨全部租户实例的当前状态占比。",
+      "empty": "全平台还没有实例。",
+      "running": "运行中",
+      "hibernated": "已休眠",
+      "stopped": "已停止",
+      "failed": "失败 / 不可用",
+      "other": "其他"
+    },
+    "topTenants": {
+      "title": "各租户实例与资源排行",
+      "description": "按运行中实例与总实例排序的租户占用。",
+      "empty": "还没有租户。",
+      "summary": "{projects} 个项目 · 运行 {running} / 共 {total} 实例",
+      "compute": "{cpu} vCPU · {memory}",
+      "viewAll": "管理租户"
+    },
+    "systemStatus": {
+      "title": "平台底层组件状态",
+      "description": "控制面、网关、存储、构建与平台资源池明细。",
+      "readyCount": "{ready} / {total} 就绪",
+      "items": {
+        "platform": "平台服务",
+        "database": "控制面数据库",
+        "queue": "生命周期任务队列",
+        "tunnel": "隧道接入网关",
+        "targets": "执行目标",
+        "model_gateway": "模型网关",
+        "egress": "出站网络防护",
+        "object_store": "对象存储",
+        "registry": "内置镜像仓库",
+        "image_build": "镜像构建服务",
+        "pool_targets": "平台资源池"
+      }
+    },
+    "feeds": {
+      "signupsAndTenants": "注册审批与租户概览",
+      "pendingSignupsBanner": "{count} 条新租户申请等待审批",
+      "reviewSignups": "前往审批",
+      "runtimes": "Runtime 版本状态",
+      "defaultBadge": "默认",
+      "agentsAndBuilds": "Agent 目录与构建队列",
+      "imageBuildSummary": "进行中构建 {active} · 近 24h 失败 {failed}",
+      "openBuildQueue": "构建队列",
+      "viewAll": "查看全部",
+      "empty": "暂无记录。"
+    }
   },
   "tenants": {
     "create": "创建租户",

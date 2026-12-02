@@ -45,6 +45,7 @@ const PAGES: {
   { name: "usage", persona: "tenantAdmin", path: "./t/acme/usage" },
   { name: "audit log", persona: "tenantAdmin", path: "./t/acme/audit" },
   { name: "tenant settings", persona: "tenantAdmin", path: "./t/acme/settings" },
+  { name: "platform overview", persona: "superAdmin", path: "./platform" },
   { name: "platform tenants", persona: "superAdmin", path: "./platform/tenants" },
   { name: "platform settings", persona: "superAdmin", path: "./platform/settings" },
 ];

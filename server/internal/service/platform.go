@@ -34,14 +34,21 @@ type DeploymentInfo struct {
 // PlatformService 是超级管理员的平台管理（需求文档 §10.2.12、§10.2.14）：系统设置、套餐、跨租户的项目与用户列表。
 // 跨租户读写都在显式的平台作用域中执行并写审计。
 type PlatformService struct {
-	store  Store
-	audit  *audit.Recorder
-	deploy DeploymentInfo
+	store      Store
+	audit      *audit.Recorder
+	deploy     DeploymentInfo
+	components PlatformComponentConfig
 }
 
 // NewPlatformService 创建 PlatformService。
 func NewPlatformService(s Store, rec *audit.Recorder, deploy DeploymentInfo) *PlatformService {
 	return &PlatformService{store: s, audit: rec, deploy: deploy}
+}
+
+// SetComponentStatus 注入平台概览展示的底层组件检查器与开关状态。
+func (s *PlatformService) SetComponentStatus(cfg PlatformComponentConfig) *PlatformService {
+	s.components = cfg
+	return s
 }
 
 // SystemSettings 是系统设置。

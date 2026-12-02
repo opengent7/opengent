@@ -218,5 +218,17 @@
     "running": "进行中",
     "succeeded": "成功",
     "failed": "失败"
+  },
+  "systemComponent": {
+    "ok": "正常",
+    "degraded": "降级",
+    "disabled": "未启用",
+    "unknown": "未知"
+  },
+  "runtime": {
+    "testing": "待验证",
+    "published": "已发布",
+    "deprecated": "已弃用",
+    "blocked": "已拉黑"
   }
 }

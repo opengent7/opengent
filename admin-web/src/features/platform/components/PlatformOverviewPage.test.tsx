@@ -1,0 +1,257 @@
+import "~/i18n";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import { PlatformOverviewPage } from "~/features/platform/components/PlatformOverviewPage";
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+});
+
+vi.mock("~/hooks/useTimeZoneFormats", () => ({
+  useTimeZoneFormats: () => ({
+    timeZone: "UTC",
+    formatDate: (v: string) => v.slice(0, 10),
+    formatDateTime: (v: string) => v,
+  }),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function setupPlatformOverviewMocks() {
+  const getOverview = vi
+    .spyOn(api.platform, "getOverview")
+    .mockImplementation(async (args?: { query?: { days?: number; tz?: string } }) => {
+      const days = args?.query?.days ?? 7;
+      return {
+        counts: {
+          tenants_total: 2,
+          tenants_active: 1,
+          tenants_suspended: 1,
+          tenants_deleting: 0,
+          signup_requests_pending: 1,
+          projects_total: 4,
+          projects_active: 3,
+          users_total: 12,
+          users_active: 10,
+        },
+        instances: {
+          total: 6,
+          by_state: { running: 3, hibernated: 2, stopped: 1 },
+          running_cpu_millis: 6000,
+          running_memory_bytes: 12 * 1024 ** 3,
+        },
+        targets: {
+          tenant_targets_total: 2,
+          tenant_targets_ready: 2,
+          tenant_nodes_total: 3,
+          tenant_nodes_ready: 3,
+          pool_targets_total: 1,
+          pool_targets_ready: 1,
+          pool_nodes_total: 2,
+          pool_nodes_ready: 2,
+        },
+        image_builds: { active: 1, failed_24h: 0 },
+        daily: Array.from({ length: days }, (_, idx) => ({
+          date: `2026-12-${String((idx % 28) + 1).padStart(2, "0")}`,
+          instance_running_seconds: 10800,
+          vcpu_seconds: 21600,
+          memory_gib_seconds: 43200,
+          storage_gib_hours: 100,
+          wake_count: 5,
+          wake_duration_ms: 8000,
+          wake_duration_count: 4,
+          wake_failed_count: 1,
+        })),
+        top_tenants: [
+          {
+            id: "tnt_acme",
+            slug: "acme",
+            name: "Acme",
+            status: "active" as const,
+            projects_count: 3,
+            instances_total: 5,
+            running_instances: 3,
+            running_cpu_millis: 6000,
+            running_memory_bytes: 12 * 1024 ** 3,
+            created_at: "2026-10-10T08:00:00Z",
+          },
+          {
+            id: "tnt_globex",
+            slug: "globex",
+            name: "Globex",
+            status: "suspended" as const,
+            projects_count: 1,
+            instances_total: 1,
+            running_instances: 0,
+            running_cpu_millis: 0,
+            running_memory_bytes: 0,
+            created_at: "2026-10-12T08:00:00Z",
+          },
+        ],
+        system_status: {
+          status: "ok" as const,
+          checked_at: "2026-12-02T08:00:00Z",
+          items: [
+            { key: "database" as const, status: "ok" as const },
+            { key: "queue" as const, status: "ok" as const },
+            { key: "tunnel" as const, status: "ok" as const },
+            { key: "model_gateway" as const, status: "ok" as const },
+            { key: "object_store" as const, status: "ok" as const },
+            { key: "registry" as const, status: "ok" as const },
+            { key: "image_build" as const, status: "disabled" as const },
+            { key: "pool_targets" as const, status: "ok" as const, ready_count: 1, total_count: 1 },
+          ],
+        },
+      };
+    });
+
+  vi.spyOn(api.tenants, "list").mockResolvedValue({
+    items: [
+      {
+        id: "tnt_globex",
+        slug: "globex",
+        name: "Globex",
+        status: "suspended",
+        plan_id: "pln_free",
+        quota_overrides: {},
+        quotas: {},
+        default_locale: "zh-CN",
+        default_timezone: "Asia/Shanghai",
+        branding: {},
+        security_policy: { min_sandbox_level: "standard", allow_member_capabilities: false },
+        created_at: "2026-10-12T08:00:00Z",
+      },
+    ],
+    total: 1,
+  });
+
+  vi.spyOn(api.runtimes, "list").mockResolvedValue({
+    items: [
+      {
+        id: "rt_1",
+        version: "0.4.2",
+        image: `registry.example.com/runtime@sha256:${"a".repeat(64)}`,
+        t3_version: "0.1.13",
+        runtime_agent_version: "0.4.2",
+        min_client_version: "0.3.0",
+        agent_constraints: {},
+        features: ["trusted_issuer"],
+        status: "published",
+        is_default: true,
+        blocked_reason: "",
+        created_at: "2026-11-20T08:00:00Z",
+      },
+    ],
+  });
+
+  vi.spyOn(api.agents, "list").mockResolvedValue({
+    items: [
+      {
+        id: "agt_1",
+        key: "claude-code",
+        kind: "builtin",
+        display_name: "Claude Code",
+        t3_provider: "claude",
+        executable: "claude",
+        env_requirements: ["ANTHROPIC_API_KEY"],
+        auth_methods: ["api_key"],
+        enabled_by_default: true,
+      },
+    ],
+  });
+
+  vi.spyOn(api.platform, "listSignupRequests").mockResolvedValue({
+    items: [
+      {
+        id: "sreq_1",
+        email: "founder@newco.example",
+        name: "Founder",
+        tenant_name: "NewCo",
+        tenant_slug: "newco",
+        status: "pending_approval",
+        reject_reason: "",
+        created_at: "2026-12-01T08:00:00Z",
+      },
+    ],
+  });
+
+  const listPlatformProjects = vi.spyOn(api.platform, "listProjects");
+  const listPlatformUsers = vi.spyOn(api.platform, "listUsers");
+
+  return { getOverview, listPlatformProjects, listPlatformUsers };
+}
+
+function renderPlatformOverview() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRootRoute();
+  const page = createRoute({
+    getParentRoute: () => root,
+    path: "/",
+    component: PlatformOverviewPage,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+describe("PlatformOverviewPage", () => {
+  it("renders cross-tenant metrics, 7d/30d trend, top tenants, infrastructure components and avoids audit-logged list endpoints", async () => {
+    const user = userEvent.setup();
+    const { getOverview, listPlatformProjects, listPlatformUsers } = setupPlatformOverviewMocks();
+    renderPlatformOverview();
+
+    // 跨租户指标条：租户、项目与用户、全平台实例、全平台运行占用、Runtime 与 Agent。
+    expect(await screen.findByText("1 个正常，1 个已暂停")).toBeVisible();
+    expect(await screen.findByText("3 个活跃项目 · 10 / 12 位用户")).toBeVisible();
+    expect(await screen.findByText("运行 3 · 休眠 2 · 停止 1")).toBeVisible();
+    expect(await screen.findByText("6 vCPU")).toBeVisible();
+
+    // 平台级告警：暂停租户与待审注册申请。
+    expect(await screen.findByText("租户 Globex 已暂停")).toBeVisible();
+    expect(await screen.findByText("1 条新租户注册申请待审批")).toBeVisible();
+
+    // 唤醒成功率（4 / (4 + 1) = 80%）。
+    expect(await screen.findByText(/唤醒成功率 80%/)).toBeVisible();
+
+    // 各租户实例与资源排行、底层基础设施组件明细与底部治理栏。
+    expect(await screen.findByText("Acme")).toBeVisible();
+    expect(await screen.findByText("控制面数据库")).toBeVisible();
+    expect(await screen.findByText("生命周期任务队列")).toBeVisible();
+    expect(await screen.findByText("NewCo")).toBeVisible();
+    expect(await screen.findByText("Claude Code")).toBeVisible();
+
+    // 切换 30 天趋势。
+    await user.click(screen.getByRole("button", { name: "30 天" }));
+    expect(await screen.findByText("全平台近 30 天运行时长")).toBeVisible();
+    expect(getOverview).toHaveBeenCalledWith({ query: { days: 30, tz: "UTC" } });
+
+    // 不调用每次查询写审计的跨租户项目 / 用户列表接口。
+    expect(listPlatformProjects).not.toHaveBeenCalled();
+    expect(listPlatformUsers).not.toHaveBeenCalled();
+  });
+});

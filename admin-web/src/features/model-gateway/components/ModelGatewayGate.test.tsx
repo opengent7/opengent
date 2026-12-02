@@ -71,8 +71,8 @@ describe("model gateway role gating", () => {
     expect(can(ACCESS[role]!, "model_gateway.manage")).toBe(allowed);
   });
 
-  it("puts the model gateway pages in the config group behind the tenant admin action", () => {
-    const items = TENANT_NAV.find((g) => g.key === "config")!.items.flatMap(
+  it("puts the model gateway pages in the agent resources group behind the tenant admin action", () => {
+    const items = TENANT_NAV.find((g) => g.key === "agentResources")!.items.flatMap(
       (i) => i.children ?? [i],
     );
     expect(items.filter((i) => i.action === "model_gateway.manage").map((i) => i.to)).toEqual([

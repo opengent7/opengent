@@ -1,13 +1,30 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import {
+  BlocksIcon,
+  BoxIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CpuIcon,
+  GaugeIcon,
+  type LucideIcon,
+  ServerIcon,
+} from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from "recharts";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { StatusBadge } from "~/components/StatusBadge";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import {
   type ChartConfig,
   ChartContainer,
@@ -15,49 +32,96 @@ import {
   ChartTooltipContent,
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { useCan } from "~/features/access/useCan";
+import { mcpQuery, pluginsQuery, skillsQuery } from "~/features/capabilities/api";
 import { egressPendingCountQuery, tenantQuotaQuery } from "~/features/config/api";
-import { dashboardInstanceStatsQuery, dashboardUsageQuery } from "~/features/dashboard/api";
 import { dashboardAlerts, targetUtilization } from "~/features/dashboard/alerts";
+import {
+  dashboardInstanceStatsQuery,
+  dashboardSystemStatusQuery,
+  dashboardUsageQuery,
+  type TrendDays,
+} from "~/features/dashboard/api";
+import { DashboardFeeds } from "~/features/dashboard/components/DashboardFeeds";
 import { targetsQuery, useAllNodes } from "~/features/machines/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
 type DashboardPageProps = { tenant: string };
+type MetricRoute =
+  | "/t/$tenantSlug/targets"
+  | "/t/$tenantSlug/nodes"
+  | "/t/$tenantSlug/instances"
+  | "/t/$tenantSlug/capabilities";
 type MetricProps = {
+  icon: LucideIcon;
   label: string;
   value: string;
   hint: ReactNode;
   loading: boolean;
   bad?: boolean;
-  to?: "/t/$tenantSlug/targets" | "/t/$tenantSlug/nodes" | "/t/$tenantSlug/instances";
+  to?: MetricRoute;
   tenant?: string;
+  className?: string;
 };
 
-/** 概览（需求文档 §10.2.1）：指标卡、近 7 天运行趋势、各机器容量、告警。 */
+const TREND_DAYS: readonly TrendDays[] = [7, 30];
+
+/** 概览（需求文档 §10.2.1）：指标条、7/30 天运行趋势与唤醒成功率、告警、实例状态分布、各机器容量、系统状态与底部动态三栏。 */
 export function DashboardPage({ tenant }: DashboardPageProps) {
   const { t, i18n } = useTranslation(["dashboard", "nav"]);
+  const [days, setDays] = useState<TrendDays>(7);
+  const canCaps = useCan("capabilities.view");
+  const canInstances = useCan("instances.view");
+
   const targets = useQuery(targetsQuery(tenant));
   const nodes = useAllNodes(tenant, targets.data?.items);
   const instances = useQuery(dashboardInstanceStatsQuery(tenant));
   const quota = useQuery(tenantQuotaQuery(tenant));
   const { timeZone } = useTimeZoneFormats();
-  const usage = useQuery(dashboardUsageQuery(tenant, timeZone));
+  const usage = useQuery(dashboardUsageQuery(tenant, timeZone, days));
   const egress = useQuery(egressPendingCountQuery(tenant));
+  const systemStatus = useQuery(dashboardSystemStatusQuery(tenant));
+  const skills = useQuery({ ...skillsQuery(tenant), enabled: canCaps });
+  const mcp = useQuery({ ...mcpQuery(tenant), enabled: canCaps });
+  const plugins = useQuery({ ...pluginsQuery(tenant), enabled: canCaps });
 
   const byState = instances.data?.by_state ?? {};
   const count = (state: string) => byState[state] ?? 0;
   const items = targets.data?.items ?? [];
   const ready = items.filter((x) => x.status === "ready").length;
   const nodesReady = nodes.nodes.filter((n) => n.status === "ready").length;
+
+  const allCaps = [
+    ...(skills.data?.items ?? []),
+    ...(mcp.data?.items ?? []),
+    ...(plugins.data?.items ?? []),
+  ];
+  const activeCaps = allCaps.filter((c) => c.status === "active").length;
+  const capsLoading = skills.isPending || mcp.isPending || plugins.isPending;
+  const capsError = skills.error ?? mcp.error ?? plugins.error ?? null;
+
   const today = usage.data?.items.at(-1);
-  const wakeDuration = (usage.data?.items ?? []).reduce(
+  const wakeStats = (usage.data?.items ?? []).reduce(
     (sum, day) => ({
-      total: sum.total + day.wake_duration_ms,
-      count: sum.count + day.wake_duration_count,
+      totalMs: sum.totalMs + day.wake_duration_ms,
+      succeeded: sum.succeeded + day.wake_duration_count,
+      failed: sum.failed + (day.wake_failed_count ?? 0),
     }),
-    { total: 0, count: 0 },
+    { totalMs: 0, succeeded: 0, failed: 0 },
   );
+  const totalWakeAttempts = wakeStats.succeeded + wakeStats.failed;
+  const wakeRate =
+    totalWakeAttempts > 0
+      ? `${formatNumber(Math.round((wakeStats.succeeded / totalWakeAttempts) * 1000) / 10)}%`
+      : "—";
+  const avgWakeSeconds =
+    wakeStats.succeeded > 0
+      ? formatNumber(Math.round(wakeStats.totalMs / wakeStats.succeeded) / 1000)
+      : "—";
+
   const alerts =
     targets.data && instances.data ? dashboardAlerts(nodes.nodes, byState, egress.data ?? 0) : null;
   const trend = (usage.data?.items ?? []).map((d) => ({
@@ -71,6 +135,23 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     cpu: Math.round(u.cpu * 100),
     memory: Math.round(u.memory * 100),
   }));
+
+  const runningCount = count("running");
+  const hibernatedCount = count("hibernated");
+  const stoppedCount = count("stopped");
+  const failedCount = count("failed") + count("unavailable");
+  const otherCount = Math.max(
+    0,
+    (instances.data?.total ?? 0) - runningCount - hibernatedCount - stoppedCount - failedCount,
+  );
+  const stateSlices = [
+    { key: "running", count: runningCount, fill: "var(--chart-2)" },
+    { key: "hibernated", count: hibernatedCount, fill: "var(--chart-1)" },
+    { key: "stopped", count: stoppedCount, fill: "var(--chart-3)" },
+    { key: "failed", count: failedCount, fill: "var(--chart-5)" },
+    { key: "other", count: otherCount, fill: "var(--chart-4)" },
+  ].filter((s) => s.count > 0);
+
   const trendConfig = {
     hours: { label: t("dashboard:trend.hours"), color: "var(--chart-1)" },
   } satisfies ChartConfig;
@@ -78,15 +159,35 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     cpu: { label: t("dashboard:capacity.cpu"), color: "var(--chart-1)" },
     memory: { label: t("dashboard:capacity.memory"), color: "var(--chart-2)" },
   } satisfies ChartConfig;
+  const stateConfig = {
+    running: { label: t("dashboard:stateBreakdown.running"), color: "var(--chart-2)" },
+    hibernated: { label: t("dashboard:stateBreakdown.hibernated"), color: "var(--chart-1)" },
+    stopped: { label: t("dashboard:stateBreakdown.stopped"), color: "var(--chart-3)" },
+    failed: { label: t("dashboard:stateBreakdown.failed"), color: "var(--chart-5)" },
+    other: { label: t("dashboard:stateBreakdown.other"), color: "var(--chart-4)" },
+  } satisfies ChartConfig;
+
   const error =
-    targets.error ?? nodes.error ?? instances.error ?? quota.error ?? egress.error ?? null;
+    targets.error ??
+    nodes.error ??
+    instances.error ??
+    quota.error ??
+    egress.error ??
+    capsError ??
+    null;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       <PageHeader title={t("nav:items.dashboard")} description={t("nav:descriptions.dashboard")} />
       {error ? <ErrorAlert error={error} /> : null}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div
+        className={cn(
+          "grid gap-px overflow-hidden rounded-xl bg-border ring-1 ring-border sm:grid-cols-2",
+          canCaps ? "xl:grid-cols-5" : "xl:grid-cols-4",
+        )}
+      >
         <Metric
+          icon={ServerIcon}
           label={t("dashboard:metrics.targets")}
           loading={targets.isPending}
           value={`${ready} / ${items.length}`}
@@ -100,6 +201,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
           tenant={tenant}
         />
         <Metric
+          icon={CpuIcon}
           label={t("dashboard:metrics.nodes")}
           loading={nodes.isPending}
           value={`${nodesReady} / ${nodes.nodes.length}`}
@@ -109,18 +211,20 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
           tenant={tenant}
         />
         <Metric
+          icon={BoxIcon}
           label={t("dashboard:metrics.instances")}
           loading={instances.isPending}
           value={formatNumber(instances.data?.total ?? 0)}
           hint={t("dashboard:metrics.instancesBreakdown", {
-            running: count("running"),
-            hibernated: count("hibernated"),
-            stopped: count("stopped"),
+            running: runningCount,
+            hibernated: hibernatedCount,
+            stopped: stoppedCount,
           })}
           to="/t/$tenantSlug/instances"
           tenant={tenant}
         />
         <Metric
+          icon={GaugeIcon}
           label={t("dashboard:metrics.resources")}
           loading={quota.isPending}
           value={
@@ -134,19 +238,54 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
               : ""
           }
         />
+        {canCaps ? (
+          <Metric
+            icon={BlocksIcon}
+            label={t("dashboard:metrics.capabilities")}
+            loading={capsLoading}
+            value={capsError ? "—" : formatNumber(allCaps.length)}
+            hint={
+              capsError
+                ? ""
+                : t("dashboard:metrics.capabilitiesActive", { active: formatNumber(activeCaps) })
+            }
+            bad={Boolean(capsError)}
+            to="/t/$tenantSlug/capabilities"
+            tenant={tenant}
+            className="sm:max-xl:col-span-2"
+          />
+        ) : null}
       </div>
-      <div className="grid gap-4 lg:grid-cols-3">
+
+      <div className="grid gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>{t("dashboard:trend.title")}</CardTitle>
+          <CardHeader className="border-b">
+            <CardTitle>{t("dashboard:trend.title", { days })}</CardTitle>
+            <CardAction>
+              <ToggleGroup
+                variant="outline"
+                size="sm"
+                aria-label={t("dashboard:trend.rangeLabel")}
+                value={[String(days)]}
+                onValueChange={(v) => {
+                  const next = Number(v[0]);
+                  if (next === 7 || next === 30) setDays(next);
+                }}
+              >
+                {TREND_DAYS.map((d) => (
+                  <ToggleGroupItem key={d} value={String(d)}>
+                    {t(`dashboard:trend.ranges.${d}`)}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </CardAction>
             <CardDescription>
               {today
                 ? t("dashboard:trend.today", {
                     wakes: formatNumber(today.wake_count),
-                    average:
-                      wakeDuration.count > 0
-                        ? formatNumber(Math.round(wakeDuration.total / wakeDuration.count) / 1000)
-                        : "—",
+                    days,
+                    average: avgWakeSeconds,
+                    rate: wakeRate,
                   })
                 : t("dashboard:trend.description")}
             </CardDescription>
@@ -161,21 +300,26 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                 config={trendConfig}
                 className="h-56 w-full"
                 role="img"
-                aria-label={t("dashboard:trend.title")}
+                aria-label={t("dashboard:trend.title", { days })}
               >
                 <BarChart data={trend}>
                   <CartesianGrid vertical={false} />
                   <XAxis dataKey="day" tickLine={false} axisLine={false} />
                   <YAxis tickLine={false} axisLine={false} width={32} />
                   <ChartTooltip content={<ChartTooltipContent />} />
-                  <Bar dataKey="hours" fill="var(--color-hours)" radius={4} maxBarSize={40} />
+                  <Bar
+                    dataKey="hours"
+                    fill="var(--color-hours)"
+                    radius={4}
+                    maxBarSize={days === 7 ? 40 : 18}
+                  />
                 </BarChart>
               </ChartContainer>
             )}
           </CardContent>
         </Card>
         <Card>
-          <CardHeader>
+          <CardHeader className="border-b">
             <CardTitle>{t("dashboard:alerts.title")}</CardTitle>
             <CardDescription>{t("dashboard:alerts.description")}</CardDescription>
           </CardHeader>
@@ -201,68 +345,208 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
           </CardContent>
         </Card>
       </div>
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("dashboard:capacity.title")}</CardTitle>
-          <CardDescription>{t("dashboard:capacity.description")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {nodes.isPending ? (
-            <Skeleton className="h-48" />
-          ) : capacity.length === 0 ? (
-            <p className="text-xs text-muted-foreground">{t("dashboard:capacity.empty")}</p>
-          ) : (
-            <ChartContainer
-              config={capacityConfig}
-              className="h-48 w-full"
-              role="img"
-              aria-label={t("dashboard:capacity.title")}
-            >
-              <BarChart data={capacity} layout="vertical">
-                <CartesianGrid horizontal={false} />
-                <XAxis type="number" domain={[0, 100]} unit="%" tickLine={false} axisLine={false} />
-                <YAxis
-                  type="category"
-                  dataKey="name"
-                  tickLine={false}
-                  axisLine={false}
-                  width={96}
-                />
-                <ChartTooltip content={<ChartTooltipContent />} />
-                <Bar dataKey="cpu" fill="var(--color-cpu)" radius={4} maxBarSize={40} />
-                <Bar dataKey="memory" fill="var(--color-memory)" radius={4} maxBarSize={40} />
-              </BarChart>
-            </ChartContainer>
-          )}
-        </CardContent>
-      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        {canInstances ? (
+          <Card>
+            <CardHeader className="border-b">
+              <CardTitle>{t("dashboard:stateBreakdown.title")}</CardTitle>
+              <CardDescription>{t("dashboard:stateBreakdown.description")}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {instances.isPending ? (
+                <Skeleton className="h-48" />
+              ) : instances.isError ? (
+                <ErrorAlert error={instances.error} />
+              ) : stateSlices.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("dashboard:stateBreakdown.empty")}
+                </p>
+              ) : (
+                <div className="flex items-center gap-4">
+                  <ChartContainer
+                    config={stateConfig}
+                    className="h-44 w-44 shrink-0"
+                    role="img"
+                    aria-label={t("dashboard:stateBreakdown.title")}
+                  >
+                    <PieChart>
+                      <ChartTooltip content={<ChartTooltipContent nameKey="key" />} />
+                      <Pie
+                        data={stateSlices}
+                        dataKey="count"
+                        nameKey="key"
+                        innerRadius={44}
+                        outerRadius={70}
+                        strokeWidth={2}
+                      >
+                        {stateSlices.map((s) => (
+                          <Cell key={s.key} fill={s.fill} />
+                        ))}
+                      </Pie>
+                    </PieChart>
+                  </ChartContainer>
+                  <ul className="flex min-w-0 flex-1 flex-col gap-2 text-xs">
+                    {stateSlices.map((s) => (
+                      <li key={s.key} className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span
+                            className="size-2.5 shrink-0 rounded-xs"
+                            style={{ backgroundColor: s.fill }}
+                          />
+                          <span className="truncate text-muted-foreground">
+                            {t(`dashboard:stateBreakdown.${s.key}` as never)}
+                          </span>
+                        </span>
+                        <span className="font-medium tabular-nums">{formatNumber(s.count)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        ) : null}
+
+        <Card className={cn(!canInstances && "lg:col-span-2")}>
+          <CardHeader className="border-b">
+            <CardTitle>{t("dashboard:capacity.title")}</CardTitle>
+            <CardDescription>{t("dashboard:capacity.description")}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {nodes.isPending ? (
+              <Skeleton className="h-48" />
+            ) : capacity.length === 0 ? (
+              <p className="text-xs text-muted-foreground">{t("dashboard:capacity.empty")}</p>
+            ) : (
+              <ChartContainer
+                config={capacityConfig}
+                className="h-48 w-full"
+                role="img"
+                aria-label={t("dashboard:capacity.title")}
+              >
+                <BarChart data={capacity} layout="vertical">
+                  <CartesianGrid horizontal={false} />
+                  <XAxis
+                    type="number"
+                    domain={[0, 100]}
+                    unit="%"
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="name"
+                    tickLine={false}
+                    axisLine={false}
+                    width={96}
+                  />
+                  <ChartTooltip content={<ChartTooltipContent />} />
+                  <Bar dataKey="cpu" fill="var(--color-cpu)" radius={4} maxBarSize={40} />
+                  <Bar dataKey="memory" fill="var(--color-memory)" radius={4} maxBarSize={40} />
+                </BarChart>
+              </ChartContainer>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="border-b">
+            <CardTitle>{t("dashboard:systemStatus.title")}</CardTitle>
+            <CardDescription>{t("dashboard:systemStatus.description")}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {systemStatus.isPending ? (
+              <div className="flex flex-col gap-3">
+                {Array.from({ length: 4 }, (_, i) => (
+                  <Skeleton key={i} className="h-7" />
+                ))}
+              </div>
+            ) : systemStatus.isError ? (
+              <ErrorAlert error={systemStatus.error} />
+            ) : (
+              <ul
+                className="flex flex-col divide-y text-sm"
+                aria-label={t("dashboard:systemStatus.title")}
+              >
+                {(systemStatus.data?.items ?? []).map((item) => (
+                  <li
+                    key={item.key}
+                    className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex min-w-0 flex-col">
+                      <span className="truncate font-medium">
+                        {t(`dashboard:systemStatus.items.${item.key}`)}
+                      </span>
+                      {item.ready_count !== undefined && item.total_count !== undefined ? (
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {t("dashboard:systemStatus.readyCount", {
+                            ready: item.ready_count,
+                            total: item.total_count,
+                          })}
+                        </span>
+                      ) : null}
+                    </div>
+                    <StatusBadge kind="systemComponent" status={item.status} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <DashboardFeeds tenant={tenant} />
     </div>
   );
 }
 
-function Metric({ label, value, hint, loading, bad, to, tenant }: MetricProps) {
+function Metric({
+  icon: Icon,
+  label,
+  value,
+  hint,
+  loading,
+  bad,
+  to,
+  tenant,
+  className,
+}: MetricProps) {
   const body = (
-    <Card className={cn("h-full", to && "transition-colors hover:bg-muted/40")}>
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        {loading ? (
-          <Skeleton className="h-7 w-20" />
-        ) : (
-          <CardTitle className="text-2xl tabular-nums">{value}</CardTitle>
-        )}
-        {loading ? null : (
-          <p className={cn("text-xs text-muted-foreground", bad && "text-warning-foreground")}>
+    <div
+      className={cn(
+        "flex h-full flex-col gap-5 bg-card p-5",
+        to && "transition-colors hover:bg-muted/40",
+      )}
+    >
+      <div className="flex items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+          <Icon className="size-5" />
+        </span>
+        <span className="text-sm font-medium">{label}</span>
+      </div>
+      {loading ? (
+        <Skeleton className="h-8 w-24" />
+      ) : (
+        <div className="flex items-end justify-between gap-3">
+          <span className="text-3xl font-semibold tracking-tight tabular-nums">{value}</span>
+          <span
+            className={cn(
+              "text-right text-xs text-muted-foreground",
+              bad && "text-warning-foreground",
+            )}
+          >
             {hint}
-          </p>
-        )}
-      </CardHeader>
-    </Card>
+          </span>
+        </div>
+      )}
+    </div>
   );
   return to && tenant ? (
-    <Link to={to} params={{ tenantSlug: tenant }}>
+    <Link to={to} params={{ tenantSlug: tenant }} className={cn("h-full bg-card", className)}>
       {body}
     </Link>
   ) : (
-    body
+    <div className={cn("h-full bg-card", className)}>{body}</div>
   );
 }

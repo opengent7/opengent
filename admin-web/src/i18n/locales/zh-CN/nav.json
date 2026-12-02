@@ -1,14 +1,16 @@
 {
   "groups": {
-    "workspace": "工作区",
-    "config": "配置",
-    "governance": "治理",
+    "workspace": "工作台",
     "platform": "平台管理",
-    "resources": "资源",
     "tenancy": "租户与用户",
     "capacity": "套餐与资源",
     "runtime": "Agent 与运行时",
-    "system": "安全与系统"
+    "system": "安全与系统",
+    "agentResources": "智能体资源",
+    "organization": "组织与权限",
+    "records": "记录与统计",
+    "environment": "运行与环境",
+    "tenantSystem": "系统设置"
   },
   "items": {
     "usage": "用量",

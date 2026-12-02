@@ -1351,8 +1351,74 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           wake_count: i === days - 1 ? 4 : 1,
           wake_duration_ms: 6000 * (i === days - 1 ? 4 : 1),
           wake_duration_count: i === days - 1 ? 4 : 1,
+          wake_failed_count: 0,
         };
       });
+      return json(route, 200, { items });
+    }
+    if (key === "GET /system-status") {
+      if (opts.persona !== "tenantAdmin" && opts.persona !== "superAdmin") {
+        return error(route, 403, "PERMISSION_DENIED");
+      }
+      const ready = state.targets.filter((t) => t.status === "ready").length;
+      return json(route, 200, {
+        status: ready === state.targets.length ? "ok" : "degraded",
+        checked_at: now,
+        items: [
+          { key: "platform", status: "ok" },
+          {
+            key: "targets",
+            status: ready === state.targets.length ? "ok" : "degraded",
+            ready_count: ready,
+            total_count: state.targets.length,
+          },
+          { key: "model_gateway", status: "ok" },
+          { key: "egress", status: "ok" },
+        ],
+      });
+    }
+    if (key === "GET /operations") {
+      if (
+        opts.persona !== "tenantAdmin" &&
+        opts.persona !== "superAdmin" &&
+        opts.persona !== "projectAdmin"
+      ) {
+        return error(route, 403, "PERMISSION_DENIED");
+      }
+      const actorType = url.searchParams.get("actor_type");
+      const status = url.searchParams.get("status");
+      const seed = [
+        {
+          id: "op_seed_wake",
+          project_id: "prj_web",
+          instance_id: "ins_bob-dev",
+          instance_name: "bob-dev",
+          type: "wake",
+          status: "succeeded",
+          actor_type: "user",
+          requested_by: "usr_2",
+          error_code: "",
+          error_message: "",
+          created_at: now,
+          finished_at: now,
+        },
+        {
+          id: "op_seed_idle",
+          project_id: "prj_web",
+          instance_id: "ins_alice-api",
+          instance_name: "alice-api",
+          type: "hibernate",
+          status: "succeeded",
+          actor_type: "system",
+          error_code: "",
+          error_message: "",
+          created_at: now,
+          finished_at: now,
+        },
+      ];
+      const items = seed.filter(
+        (o) => (!actorType || o.actor_type === actorType) && (!status || o.status === status),
+      );
       return json(route, 200, { items });
     }
     if (key === "GET /audit-logs") {
@@ -2738,6 +2804,94 @@ function platformRoute(
     if (av[2] === "publish") v.channel = b?.channel;
     if (av[2] === "block") v.blocked_reason = b?.reason ?? "";
     return ok(v);
+  }
+  if (key === "GET /platform/overview") {
+    const days = Number(url.searchParams.get("days") ?? "7");
+    const byState: Record<string, number> = {};
+    let runningCpu = 0;
+    let runningMem = 0;
+    for (const inst of state.instances) {
+      if (inst.state === "purged") continue;
+      byState[inst.state] = (byState[inst.state] ?? 0) + 1;
+      if (inst.state === "running") {
+        runningCpu += inst.resources.cpu_millis;
+        runningMem += inst.resources.memory_bytes;
+      }
+    }
+    const instTotal = Object.values(byState).reduce((a, b) => a + b, 0);
+    const allNodes = Object.values(state.nodes).flat();
+    const daily = Array.from({ length: days }, (_, idx) => {
+      const d = new Date(Date.now() - (days - 1 - idx) * 86_400_000).toISOString().slice(0, 10);
+      return {
+        date: d,
+        instance_running_seconds: (idx + 2) * 3600,
+        vcpu_seconds: (idx + 2) * 7200,
+        memory_gib_seconds: (idx + 2) * 14_400,
+        storage_gib_hours: 48,
+        wake_count: idx === days - 1 ? 6 : 2,
+        wake_duration_ms: idx === days - 1 ? 9000 : 3000,
+        wake_duration_count: idx === days - 1 ? 5 : 2,
+        wake_failed_count: idx === days - 1 ? 1 : 0,
+      };
+    });
+    return ok({
+      counts: {
+        tenants_total: state.tenants.length,
+        tenants_active: state.tenants.filter((t) => t.status === "active").length,
+        tenants_suspended: state.tenants.filter((t) => t.status === "suspended").length,
+        tenants_deleting: state.tenants.filter((t) => t.status === "deleting").length,
+        signup_requests_pending: state.signupRequests.filter((r) => r.status === "pending_approval")
+          .length,
+        projects_total: state.projects.length + 1,
+        projects_active: state.projects.filter((p) => p.status === "active").length,
+        users_total: state.members.length + 1,
+        users_active: state.members.filter((m) => m.status === "active").length + 1,
+      },
+      instances: {
+        total: instTotal,
+        by_state: byState,
+        running_cpu_millis: runningCpu,
+        running_memory_bytes: runningMem,
+      },
+      targets: {
+        tenant_targets_total: state.targets.length,
+        tenant_targets_ready: state.targets.filter((t) => t.status === "ready").length,
+        tenant_nodes_total: allNodes.length,
+        tenant_nodes_ready: allNodes.filter((n) => n.status === "ready").length,
+        pool_targets_total: 1,
+        pool_targets_ready: 1,
+        pool_nodes_total: 1,
+        pool_nodes_ready: 1,
+      },
+      image_builds: { active: 0, failed_24h: 0 },
+      daily,
+      top_tenants: state.tenants.map((t, idx) => ({
+        id: String(t.id),
+        slug: String(t.slug),
+        name: String(t.name),
+        status: String(t.status),
+        projects_count: idx === 0 ? state.projects.length : 1,
+        instances_total: idx === 0 ? instTotal : 0,
+        running_instances: idx === 0 ? (byState.running ?? 0) : 0,
+        running_cpu_millis: idx === 0 ? runningCpu : 0,
+        running_memory_bytes: idx === 0 ? runningMem : 0,
+        created_at: String(t.created_at ?? now),
+      })),
+      system_status: {
+        status: "ok",
+        checked_at: now,
+        items: [
+          { key: "database", status: "ok" },
+          { key: "queue", status: "ok" },
+          { key: "tunnel", status: "ok" },
+          { key: "model_gateway", status: "ok" },
+          { key: "object_store", status: "ok" },
+          { key: "registry", status: "ok" },
+          { key: "image_build", status: "ok" },
+          { key: "pool_targets", status: "ok", ready_count: 1, total_count: 1 },
+        ],
+      },
+    });
   }
   if (key === "GET /platform/projects") {
     const q = url.searchParams.get("q") ?? "";

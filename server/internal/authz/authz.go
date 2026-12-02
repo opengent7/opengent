@@ -289,6 +289,8 @@ const (
 	PlatformEnterTenantView PlatformAction = "platform.enter_tenant_view"
 	// PlatformManagePool 是把平台资源池的机器分配给租户或套餐（M6 R）。
 	PlatformManagePool PlatformAction = "platform.manage_pool"
+	// PlatformOverview 是查看跨租户的平台概览统计与底层组件状态（需求文档 §10.2.14）。
+	PlatformOverview PlatformAction = "platform.overview"
 )
 
 // CanPlatform 判定平台级动作。平台资源的存在不是秘密，因此非超级管理员返回 403 而不是 404。
