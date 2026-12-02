@@ -8,6 +8,7 @@ from typing import (
     Optional,
     TextIO,
     TypeVar,
+    Union,
     cast,
 )
 
@@ -33,6 +34,8 @@ class DailyUsage:
             wake_count (float):
             wake_duration_ms (float): 当日成功唤醒操作的耗时总和（毫秒）
             wake_duration_count (int): 当日有耗时数据的成功唤醒次数；为零时平均耗时未知
+            wake_failed_count (Union[Unset, int]): 当日结束且非用户取消（`status=failed` 且 `error_code<>CANCELLED`）的唤醒失败次数；缺省为 0
+                Default: 0.
      """
 
     date: datetime.date
@@ -43,6 +46,7 @@ class DailyUsage:
     wake_count: float
     wake_duration_ms: float
     wake_duration_count: int
+    wake_failed_count: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -66,6 +70,8 @@ class DailyUsage:
 
         wake_duration_count = self.wake_duration_count
 
+        wake_failed_count = self.wake_failed_count
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -79,6 +85,8 @@ class DailyUsage:
             "wake_duration_ms": wake_duration_ms,
             "wake_duration_count": wake_duration_count,
         })
+        if wake_failed_count is not UNSET:
+            field_dict["wake_failed_count"] = wake_failed_count
 
         return field_dict
 
@@ -106,6 +114,8 @@ class DailyUsage:
 
         wake_duration_count = d.pop("wake_duration_count")
 
+        wake_failed_count = d.pop("wake_failed_count", UNSET)
+
         daily_usage = cls(
             date=date,
             instance_running_seconds=instance_running_seconds,
@@ -115,6 +125,7 @@ class DailyUsage:
             wake_count=wake_count,
             wake_duration_ms=wake_duration_ms,
             wake_duration_count=wake_duration_count,
+            wake_failed_count=wake_failed_count,
         )
 
 

@@ -1,6 +1,6 @@
 # OpenGent Go SDK
 
-OpenGent 平台 API 的 Go 客户端（AGENTS.md §7），模块 `github.com/opengent7/opengent/sdk/go`，Go 1.26.9+（默认工具链 1.27.2）。最低版本随依赖安全修复提高，旧版 Go 调用方需要升级工具链。
+OpenGent 平台 API 的 Go 客户端（AGENTS.md §7），模块 `github.com/opengent7/opengent/sdk/go`，Go 1.26.9+（默认工具链 1.27.4）。最低版本随依赖安全修复提高，旧版 Go 调用方需要升级工具链。
 
 - 生成层 `gen/` 来自 `server/api/openapi.yaml`（oapi-codegen 客户端模式），不要手改。
 - `resources.gen.go`、`errorcodes.gen.go` 由 `server/internal/tools/gensdk` 生成。

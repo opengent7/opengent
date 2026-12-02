@@ -1,10 +1,18 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-10-26（"替换日志中的 Key 与令牌"识别的格式扩展到 URL 编码的 Key、`Authorization: Token`、AWS Secret Access Key、`password=` / `"password":` 等赋值与跨行的 PEM 私钥块，第 333 项）。此前 2026-10-25（"Agent CLI 来源"卡片中的管理员开关：允许租户覆盖、启动时等待下载、只拉取已验证的版本、不兼容时回退、镜像结构不合规时启动失败、删除不再引用的制品，确认事项 243、248、250–252、262）。此前同日（系统设置"实例日志"：替换日志中的 Key 与令牌，第 228 项）。此前同日（多架构 Runtime 镜像改用 `make runtime-image-multiarch`）。此前同日（"Agent CLI 来源"：arm64 机器的真实验收通过与切换建议）。此前同日（"Agent CLI 来源"：没有对象存储时不能改为"制品"、已改的标明不生效，没有发布版本的 Agent 不再提示，确认事项 271、276；同日"Agent CLI 来源"的真实测试机验收结果与切换建议；同日 Agent 目录的"拉取制品"、上传制品与"Agent CLI 来源"；同日 Runtime 版本列表的"兼容 Agent 范围"列；同日模型网关插件的“允许专属管理”开关）。此前 2026-10-24（系统设置中的"模型网关"与模型网关插件的"租户默认"、摘要不一致提示（D-084）；同日系统设置中的“沙箱实例”：强制重启的通知范围与提前提醒、启动时重新下发出站规则（D-084，确认事项 106、137）；同日系统设置的“沙箱平台驱动”：选择提供给租户的沙箱驱动；同日自定义镜像构建设置中的管理开关；同日系统设置中的"密钥环境变量"；同日系统设置的“公网中继”：平台入口选择权限与中继证书续期批准；套餐的“允许公网中继”）。此前 2026-10-21（M6 R：平台资源池页面；M6 A1 / A2：ACP Agent 目录、版本制品与 Runtime 能力）
-> 关联代码：admin-web/src/features/platform/、server/internal/service/relay_policy.go、admin-web/src/features/agents/、server/internal/service/catalog.go、server/internal/service/agent_artifact.go、server/internal/agentartifact/、admin-web/src/routes/_app/platform/、server/internal/service/runtime_verification.go、server/internal/oginit/selfcheck.go
+> 最后核对：2026-12-02（基线提交 13de2009；平台概览展示跨全部租户的全平台指标条、近 7 / 30 天跨租户运行趋势与唤醒成功率、各租户实例与资源排行、平台底层组件明细状态及治理待办）。此前 2026-10-26（"替换日志中的 Key 与令牌"识别的格式扩展到 URL 编码的 Key、`Authorization: Token`、AWS Secret Access Key、`password=` / `"password":` 等赋值与跨行的 PEM 私钥块，第 333 项）。此前 2026-10-25（"Agent CLI 来源"卡片中的管理员开关：允许租户覆盖、启动时等待下载、只拉取已验证的版本、不兼容时回退、镜像结构不合规时启动失败、删除不再引用的制品，确认事项 243、248、250–252、262）。此前同日（系统设置"实例日志"：替换日志中的 Key 与令牌，第 228 项）。此前同日（多架构 Runtime 镜像改用 `make runtime-image-multiarch`）。此前同日（"Agent CLI 来源"：arm64 机器的真实验收通过与切换建议）。此前同日（"Agent CLI 来源"：没有对象存储时不能改为"制品"、已改的标明不生效，没有发布版本的 Agent 不再提示，确认事项 271、276；同日"Agent CLI 来源"的真实测试机验收结果与切换建议；同日 Agent 目录的"拉取制品"、上传制品与"Agent CLI 来源"；同日 Runtime 版本列表的"兼容 Agent 范围"列；同日模型网关插件的“允许专属管理”开关）。此前 2026-10-24（系统设置中的"模型网关"与模型网关插件的"租户默认"、摘要不一致提示（D-084）；同日系统设置中的“沙箱实例”：强制重启的通知范围与提前提醒、启动时重新下发出站规则（D-084，确认事项 106、137）；同日系统设置的“沙箱平台驱动”：选择提供给租户的沙箱驱动；同日自定义镜像构建设置中的管理开关；同日系统设置中的"密钥环境变量"；同日系统设置的“公网中继”：平台入口选择权限与中继证书续期批准；套餐的“允许公网中继”）。此前 2026-10-21（M6 R：平台资源池页面；M6 A1 / A2：ACP Agent 目录、版本制品与 Runtime 能力）
+> 关联代码：admin-web/src/features/platform/、server/internal/service/platform_overview.go、server/internal/service/relay_policy.go、admin-web/src/features/agents/、server/internal/service/catalog.go、server/internal/service/agent_artifact.go、server/internal/agentartifact/、admin-web/src/routes/_app/platform/、server/internal/service/runtime_verification.go、server/internal/oginit/selfcheck.go
 
 平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。部署与首次登录见 `ops-deploy-compose.md`；租户内的日常管理见 `guide-admin-tenant.md`。
+
+## 平台概览
+
+**平台概览**（`/admin/platform`）汇总跨全部非系统租户的全平台运行状态（只读聚合统计，不产生跨租户列表查询审计）：
+
+- **全平台指标条**：租户总数（正常 / 已暂停）、全平台项目与活跃用户数、全平台实例总数（运行 / 休眠 / 停止）、全平台运行中实例的 vCPU / 内存占用与执行目标就绪数、默认 Runtime 版本与平台 Agent 目录数。
+- **跨租户运行趋势与平台告警**：支持近 7 天 / 近 30 天切换的全平台实例运行小时柱状图（含今日全平台唤醒次数、区间平均唤醒耗时与唤醒成功率）；右侧集中列出无默认 Runtime、被拉黑的 Runtime 版本、已暂停租户、待审批新租户注册申请、底层组件降级、未就绪执行目标、失败实例与近 24 小时失败的自定义镜像构建。
+- **实例分布、租户排行与底层组件明细**：全平台实例状态环形图、按运行与总实例排序的前 6 个租户资源占用排行，以及平台底层组件状态明细（控制面数据库、生命周期任务队列、隧道接入网关、模型网关、对象存储、内置镜像仓库、镜像构建服务、平台资源池；租户区的概览只展示隔离后的"平台服务"汇总项，不暴露这些底层组件）。底部三栏展示注册审批待办、Runtime 版本状态与 Agent 目录 / 构建队列摘要。
 
 ## 上线前的准备
 

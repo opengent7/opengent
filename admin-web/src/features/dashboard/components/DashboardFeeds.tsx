@@ -1,0 +1,279 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import {
+  ArrowRightIcon,
+  BlocksIcon,
+  CircleCheckIcon,
+  CircleXIcon,
+  PlugIcon,
+  ServerCogIcon,
+} from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { StatusBadge } from "~/components/StatusBadge";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Skeleton } from "~/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { useCan } from "~/features/access/useCan";
+import { useAuditActionLabel, useAuditResourceTypeLabel } from "~/features/audit/actionLabels";
+import { auditQuery } from "~/features/audit/api";
+import { mcpQuery, pluginsQuery, skillsQuery } from "~/features/capabilities/api";
+import { dashboardOperationsQuery } from "~/features/dashboard/api";
+import { useMemberNames } from "~/features/projects/api";
+import { formatRelative } from "~/lib/format";
+
+type FeedsProps = { tenant: string };
+type FeedCardProps = {
+  title: string;
+  more?: ReactNode;
+  loading: boolean;
+  error: unknown;
+  empty: boolean;
+  children: ReactNode;
+};
+
+const LIMIT = 6;
+const byUpdated = (a: { updated_at: string }, b: { updated_at: string }) =>
+  b.updated_at.localeCompare(a.updated_at);
+
+/** 概览底部三栏：最近任务、最近更新的能力条目、最新动态；无权限的栏目不显示。 */
+export function DashboardFeeds({ tenant }: FeedsProps) {
+  const canInstances = useCan("instances.view");
+  const canCaps = useCan("capabilities.view");
+  const canAudit = useCan("audit.view");
+  return (
+    <div className="grid gap-5 lg:grid-cols-3">
+      {canInstances ? <RecentTasks tenant={tenant} /> : null}
+      {canCaps ? <RecentCapabilities tenant={tenant} /> : null}
+      {canAudit ? <RecentActivity tenant={tenant} /> : null}
+    </div>
+  );
+}
+
+function FeedCard({ title, more, loading, error, empty, children }: FeedCardProps) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <Card className="gap-0 py-0">
+      <CardHeader className="border-b py-4">
+        <CardTitle>{title}</CardTitle>
+        {more ? <CardAction>{more}</CardAction> : null}
+      </CardHeader>
+      <CardContent className="px-0">
+        {loading ? (
+          <div className="flex flex-col gap-3 p-5">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-9" />
+            ))}
+          </div>
+        ) : error ? (
+          <div className="p-5">
+            <ErrorAlert error={error} />
+          </div>
+        ) : empty ? (
+          <p className="p-5 text-xs text-muted-foreground">{t("feeds.empty")}</p>
+        ) : (
+          <ul className="divide-y">{children}</ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+type MoreLinkProps = {
+  to: "/t/$tenantSlug/instances" | "/t/$tenantSlug/capabilities" | "/t/$tenantSlug/audit";
+  tenant: string;
+  children: ReactNode;
+};
+
+function MoreLink({ to, tenant, children }: MoreLinkProps) {
+  return (
+    <Link
+      to={to}
+      params={{ tenantSlug: tenant }}
+      className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+    >
+      {children}
+      <ArrowRightIcon className="size-3.5" />
+    </Link>
+  );
+}
+
+function RecentTasks({ tenant }: FeedsProps) {
+  const { t, i18n } = useTranslation(["dashboard", "instances"]);
+  const [scope, setScope] = useState<"user" | "all">("user");
+  const q = useQuery(dashboardOperationsQuery(tenant, scope === "user" ? "user" : undefined));
+  const items = (q.data?.items ?? []).slice(0, LIMIT);
+  const members = useMemberNames(
+    tenant,
+    items
+      .filter((op) => op.actor_type !== "system" && op.requested_by)
+      .map((op) => op.requested_by!),
+  );
+  const opTypeLabel = (type: string) => {
+    const key = `instances:operation.types.${type}`;
+    return i18n.exists(key) ? t(key as never) : type;
+  };
+  return (
+    <FeedCard
+      title={t("dashboard:feeds.tasks")}
+      loading={q.isPending}
+      error={q.error}
+      empty={items.length === 0}
+      more={
+        <div className="flex items-center gap-2.5">
+          <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-label={t("dashboard:feeds.taskScope.label")}
+            value={[scope]}
+            onValueChange={(v) => {
+              if (v[0] === "user" || v[0] === "all") setScope(v[0]);
+            }}
+          >
+            <ToggleGroupItem value="user" className="h-6 px-2 text-xs">
+              {t("dashboard:feeds.taskScope.user")}
+            </ToggleGroupItem>
+            <ToggleGroupItem value="all" className="h-6 px-2 text-xs">
+              {t("dashboard:feeds.taskScope.all")}
+            </ToggleGroupItem>
+          </ToggleGroup>
+          <MoreLink to="/t/$tenantSlug/instances" tenant={tenant}>
+            {t("dashboard:feeds.viewAll")}
+          </MoreLink>
+        </div>
+      }
+    >
+      {items.map((op) => {
+        const actor =
+          op.actor_type === "system"
+            ? t("instances:activity.system")
+            : op.requested_by
+              ? members.name(op.requested_by)
+              : "";
+        return (
+          <li key={op.id}>
+            <Link
+              to="/t/$tenantSlug/operations/$operationId"
+              params={{ tenantSlug: tenant, operationId: op.id }}
+              className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-muted/40"
+            >
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-sm font-medium">
+                  {opTypeLabel(op.type)} · {op.instance_name || op.instance_id}
+                </span>
+                {actor ? (
+                  <span className="truncate text-xs text-muted-foreground">{actor}</span>
+                ) : null}
+              </div>
+              <StatusBadge kind="operation" status={op.status} />
+              <span className="w-20 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+                {formatRelative(op.created_at)}
+              </span>
+            </Link>
+          </li>
+        );
+      })}
+    </FeedCard>
+  );
+}
+
+function RecentCapabilities({ tenant }: FeedsProps) {
+  const { t } = useTranslation(["dashboard", "nav"]);
+  const skills = useQuery(skillsQuery(tenant));
+  const mcp = useQuery(mcpQuery(tenant));
+  const plugins = useQuery(pluginsQuery(tenant));
+  const items = [
+    ...(skills.data?.items ?? []).map((x) => ({ ...x, kind: "skill" as const, icon: BlocksIcon })),
+    ...(mcp.data?.items ?? []).map((x) => ({ ...x, kind: "mcp" as const, icon: ServerCogIcon })),
+    ...(plugins.data?.items ?? []).map((x) => ({ ...x, kind: "plugin" as const, icon: PlugIcon })),
+  ]
+    .sort(byUpdated)
+    .slice(0, LIMIT);
+  return (
+    <FeedCard
+      title={t("dashboard:feeds.capabilities")}
+      loading={skills.isPending || mcp.isPending || plugins.isPending}
+      error={skills.error ?? mcp.error ?? plugins.error}
+      empty={items.length === 0}
+      more={
+        <MoreLink to="/t/$tenantSlug/capabilities" tenant={tenant}>
+          {t("dashboard:feeds.viewAll")}
+        </MoreLink>
+      }
+    >
+      {items.map((c) => (
+        <li key={c.id} className="flex items-center gap-3 px-5 py-3">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+            <c.icon className="size-4" />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-medium">{c.name}</span>
+            <span className="truncate text-xs text-muted-foreground">
+              {c.description || t(`dashboard:feeds.kind.${c.kind}`)}
+            </span>
+          </div>
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {formatRelative(c.updated_at)}
+          </span>
+        </li>
+      ))}
+    </FeedCard>
+  );
+}
+
+function RecentActivity({ tenant }: FeedsProps) {
+  const { t } = useTranslation(["dashboard", "audit"]);
+  const actionLabel = useAuditActionLabel();
+  const resourceTypeLabel = useAuditResourceTypeLabel();
+  const q = useQuery(auditQuery(tenant, { range: "7d" }));
+  const items = (q.data?.items ?? []).slice(0, LIMIT);
+  const members = useMemberNames(
+    tenant,
+    items.filter((e) => e.actor_type !== "system").map((e) => e.actor_id),
+  );
+  return (
+    <FeedCard
+      title={t("dashboard:feeds.activity")}
+      loading={q.isPending}
+      error={q.error}
+      empty={items.length === 0}
+      more={
+        <MoreLink to="/t/$tenantSlug/audit" tenant={tenant}>
+          {t("dashboard:feeds.viewAll")}
+        </MoreLink>
+      }
+    >
+      {items.map((log) => {
+        const actor = log.actor_type === "system" ? t("audit:system") : members.name(log.actor_id);
+        const ok = log.result === "success";
+        return (
+          <li key={log.id} className="flex items-start gap-3 px-5 py-3">
+            {ok ? (
+              <CircleCheckIcon
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+              />
+            ) : (
+              <CircleXIcon
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-error-foreground"
+              />
+            )}
+            <span className="sr-only">{t(`audit:results.${log.result}`)}</span>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-sm font-medium">{actionLabel(log.action)}</span>
+              <span className="truncate text-xs text-muted-foreground">
+                {resourceTypeLabel(log.resource_type)} · {actor}
+              </span>
+            </div>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              {formatRelative(log.created_at)}
+            </span>
+          </li>
+        );
+      })}
+    </FeedCard>
+  );
+}

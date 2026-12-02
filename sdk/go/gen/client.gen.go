@@ -5121,6 +5121,27 @@ func (e PlatformProjectStatus) Valid() bool {
 	}
 }
 
+// Defines values for PlatformTenantUsageSummaryStatus.
+const (
+	PlatformTenantUsageSummaryStatusActive    PlatformTenantUsageSummaryStatus = "active"
+	PlatformTenantUsageSummaryStatusDeleting  PlatformTenantUsageSummaryStatus = "deleting"
+	PlatformTenantUsageSummaryStatusSuspended PlatformTenantUsageSummaryStatus = "suspended"
+)
+
+// Valid indicates whether the value is a known member of the PlatformTenantUsageSummaryStatus enum.
+func (e PlatformTenantUsageSummaryStatus) Valid() bool {
+	switch e {
+	case PlatformTenantUsageSummaryStatusActive:
+		return true
+	case PlatformTenantUsageSummaryStatusDeleting:
+		return true
+	case PlatformTenantUsageSummaryStatusSuspended:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlatformUserStatus.
 const (
 	PlatformUserStatusActive   PlatformUserStatus = "active"
@@ -6444,6 +6465,30 @@ func (e SnapshotType) Valid() bool {
 	}
 }
 
+// Defines values for SystemComponentStatus.
+const (
+	SystemComponentStatusDegraded SystemComponentStatus = "degraded"
+	SystemComponentStatusDisabled SystemComponentStatus = "disabled"
+	SystemComponentStatusOk       SystemComponentStatus = "ok"
+	SystemComponentStatusUnknown  SystemComponentStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the SystemComponentStatus enum.
+func (e SystemComponentStatus) Valid() bool {
+	switch e {
+	case SystemComponentStatusDegraded:
+		return true
+	case SystemComponentStatusDisabled:
+		return true
+	case SystemComponentStatusOk:
+		return true
+	case SystemComponentStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SystemSettingsDefaultLocale.
 const (
 	SystemSettingsDefaultLocaleEnUS SystemSettingsDefaultLocale = "en-US"
@@ -6474,6 +6519,51 @@ func (e SystemSettingsUpdateDefaultLocale) Valid() bool {
 	case SystemSettingsUpdateDefaultLocaleEnUS:
 		return true
 	case SystemSettingsUpdateDefaultLocaleZhCN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SystemStatusItemKey.
+const (
+	SystemStatusItemKeyDatabase     SystemStatusItemKey = "database"
+	SystemStatusItemKeyEgress       SystemStatusItemKey = "egress"
+	SystemStatusItemKeyImageBuild   SystemStatusItemKey = "image_build"
+	SystemStatusItemKeyModelGateway SystemStatusItemKey = "model_gateway"
+	SystemStatusItemKeyObjectStore  SystemStatusItemKey = "object_store"
+	SystemStatusItemKeyPlatform     SystemStatusItemKey = "platform"
+	SystemStatusItemKeyPoolTargets  SystemStatusItemKey = "pool_targets"
+	SystemStatusItemKeyQueue        SystemStatusItemKey = "queue"
+	SystemStatusItemKeyRegistry     SystemStatusItemKey = "registry"
+	SystemStatusItemKeyTargets      SystemStatusItemKey = "targets"
+	SystemStatusItemKeyTunnel       SystemStatusItemKey = "tunnel"
+)
+
+// Valid indicates whether the value is a known member of the SystemStatusItemKey enum.
+func (e SystemStatusItemKey) Valid() bool {
+	switch e {
+	case SystemStatusItemKeyDatabase:
+		return true
+	case SystemStatusItemKeyEgress:
+		return true
+	case SystemStatusItemKeyImageBuild:
+		return true
+	case SystemStatusItemKeyModelGateway:
+		return true
+	case SystemStatusItemKeyObjectStore:
+		return true
+	case SystemStatusItemKeyPlatform:
+		return true
+	case SystemStatusItemKeyPoolTargets:
+		return true
+	case SystemStatusItemKeyQueue:
+		return true
+	case SystemStatusItemKeyRegistry:
+		return true
+	case SystemStatusItemKeyTargets:
+		return true
+	case SystemStatusItemKeyTunnel:
 		return true
 	default:
 		return false
@@ -8325,6 +8415,48 @@ func (e ListMyLlmUsageRequestsParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListOperationsParamsStatus.
+const (
+	ListOperationsParamsStatusFailed    ListOperationsParamsStatus = "failed"
+	ListOperationsParamsStatusPending   ListOperationsParamsStatus = "pending"
+	ListOperationsParamsStatusRunning   ListOperationsParamsStatus = "running"
+	ListOperationsParamsStatusSucceeded ListOperationsParamsStatus = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the ListOperationsParamsStatus enum.
+func (e ListOperationsParamsStatus) Valid() bool {
+	switch e {
+	case ListOperationsParamsStatusFailed:
+		return true
+	case ListOperationsParamsStatusPending:
+		return true
+	case ListOperationsParamsStatusRunning:
+		return true
+	case ListOperationsParamsStatusSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListOperationsParamsActorType.
+const (
+	ListOperationsParamsActorTypeSystem ListOperationsParamsActorType = "system"
+	ListOperationsParamsActorTypeUser   ListOperationsParamsActorType = "user"
+)
+
+// Valid indicates whether the value is a known member of the ListOperationsParamsActorType enum.
+func (e ListOperationsParamsActorType) Valid() bool {
+	switch e {
+	case ListOperationsParamsActorTypeSystem:
+		return true
+	case ListOperationsParamsActorTypeUser:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListPlatformAuditLogsParamsResult.
 const (
 	ListPlatformAuditLogsParamsResultFailure ListPlatformAuditLogsParamsResult = "failure"
@@ -10061,6 +10193,9 @@ type DailyUsage struct {
 
 	// WakeDurationMs 当日成功唤醒操作的耗时总和（毫秒）
 	WakeDurationMs float64 `json:"wake_duration_ms"`
+
+	// WakeFailedCount 当日结束且非用户取消（`status=failed` 且 `error_code<>CANCELLED`）的唤醒失败次数；缺省为 0
+	WakeFailedCount *int64 `json:"wake_failed_count,omitempty"`
 }
 
 // DailyUsageList defines model for DailyUsageList.
@@ -13383,6 +13518,10 @@ type Operation struct {
 	Id           string     `json:"id"`
 	InstanceId   string     `json:"instance_id"`
 
+	// InstanceName 实例名称（`listOperations` 列表返回）
+	InstanceName *string `json:"instance_name,omitempty"`
+	ProjectId    *string `json:"project_id,omitempty"`
+
 	// RequestedBy 发起操作的用户（`actor_type=user` 且用户仍存在时）
 	RequestedBy *string `json:"requested_by,omitempty"`
 
@@ -13541,6 +13680,56 @@ type PlatformImageBuildList struct {
 	NextPageToken *string              `json:"next_page_token,omitempty"`
 }
 
+// PlatformOverview defines model for PlatformOverview.
+type PlatformOverview struct {
+	Counts       PlatformOverviewCounts       `json:"counts"`
+	Daily        []DailyUsage                 `json:"daily"`
+	ImageBuilds  PlatformOverviewImageBuilds  `json:"image_builds"`
+	Instances    PlatformOverviewInstances    `json:"instances"`
+	SystemStatus SystemStatus                 `json:"system_status"`
+	Targets      PlatformOverviewTargets      `json:"targets"`
+	TopTenants   []PlatformTenantUsageSummary `json:"top_tenants"`
+}
+
+// PlatformOverviewCounts defines model for PlatformOverviewCounts.
+type PlatformOverviewCounts struct {
+	ProjectsActive        int `json:"projects_active"`
+	ProjectsTotal         int `json:"projects_total"`
+	SignupRequestsPending int `json:"signup_requests_pending"`
+	TenantsActive         int `json:"tenants_active"`
+	TenantsDeleting       int `json:"tenants_deleting"`
+	TenantsSuspended      int `json:"tenants_suspended"`
+	TenantsTotal          int `json:"tenants_total"`
+	UsersActive           int `json:"users_active"`
+	UsersTotal            int `json:"users_total"`
+}
+
+// PlatformOverviewImageBuilds defines model for PlatformOverviewImageBuilds.
+type PlatformOverviewImageBuilds struct {
+	Active    int `json:"active"`
+	Failed24h int `json:"failed_24h"`
+}
+
+// PlatformOverviewInstances defines model for PlatformOverviewInstances.
+type PlatformOverviewInstances struct {
+	ByState            map[string]int `json:"by_state"`
+	RunningCpuMillis   int64          `json:"running_cpu_millis"`
+	RunningMemoryBytes int64          `json:"running_memory_bytes"`
+	Total              int            `json:"total"`
+}
+
+// PlatformOverviewTargets defines model for PlatformOverviewTargets.
+type PlatformOverviewTargets struct {
+	PoolNodesReady     int `json:"pool_nodes_ready"`
+	PoolNodesTotal     int `json:"pool_nodes_total"`
+	PoolTargetsReady   int `json:"pool_targets_ready"`
+	PoolTargetsTotal   int `json:"pool_targets_total"`
+	TenantNodesReady   int `json:"tenant_nodes_ready"`
+	TenantNodesTotal   int `json:"tenant_nodes_total"`
+	TenantTargetsReady int `json:"tenant_targets_ready"`
+	TenantTargetsTotal int `json:"tenant_targets_total"`
+}
+
 // PlatformProject defines model for PlatformProject.
 type PlatformProject struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -13565,6 +13754,23 @@ type PlatformProjectList struct {
 	Items         []PlatformProject `json:"items"`
 	NextPageToken *string           `json:"next_page_token,omitempty"`
 }
+
+// PlatformTenantUsageSummary defines model for PlatformTenantUsageSummary.
+type PlatformTenantUsageSummary struct {
+	CreatedAt          time.Time                        `json:"created_at"`
+	Id                 string                           `json:"id"`
+	InstancesTotal     int                              `json:"instances_total"`
+	Name               string                           `json:"name"`
+	ProjectsCount      int                              `json:"projects_count"`
+	RunningCpuMillis   int64                            `json:"running_cpu_millis"`
+	RunningInstances   int                              `json:"running_instances"`
+	RunningMemoryBytes int64                            `json:"running_memory_bytes"`
+	Slug               string                           `json:"slug"`
+	Status             PlatformTenantUsageSummaryStatus `json:"status"`
+}
+
+// PlatformTenantUsageSummaryStatus defines model for PlatformTenantUsageSummary.Status.
+type PlatformTenantUsageSummaryStatus string
 
 // PlatformUser defines model for PlatformUser.
 type PlatformUser struct {
@@ -15012,6 +15218,9 @@ type SyncBackendCostsRequest struct {
 	To *openapi_types.Date `json:"to,omitempty"`
 }
 
+// SystemComponentStatus 组件或检查项状态：正常、降级、未启用（或未接入）、未知
+type SystemComponentStatus string
+
 // SystemSettings defines model for SystemSettings.
 type SystemSettings struct {
 	Branding        Branding                    `json:"branding"`
@@ -15044,6 +15253,35 @@ type SystemSettingsUpdate struct {
 
 // SystemSettingsUpdateDefaultLocale defines model for SystemSettingsUpdate.DefaultLocale.
 type SystemSettingsUpdateDefaultLocale string
+
+// SystemStatus defines model for SystemStatus.
+type SystemStatus struct {
+	CheckedAt time.Time          `json:"checked_at"`
+	Items     []SystemStatusItem `json:"items"`
+
+	// Status 整体状态：任一已启用项为 `degraded` 时为 `degraded`，否则为 `ok`
+	Status SystemComponentStatus `json:"status"`
+}
+
+// SystemStatusItem defines model for SystemStatusItem.
+type SystemStatusItem struct {
+	// Key 检查项标识：租户区 `GET /system-status` 始终返回 `platform`（平台服务汇总）及租户相关的 `targets`、`model_gateway`、`egress`；
+	// 平台区 `GET /platform/overview` 返回底层组件明细 `database`、`queue`、`tunnel`、`model_gateway`、`object_store`、`registry`、`image_build` 与 `pool_targets`。
+	Key SystemStatusItemKey `json:"key"`
+
+	// ReadyCount 就绪数量（如 `targets` 或 `pool_targets` 的就绪执行目标数）
+	ReadyCount *int `json:"ready_count,omitempty"`
+
+	// Status 组件或检查项状态：正常、降级、未启用（或未接入）、未知
+	Status SystemComponentStatus `json:"status"`
+
+	// TotalCount 总数量（如 `targets` 或 `pool_targets` 的执行目标总数）
+	TotalCount *int `json:"total_count,omitempty"`
+}
+
+// SystemStatusItemKey 检查项标识：租户区 `GET /system-status` 始终返回 `platform`（平台服务汇总）及租户相关的 `targets`、`model_gateway`、`egress`；
+// 平台区 `GET /platform/overview` 返回底层组件明细 `database`、`queue`、`tunnel`、`model_gateway`、`object_store`、`registry`、`image_build` 与 `pool_targets`。
+type SystemStatusItemKey string
 
 // Target defines model for Target.
 type Target struct {
@@ -17912,6 +18150,28 @@ type PublishModelRouteGroupParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListOperationsParams defines parameters for ListOperations.
+type ListOperationsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken                  `form:"page_token,omitempty" json:"page_token,omitempty"`
+	Status    *ListOperationsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+	ProjectId *string                     `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// ActorType 发起方筛选：`user` 人工发起（含服务账号），`system` 系统自动发起（空闲休眠、回收等）
+	ActorType *ListOperationsParamsActorType `form:"actor_type,omitempty" json:"actor_type,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListOperationsParamsStatus defines parameters for ListOperations.
+type ListOperationsParamsStatus string
+
+// ListOperationsParamsActorType defines parameters for ListOperations.
+type ListOperationsParamsActorType string
+
 // GetOperationParams defines parameters for GetOperation.
 type GetOperationParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -18029,6 +18289,15 @@ type SetModelGatewayPluginDedicatedManagementParams struct {
 type SetModelGatewayPluginTenantDefaultParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// GetPlatformOverviewParams defines parameters for GetPlatformOverview.
+type GetPlatformOverviewParams struct {
+	// Days 每日运行趋势统计的最近自然日数（含今天，按 `tz` 划分）
+	Days *int `form:"days,omitempty" json:"days,omitempty"`
+
+	// Tz IANA 时区名，决定每日汇总的日期边界
+	Tz *string `form:"tz,omitempty" json:"tz,omitempty"`
 }
 
 // ListPlatformProjectsParams defines parameters for ListPlatformProjects.
@@ -18545,6 +18814,12 @@ type CreateSkillVersionParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetSystemStatusParams defines parameters for GetSystemStatus.
+type GetSystemStatusParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -22772,6 +23047,15 @@ type ClientInterface interface {
 	// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
 	PublishModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, body PublishModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListOperations 租户内的操作记录列表
+	//
+	// 列出当前租户内的生命周期操作，按创建时间倒序（游标分页），每条记录附带实例名称与项目 ID（需求文档 §10.2.1 "最近任务"）。
+	// 租户管理员查看全部项目，项目管理员只返回所管理的项目，其他角色 `PERMISSION_DENIED`。可按操作状态、项目与发起方类型筛选。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户或指定的 `project_id` 不存在 / 无权访问）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /operations (the `ListOperations` operationId).
+	ListOperations(ctx context.Context, params *ListOperationsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetOperation 操作进度
 	//
 	// 能看到该实例的用户可以查看其操作，其他人 `NOT_FOUND`。.
@@ -23064,6 +23348,17 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
 	SetModelGatewayPluginTenantDefault(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, body SetModelGatewayPluginTenantDefaultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetPlatformOverview 平台概览统计与组件状态
+	//
+	// 超级管理员跨租户只读聚合统计（PRD §10.2.14）：返回全平台租户、项目、用户、实例状态与运行计算占用、执行目标与资源池就绪数、
+	// 近 `days` 天跨租户运行趋势与唤醒统计、实例与资源占用靠前的租户排行，以及平台底层组件状态明细（数据库、任务队列、隧道网关、
+	// 模型网关、对象存储、内置镜像仓库、镜像构建服务与平台资源池）。
+	// 只返回聚合统计与租户级概览数字，不含用户邮箱、会话或实例内容，不写跨租户列表查询审计。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /platform/overview (the `GetPlatformOverview` operationId).
+	GetPlatformOverview(ctx context.Context, params *GetPlatformOverviewParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlatformProjects 全部项目
 	//
@@ -23972,6 +24267,17 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /skills/{skill}/versions (the `CreateSkillVersion` operationId).
 	CreateSkillVersion(ctx context.Context, skill string, params *CreateSkillVersionParams, body CreateSkillVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSystemStatus 租户概览的系统状态
+	//
+	// 租户管理员（含进入租户视图的超级管理员），带 `X-OpenGent-Tenant`。严格按当前租户边界汇总平台服务与本租户相关组件状态，供租户概览页展示（PRD §10.2.1）。
+	// 始终只返回隔离后的平台服务汇总项 `platform`（汇总数据库连通性与任务队列心跳，不在租户区暴露平台底层组件明细）及本租户相关的 `targets`（按节点心跳与目标校验计算）、
+	// `model_gateway`（按部署开关与插件目录启动完整性检查）、`egress`（按本租户自有节点上报的防火墙健康状态）；平台底层基础设施组件明细由超级管理员专属的
+	// `GET /platform/overview` 返回。不返回内部错误文本或地址。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户不存在或无权访问）。
+	//
+	// Corresponds with GET /system-status (the `GetSystemStatus` operationId).
+	GetSystemStatus(ctx context.Context, params *GetSystemStatusParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTargets 机器列表
 	//
@@ -30961,6 +31267,25 @@ func (c *Client) PublishModelRouteGroup(ctx context.Context, routeGroup ModelRou
 	return c.Client.Do(req)
 }
 
+// ListOperations 租户内的操作记录列表
+//
+// 列出当前租户内的生命周期操作，按创建时间倒序（游标分页），每条记录附带实例名称与项目 ID（需求文档 §10.2.1 "最近任务"）。
+// 租户管理员查看全部项目，项目管理员只返回所管理的项目，其他角色 `PERMISSION_DENIED`。可按操作状态、项目与发起方类型筛选。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户或指定的 `project_id` 不存在 / 无权访问）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /operations (the `ListOperations` operationId).
+func (c *Client) ListOperations(ctx context.Context, params *ListOperationsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListOperationsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetOperation 操作进度
 //
 // 能看到该实例的用户可以查看其操作，其他人 `NOT_FOUND`。.
@@ -31524,6 +31849,27 @@ func (c *Client) SetModelGatewayPluginTenantDefaultWithBody(ctx context.Context,
 // Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
 func (c *Client) SetModelGatewayPluginTenantDefault(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, body SetModelGatewayPluginTenantDefaultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetModelGatewayPluginTenantDefaultRequest(c.Server, plugin, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetPlatformOverview 平台概览统计与组件状态
+//
+// 超级管理员跨租户只读聚合统计（PRD §10.2.14）：返回全平台租户、项目、用户、实例状态与运行计算占用、执行目标与资源池就绪数、
+// 近 `days` 天跨租户运行趋势与唤醒统计、实例与资源占用靠前的租户排行，以及平台底层组件状态明细（数据库、任务队列、隧道网关、
+// 模型网关、对象存储、内置镜像仓库、镜像构建服务与平台资源池）。
+// 只返回聚合统计与租户级概览数字，不含用户邮箱、会话或实例内容，不写跨租户列表查询审计。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /platform/overview (the `GetPlatformOverview` operationId).
+func (c *Client) GetPlatformOverview(ctx context.Context, params *GetPlatformOverviewParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPlatformOverviewRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -33422,6 +33768,27 @@ func (c *Client) CreateSkillVersionWithBody(ctx context.Context, skill string, p
 // Corresponds with POST /skills/{skill}/versions (the `CreateSkillVersion` operationId).
 func (c *Client) CreateSkillVersion(ctx context.Context, skill string, params *CreateSkillVersionParams, body CreateSkillVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateSkillVersionRequest(c.Server, skill, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSystemStatus 租户概览的系统状态
+//
+// 租户管理员（含进入租户视图的超级管理员），带 `X-OpenGent-Tenant`。严格按当前租户边界汇总平台服务与本租户相关组件状态，供租户概览页展示（PRD §10.2.1）。
+// 始终只返回隔离后的平台服务汇总项 `platform`（汇总数据库连通性与任务队列心跳，不在租户区暴露平台底层组件明细）及本租户相关的 `targets`（按节点心跳与目标校验计算）、
+// `model_gateway`（按部署开关与插件目录启动完整性检查）、`egress`（按本租户自有节点上报的防火墙健康状态）；平台底层基础设施组件明细由超级管理员专属的
+// `GET /platform/overview` 返回。不返回内部错误文本或地址。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户不存在或无权访问）。
+//
+// Corresponds with GET /system-status (the `GetSystemStatus` operationId).
+func (c *Client) GetSystemStatus(ctx context.Context, params *GetSystemStatusParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSystemStatusRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -48723,6 +49090,121 @@ func NewPublishModelRouteGroupRequestWithBody(server string, routeGroup ModelRou
 	return req, nil
 }
 
+// NewListOperationsRequest constructs an http.Request for the ListOperations method
+func NewListOperationsRequest(server string, params *ListOperationsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/operations")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ActorType != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "actor_type", *params.ActorType, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetOperationRequest constructs an http.Request for the GetOperation method
 func NewGetOperationRequest(server string, operation string, params *GetOperationParams) (*http.Request, error) {
 	var err error
@@ -49808,6 +50290,72 @@ func NewSetModelGatewayPluginTenantDefaultRequestWithBody(server string, plugin 
 			req.Header.Set("Idempotency-Key", headerParam0)
 		}
 
+	}
+
+	return req, nil
+}
+
+// NewGetPlatformOverviewRequest constructs an http.Request for the GetPlatformOverview method
+func NewGetPlatformOverviewRequest(server string, params *GetPlatformOverviewParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/overview")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Days != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "days", *params.Days, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Tz != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tz", *params.Tz, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil
@@ -53997,6 +54545,46 @@ func NewCreateSkillVersionRequestWithBody(server string, skill string, params *C
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetSystemStatusRequest constructs an http.Request for the GetSystemStatus method
+func NewGetSystemStatusRequest(server string, params *GetSystemStatusParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/system-status")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
 
 	}
 
@@ -61947,6 +62535,17 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
 	PublishModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, body PublishModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*PublishModelRouteGroupResp, error)
 
+	// ListOperationsWithResponse 租户内的操作记录列表
+	//
+	// 列出当前租户内的生命周期操作，按创建时间倒序（游标分页），每条记录附带实例名称与项目 ID（需求文档 §10.2.1 "最近任务"）。
+	// 租户管理员查看全部项目，项目管理员只返回所管理的项目，其他角色 `PERMISSION_DENIED`。可按操作状态、项目与发起方类型筛选。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户或指定的 `project_id` 不存在 / 无权访问）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /operations (the `ListOperations` operationId).
+	ListOperationsWithResponse(ctx context.Context, params *ListOperationsParams, reqEditors ...RequestEditorFn) (*ListOperationsResp, error)
+
 	// GetOperationWithResponse 操作进度
 	//
 	// 能看到该实例的用户可以查看其操作，其他人 `NOT_FOUND`。.
@@ -62263,6 +62862,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
 	SetModelGatewayPluginTenantDefaultWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, body SetModelGatewayPluginTenantDefaultJSONRequestBody, reqEditors ...RequestEditorFn) (*SetModelGatewayPluginTenantDefaultResp, error)
+
+	// GetPlatformOverviewWithResponse 平台概览统计与组件状态
+	//
+	// 超级管理员跨租户只读聚合统计（PRD §10.2.14）：返回全平台租户、项目、用户、实例状态与运行计算占用、执行目标与资源池就绪数、
+	// 近 `days` 天跨租户运行趋势与唤醒统计、实例与资源占用靠前的租户排行，以及平台底层组件状态明细（数据库、任务队列、隧道网关、
+	// 模型网关、对象存储、内置镜像仓库、镜像构建服务与平台资源池）。
+	// 只返回聚合统计与租户级概览数字，不含用户邮箱、会话或实例内容，不写跨租户列表查询审计。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/overview (the `GetPlatformOverview` operationId).
+	GetPlatformOverviewWithResponse(ctx context.Context, params *GetPlatformOverviewParams, reqEditors ...RequestEditorFn) (*GetPlatformOverviewResp, error)
 
 	// ListPlatformProjectsWithResponse 全部项目
 	//
@@ -63265,6 +63877,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /skills/{skill}/versions (the `CreateSkillVersion` operationId).
 	CreateSkillVersionWithResponse(ctx context.Context, skill string, params *CreateSkillVersionParams, body CreateSkillVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSkillVersionResp, error)
+
+	// GetSystemStatusWithResponse 租户概览的系统状态
+	//
+	// 租户管理员（含进入租户视图的超级管理员），带 `X-OpenGent-Tenant`。严格按当前租户边界汇总平台服务与本租户相关组件状态，供租户概览页展示（PRD §10.2.1）。
+	// 始终只返回隔离后的平台服务汇总项 `platform`（汇总数据库连通性与任务队列心跳，不在租户区暴露平台底层组件明细）及本租户相关的 `targets`（按节点心跳与目标校验计算）、
+	// `model_gateway`（按部署开关与插件目录启动完整性检查）、`egress`（按本租户自有节点上报的防火墙健康状态）；平台底层基础设施组件明细由超级管理员专属的
+	// `GET /platform/overview` 返回。不返回内部错误文本或地址。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户不存在或无权访问）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /system-status (the `GetSystemStatus` operationId).
+	GetSystemStatusWithResponse(ctx context.Context, params *GetSystemStatusParams, reqEditors ...RequestEditorFn) (*GetSystemStatusResp, error)
 
 	// ListTargetsWithResponse 机器列表
 	//
@@ -78874,6 +79499,75 @@ func (r PublishModelRouteGroupResp) ContentType() string {
 	return ""
 }
 
+type ListOperationsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OperationList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListOperationsResp) GetJSON200() *OperationList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListOperationsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListOperationsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListOperationsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListOperationsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListOperationsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListOperationsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListOperationsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListOperationsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetOperationResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -80119,6 +80813,68 @@ func (r SetModelGatewayPluginTenantDefaultResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetModelGatewayPluginTenantDefaultResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetPlatformOverviewResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PlatformOverview
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetPlatformOverviewResp) GetJSON200() *PlatformOverview {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetPlatformOverviewResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetPlatformOverviewResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetPlatformOverviewResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetPlatformOverviewResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetPlatformOverviewResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetPlatformOverviewResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetPlatformOverviewResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -85092,6 +85848,68 @@ func (r CreateSkillVersionResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateSkillVersionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSystemStatusResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SystemStatus
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSystemStatusResp) GetJSON200() *SystemStatus {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetSystemStatusResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetSystemStatusResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetSystemStatusResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSystemStatusResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSystemStatusResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSystemStatusResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSystemStatusResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -94979,6 +95797,23 @@ func (c *ClientWithResponses) PublishModelRouteGroupWithResponse(ctx context.Con
 	return ParsePublishModelRouteGroupResp(rsp)
 }
 
+// ListOperationsWithResponse 租户内的操作记录列表
+//
+// 列出当前租户内的生命周期操作，按创建时间倒序（游标分页），每条记录附带实例名称与项目 ID（需求文档 §10.2.1 "最近任务"）。
+// 租户管理员查看全部项目，项目管理员只返回所管理的项目，其他角色 `PERMISSION_DENIED`。可按操作状态、项目与发起方类型筛选。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户或指定的 `project_id` 不存在 / 无权访问）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /operations (the `ListOperations` operationId).
+func (c *ClientWithResponses) ListOperationsWithResponse(ctx context.Context, params *ListOperationsParams, reqEditors ...RequestEditorFn) (*ListOperationsResp, error) {
+	rsp, err := c.ListOperations(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListOperationsResp(rsp)
+}
+
 // GetOperationWithResponse 操作进度
 //
 // 能看到该实例的用户可以查看其操作，其他人 `NOT_FOUND`。.
@@ -95462,6 +96297,25 @@ func (c *ClientWithResponses) SetModelGatewayPluginTenantDefaultWithResponse(ctx
 		return nil, err
 	}
 	return ParseSetModelGatewayPluginTenantDefaultResp(rsp)
+}
+
+// GetPlatformOverviewWithResponse 平台概览统计与组件状态
+//
+// 超级管理员跨租户只读聚合统计（PRD §10.2.14）：返回全平台租户、项目、用户、实例状态与运行计算占用、执行目标与资源池就绪数、
+// 近 `days` 天跨租户运行趋势与唤醒统计、实例与资源占用靠前的租户排行，以及平台底层组件状态明细（数据库、任务队列、隧道网关、
+// 模型网关、对象存储、内置镜像仓库、镜像构建服务与平台资源池）。
+// 只返回聚合统计与租户级概览数字，不含用户邮箱、会话或实例内容，不写跨租户列表查询审计。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/overview (the `GetPlatformOverview` operationId).
+func (c *ClientWithResponses) GetPlatformOverviewWithResponse(ctx context.Context, params *GetPlatformOverviewParams, reqEditors ...RequestEditorFn) (*GetPlatformOverviewResp, error) {
+	rsp, err := c.GetPlatformOverview(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetPlatformOverviewResp(rsp)
 }
 
 // ListPlatformProjectsWithResponse 全部项目
@@ -97058,6 +97912,25 @@ func (c *ClientWithResponses) CreateSkillVersionWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseCreateSkillVersionResp(rsp)
+}
+
+// GetSystemStatusWithResponse 租户概览的系统状态
+//
+// 租户管理员（含进入租户视图的超级管理员），带 `X-OpenGent-Tenant`。严格按当前租户边界汇总平台服务与本租户相关组件状态，供租户概览页展示（PRD §10.2.1）。
+// 始终只返回隔离后的平台服务汇总项 `platform`（汇总数据库连通性与任务队列心跳，不在租户区暴露平台底层组件明细）及本租户相关的 `targets`（按节点心跳与目标校验计算）、
+// `model_gateway`（按部署开关与插件目录启动完整性检查）、`egress`（按本租户自有节点上报的防火墙健康状态）；平台底层基础设施组件明细由超级管理员专属的
+// `GET /platform/overview` 返回。不返回内部错误文本或地址。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户不存在或无权访问）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /system-status (the `GetSystemStatus` operationId).
+func (c *ClientWithResponses) GetSystemStatusWithResponse(ctx context.Context, params *GetSystemStatusParams, reqEditors ...RequestEditorFn) (*GetSystemStatusResp, error) {
+	rsp, err := c.GetSystemStatus(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSystemStatusResp(rsp)
 }
 
 // ListTargetsWithResponse 机器列表
@@ -110135,6 +111008,60 @@ func ParsePublishModelRouteGroupResp(rsp *http.Response) (*PublishModelRouteGrou
 	return response, nil
 }
 
+// ParseListOperationsResp parses an HTTP response from a ListOperationsWithResponse call
+func ParseListOperationsResp(rsp *http.Response) (*ListOperationsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListOperationsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OperationList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetOperationResp parses an HTTP response from a GetOperationWithResponse call
 func ParseGetOperationResp(rsp *http.Response) (*GetOperationResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -111078,6 +112005,53 @@ func ParseSetModelGatewayPluginTenantDefaultResp(rsp *http.Response) (*SetModelG
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetPlatformOverviewResp parses an HTTP response from a GetPlatformOverviewWithResponse call
+func ParseGetPlatformOverviewResp(rsp *http.Response) (*GetPlatformOverviewResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetPlatformOverviewResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PlatformOverview
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	}
 
@@ -114960,6 +115934,53 @@ func ParseCreateSkillVersionResp(rsp *http.Response) (*CreateSkillVersionResp, e
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSystemStatusResp parses an HTTP response from a GetSystemStatusWithResponse call
+func ParseGetSystemStatusResp(rsp *http.Response) (*GetSystemStatusResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSystemStatusResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SystemStatus
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

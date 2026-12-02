@@ -81,16 +81,24 @@ func (a *API) GetDailyUsage(ctx context.Context, req gen.GetDailyUsageRequestObj
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.GetDailyUsage200JSONResponse{Items: make([]gen.DailyUsage, 0, len(days))}
+	return gen.GetDailyUsage200JSONResponse{Items: dailyUsageSliceDTO(days)}, nil
+}
+
+func dailyUsageSliceDTO(days []service.DailyUsage) []gen.DailyUsage {
+	out := make([]gen.DailyUsage, 0, len(days))
 	for _, d := range days {
-		resp.Items = append(resp.Items, gen.DailyUsage{
+		wfc := d.WakeFailedCount
+		out = append(out, gen.DailyUsage{
 			Date:                   openapi_types.Date{Time: d.Date},
 			InstanceRunningSeconds: d.InstanceRunningSeconds,
 			VcpuSeconds:            d.VCPUSeconds,
 			MemoryGibSeconds:       d.MemoryGiBSeconds,
 			StorageGibHours:        d.StorageGiBHours,
-			WakeCount:              d.WakeCount, WakeDurationMs: d.WakeDurationMS, WakeDurationCount: d.WakeDurationCount,
+			WakeCount:              d.WakeCount,
+			WakeDurationMs:         d.WakeDurationMS,
+			WakeDurationCount:      d.WakeDurationCount,
+			WakeFailedCount:        &wfc,
 		})
 	}
-	return resp, nil
+	return out
 }

@@ -36,6 +36,7 @@ type InstanceService interface {
 	RevokeSessions(ctx context.Context, instanceID string) (service.SessionRevocation, error)
 	ListEvents(ctx context.Context, instanceID string, types []string, pageSize int, pageToken string) (*service.InstanceEventPage, error)
 	ListOperations(ctx context.Context, instanceID string, pageSize int, pageToken string) (*service.OperationPage, error)
+	ListTenantOperations(ctx context.Context, f service.OperationFilter, pageSize int, pageToken string) (*service.OperationPage, error)
 	Logs(ctx context.Context, instanceID string, tail *int) (*service.InstanceLogs, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (service.InstanceView, error)
@@ -619,6 +620,7 @@ func operationDTO(o service.OperationView) gen.Operation {
 		Id: o.ID, InstanceId: o.InstanceID, Type: gen.OperationType(o.Type), Status: gen.OperationStatus(o.Status),
 		ErrorCode: o.ErrorCode, ErrorMessage: o.ErrorMessage, CreatedAt: o.CreatedAt,
 		StartedAt: o.StartedAt, FinishedAt: o.FinishedAt,
+		ProjectId: optString(o.ProjectID), InstanceName: optString(o.InstanceName),
 		SnapshotId: optString(o.SnapshotID), RestoreSnapshotId: optString(o.RestoreSnapshotID), RequestedBy: optString(o.RequestedBy),
 	}
 	if o.ActorType != "" {

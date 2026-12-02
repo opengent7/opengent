@@ -40,6 +40,46 @@ func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, err
 	return i, err
 }
 
+const listPlatformNodeHealthRows = `-- name: ListPlatformNodeHealthRows :many
+SELECT id, tenant_id, target_id, cordoned, last_heartbeat_at
+FROM target_nodes
+`
+
+type ListPlatformNodeHealthRowsRow struct {
+	ID              string
+	TenantID        string
+	TargetID        string
+	Cordoned        bool
+	LastHeartbeatAt pgtype.Timestamptz
+}
+
+// 平台概览：跨租户与资源池的节点心跳与封锁状态。
+func (q *Queries) ListPlatformNodeHealthRows(ctx context.Context) ([]ListPlatformNodeHealthRowsRow, error) {
+	rows, err := q.db.Query(ctx, listPlatformNodeHealthRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlatformNodeHealthRowsRow{}
+	for rows.Next() {
+		var i ListPlatformNodeHealthRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.TargetID,
+			&i.Cordoned,
+			&i.LastHeartbeatAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlatformProjects = `-- name: ListPlatformProjects :many
 SELECT p.id, p.tenant_id, p.slug, p.name, p.status, p.created_at,
        t.slug AS tenant_slug, t.name AS tenant_name,
@@ -104,6 +144,58 @@ func (q *Queries) ListPlatformProjects(ctx context.Context, arg ListPlatformProj
 			&i.TenantName,
 			&i.MemberCount,
 			&i.InstanceCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlatformTargetHealthRows = `-- name: ListPlatformTargetHealthRows :many
+SELECT et.id, et.tenant_id, et.type, et.access_mode,
+       coalesce(kc.healthy, false)::boolean AS k8s_healthy,
+       (sc.target_id IS NOT NULL)::boolean AS has_sandbox_cfg,
+       coalesce(sc.key_last4, '')::text AS sandbox_key_last4,
+       coalesce(sc.healthy, false)::boolean AS sandbox_healthy
+FROM execution_targets et
+LEFT JOIN target_k8s_credentials kc ON kc.tenant_id = et.tenant_id AND kc.target_id = et.id
+LEFT JOIN target_sandbox_configs sc ON sc.tenant_id = et.tenant_id AND sc.target_id = et.id
+`
+
+type ListPlatformTargetHealthRowsRow struct {
+	ID              string
+	TenantID        string
+	Type            string
+	AccessMode      string
+	K8sHealthy      bool
+	HasSandboxCfg   bool
+	SandboxKeyLast4 string
+	SandboxHealthy  bool
+}
+
+// 平台概览：跨租户与资源池的执行目标状态输入（配合 domain 层计算就绪状态）。
+func (q *Queries) ListPlatformTargetHealthRows(ctx context.Context) ([]ListPlatformTargetHealthRowsRow, error) {
+	rows, err := q.db.Query(ctx, listPlatformTargetHealthRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlatformTargetHealthRowsRow{}
+	for rows.Next() {
+		var i ListPlatformTargetHealthRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Type,
+			&i.AccessMode,
+			&i.K8sHealthy,
+			&i.HasSandboxCfg,
+			&i.SandboxKeyLast4,
+			&i.SandboxHealthy,
 		); err != nil {
 			return nil, err
 		}
@@ -192,6 +284,289 @@ SELECT id FROM platform_settings WHERE id = 'default' FOR UPDATE
 func (q *Queries) LockPlatformSettings(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, lockPlatformSettings)
 	return err
+}
+
+const platformCountInstancesByState = `-- name: PlatformCountInstancesByState :many
+SELECT i.state, count(*)::int AS count
+FROM agent_instances i
+JOIN tenants t ON t.id = i.tenant_id
+WHERE NOT t.system AND i.state <> 'purged'
+GROUP BY i.state
+ORDER BY i.state
+`
+
+type PlatformCountInstancesByStateRow struct {
+	State string
+	Count int32
+}
+
+// 平台概览：跨租户（不含系统租户）按状态统计实例数，不含已清除实例。
+func (q *Queries) PlatformCountInstancesByState(ctx context.Context) ([]PlatformCountInstancesByStateRow, error) {
+	rows, err := q.db.Query(ctx, platformCountInstancesByState)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlatformCountInstancesByStateRow{}
+	for rows.Next() {
+		var i PlatformCountInstancesByStateRow
+		if err := rows.Scan(&i.State, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const platformDailyUsage = `-- name: PlatformDailyUsage :many
+SELECT (r.period_start AT TIME ZONE $1::text)::date AS day, r.metric, sum(r.value)::float8 AS total
+FROM usage_records r
+JOIN tenants t ON t.id = r.tenant_id
+WHERE NOT t.system AND r.period_start >= $2
+GROUP BY 1, 2
+ORDER BY 1, 2
+`
+
+type PlatformDailyUsageParams struct {
+	Tz    string
+	Since pgtype.Timestamptz
+}
+
+type PlatformDailyUsageRow struct {
+	Day    pgtype.Date
+	Metric string
+	Total  float64
+}
+
+// 平台概览：跨租户（不含系统租户）按时区汇总每日用量。
+func (q *Queries) PlatformDailyUsage(ctx context.Context, arg PlatformDailyUsageParams) ([]PlatformDailyUsageRow, error) {
+	rows, err := q.db.Query(ctx, platformDailyUsage, arg.Tz, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlatformDailyUsageRow{}
+	for rows.Next() {
+		var i PlatformDailyUsageRow
+		if err := rows.Scan(&i.Day, &i.Metric, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const platformDailyWakeDuration = `-- name: PlatformDailyWakeDuration :many
+SELECT (o.finished_at AT TIME ZONE $1::text)::date AS day,
+       coalesce(sum(greatest(0, extract(epoch FROM (o.finished_at - o.created_at))) * 1000) FILTER (WHERE o.status = 'succeeded'), 0)::float8 AS duration_ms,
+       count(*) FILTER (WHERE o.status = 'succeeded')::bigint AS sample_count,
+       count(*) FILTER (WHERE o.status = 'failed' AND o.error_code <> 'CANCELLED')::bigint AS failed_count
+FROM operations o
+JOIN tenants t ON t.id = o.tenant_id
+WHERE NOT t.system AND o.type = 'wake' AND o.status IN ('succeeded', 'failed')
+  AND o.finished_at >= $2::timestamptz
+GROUP BY day ORDER BY day
+`
+
+type PlatformDailyWakeDurationParams struct {
+	Tz    string
+	Since pgtype.Timestamptz
+}
+
+type PlatformDailyWakeDurationRow struct {
+	Day         pgtype.Date
+	DurationMs  float64
+	SampleCount int64
+	FailedCount int64
+}
+
+// 平台概览：跨租户（不含系统租户）按时区汇总每日唤醒耗时与非取消失败数。
+func (q *Queries) PlatformDailyWakeDuration(ctx context.Context, arg PlatformDailyWakeDurationParams) ([]PlatformDailyWakeDurationRow, error) {
+	rows, err := q.db.Query(ctx, platformDailyWakeDuration, arg.Tz, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlatformDailyWakeDurationRow{}
+	for rows.Next() {
+		var i PlatformDailyWakeDurationRow
+		if err := rows.Scan(
+			&i.Day,
+			&i.DurationMs,
+			&i.SampleCount,
+			&i.FailedCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const platformImageBuildSummary = `-- name: PlatformImageBuildSummary :one
+SELECT
+    count(*) FILTER (WHERE status IN ('queued', 'preparing', 'building', 'scanning', 'publishing', 'verifying'))::bigint AS active,
+    count(*) FILTER (WHERE status IN ('failed', 'rejected') AND finished_at >= $1::timestamptz)::bigint AS failed_24h
+FROM custom_image_builds
+`
+
+type PlatformImageBuildSummaryRow struct {
+	Active    int64
+	Failed24h int64
+}
+
+// scope: platform 平台概览统计进行中与近 24 小时失败的自定义镜像构建数。
+func (q *Queries) PlatformImageBuildSummary(ctx context.Context, failedSince pgtype.Timestamptz) (PlatformImageBuildSummaryRow, error) {
+	row := q.db.QueryRow(ctx, platformImageBuildSummary, failedSince)
+	var i PlatformImageBuildSummaryRow
+	err := row.Scan(&i.Active, &i.Failed24h)
+	return i, err
+}
+
+const platformOverviewCounts = `-- name: PlatformOverviewCounts :one
+SELECT
+    (SELECT count(*) FROM tenants WHERE NOT system)::bigint AS tenants_total,
+    (SELECT count(*) FROM tenants WHERE NOT system AND status = 'active')::bigint AS tenants_active,
+    (SELECT count(*) FROM tenants WHERE NOT system AND status = 'suspended')::bigint AS tenants_suspended,
+    (SELECT count(*) FROM tenants WHERE NOT system AND status = 'deleting')::bigint AS tenants_deleting,
+    (SELECT count(*) FROM signup_requests WHERE status = 'pending_approval')::bigint AS signup_requests_pending,
+    (SELECT count(*) FROM projects p JOIN tenants t ON t.id = p.tenant_id WHERE NOT t.system)::bigint AS projects_total,
+    (SELECT count(*) FROM projects p JOIN tenants t ON t.id = p.tenant_id WHERE NOT t.system AND p.status = 'active')::bigint AS projects_active,
+    (SELECT count(*) FROM users WHERE kind = 'human')::bigint AS users_total,
+    (SELECT count(*) FROM users WHERE kind = 'human' AND status = 'active')::bigint AS users_active
+`
+
+type PlatformOverviewCountsRow struct {
+	TenantsTotal          int64
+	TenantsActive         int64
+	TenantsSuspended      int64
+	TenantsDeleting       int64
+	SignupRequestsPending int64
+	ProjectsTotal         int64
+	ProjectsActive        int64
+	UsersTotal            int64
+	UsersActive           int64
+}
+
+// 平台概览基础计数：租户（不含系统租户）、待审批注册申请、项目与人类用户。
+func (q *Queries) PlatformOverviewCounts(ctx context.Context) (PlatformOverviewCountsRow, error) {
+	row := q.db.QueryRow(ctx, platformOverviewCounts)
+	var i PlatformOverviewCountsRow
+	err := row.Scan(
+		&i.TenantsTotal,
+		&i.TenantsActive,
+		&i.TenantsSuspended,
+		&i.TenantsDeleting,
+		&i.SignupRequestsPending,
+		&i.ProjectsTotal,
+		&i.ProjectsActive,
+		&i.UsersTotal,
+		&i.UsersActive,
+	)
+	return i, err
+}
+
+const platformRunningInstanceResources = `-- name: PlatformRunningInstanceResources :one
+SELECT
+    coalesce(sum(i.cpu_millis), 0)::bigint AS running_cpu_millis,
+    coalesce(sum(i.memory_bytes), 0)::bigint AS running_memory_bytes
+FROM agent_instances i
+JOIN tenants t ON t.id = i.tenant_id
+WHERE NOT t.system AND i.state = ANY($1::text[])
+`
+
+type PlatformRunningInstanceResourcesRow struct {
+	RunningCpuMillis   int64
+	RunningMemoryBytes int64
+}
+
+// 平台概览：跨租户（不含系统租户）运行中实例的 CPU 与内存占用合计。
+func (q *Queries) PlatformRunningInstanceResources(ctx context.Context, runningStates []string) (PlatformRunningInstanceResourcesRow, error) {
+	row := q.db.QueryRow(ctx, platformRunningInstanceResources, runningStates)
+	var i PlatformRunningInstanceResourcesRow
+	err := row.Scan(&i.RunningCpuMillis, &i.RunningMemoryBytes)
+	return i, err
+}
+
+const platformTopTenants = `-- name: PlatformTopTenants :many
+SELECT t.id, t.slug, t.name, t.status, t.created_at,
+       (SELECT count(*) FROM projects p WHERE p.tenant_id = t.id)::bigint AS projects_count,
+       coalesce(ins.instances_total, 0)::bigint AS instances_total,
+       coalesce(ins.running_instances, 0)::bigint AS running_instances,
+       coalesce(ins.running_cpu_millis, 0)::bigint AS running_cpu_millis,
+       coalesce(ins.running_memory_bytes, 0)::bigint AS running_memory_bytes
+FROM tenants t
+LEFT JOIN (
+    SELECT tenant_id,
+           count(*) FILTER (WHERE state <> 'purged')::bigint AS instances_total,
+           count(*) FILTER (WHERE state = ANY($1::text[]))::bigint AS running_instances,
+           coalesce(sum(cpu_millis) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS running_cpu_millis,
+           coalesce(sum(memory_bytes) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS running_memory_bytes
+    FROM agent_instances
+    GROUP BY tenant_id
+) ins ON ins.tenant_id = t.id
+WHERE NOT t.system
+ORDER BY running_instances DESC, instances_total DESC, t.created_at DESC, t.id DESC
+LIMIT $2
+`
+
+type PlatformTopTenantsParams struct {
+	RunningStates []string
+	LimitCount    int32
+}
+
+type PlatformTopTenantsRow struct {
+	ID                 string
+	Slug               string
+	Name               string
+	Status             string
+	CreatedAt          pgtype.Timestamptz
+	ProjectsCount      int64
+	InstancesTotal     int64
+	RunningInstances   int64
+	RunningCpuMillis   int64
+	RunningMemoryBytes int64
+}
+
+// 平台概览：按运行中实例数、实例总数与创建时间排序的前 N 个租户及其资源占用。
+func (q *Queries) PlatformTopTenants(ctx context.Context, arg PlatformTopTenantsParams) ([]PlatformTopTenantsRow, error) {
+	rows, err := q.db.Query(ctx, platformTopTenants, arg.RunningStates, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlatformTopTenantsRow{}
+	for rows.Next() {
+		var i PlatformTopTenantsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Slug,
+			&i.Name,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ProjectsCount,
+			&i.InstancesTotal,
+			&i.RunningInstances,
+			&i.RunningCpuMillis,
+			&i.RunningMemoryBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setImageBuildServiceOn = `-- name: SetImageBuildServiceOn :execrows

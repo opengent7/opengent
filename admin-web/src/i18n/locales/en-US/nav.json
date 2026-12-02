@@ -1,14 +1,16 @@
 {
   "groups": {
     "workspace": "Workspace",
-    "config": "Configuration",
-    "governance": "Governance",
     "platform": "Platform",
-    "resources": "Resources",
     "tenancy": "Tenants & users",
     "capacity": "Plans & capacity",
     "runtime": "Agents & runtime",
-    "system": "Security & system"
+    "system": "Security & system",
+    "agentResources": "Agent resources",
+    "organization": "Organization & access",
+    "records": "Records & analytics",
+    "environment": "Runtime & environment",
+    "tenantSystem": "System settings"
   },
   "items": {
     "usage": "Usage",

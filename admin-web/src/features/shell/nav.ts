@@ -103,74 +103,18 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         icon: FolderKanbanIcon,
         action: "projects.view",
       },
-      {
-        key: "instances",
-        to: "/t/$tenantSlug/instances",
-        icon: LayersIcon,
-        action: "instances.view",
-      },
-      { key: "users", to: "/t/$tenantSlug/users", icon: UsersIcon, action: "users.view" },
-      {
-        key: "serviceAccounts",
-        to: "/t/$tenantSlug/service-accounts",
-        icon: BotMessageSquareIcon,
-        action: "service_accounts.view",
-      },
     ],
   },
   {
-    key: "resources",
+    key: "agentResources",
     items: [
-      {
-        key: "machines",
-        to: "/t/$tenantSlug/targets",
-        icon: ServerIcon,
-        children: [
-          {
-            key: "targets",
-            to: "/t/$tenantSlug/targets",
-            icon: ServerIcon,
-            action: "machines.view",
-          },
-          { key: "nodes", to: "/t/$tenantSlug/nodes", icon: CpuIcon, action: "machines.view" },
-        ],
-      },
-      { key: "agents", to: "/t/$tenantSlug/agents", icon: BotIcon, action: "agents.view" },
       {
         key: "capabilities",
         to: "/t/$tenantSlug/capabilities",
         icon: BlocksIcon,
         action: "capabilities.view",
       },
-      {
-        key: "customImages",
-        to: "/t/$tenantSlug/config/custom-images",
-        icon: ContainerIcon,
-        action: "custom_images.view",
-      },
-    ],
-  },
-  {
-    key: "config",
-    items: [
-      {
-        key: "instanceClasses",
-        to: "/t/$tenantSlug/config/instance-classes",
-        icon: SlidersHorizontalIcon,
-        action: "config.view",
-      },
-      {
-        key: "lifecycle",
-        to: "/t/$tenantSlug/config/lifecycle",
-        icon: TimerResetIcon,
-        action: "config.view",
-      },
-      {
-        key: "quotas",
-        to: "/t/$tenantSlug/config/quotas",
-        icon: WalletCardsIcon,
-        action: "config.view",
-      },
+      { key: "agents", to: "/t/$tenantSlug/agents", icon: BotIcon, action: "agents.view" },
       {
         key: "models",
         to: "/t/$tenantSlug/config/model-providers",
@@ -208,6 +152,61 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
           },
         ],
       },
+    ],
+  },
+  {
+    key: "organization",
+    items: [
+      { key: "users", to: "/t/$tenantSlug/users", icon: UsersIcon, action: "users.view" },
+      {
+        key: "serviceAccounts",
+        to: "/t/$tenantSlug/service-accounts",
+        icon: BotMessageSquareIcon,
+        action: "service_accounts.view",
+      },
+    ],
+  },
+  {
+    key: "environment",
+    items: [
+      {
+        key: "instances",
+        to: "/t/$tenantSlug/instances",
+        icon: LayersIcon,
+        action: "instances.view",
+      },
+      {
+        key: "machines",
+        to: "/t/$tenantSlug/targets",
+        icon: ServerIcon,
+        children: [
+          {
+            key: "targets",
+            to: "/t/$tenantSlug/targets",
+            icon: ServerIcon,
+            action: "machines.view",
+          },
+          { key: "nodes", to: "/t/$tenantSlug/nodes", icon: CpuIcon, action: "machines.view" },
+        ],
+      },
+      {
+        key: "customImages",
+        to: "/t/$tenantSlug/config/custom-images",
+        icon: ContainerIcon,
+        action: "custom_images.view",
+      },
+      {
+        key: "instanceClasses",
+        to: "/t/$tenantSlug/config/instance-classes",
+        icon: SlidersHorizontalIcon,
+        action: "config.view",
+      },
+      {
+        key: "lifecycle",
+        to: "/t/$tenantSlug/config/lifecycle",
+        icon: TimerResetIcon,
+        action: "config.view",
+      },
       {
         key: "egress",
         to: "/t/$tenantSlug/config/egress",
@@ -217,7 +216,7 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
     ],
   },
   {
-    key: "governance",
+    key: "records",
     items: [
       {
         key: "usage",
@@ -226,6 +225,17 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         action: "usage.view",
       },
       { key: "audit", to: "/t/$tenantSlug/audit", icon: ScrollTextIcon, action: "audit.view" },
+    ],
+  },
+  {
+    key: "tenantSystem",
+    items: [
+      {
+        key: "quotas",
+        to: "/t/$tenantSlug/config/quotas",
+        icon: WalletCardsIcon,
+        action: "config.view",
+      },
       {
         key: "settings",
         to: "/t/$tenantSlug/settings",

@@ -9,11 +9,19 @@ test.describe("platform area", () => {
     await expect(page).not.toHaveURL(/platform/);
   });
 
-  test("overview counts tenants and lists alerts", async ({ page }) => {
+  test("overview counts tenants, cross-tenant metrics, components and lists alerts", async ({
+    page,
+  }) => {
     await mockApi(page, { persona: "superAdmin" });
     await page.goto("./platform");
     await expect(page.getByText("1 个正常，1 个已暂停")).toBeVisible();
     await expect(page.getByText("租户 Globex 已暂停")).toBeVisible();
+    await expect(page.getByText("各租户实例与资源排行")).toBeVisible();
+    await expect(page.getByText("平台底层组件状态")).toBeVisible();
+    await expect(page.getByText("控制面数据库")).toBeVisible();
+    await expect(page.getByText("生命周期任务队列")).toBeVisible();
+    await page.getByRole("button", { name: "30 天" }).click();
+    await expect(page.getByText("全平台近 30 天运行时长")).toBeVisible();
   });
 
   test("create, suspend and resume tenants", async ({ page }) => {

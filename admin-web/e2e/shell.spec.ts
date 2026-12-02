@@ -5,21 +5,30 @@ import { mockApi, PASSWORD, type Persona } from "./mockApi";
 const TENANT_MENU = [
   "概览",
   "项目",
-  "实例",
+  "Skill、MCP 与插件",
+  "Agent 版本",
+  "模型",
   "用户",
   "服务账号",
+  "实例",
   "机器",
-  "Agent 版本",
-  "Skill、MCP 与插件",
   "自定义镜像",
   "实例规格",
   "生命周期策略",
-  "配额",
-  "模型",
   "网络出站策略",
   "用量",
   "审计日志",
+  "配额",
   "租户设置",
+];
+
+const TENANT_GROUPS = [
+  "工作台",
+  "智能体资源",
+  "组织与权限",
+  "运行与环境",
+  "记录与统计",
+  "系统设置",
 ];
 
 async function menu(page: Page): Promise<string[]> {
@@ -111,6 +120,12 @@ test.describe("menus by role", () => {
       await page.goto(c.start);
       await expect(page).toHaveURL(c.url);
       await expect.poll(() => menu(page)).toEqual(c.items);
+      if (c.persona === "tenantAdmin") {
+        const groups = await page
+          .locator("[data-sidebar=sidebar] [data-sidebar=group-label]")
+          .allInnerTexts();
+        expect(groups.map((s) => s.trim())).toEqual(TENANT_GROUPS);
+      }
     });
   }
 

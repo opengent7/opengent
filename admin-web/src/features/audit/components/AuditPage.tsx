@@ -18,6 +18,7 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { useAuditActionLabel } from "~/features/audit/actionLabels";
 import { type AuditSearch, auditQuery } from "~/features/audit/api";
 import { RANGES, type AuditRange } from "~/features/audit/range";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -46,6 +47,7 @@ type AuditPageProps = {
 export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["audit", "nav", "common", "platform"]);
+  const actionLabel = useAuditActionLabel();
   const platform = tenant === undefined;
   const set = (patch: Partial<AuditSearch>) => onSearch({ ...search, cursor: undefined, ...patch });
   const query = useQuery(auditQuery(tenant, search));
@@ -100,15 +102,21 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     {
       id: "action",
       header: t("audit:fields.action"),
-      cell: ({ row }) => (
-        <button
-          type="button"
-          className="font-mono hover:underline"
-          onClick={() => setOpen(row.original)}
-        >
-          {row.original.action}
-        </button>
-      ),
+      cell: ({ row }) => {
+        const label = actionLabel(row.original.action);
+        return (
+          <button
+            type="button"
+            className="flex flex-col items-start text-left hover:underline"
+            onClick={() => setOpen(row.original)}
+          >
+            <span>{label}</span>
+            {label !== row.original.action ? (
+              <span className="font-mono text-muted-foreground">{row.original.action}</span>
+            ) : null}
+          </button>
+        );
+      },
     },
     {
       id: "resource",
@@ -263,8 +271,11 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
           {open ? (
             <>
               <SheetHeader>
-                <SheetTitle className="font-mono">{open.action}</SheetTitle>
-                <SheetDescription>{formatDateTime(open.created_at)}</SheetDescription>
+                <SheetTitle>{actionLabel(open.action)}</SheetTitle>
+                <SheetDescription>
+                  <span className="font-mono">{open.action}</span> ·{" "}
+                  {formatDateTime(open.created_at)}
+                </SheetDescription>
               </SheetHeader>
               <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2 px-4 text-xs">
                 <dt className="text-muted-foreground">{t("audit:fields.actor")}</dt>

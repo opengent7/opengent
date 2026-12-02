@@ -2,10 +2,75 @@ package handler
 
 import (
 	"context"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
 )
+
+// GetPlatformOverview 返回超级管理员的跨租户平台概览统计与底层组件状态。
+func (a *API) GetPlatformOverview(ctx context.Context, req gen.GetPlatformOverviewRequestObject) (gen.GetPlatformOverviewResponseObject, error) {
+	now := time.Now().UTC()
+	if a.Clock != nil {
+		now = a.Clock.Now()
+	}
+	p := req.Params
+	out, err := a.Platform.Overview(ctx, deref(p.Days), deref(p.Tz), now)
+	if err != nil {
+		return nil, err
+	}
+	top := make([]gen.PlatformTenantUsageSummary, 0, len(out.TopTenants))
+	for _, t := range out.TopTenants {
+		top = append(top, gen.PlatformTenantUsageSummary{
+			Id:                 t.ID,
+			Slug:               t.Slug,
+			Name:               t.Name,
+			Status:             gen.PlatformTenantUsageSummaryStatus(t.Status),
+			ProjectsCount:      t.ProjectsCount,
+			InstancesTotal:     t.InstancesTotal,
+			RunningInstances:   t.RunningInstances,
+			RunningCpuMillis:   t.RunningCPUMillis,
+			RunningMemoryBytes: t.RunningMemoryBytes,
+			CreatedAt:          t.CreatedAt,
+		})
+	}
+	return gen.GetPlatformOverview200JSONResponse{
+		Counts: gen.PlatformOverviewCounts{
+			TenantsTotal:          out.Counts.TenantsTotal,
+			TenantsActive:         out.Counts.TenantsActive,
+			TenantsSuspended:      out.Counts.TenantsSuspended,
+			TenantsDeleting:       out.Counts.TenantsDeleting,
+			SignupRequestsPending: out.Counts.SignupRequestsPending,
+			ProjectsTotal:         out.Counts.ProjectsTotal,
+			ProjectsActive:        out.Counts.ProjectsActive,
+			UsersTotal:            out.Counts.UsersTotal,
+			UsersActive:           out.Counts.UsersActive,
+		},
+		Instances: gen.PlatformOverviewInstances{
+			Total:              out.Instances.Total,
+			ByState:            out.Instances.ByState,
+			RunningCpuMillis:   out.Instances.RunningCPUMillis,
+			RunningMemoryBytes: out.Instances.RunningMemoryBytes,
+		},
+		Targets: gen.PlatformOverviewTargets{
+			TenantTargetsTotal: out.Targets.TenantTargetsTotal,
+			TenantTargetsReady: out.Targets.TenantTargetsReady,
+			TenantNodesTotal:   out.Targets.TenantNodesTotal,
+			TenantNodesReady:   out.Targets.TenantNodesReady,
+			PoolTargetsTotal:   out.Targets.PoolTargetsTotal,
+			PoolTargetsReady:   out.Targets.PoolTargetsReady,
+			PoolNodesTotal:     out.Targets.PoolNodesTotal,
+			PoolNodesReady:     out.Targets.PoolNodesReady,
+		},
+		ImageBuilds: gen.PlatformOverviewImageBuilds{
+			Active:    out.ImageBuilds.Active,
+			Failed24h: out.ImageBuilds.Failed24h,
+		},
+		Daily:        dailyUsageSliceDTO(out.Daily),
+		TopTenants:   top,
+		SystemStatus: systemStatusDTO(&out.SystemStatus),
+	}, nil
+}
 
 // GetSystemSettings 返回系统设置。
 func (a *API) GetSystemSettings(ctx context.Context, _ gen.GetSystemSettingsRequestObject) (gen.GetSystemSettingsResponseObject, error) {

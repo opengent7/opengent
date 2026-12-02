@@ -218,5 +218,17 @@
     "running": "Running",
     "succeeded": "Succeeded",
     "failed": "Failed"
+  },
+  "systemComponent": {
+    "ok": "Operational",
+    "degraded": "Degraded",
+    "disabled": "Not enabled",
+    "unknown": "Unknown"
+  },
+  "runtime": {
+    "testing": "Testing",
+    "published": "Published",
+    "deprecated": "Deprecated",
+    "blocked": "Blocked"
   }
 }
