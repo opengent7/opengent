@@ -98,10 +98,12 @@ vuln: ## 已知漏洞检查：govulncheck 扫描 server 与 sdk/go（只报告�
 	cd $(SERVER_DIR) && $(GOVULNCHECK) ./...
 	cd sdk/go && $(GOVULNCHECK) ./...
 
+TEST_INT_TIMEOUT ?= 45m
+
 test-int: ## 集成测试（testcontainers + 本机 Docker）
 	@# -p 1：多个包同时创建 / 删除 Docker 网络时，macOS 上（OrbStack / Docker Desktop）到新网络的路由会滞后，
-	@# 导致经容器 IP 访问超时；Linux 上不受影响。串行执行包，测试时间略长但稳定。
-	cd $(SERVER_DIR) && go test -tags=integration -p 1 ./...
+	@# 导致经容器 IP 访问超时；Linux 上不受影响。串行执行包，server/test 完整套件约需 25 分钟，显式提高超时避免触发 Go 默认的 10 分钟限制。
+	cd $(SERVER_DIR) && go test -tags=integration -p 1 -timeout $(TEST_INT_TIMEOUT) ./...
 
 e2e-m1a: ## M1a 端到端流程：Compose 启动平台、注册本机为 Docker 机器、走完整流程并检查安全矩阵（需要 Docker）
 	./scripts/e2e-m1a.sh

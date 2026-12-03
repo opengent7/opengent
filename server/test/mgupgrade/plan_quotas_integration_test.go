@@ -42,7 +42,7 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	d := sqlDB{t: t, url: dbURL}
 	step := func(format string, args ...any) { t.Logf("STEP "+format, args...) }
 
-	// ---------------------------------------------------------------- 1. preimg：迁移到它的最后一个迁移，建租户
+	// 1. preimg：迁移到它的最后一个迁移，建租户
 	h := newHarness(t, binDir, dbURL)
 	h.startServer("preimg", nil)
 	h.startGateway("preimg", nil)
@@ -57,7 +57,7 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	planBefore := pre.must(http.StatusOK, http.MethodGet, "/plans", nil, super, "")
 	step("1: preimg server+gateway on schema %s, tenant acme created; GET /plans %s", preVersion, compact(planBefore.body["items"]))
 
-	// ---------------------------------------------------------------- 2. 新版本控制面迁移，preimg 仍在运行
+	// 2. 新版本控制面迁移，preimg 仍在运行
 	h2 := *h
 	h2.server, h2.gw = nil, nil
 	h2.ports.serverHTTP, h2.ports.enroll = freeAddr(t), freeAddr(t)
@@ -137,7 +137,7 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	h.stopAll()
 	newServer.stop()
 
-	// ---------------------------------------------------------------- 3. 回退：down 合并回 default_quotas，再次升级恢复
+	// 3. 回退：down 合并回 default_quotas，再次升级恢复
 	out := gooseDownTo(t, serverDir, dbURL, beforePlanImageQuotas)
 	if d.columnExists("plans", "image_quotas") {
 		t.Fatalf("plans.image_quotas survived down-to %s", beforePlanImageQuotas)
@@ -155,7 +155,7 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 		beforePlanImageQuotas, len(lines(out, "OK")))
 	h.stopServer()
 
-	// ---------------------------------------------------------------- 4. 回退到 preimg 的最后一个迁移并运行 preimg
+	// 4. 回退到 preimg 的最后一个迁移并运行 preimg
 	gooseDownTo(t, serverDir, dbURL, preVersion)
 	h.startServer("preimg", nil)
 	h.startGateway("preimg", nil)

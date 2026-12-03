@@ -2875,10 +2875,21 @@ paths:
       tags: [projects]
       summary: 项目成员列表
       description: |
-        能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+        能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
         错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
       parameters:
         - $ref: "#/components/parameters/SearchQuery"
+        - name: user_id
+          in: query
+          required: false
+          description: 只返回这些成员（可重复，例如 `user_id=usr_a&user_id=usr_b`）
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 200
+            items:
+              type: string
         - $ref: "#/components/parameters/PageSize"
         - $ref: "#/components/parameters/PageToken"
       responses:
@@ -7847,7 +7858,7 @@ paths:
                 items:
                   - seq: 1025
                     type: instance.updated
-                    data: {id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7, state: running, desired_state: running, status_reason: "", updated_at: "2026-10-12T08:00:00Z"}
+                    data: {id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7, revision: 2, state: running, desired_state: running, status_reason: "", updated_at: "2026-10-12T08:00:00Z"}
                     created_at: "2026-10-12T08:00:00Z"
                 next_page_token: eyJpZCI6IjEwMjUifQ
         "400":
@@ -9953,7 +9964,7 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
-  # ---- 模型网关插件目录（tag model-gateway-plugins，plan-model-gateway-plugins.md §6.1、§8） ----
+  # 模型网关插件目录（tag model-gateway-plugins，plan-model-gateway-plugins.md §6.1、§8）
   /model-gateway/providers/{provider}:rotate-inference-key:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -10500,7 +10511,6 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
-  # ---- 模型网关插件目录结束 ----
 
   /model-route-groups:
     parameters:
@@ -14562,7 +14572,7 @@ paths:
         或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
         `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
         生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
-        `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
+        `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
         （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
         错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
       parameters:
@@ -14605,7 +14615,7 @@ paths:
               example: |
                 id: 1025
                 event: instance.updated
-                data: {"id":"ins_01j9z3k6x8q2w5e7r9t1y3u5i7","project_id":"prj_01j9z3k6x8q2w5e7r9t1y3u5i7","owner_id":"usr_01j9z3k6x8q2w5e7r9t1y3u5i7","name":"dev","state":"running","desired_state":"running","status_reason":"","status_message":"","pinned":false,"updated_at":"2026-10-12T08:00:00Z"}
+                data: {"id":"ins_01j9z3k6x8q2w5e7r9t1y3u5i7","revision":2,"project_id":"prj_01j9z3k6x8q2w5e7r9t1y3u5i7","owner_id":"usr_01j9z3k6x8q2w5e7r9t1y3u5i7","name":"dev","state":"running","desired_state":"running","status_reason":"","status_message":"","pinned":false,"updated_at":"2026-10-12T08:00:00Z"}
 
         "400":
           $ref: "#/components/responses/Error"
@@ -20520,11 +20530,25 @@ components:
           format: date-time
     ClusterInfo:
       type: object
-      description: K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。节点只用于展示与 nodeSelector，容量以集群为单位。
+      description: K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
       properties:
         version:
           type: string
           description: API Server 版本，例如 v1.36.2+k3s1
+        nodes_truncated:
+          type: boolean
+          description: 集群节点列表被截断时为 true（新上报在总节点数超过 500 时写入；升级前未携带该字段但恰好保存了 500 条 nodes 的旧记录在读取时同样推断为 true，此时省略 node_count 表示真实总数未知），nodes 最多包含前 500 个节点。
+        node_count:
+          type: integer
+          description: 集群总节点数（含因上限未列入 nodes 的节点）。
+        ready_node_count:
+          type: integer
+          description: 集群就绪节点总数（含因上限未列入 nodes 的就绪节点）。
+        ready_arches:
+          type: array
+          description: 集群全部就绪节点的架构去重集合（截断前汇总）。
+          items:
+            type: string
         nodes:
           type: array
           items:
@@ -20690,6 +20714,7 @@ components:
     Instance:
       example:
         id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+        revision: 1
         pinned: false
         project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
         owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
@@ -20711,18 +20736,23 @@ components:
         environment_id_pending: true
       type: object
       required: [id, project_id, owner_id, name, state, desired_state, instance_class, resources, runtime_version_id,
-                 status_reason, status_message, pinned, created_at, updated_at, environment_id, environment_id_status,
-                 environment_id_pending]
+                 status_reason, status_message, pinned, created_at, updated_at]
       properties:
         id:
           type: string
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 同一实例每次持久写入递增的单调版本号，客户端用于丢弃乱序的旧快照与旧事件；滚动升级期间旧版服务端可能省略。
         environment_id:
           type: string
           format: uuid
           x-go-type: string
           description: |
             平台分配的 T3 环境 ID：UUIDv5（OpenGent 固定命名空间，输入为实例 ID），og-init 每次启动 T3 前写入
-            `$T3CODE_HOME/userdata/environment-id`。客户端仍需校验描述符中的 `environmentId` 与之一致。
+            `$T3CODE_HOME/userdata/environment-id`。当前版本服务端始终返回该字段；滚动升级期间旧版服务端可能省略，
+            缺少时按未采用处理。客户端仍需校验描述符中的 `environmentId` 与之一致。
         environment_url:
           type: string
           description: 实例的 Gateway 地址 `{scheme}://{instance_id}.{env_domain}`；部署未配置实例域名时省略。
@@ -20731,10 +20761,10 @@ components:
           enum: [confirming, outdated, applied]
           description: |
             T3 是否已采用 `environment_id`：`confirming` 尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID
-            （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布时一律为 `confirming`。
+            （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布或旧版服务端省略该字段时按 `confirming` 处理。
         environment_id_pending:
           type: boolean
-          description: 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。旧版平台不返回该字段，缺少时按 `true` 处理（以 `environment_id_status == applied` 判断）。
+          description: 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。当前版本服务端始终返回该字段；旧版平台省略该字段时按 `true` 处理（判断已采用须显式检查 `environment_id_status == applied`）。
         project_id:
           type: string
         owner_id:
@@ -22977,7 +23007,7 @@ components:
         updated_at:
           type: string
           format: date-time
-    # ---- 模型网关插件目录（tag model-gateway-plugins） ----
+    # 模型网关插件目录（tag model-gateway-plugins）
     ModelGatewayPluginManifest:
       type: object
       description: 插件 manifest（plan-model-gateway-plugins.md §6.1）。`sha256` 是 manifest（该字段置空）与兼容性记录的规范 JSON 的 SHA-256，构建期生成、启动时校验。
@@ -23451,7 +23481,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ModelGatewayPlatformPlugin"
-    # ---- 模型网关插件目录结束 ----
     ModelGatewayConnectionTestResult:
       type: object
       description: 连接测试结果（只有分类与耗时，不含上游正文、地址与凭据）。
@@ -23512,7 +23541,7 @@ components:
           type: integer
           format: int64
           description: 上游声明的上下文长度；没有声明时省略
-    # ---- 外部连接的管理通道（plan-model-gateway-plugins.md §6.1.1）----
+    # 外部连接的管理通道（plan-model-gateway-plugins.md §6.1.1）
     ModelGatewayManagementScope:
       type: string
       description: |
@@ -24396,7 +24425,6 @@ components:
       properties:
         allow_dedicated_management:
           type: boolean
-    # ---- 外部连接的管理通道结束 ----
     ModelGatewaySyncResult:
       type: string
       description: |
@@ -26404,7 +26432,7 @@ components:
         allow_scan_waiver:
           type: boolean
           description: 允许租户管理员带原因豁免扫描阻断（默认 true）
-        # ---- 镜像开关（待确认第 41、42、50、52、65、76、78 项，2026-10-24）：可选，省略时保持当前值 ----
+        # 镜像开关（待确认第 41、42、50、52、65、76、78 项，2026-10-24）：可选，省略时保持当前值
         build_before_approval:
           type: boolean
           description: 待审批的项目自用镜像修订能否先构建（默认 true，供审批人查看构建与扫描结果；false 时批准后才能构建，第 50 项）
@@ -26463,7 +26491,7 @@ components:
           $ref: "#/components/schemas/ScanPolicy"
         platform_floor:
           $ref: "#/components/schemas/ScanPolicy"
-        # ---- 镜像开关（2026-10-24）----
+        # 镜像开关（2026-10-24）
         build_before_approval:
           type: boolean
         secret_scan_scope:
@@ -26748,7 +26776,7 @@ components:
         scan_block_unfixed:
           type: boolean
           description: 平台下限：为 true 时所有租户都阻断没有修复版本的漏洞
-        # ---- 镜像开关（待确认第 41、42、57、64、78、88 项，2026-10-24）：可选，省略时保持当前值，响应总是返回 ----
+        # 镜像开关（待确认第 41、42、57、64、78、88 项，2026-10-24）：可选，省略时保持当前值，响应总是返回
         verification_min_mode:
           type: string
           enum: [first_build_per_revision, every_build, never]

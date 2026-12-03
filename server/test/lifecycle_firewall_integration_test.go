@@ -165,7 +165,7 @@ func operationProgress(t *testing.T, tenantID, operationID string) (string, int3
 	var phase, status string
 	var attempts int32
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT phase, attempts, status FROM operations WHERE tenant_id = $1 AND id = $2`, tenantID, operationID).
+		return tx.QueryRow(ctx, `SELECT phase, phase_attempts, status FROM operations WHERE tenant_id = $1 AND id = $2`, tenantID, operationID).
 			Scan(&phase, &attempts, &status)
 	}); err != nil {
 		t.Fatal(err)

@@ -229,7 +229,7 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 		c.o.Logger.DebugContext(ctx, "runtime agent did not accept the snapshot yet", "instance_id", inst.ID, "error", err)
 		return c.retryAgentCall(ctx, op, inst, "the runtime agent did not accept the snapshot in time")
 	}
-	return c.setPhase(ctx, op, phaseAwaitSnapshot, op.Attempts)
+	return c.setPhase(ctx, op, phaseAwaitSnapshot, op.PhaseAttempts)
 }
 
 // retryAgentCall 在就绪时限内稍后重试当前阶段，超时后按快照或恢复失败处理。
@@ -252,13 +252,13 @@ func permanentAgentError(err error) bool {
 // jobLost 处理 Runtime Agent 没有本次任务的情形（容器重启后内存中的任务丢失，或正在运行其他快照的任务）：重新发起，
 // 次数用完后失败。
 func (c *Controller) jobLost(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, startPhase, msg string) (next, error) {
-	if int(op.Attempts)+1 >= c.o.MaxAttempts {
+	if int(op.PhaseAttempts)+1 >= c.o.MaxAttempts {
 		if startPhase == phaseRestore {
 			return c.fail(ctx, op, inst, ReasonRestoreFailed, msg)
 		}
 		return c.snapshotFailed(ctx, op, inst, msg)
 	}
-	return c.setPhase(ctx, op, startPhase, op.Attempts+1)
+	return c.setPhase(ctx, op, startPhase, op.PhaseAttempts+1)
 }
 
 func (c *Controller) awaitSnapshot(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -557,7 +557,7 @@ func (c *Controller) startRestore(ctx context.Context, op sqlc.Operation, inst s
 		c.o.Logger.DebugContext(ctx, "runtime agent did not accept the restore yet", "instance_id", inst.ID, "error", err)
 		return c.retryAgentCall(ctx, op, inst, "the runtime agent did not accept the restore in time")
 	}
-	return c.setPhase(ctx, op, phaseAwaitRestore, op.Attempts)
+	return c.setPhase(ctx, op, phaseAwaitRestore, op.PhaseAttempts)
 }
 
 func (c *Controller) awaitRestore(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -730,7 +730,7 @@ func (c *Controller) startSnapshotUploadV2(ctx context.Context, op sqlc.Operatio
 		c.o.Logger.DebugContext(ctx, "runtime agent did not accept the snapshot yet", "instance_id", inst.ID, "error", err)
 		return c.retryAgentCall(ctx, op, inst, "the runtime agent did not accept the snapshot in time")
 	}
-	return c.setPhase(ctx, op, phaseAwaitSnapshot, op.Attempts)
+	return c.setPhase(ctx, op, phaseAwaitSnapshot, op.PhaseAttempts)
 }
 
 // completeSnapshotV2 登记新 pack 与引用并完成快照：快照引用的 pack 必须是本快照新写入的或实例已有的。
@@ -877,5 +877,5 @@ func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst
 		c.o.Logger.DebugContext(ctx, "runtime agent did not accept the restore yet", "instance_id", inst.ID, "error", err)
 		return c.retryAgentCall(ctx, op, inst, "the runtime agent did not accept the restore in time")
 	}
-	return c.setPhase(ctx, op, phaseAwaitRestore, op.Attempts)
+	return c.setPhase(ctx, op, phaseAwaitRestore, op.PhaseAttempts)
 }

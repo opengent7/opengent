@@ -21,8 +21,46 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// phaseStore 记录 SetOperationPhase 写入的阶段；其他查询一律报错。
-type phaseStore struct{ phases []string }
+// phaseStore 记录阶段推进与指令派发查询写入的阶段；其他查询一律报错。
+type phaseStore struct {
+	phases         []string
+	attempts       int32
+	phaseAttempts  int32
+	withdraw       string
+	withdrawMsg    string
+	waitingReasons []string
+	finishedCode   string
+}
+
+type commandScanRow struct {
+	id, tenantID  string
+	attempts      int32
+	phaseAttempts int32
+}
+
+func (r commandScanRow) Scan(dest ...any) error {
+	if len(dest) > 0 {
+		if p, ok := dest[0].(*string); ok {
+			*p = r.id
+		}
+	}
+	if len(dest) > 1 {
+		if p, ok := dest[1].(*string); ok {
+			*p = r.tenantID
+		}
+	}
+	if len(dest) > 11 {
+		if p, ok := dest[11].(*int32); ok {
+			*p = r.attempts
+		}
+	}
+	if len(dest) >= 5 {
+		if p, ok := dest[len(dest)-5].(*int32); ok {
+			*p = r.phaseAttempts
+		}
+	}
+	return nil
+}
 
 func (s *phaseStore) WithScope(context.Context, store.Scope, func(*sqlc.Queries) error) error {
 	return errors.New("unexpected scope")
@@ -32,7 +70,12 @@ func (s *phaseStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc
 	return fn(sqlc.New(s), nil)
 }
 
-func (*phaseStore) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+func (s *phaseStore) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(query, "SetOperationWaiting") && len(args) >= 1 {
+		reason, _ := args[0].(string)
+		s.waitingReasons = append(s.waitingReasons, reason)
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}
 	return pgconn.CommandTag{}, errors.New("unexpected exec")
 }
 
@@ -41,12 +84,40 @@ func (*phaseStore) Query(context.Context, string, ...any) (pgx.Rows, error) {
 }
 
 func (s *phaseStore) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
-	if !strings.Contains(query, "SetOperationPhase") || len(args) == 0 {
+	switch {
+	case strings.Contains(query, "BeginOperationCommand") && len(args) >= 3:
+		phase, _ := args[0].(string)
+		tenantID, _ := args[1].(string)
+		id, _ := args[2].(string)
+		s.phases = append(s.phases, phase)
+		s.attempts++
+		s.phaseAttempts++
+		return commandScanRow{id: id, tenantID: tenantID, attempts: s.attempts, phaseAttempts: s.phaseAttempts}
+	case strings.Contains(query, "WithdrawOperation") && len(args) >= 2:
+		s.phases = append(s.phases, phaseStop)
+		s.phaseAttempts = 0
+		s.withdraw, _ = args[0].(string)
+		s.withdrawMsg, _ = args[1].(string)
+		return reliabilityRow{}
+	case strings.Contains(query, "PinOperationStopGrace"):
+		return reliabilityRow{}
+	case strings.Contains(query, "SetOperationPhase") && len(args) >= 2:
+		phase, _ := args[0].(string)
+		pa, _ := args[1].(int32)
+		s.phases = append(s.phases, phase)
+		s.phaseAttempts = pa
+		if phase != phaseStop && phase != phaseRevokeBeforeStop && phase != phaseStopWithPendingRevoke {
+			s.withdraw, s.withdrawMsg = "", ""
+		}
+		return reliabilityRow{}
+	case strings.Contains(query, "LockInstance"):
+		return reliabilityRow{err: pgx.ErrNoRows}
+	case strings.Contains(query, "FinishOperation") && len(args) >= 2:
+		s.finishedCode, _ = args[1].(string)
+		return reliabilityRow{}
+	default:
 		return reliabilityRow{err: errors.New("unexpected query row")}
 	}
-	phase, _ := args[0].(string)
-	s.phases = append(s.phases, phase)
-	return reliabilityRow{}
 }
 
 // drainController 返回一个控制器：Runtime Agent 的控制端口由 handler 模拟（handler 为 nil 时不可达）。

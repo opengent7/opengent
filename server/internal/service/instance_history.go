@@ -110,6 +110,12 @@ func (s *InstanceService) ListEvents(ctx context.Context, instanceID string, typ
 		if err != nil {
 			return err
 		}
+		// 在读取事件分页之后再读取发布闸门与切换水位：READ COMMITTED 下即使期间发生 complete → pending → complete，
+		// 读后取得的水位必然覆盖分页前已提交的切换，确保闸门切换前的历史 applied 事件一律收口为 confirming。
+		rolloutState, err := q.GetEnvironmentIDRolloutState(ctx)
+		if err != nil {
+			return err
+		}
 		if len(rows) > size {
 			rows = rows[:size]
 			page.NextPageToken = pagination.Encode(pagination.Cursor{ID: strconv.FormatInt(rows[size-1].Seq, 10)})
@@ -118,6 +124,14 @@ func (s *InstanceService) ListEvents(ctx context.Context, instanceID string, typ
 			data := map[string]any{}
 			if err := json.Unmarshal(r.Data, &data); err != nil {
 				return fmt.Errorf("decode event %d: %w", r.Seq, err)
+			}
+			if r.Type == "instance.updated" && (rolloutState.EnvironmentIDRollout != domain.EnvironmentIDRolloutComplete || r.Seq <= rolloutState.EnvironmentIDResyncSeq) {
+				_, hasStatus := data["environment_id_status"]
+				_, hasPending := data["environment_id_pending"]
+				if hasStatus || hasPending {
+					data["environment_id_status"] = domain.EnvironmentIDConfirming
+					data["environment_id_pending"] = true
+				}
 			}
 			page.Items = append(page.Items, InstanceEventView{Seq: r.Seq, Type: r.Type, Data: data, CreatedAt: r.CreatedAt.Time.UTC()})
 		}

@@ -137,7 +137,7 @@ type ProjectService interface {
 	Create(ctx context.Context, in service.CreateProjectInput) (service.ProjectView, error)
 	ChangeStatus(ctx context.Context, projectID, op string) (service.ProjectView, error)
 	Delete(ctx context.Context, projectID string) error
-	ListMembers(ctx context.Context, projectID, query string, pageSize int, pageToken string) (*service.ProjectMemberPage, error)
+	ListMembers(ctx context.Context, projectID, query string, userIDs []string, pageSize int, pageToken string) (*service.ProjectMemberPage, error)
 	AddMember(ctx context.Context, projectID, userID, role string) (*service.ProjectMember, error)
 	UpdateMemberRole(ctx context.Context, projectID, userID, role string) error
 	RemoveMember(ctx context.Context, projectID, userID string) error
@@ -228,90 +228,61 @@ type TargetService interface {
 	GetSandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
 	VerifySandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
 	EgressTranslation(ctx context.Context, targetID, projectID string) (*service.EgressTranslationView, error)
-	// ReapplySandboxEgress 对沙箱目标上已有的沙箱重新下发 tunnel 方式的出站规则（确认事项 106）。
+	// ReapplySandboxEgress 对沙箱目标上已有的沙箱重新下发 tunnel 方式的出站规则。
 	ReapplySandboxEgress(ctx context.Context, targetID string) (*service.EgressReapplyView, error)
 	K8sRBACManifest(ctx context.Context, targetID string) (string, error)
 }
 
-// MCPEndpointService 是 handler 需要的 MCP 端点能力（M6 M）。
+// MCPEndpointService 是 handler 需要的 MCP 端点能力。
 type MCPEndpointService interface {
 	CreateConnection(ctx context.Context, instanceID string, in service.MCPConnectionInput) (*service.MCPConnection, error)
 }
 
 // API 是平台 API 的实现。
 type API struct {
-	DB       Pinger
-	Auth     AuthService
-	Me       MeService
-	Tenants  TenantService
-	Projects ProjectService
-	Members  MemberService
-	Catalog  CatalogService
-	// RuntimeRollouts manages platform Runtime release plans.
+	DB                   Pinger
+	Auth                 AuthService
+	Me                   MeService
+	Tenants              TenantService
+	Projects             ProjectService
+	Members              MemberService
+	Catalog              CatalogService
 	RuntimeRollouts      RuntimeRolloutService
 	RuntimeVerifications *service.RuntimeVerificationService
-	// Notifications 是站内通知。
-	Notifications NotificationService
-	SSO           SSOService
-	TenantDomains TenantDomainService
-	Targets       TargetService
-	Instances     InstanceService
-	// TenantExport 是租户数据导出（M5 T2）。
-	TenantExport TenantExportService
-	// TenantDeletion 是租户删除（M5 T1）。
-	TenantDeletion TenantDeletionService
-	// Signups 是租户自助注册（M5 T4）。
-	Signups SignupService
-	// BreakGlass 是受控访问（M5 B1）。
-	BreakGlass BreakGlassService
-	// MCP 是实例的 MCP 端点（M6 M，D-073）。
-	MCP MCPEndpointService
-	// ServiceAccounts 是服务账号与其 API Key（M5 A2）。
-	ServiceAccounts SAService
-	// InstanceClasses 是实例规格。
-	InstanceClasses InstanceClassService
-	// Quotas 是三级配额。
-	Quotas QuotaService
-	// AuditLogs 是审计查询。
-	AuditLogs AuditLogService
-	// BrandAssets 是公开的品牌素材读取。
-	BrandAssets BrandAssetService
-	// Platform 是平台管理（系统设置、套餐、跨租户列表）。
-	Platform PlatformService
-	// Events 是实例事件流。
-	Events EventService
-	// LifecyclePolicies 是生命周期策略。
-	LifecyclePolicies LifecyclePolicyService
-	// Egress 是出站规则与预设。
-	Egress EgressService
-	// EgressRequests 是出站放行申请与审批。
-	EgressRequests EgressRequestService
-	// EgressBlocks 是出站拦截记录。
-	EgressBlocks EgressBlockService
-	// ModelProviders 是模型供应商。
-	ModelProviders ModelProviderService
-	// ModelGateway 是模型网关的供应商配置、外部连接、账户与模型目录（M6 L）。
-	ModelGateway ModelGatewayService
-	// ModelRouteGroups 是模型网关路由组（M6 L）。
-	ModelRouteGroups ModelRouteGroupService
-	// ModelGatewayPlugins 是模型网关插件目录（平台允许 / 禁止与租户启用，M6 L 阶段 5）。
-	ModelGatewayPlugins ModelGatewayPluginService
-	// ModelVirtualKeys 是模型网关虚拟 Key（实例外调用方，P1）。
+	Notifications        NotificationService
+	SSO                  SSOService
+	TenantDomains        TenantDomainService
+	Targets              TargetService
+	Instances            InstanceService
+	TenantExport         TenantExportService
+	TenantDeletion       TenantDeletionService
+	Signups              SignupService
+	BreakGlass           BreakGlassService
+	MCP                  MCPEndpointService
+	ServiceAccounts      SAService
+	InstanceClasses      InstanceClassService
+	Quotas               QuotaService
+	AuditLogs            AuditLogService
+	BrandAssets          BrandAssetService
+	Platform             PlatformService
+	Events               EventService
+	LifecyclePolicies    LifecyclePolicyService
+	Egress               EgressService
+	EgressRequests       EgressRequestService
+	EgressBlocks         EgressBlockService
+	ModelProviders       ModelProviderService
+	ModelGateway         ModelGatewayService
+	ModelRouteGroups     ModelRouteGroupService
+	ModelGatewayPlugins  ModelGatewayPluginService
+	// ModelVirtualKeys 是实例外调用方的模型网关虚拟 Key（P1）。
 	ModelVirtualKeys ModelVirtualKeyService
-	// Secrets 是三作用域密钥与实例绑定。
-	Secrets SecretService
-	// Snapshots 是实例快照（M2 S2）。
-	Snapshots SnapshotService
-	// Capabilities 是 Skill、MCP 与 Agent 插件。
-	Capabilities CapabilityService
-	// CustomImages 是自定义镜像（PRD §9.6，D-081）。
-	CustomImages CustomImageService
-	// Registry 是平台内置镜像仓库的 token 接口（自定义镜像 CI2）。
-	Registry RegistryService
-	// Usage 是用量汇总查询。
-	Usage UsageService
-	// LLMUsage 是 LLM 用量与估算费用查询（M6 L 阶段 3）。
-	LLMUsage LLMUsageService
+	Secrets          SecretService
+	Snapshots        SnapshotService
+	Capabilities     CapabilityService
+	CustomImages     CustomImageService
+	Registry         RegistryService
+	Usage            UsageService
+	LLMUsage         LLMUsageService
 	// SystemStatus 是租户概览的系统状态汇总。
 	SystemStatus SystemStatusService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。

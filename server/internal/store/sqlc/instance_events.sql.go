@@ -56,7 +56,7 @@ func (q *Queries) InstanceEventExists(ctx context.Context, arg InstanceEventExis
 }
 
 const listInstanceEventsAfter = `-- name: ListInstanceEventsAfter :many
-SELECT seq, tenant_id, project_id, instance_id, owner_id, type, data, created_at FROM instance_events WHERE tenant_id = $1 AND seq > $2 ORDER BY seq LIMIT $3
+SELECT seq, tenant_id, project_id, instance_id, owner_id, type, data, created_at, previous_owner_id FROM instance_events WHERE tenant_id = $1 AND seq > $2 ORDER BY seq LIMIT $3
 `
 
 type ListInstanceEventsAfterParams struct {
@@ -84,6 +84,7 @@ func (q *Queries) ListInstanceEventsAfter(ctx context.Context, arg ListInstanceE
 			&i.Type,
 			&i.Data,
 			&i.CreatedAt,
+			&i.PreviousOwnerID,
 		); err != nil {
 			return nil, err
 		}
@@ -96,7 +97,7 @@ func (q *Queries) ListInstanceEventsAfter(ctx context.Context, arg ListInstanceE
 }
 
 const listInstanceEventsPage = `-- name: ListInstanceEventsPage :many
-SELECT seq, tenant_id, project_id, instance_id, owner_id, type, data, created_at FROM instance_events
+SELECT seq, tenant_id, project_id, instance_id, owner_id, type, data, created_at, previous_owner_id FROM instance_events
 WHERE tenant_id = $1 AND instance_id = $2
   AND ($3::bigint IS NULL OR seq < $3::bigint)
   AND (cardinality($4::text[]) = 0 OR type = ANY ($4::text[]))
@@ -137,6 +138,7 @@ func (q *Queries) ListInstanceEventsPage(ctx context.Context, arg ListInstanceEv
 			&i.Type,
 			&i.Data,
 			&i.CreatedAt,
+			&i.PreviousOwnerID,
 		); err != nil {
 			return nil, err
 		}
@@ -181,6 +183,83 @@ func (q *Queries) ListProjectRolesOfUser(ctx context.Context, arg ListProjectRol
 		return nil, err
 	}
 	return items, nil
+}
+
+const listVisibleInstanceEventsAfter = `-- name: ListVisibleInstanceEventsAfter :many
+SELECT seq, tenant_id, project_id, instance_id, owner_id, type, data, created_at, previous_owner_id FROM instance_events
+WHERE tenant_id = $1
+  AND seq > $2
+  AND (
+    $3::boolean
+    OR project_id = ANY($4::text[])
+    OR (owner_id = $5 AND ($6::boolean OR project_id = ANY($7::text[])))
+    OR previous_owner_id = $5
+  )
+ORDER BY seq
+LIMIT $8
+`
+
+type ListVisibleInstanceEventsAfterParams struct {
+	TenantID       string
+	AfterSeq       int64
+	AllVisible     bool
+	AdminProjects  []string
+	UserID         string
+	SuperAdmin     bool
+	MemberProjects []string
+	MaxRows        int32
+}
+
+// 续传：仅读取对调用者可见的事件及涉及调用者转出所有权的记录，使同租户其他成员的事件不会挤占本人的续传上限。
+func (q *Queries) ListVisibleInstanceEventsAfter(ctx context.Context, arg ListVisibleInstanceEventsAfterParams) ([]InstanceEvent, error) {
+	rows, err := q.db.Query(ctx, listVisibleInstanceEventsAfter,
+		arg.TenantID,
+		arg.AfterSeq,
+		arg.AllVisible,
+		arg.AdminProjects,
+		arg.UserID,
+		arg.SuperAdmin,
+		arg.MemberProjects,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InstanceEvent{}
+	for rows.Next() {
+		var i InstanceEvent
+		if err := rows.Scan(
+			&i.Seq,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.InstanceID,
+			&i.OwnerID,
+			&i.Type,
+			&i.Data,
+			&i.CreatedAt,
+			&i.PreviousOwnerID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const maxTenantEventSeq = `-- name: MaxTenantEventSeq :one
+SELECT coalesce(max(seq), 0)::bigint FROM instance_events WHERE tenant_id = $1
+`
+
+// 当前租户在库中已提交的最大事件位置（空表返回 0），用于续传游标失效或超出当前库序列（如恢复旧备份）时重设内部续传位置。
+func (q *Queries) MaxTenantEventSeq(ctx context.Context, tenantID string) (int64, error) {
+	row := q.db.QueryRow(ctx, maxTenantEventSeq, tenantID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const pruneInstanceEvents = `-- name: PruneInstanceEvents :execrows

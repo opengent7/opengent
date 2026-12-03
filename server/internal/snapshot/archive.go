@@ -41,6 +41,10 @@ func Pack(w io.Writer, roots Roots) error {
 // PackTar 与 Pack 相同但不压缩（格式 v2：按内容切块后逐块压缩，整体压缩会让一处改动影响之后的全部字节，无法去重）。
 // 条目按路径排序，同样的内容得到同样的流。
 func PackTar(w io.Writer, roots Roots) error {
+	return packTar(w, roots, nil)
+}
+
+func packTar(w io.Writer, roots Roots, onEntry func(path string)) error {
 	tw := tar.NewWriter(w)
 	names := make([]string, 0, len(roots))
 	for name := range roots {
@@ -48,7 +52,7 @@ func PackTar(w io.Writer, roots Roots) error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if err := packRoot(tw, name, roots[name]); err != nil {
+		if err := packRoot(tw, name, roots[name], onEntry); err != nil {
 			return fmt.Errorf("pack %s: %w", name, err)
 		}
 	}
@@ -65,15 +69,12 @@ func vanished(p string, d fs.DirEntry, err error) bool {
 	return d != nil && d.Type().IsRegular() && errors.Is(err, fs.ErrNotExist) && strings.HasPrefix(filepath.Base(p), WriterTempPrefix)
 }
 
-// packEntryHook 只供测试：在处理每个遍历到的条目前调用，用来模拟条目在遍历后消失。
-var packEntryHook func(path string)
-
 // packRoot 打包一个根目录。遍历到之后、读取之前消失的写入临时文件跳过：停止 T3 后迟到的环境 ID 写入会创建再改名
 // .og-tmp-* 临时文件，内容每次相同，跳过不影响快照。
-func packRoot(tw *tar.Writer, name, dir string) error {
+func packRoot(tw *tar.Writer, name, dir string, onEntry func(path string)) error {
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
-		if packEntryHook != nil {
-			packEntryHook(p)
+		if onEntry != nil {
+			onEntry(p)
 		}
 		if walkErr != nil {
 			return walkErr

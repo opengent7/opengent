@@ -438,30 +438,44 @@ func (g *genClient) writeMethod(w *bytes.Buffer, o operation, used map[string]bo
 			}
 		}
 	}
-	// 成功响应体：XxxResp 中最小的 JSON2xx 字段。
+	// 成功响应体：XxxResp 中的 JSON2xx 字段（同时声明 200 与 202 且结构相同时，依次取非 nil 的字段）。
 	st := g.structs[base+"Resp"]
 	if st == nil {
 		return fmt.Errorf("response type %sResp not found", base)
 	}
-	var field string
-	var ftype ast.Expr
+	type jsonField struct {
+		name string
+		typ  ast.Expr
+	}
+	var fields []jsonField
 	for _, f := range st.Fields.List {
 		for _, n := range f.Names {
-			if strings.HasPrefix(n.Name, "JSON2") && (field == "" || n.Name < field) {
-				field, ftype = n.Name, f.Type
+			if strings.HasPrefix(n.Name, "JSON2") {
+				fields = append(fields, jsonField{name: n.Name, typ: f.Type})
 			}
 		}
 	}
+	sort.Slice(fields, func(i, j int) bool { return fields[i].name < fields[j].name })
 	fmt.Fprintf(w, "// %s 调用 %s（%s %s）。\n", o.name, o.operationID, strings.ToUpper(o.method), o.path)
 	call := fmt.Sprintf("r.c.raw.%sWithResponse(%s)", base, strings.Join(args, ", "))
-	if field == "" {
+	if len(fields) == 0 {
 		fmt.Fprintf(w, "func (r *%sResource) %s(%s) error {\n\tresp, err := %s\n\tif err != nil {\n\t\treturn err\n\t}\n\treturn checkResponse(resp.HTTPResponse, resp.Body)\n}\n\n",
 			o.ns, o.name, strings.Join(params, ", "), call)
 		return nil
 	}
-	rt := g.expr(g.qualify(ftype, used))
-	fmt.Fprintf(w, "func (r *%sResource) %s(%s) (%s, error) {\n\tresp, err := %s\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {\n\t\treturn nil, err\n\t}\n\treturn resp.%s, nil\n}\n\n",
-		o.ns, o.name, strings.Join(params, ", "), rt, call, field)
+	rt := g.expr(g.qualify(fields[0].typ, used))
+	var sameType []string
+	for _, jf := range fields {
+		if g.expr(g.qualify(jf.typ, used)) == rt {
+			sameType = append(sameType, jf.name)
+		}
+	}
+	fmt.Fprintf(w, "func (r *%sResource) %s(%s) (%s, error) {\n\tresp, err := %s\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {\n\t\treturn nil, err\n\t}\n",
+		o.ns, o.name, strings.Join(params, ", "), rt, call)
+	for _, name := range sameType[:len(sameType)-1] {
+		fmt.Fprintf(w, "\tif resp.%s != nil {\n\t\treturn resp.%s, nil\n\t}\n", name, name)
+	}
+	fmt.Fprintf(w, "\treturn resp.%s, nil\n}\n\n", sameType[len(sameType)-1])
 	return nil
 }
 

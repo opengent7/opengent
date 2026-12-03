@@ -158,6 +158,7 @@ JOIN agent_instances i ON i.tenant_id = b.tenant_id AND i.id = b.instance_id
 WHERE b.bytes > 0
 `
 
+// scope: platform 用量汇总任务跨租户采样实例快照存储占用。
 // 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
 // pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
 func (q *Queries) InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error) {
@@ -462,6 +463,7 @@ type UsageForPeriodRow struct {
 	Value         float64
 }
 
+// scope: platform 小时级用量汇总任务跨租户聚合资源与构建用量。
 // 某个时间段（一小时）内每个实例的各项用量（平台作用域的系统汇总，跨租户）。运行区间按与时间段的重叠部分计算，
 // 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
 // 卷用量：时间段内采样的平均字节数 × 时长（小时）。
@@ -502,7 +504,7 @@ SELECT i.id, i.name FROM agent_instances i WHERE i.tenant_id = $1 AND i.id = ANY
 UNION ALL
 SELECT ci.id, ci.name FROM custom_images ci WHERE ci.tenant_id = $1 AND ci.id = ANY($2::text[])
 UNION ALL
-SELECT b.id, bi.name FROM custom_image_builds b JOIN custom_images bi ON bi.id = b.custom_image_id
+SELECT b.id, bi.name FROM custom_image_builds b JOIN custom_images bi ON bi.tenant_id = b.tenant_id AND bi.id = b.custom_image_id
 WHERE b.tenant_id = $1 AND b.id = ANY($2::text[])
 `
 

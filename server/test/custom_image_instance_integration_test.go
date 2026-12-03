@@ -253,7 +253,7 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 	require.Equal(t, rtB, instOf(r)["runtime_version_id"])
 	f.discard(r)
 
-	// --- :upgrade 换镜像。inst 运行在 img1（已弃用，已有实例继续使用）/ rtA 上。
+	// :upgrade 换镜像。inst 运行在 img1（已弃用，已有实例继续使用）/ rtA 上。
 	id := inst["id"].(string)
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":upgrade", map[string]any{"runtime_version_id": rtB}, bearer(w.memberA), hA), http.StatusConflict, "IMAGE_NOT_READY")
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":upgrade", map[string]any{"custom_image_id": unpublished}, bearer(w.memberA), hA), http.StatusNotFound, "NOT_FOUND")
@@ -287,7 +287,7 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 	require.Empty(t, f.lastEnsureArch(node), "standard images are multi-arch")
 	_ = ref2
 
-	// --- 修订发布：使用该镜像的实例在下次启动时换到新修订的构建。
+	// 修订发布：使用该镜像的实例在下次启动时换到新修订的构建。
 	r = f.create(w.memberA, w.p1, map[string]any{"custom_image_id": img2, "target_id": target})
 	expect(t, r, http.StatusAccepted, "")
 	rev := instOf(r)["id"].(string)
@@ -303,7 +303,7 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 	})
 	require.Equal(t, ref3, f.lastEnsureImage(node))
 
-	// --- 实例列表按镜像筛选（第 81 项）：当前使用该镜像或有换到该镜像的待生效变更；范围与实例列表相同；其他租户的镜像 404。
+	// 实例列表按镜像筛选（第 81 项）：当前使用该镜像或有换到该镜像的待生效变更；范围与实例列表相同；其他租户的镜像 404。
 	// 立即删除的实例在清除完成前仍在列表中（delete_pending / deleting），先等它们清除。
 	f.waitDiscarded()
 	f.exec(`UPDATE agent_instances SET pending_image = jsonb_build_object('custom_image_id', $2::text) WHERE id = $1`, id, img2)

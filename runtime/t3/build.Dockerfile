@@ -15,8 +15,8 @@ RUN apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update \
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
 # 上游 CI 全局安装 vp；这里用工作区依赖中的 vp（build-exe 会直接调用它）。
 ENV PATH=/src/node_modules/.bin:/root/.cargo/bin:${PATH}
-# Node 25 起官方镜像不再自带 corepack，先从 npm 安装。
-RUN npm install -g corepack && corepack enable
+# Node 25 起官方镜像不再自带 corepack，按固定版本从 npm 安装（与 deploy/docker/Dockerfile 一致）。
+RUN npm install -g corepack@0.36.0 && corepack enable
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \

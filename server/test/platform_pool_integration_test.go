@@ -151,12 +151,20 @@ func TestPlatformPool(t *testing.T) {
 	if items := c.do(http.MethodGet, "/pool-grants?target_id="+target, nil, bearer(w.super)).body["items"].([]any); len(items) != 0 {
 		t.Fatalf("grant must be removed: %v", items)
 	}
+	wakeDenied := c.do(http.MethodPost, "/instances/"+id+":wake", nil, bearer(w.memberA), h)
+	expect(t, wakeDenied, http.StatusConflict, "INVALID_STATE")
+	if got := lp.instance(w.memberA, id).str("state"); got != "hibernated" {
+		t.Fatalf("instance state after rejected wake on revoked pool target = %q, want hibernated", got)
+	}
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":connect", map[string]any{}, bearer(w.memberA), h), http.StatusConflict, "INSTANCE_WAKE_FAILED")
 
-	// 分配给套餐：套餐下的租户（A 与 B 都是默认套餐）都可用。
+	// 分配给套餐：套餐下的租户（A 与 B 都是默认套餐）都可用，休眠实例恢复可唤醒。
 	r = c.do(http.MethodPost, "/pool-grants", map[string]any{"target_id": target, "plan_id": "pln_default"}, bearer(w.super))
 	expect(t, r, http.StatusCreated, "")
 	if !slices.Contains(visible(w.memberB, hb), target) || !slices.Contains(visible(w.adminA, h), target) {
 		t.Fatal("a plan grant must make the pool target visible to tenants on the plan")
 	}
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":wake", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "running")
 	expect(t, c.do(http.MethodDelete, "/pool-grants/"+r.str("id"), nil, bearer(w.super)), http.StatusNoContent, "")
 }

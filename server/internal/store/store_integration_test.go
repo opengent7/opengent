@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -23,12 +24,19 @@ import (
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
 
+func testPostgresImage() string {
+	if v := strings.TrimSpace(os.Getenv("OPENGENT_TEST_PG_IMAGE")); v != "" {
+		return v
+	}
+	return "postgres:18-alpine"
+}
+
 // startPostgres 启动临时 PostgreSQL，执行迁移，并以应用角色打开 Store。
 // 容器默认用户是超级用户（会绕过 RLS），因此必须切换到 opengent_app 才能验证 RLS。
 func startPostgres(t *testing.T) (*Store, string) {
 	t.Helper()
 	ctx := context.Background()
-	ctr, err := postgres.Run(ctx, "postgres:16-alpine",
+	ctr, err := postgres.Run(ctx, testPostgresImage(),
 		postgres.WithDatabase("opengent"), postgres.WithUsername("opengent"), postgres.WithPassword("opengent"),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
 			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
@@ -416,7 +424,7 @@ func TestRLSInstanceEvents(t *testing.T) {
 func startEmptyPostgres(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
-	ctr, err := postgres.Run(ctx, "postgres:16-alpine",
+	ctr, err := postgres.Run(ctx, testPostgresImage(),
 		postgres.WithDatabase("opengent"), postgres.WithUsername("opengent"), postgres.WithPassword("opengent"),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
 			WithOccurrence(2).WithStartupTimeout(60*time.Second)))

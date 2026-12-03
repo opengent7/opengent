@@ -94,7 +94,19 @@ export function SSHInstallForm({
       setInstallId(created.id);
       toast.add({ type: "success", title: t("machines:sshInstall.started") });
     } catch (err) {
-      setError(err);
+      if (isApiError(err, "INVALID_ARGUMENT") && err.details?.field === "host_key_fingerprint") {
+        form.setError(
+          "host_key_fingerprint",
+          {
+            message: body.host_key_fingerprint
+              ? "machines:sshInstall.validation.fingerprint"
+              : "machines:sshInstall.validation.fingerprintRequired",
+          },
+          { shouldFocus: true },
+        );
+      } else {
+        setError(err);
+      }
     } finally {
       // Detach the mutation observer so gcTime: 0 releases its credential variables.
       create.reset();

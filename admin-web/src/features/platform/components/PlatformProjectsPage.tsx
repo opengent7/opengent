@@ -45,6 +45,8 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
     search.cursor,
     (c) => void navigate({ search: { ...search, cursor: c }, replace: true }),
     query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "platform_projects", q: search.q, tenant: search.tenant },
   );
   const columns: ColumnDef<Project>[] = [
     {

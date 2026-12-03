@@ -110,24 +110,39 @@ LIMIT sqlc.arg('page_limit');
 -- 构建可以选择的 Runtime 版本：已发布（不加锁，只读）。
 SELECT * FROM runtime_versions WHERE (id = $1 OR version = $1) AND status = 'published';
 
--- ---------- 构建流水线（CI3，plan-custom-images.md 第四节） ----------
+-- 构建流水线（CI3，plan-custom-images.md 第四节）
 
 -- name: ListQueuedImageBuilds :many
 -- scope: platform 构建调度扫描排队中的构建（跨租户的构建队列）。
--- 平台作用域的派发任务：排队中的构建，按创建顺序（跨租户；每租户并发由调用方按 CountActiveImageBuildsByTenant 限制）。
-SELECT * FROM custom_image_builds WHERE status = 'queued' ORDER BY created_at, id LIMIT sqlc.arg('max_rows');
+-- 平台作用域的派发任务：排队中的构建，按创建顺序游标读取；跳过已达并发上限的租户与当前无空闲构建槽位的架构，避免队头阻塞。
+SELECT * FROM custom_image_builds
+WHERE status = 'queued'
+  AND platform = ANY(sqlc.arg('platforms')::text[])
+  AND NOT (tenant_id = ANY(sqlc.arg('excluded_tenants')::text[]))
+  AND (sqlc.narg('after_created_at')::timestamptz IS NULL
+       OR (created_at, id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
+ORDER BY created_at, id
+LIMIT sqlc.arg('max_rows');
 
 -- name: CountActiveImageBuildsByTenant :many
+-- scope: platform 构建派发任务跨租户统计各租户进行中的构建数。
 -- 平台作用域：各租户进行中（已派发）的构建数。
 SELECT tenant_id, count(*)::integer AS active FROM custom_image_builds
 WHERE status IN ('preparing', 'building', 'scanning', 'publishing') GROUP BY tenant_id;
 
 -- name: ListImageBuilderNodes :many
+-- scope: platform 构建派发任务跨租户扫描在线的构建机节点与集群。
 -- 平台作用域：可以执行构建的 Docker 节点与 K8s / K3s 集群（CI7a，集群作为一个节点；构建机角色的目标，或标记了
 -- build_enabled 的目标）及其进行中的构建数。是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
-SELECT n.id, n.tenant_id, n.target_id, n.arch, n.sandbox_runtimes, n.capacity, n.created_at, t.type AS target_type, t.role, t.build_enabled,
+SELECT n.id, n.tenant_id, n.target_id, n.arch, n.cluster, n.sandbox_runtimes, n.capacity, n.created_at, t.type AS target_type, t.role, t.build_enabled,
        (SELECT count(*) FROM custom_image_builds b
-        WHERE b.builder_node_id = n.id AND b.status IN ('preparing', 'building', 'scanning', 'publishing'))::integer AS active_builds
+        WHERE b.builder_node_id = n.id AND b.status IN ('preparing', 'building', 'scanning', 'publishing'))::integer AS active_builds,
+       (SELECT count(*) FROM custom_image_builds b
+        WHERE b.builder_node_id = n.id AND b.platform = 'linux/amd64'
+          AND b.status IN ('preparing', 'building', 'scanning', 'publishing'))::integer AS active_amd64_builds,
+       (SELECT count(*) FROM custom_image_builds b
+        WHERE b.builder_node_id = n.id AND b.platform = 'linux/arm64'
+          AND b.status IN ('preparing', 'building', 'scanning', 'publishing'))::integer AS active_arm64_builds
 FROM target_nodes n
 JOIN execution_targets t ON t.tenant_id = n.tenant_id AND t.id = n.target_id
 WHERE t.type IN ('docker', 'kubernetes') AND (t.role = 'builder' OR t.build_enabled)
@@ -238,7 +253,7 @@ INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('user_id'), sqlc.arg('build_id'), sqlc.arg('target_id'),
         'image_build', sqlc.arg('started_at'), sqlc.arg('cpu_millis'), sqlc.arg('memory_bytes'), sqlc.arg('seconds')::float8);
 
--- ---------- 扫描、验证与发布（CI4，plan-custom-images.md 第六节） ----------
+-- 扫描、验证与发布（CI4，plan-custom-images.md 第六节）
 
 -- name: SetImageBuildScan :one
 -- 记录构建机上报的扫描结果与规范化时去掉的文件（构建刚结束为 built，或重新扫描的构建）。
@@ -297,19 +312,104 @@ WHERE tenant_id = $1 AND id = $2 AND status = 'active'
 RETURNING *;
 
 -- name: ListUntaggedImageBuilds :many
--- 平台作用域：成功但还没有打排查标签的构建（清扫任务把 staging 产物再打 r<修订>-<Runtime 版本>-<架构> 标签）。
-SELECT b.id, b.tenant_id, b.revision, b.platform, b.image_ref, rv.version AS runtime_version
+-- scope: platform 清扫任务扫描已完成但尚未打排查标签的构建。
+-- 平台作用域：成功但还没有打排查标签的构建（清扫任务把 staging 产物再打 r<修订>-<Runtime 版本>-<架构> 标签），按完成时间倒序游标扫描并跳过已被同一排查标签的更新成功构建取代的记录。
+SELECT b.id, b.tenant_id, b.custom_image_id, b.revision, b.runtime_version_id, b.platform, b.image_ref,
+       COALESCE(b.finished_at, b.created_at)::timestamptz AS sort_at,
+       rv.version AS runtime_version
 FROM custom_image_builds b
 JOIN runtime_versions rv ON rv.id = b.runtime_version_id
 WHERE b.status = 'succeeded' AND b.image_tag = '' AND b.image_ref <> ''
-ORDER BY b.finished_at, b.id
+  AND NOT EXISTS (
+      SELECT 1 FROM custom_image_builds newer
+      WHERE newer.tenant_id = b.tenant_id
+        AND newer.custom_image_id = b.custom_image_id
+        AND newer.status = 'succeeded'
+        AND newer.image_tag = left(
+            'r' || b.revision::text || '-' ||
+            COALESCE(NULLIF(btrim(regexp_replace(rv.version, '[^A-Za-z0-9_.-]+', '-', 'g'), '-.'), ''), 'runtime') || '-' ||
+            CASE WHEN strpos(b.platform, '/') > 0 THEN substr(b.platform, strpos(b.platform, '/') + 1) ELSE '' END,
+            128
+        )
+        AND (COALESCE(newer.finished_at, newer.created_at), newer.id) > (COALESCE(b.finished_at, b.created_at), b.id)
+  )
+  AND (sqlc.narg('before_sort_at')::timestamptz IS NULL
+       OR (COALESCE(b.finished_at, b.created_at), b.id) < (sqlc.narg('before_sort_at')::timestamptz, sqlc.narg('before_id')::text))
+ORDER BY COALESCE(b.finished_at, b.created_at) DESC, b.id DESC
 LIMIT sqlc.arg('max_rows');
 
--- name: SetImageBuildTag :exec
-UPDATE custom_image_builds SET image_tag = sqlc.arg('image_tag'), updated_at = now()
-WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+-- name: SetImageBuildTag :execrows
+UPDATE custom_image_builds b
+SET image_tag = sqlc.arg('image_tag'), updated_at = now()
+WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.id = sqlc.arg('id')
+  AND NOT EXISTS (
+      SELECT 1 FROM custom_image_builds newer
+      WHERE newer.tenant_id = sqlc.arg('tenant_id')
+        AND newer.custom_image_id = b.custom_image_id
+        AND newer.status = 'succeeded'
+        AND newer.image_tag = sqlc.arg('image_tag')
+        AND (COALESCE(newer.finished_at, newer.created_at), newer.id) > (COALESCE(b.finished_at, b.created_at), b.id)
+  );
 
--- ---------- 实例接入与 Runtime 升级（CI5，plan-custom-images.md 3.2、3.3） ----------
+-- name: ClearSupersededImageBuildTags :exec
+UPDATE custom_image_builds older
+SET image_tag = ''
+FROM custom_image_builds cur
+WHERE older.tenant_id = sqlc.arg('tenant_id')
+  AND cur.tenant_id = sqlc.arg('tenant_id')
+  AND cur.id = sqlc.arg('id')
+  AND older.custom_image_id = cur.custom_image_id
+  AND older.image_tag = sqlc.arg('image_tag')
+  AND older.image_ref <> cur.image_ref
+  AND (COALESCE(older.finished_at, older.created_at), older.id) < (COALESCE(cur.finished_at, cur.created_at), cur.id);
+
+-- name: ListDuplicateImageBuildTagWinners :many
+-- scope: platform 清扫任务扫描同一镜像下存在多条不同产物声明同一排查标签的记录，先修复仓库标签再清理旧声明。
+WITH winners AS (
+    SELECT DISTINCT ON (b.tenant_id, b.custom_image_id, b.image_tag)
+           b.id, b.tenant_id, b.custom_image_id, b.image_ref, b.image_tag
+    FROM custom_image_builds b
+    WHERE b.status = 'succeeded' AND b.image_tag <> '' AND b.image_ref <> ''
+    ORDER BY b.tenant_id, b.custom_image_id, b.image_tag, COALESCE(b.finished_at, b.created_at) DESC, b.id DESC
+)
+SELECT w.id, w.tenant_id, w.custom_image_id, w.image_ref, w.image_tag
+FROM winners w
+WHERE (sqlc.narg('after_tenant_id')::text IS NULL
+       OR (w.tenant_id, w.custom_image_id, w.image_tag) > (sqlc.narg('after_tenant_id')::text, sqlc.narg('after_custom_image_id')::text, sqlc.narg('after_image_tag')::text))
+  AND EXISTS (
+      SELECT 1 FROM custom_image_builds older
+      WHERE older.tenant_id = w.tenant_id
+        AND older.custom_image_id = w.custom_image_id
+        AND older.image_tag = w.image_tag
+        AND older.id <> w.id
+        AND older.image_ref <> w.image_ref
+  )
+ORDER BY w.tenant_id, w.custom_image_id, w.image_tag
+LIMIT sqlc.arg('max_rows');
+
+-- name: ClearDuplicateImageBuildTagsForWinner :exec
+UPDATE custom_image_builds older
+SET image_tag = ''
+FROM custom_image_builds cur
+WHERE older.tenant_id = sqlc.arg('tenant_id')
+  AND cur.tenant_id = sqlc.arg('tenant_id')
+  AND cur.id = sqlc.arg('id')
+  AND cur.status = 'succeeded'
+  AND cur.image_tag = sqlc.arg('image_tag')
+  AND older.custom_image_id = cur.custom_image_id
+  AND older.image_tag = sqlc.arg('image_tag')
+  AND older.id <> cur.id
+  AND older.image_ref <> cur.image_ref
+  AND NOT EXISTS (
+      SELECT 1 FROM custom_image_builds newer
+      WHERE newer.tenant_id = sqlc.arg('tenant_id')
+        AND newer.custom_image_id = cur.custom_image_id
+        AND newer.status = 'succeeded'
+        AND newer.image_tag = sqlc.arg('image_tag')
+        AND (COALESCE(newer.finished_at, newer.created_at), newer.id) > (COALESCE(cur.finished_at, cur.created_at), cur.id)
+  );
+
+-- 实例接入与 Runtime 升级（CI5，plan-custom-images.md 3.2、3.3）
 
 -- name: ListResolvableImageBuilds :many
 -- 修订的成功构建及其 Runtime 版本（实例解析镜像）：只含 published / deprecated 的 Runtime，由 domain.PickImageBuild 选择。
@@ -343,6 +443,7 @@ ON CONFLICT (custom_image_id, revision, runtime_version_id, platform)
 RETURNING *;
 
 -- name: ListAutoRebuildImages :many
+-- scope: platform Runtime 发布后扫描开启自动重建的已发布镜像。
 -- 平台作用域：随 Runtime 发布自动重建的镜像（有已发布修订；弃用的镜像仍被已有实例使用，同样重建）。
 SELECT * FROM custom_images WHERE auto_rebuild AND published_revision IS NOT NULL ORDER BY tenant_id, id;
 
@@ -380,6 +481,7 @@ RETURNING *;
 UPDATE tenants SET default_custom_image_id = sqlc.narg('custom_image_id'), updated_at = now() WHERE id = sqlc.arg('id');
 
 -- name: ListUnnotifiedFailedAutoBuilds :many
+-- scope: platform 扫描尚未发送失败通知的自动重建记录。
 -- 平台作用域：失败或被拒绝、还没有通知租户管理员的自动重建（Runtime 发布或拉黑触发）。
 SELECT b.id, b.tenant_id, b.custom_image_id, b.revision, b.runtime_version_id, b.platform, b.status, b.error_code,
        i.name AS image_name, rv.version AS runtime_version
@@ -395,6 +497,7 @@ UPDATE custom_image_builds SET failure_notified_at = now()
 WHERE tenant_id = $1 AND id = $2 AND failure_notified_at IS NULL;
 
 -- name: ListPlatformImageBuilds :many
+-- scope: platform 超级管理员查看跨租户镜像构建队列。
 -- 跨租户构建队列（平台作用域，超级管理员）：只含元数据，新的在前，按 (created_at, id) 倒序游标分页；
 -- statuses / tenant_id / builder_target_id 为 NULL 表示不过滤。
 SELECT b.id, b.tenant_id, b.project_id, b.custom_image_id, b.revision, b.runtime_version_id, b.platform, b.trigger, b.status,
@@ -416,6 +519,7 @@ ORDER BY b.created_at DESC, b.id DESC
 LIMIT sqlc.arg('page_limit');
 
 -- name: ListWhenIdleImageInstances :many
+-- scope: platform 周期任务跨租户扫描待空闲生效的自定义镜像实例。
 -- 平台作用域：带 when_idle 待生效镜像变更的运行中实例（修订发布的 when_idle，第 78 项），按 ID 分页。
 SELECT i.* FROM agent_instances i
 WHERE (i.tenant_id = sqlc.arg('tenant_id') OR app_platform_scope()) AND i.state = 'running'

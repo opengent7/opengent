@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -133,7 +134,11 @@ func (a *API) UnarchiveProject(ctx context.Context, req gen.UnarchiveProjectRequ
 
 // ListProjectMembers 返回项目成员。
 func (a *API) ListProjectMembers(ctx context.Context, req gen.ListProjectMembersRequestObject) (gen.ListProjectMembersResponseObject, error) {
-	page, err := a.Projects.ListMembers(ctx, req.Project, deref(req.Params.Q), deref(req.Params.PageSize), deref(req.Params.PageToken))
+	userIDs := deref(req.Params.UserId)
+	if len(userIDs) > 200 {
+		return nil, errs.New(errs.CodeInvalidArgument, "at most 200 user_id values are allowed").WithDetails(map[string]any{"field": "user_id"})
+	}
+	page, err := a.Projects.ListMembers(ctx, req.Project, deref(req.Params.Q), userIDs, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
 		return nil, err
 	}

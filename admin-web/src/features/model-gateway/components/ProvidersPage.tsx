@@ -40,7 +40,13 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
   const setCursor = (c: string | undefined) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, cursor: c }), replace: true });
   const query = useQuery(gatewayProvidersPageQuery(tenant, cursor));
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "gateway_providers", tenant },
+  );
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [editing, setEditing] = useState<GatewayProvider | "new" | null>(null);
   const [deleting, setDeleting] = useState<GatewayProvider | null>(null);

@@ -18,7 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// ---- OpenAI Responses -------------------------------------------------------
+// OpenAI Responses
 
 type rItem struct {
 	Type    string          `json:"type,omitempty"`

@@ -10,7 +10,10 @@ from typing import Any
 
 @dataclass
 class Event:
-    """事件流中的一个事件。``type`` 是 instance.updated、operation.updated 或 resync（resync 没有 ``id``）。"""
+    """事件流中的一个事件。
+
+    ``type`` 是 instance.updated、instance.warning、operation.updated 或 resync（resync 没有 ``id``）。
+    """
 
     type: str
     data: dict[str, Any] = field(default_factory=dict)

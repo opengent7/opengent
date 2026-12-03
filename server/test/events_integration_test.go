@@ -136,6 +136,33 @@ func TestEventStream(t *testing.T) {
 	noEvent(t, adminMine, 500*time.Millisecond, forInstance(""))
 	noEvent(t, other, 500*time.Millisecond, func(e sseEvent) bool { return e.data["id"] == id || e.data["instance_id"] == id })
 
+	// 另一客户端目录用对象展开合并（{...previous, ...event.data}）：设置再取消保持唤醒时，instance.updated 必须发送显式 JSON null 以清除旧的 keep_awake_until。
+	clientDirectory := map[string]any{}
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":keep-awake", map[string]any{"hours": 2}, bearer(w.memberA), h), http.StatusAccepted, "")
+	keepSet := nextEvent(t, mine, 2*time.Second, func(e sseEvent) bool {
+		return e.typ == "instance.updated" && e.data["id"] == id && e.data["keep_awake_until"] != nil
+	})
+	for k, v := range keepSet.data {
+		clientDirectory[k] = v
+	}
+	if s, ok := clientDirectory["keep_awake_until"].(string); !ok || s == "" {
+		t.Fatalf("expected non-empty keep_awake_until after :keep-awake hours=2, got %#v", clientDirectory["keep_awake_until"])
+	}
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":keep-awake", map[string]any{"hours": 0}, bearer(w.memberA), h), http.StatusAccepted, "")
+	keepCleared := nextEvent(t, mine, 2*time.Second, func(e sseEvent) bool {
+		if e.typ != "instance.updated" || e.data["id"] != id {
+			return false
+		}
+		v, exists := e.data["keep_awake_until"]
+		return exists && v == nil
+	})
+	for k, v := range keepCleared.data {
+		clientDirectory[k] = v
+	}
+	if clientDirectory["keep_awake_until"] != nil {
+		t.Fatalf("object-spread merge must clear keep_awake_until to nil, got %#v", clientDirectory["keep_awake_until"])
+	}
+
 	// 续传：记下位置后断开，期间停止实例；带 Last-Event-ID 重连后补发。
 	r = c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")

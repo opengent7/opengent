@@ -29,7 +29,13 @@ export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
   const { t } = useTranslation(["customImages", "instances"]);
   const [cursor, setCursor] = useState<string | undefined>();
   const query = useQuery(imageInstancesQuery(tenant, image.id, cursor));
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "custom_image_instances", tenant, imageId: image.id },
+  );
   const projects = useQuery(tenantProjectsQuery(tenant));
   const members = useMemberNames(
     tenant,

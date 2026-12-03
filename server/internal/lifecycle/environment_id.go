@@ -73,14 +73,15 @@ func (q *Queue) EnqueueEnvironmentProbe(ctx context.Context, tx pgx.Tx, tenantID
 	return nil
 }
 
-// startEnvironmentRun 在就绪事务中开始本次运行的环境 ID 确认。
-func (c *Controller) startEnvironmentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, runID string) error {
-	if err := q.StartInstanceEnvironmentRun(ctx, sqlc.StartInstanceEnvironmentRunParams{
-		TenantID: inst.TenantID, ID: inst.ID, RunID: text(runID),
-	}); err != nil {
-		return err
+// startEnvironmentRun 在就绪事务中原子更新实例为 running、重置环境 ID 确认标记并放入采集任务。
+func (c *Controller) startEnvironmentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID, instanceID, runID string) (sqlc.AgentInstance, error) {
+	cur, err := q.EnterInstanceRunning(ctx, sqlc.EnterInstanceRunningParams{
+		TenantID: tenantID, ID: instanceID, RunID: text(runID),
+	})
+	if err != nil {
+		return sqlc.AgentInstance{}, err
 	}
-	return c.queue.EnqueueEnvironmentProbe(ctx, tx, inst.TenantID, inst.ID, runID)
+	return cur, c.queue.EnqueueEnvironmentProbe(ctx, tx, tenantID, instanceID, runID)
 }
 
 // probeEnvironment 读取描述符并写回。实例已不在本次运行时直接结束；读取失败返回错误交给 River 重试。

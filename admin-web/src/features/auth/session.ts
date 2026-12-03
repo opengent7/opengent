@@ -2,7 +2,6 @@ import { OpenGentApiError } from "@opengent/sdk";
 
 import { api } from "~/api/client";
 
-/** 平台 API 的令牌响应（登录与刷新）。 */
 type TokenResponse = { access_token: string; must_change_password: boolean };
 
 let restoring: Promise<boolean> | undefined;
@@ -35,7 +34,6 @@ export function restoreSession(): Promise<boolean> {
   return restoring;
 }
 
-/** 账号密码登录；Refresh Token 以 Cookie 下发。返回是否需要先修改初始密码。 */
 export async function signIn(
   email: string,
   password: string,
@@ -62,7 +60,6 @@ export async function getOIDCVerificationInfo(token: string): Promise<{ tenantNa
   return { tenantName: info.tenant_name };
 }
 
-/** 登出：吊销登录会话并清除内存中的令牌（失败也清除本地状态）。 */
 export async function signOut(): Promise<void> {
   try {
     await api.auth.logout({ body: {} });
@@ -71,7 +68,6 @@ export async function signOut(): Promise<void> {
   }
 }
 
-/** 企业 SSO（租户 OIDC）登录地址；完成后回到 returnTo，再由 restoreSession 换取令牌。 */
 export function ssoLoginURL(tenantSlug: string, returnTo: string): string {
   const q = new URLSearchParams({ return_to: returnTo });
   return `/api/v1/auth/oidc/${encodeURIComponent(tenantSlug)}/authorize?${q.toString()}`;

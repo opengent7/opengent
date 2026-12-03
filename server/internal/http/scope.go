@@ -2,7 +2,9 @@ package http
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -88,7 +90,8 @@ var poolTenantOperations = map[string]bool{
 // 自助注册的申请是匿名请求（按 IP 限流），只在验证邮箱后由服务记录 verifySignup / signupTenant。
 // 自定义镜像规范预览是只读的 POST（不保存、不读取敏感数据），不审计。
 var selfAudited = map[string]bool{
-	"Login": true, "RefreshToken": true, "Logout": true, "PreviewInvitation": true, "GetOIDCVerificationInfo": true,
+	"Login": true, "RefreshToken": true, "Logout": true, "ExchangeNativeAuthorization": true,
+	"PreviewInvitation": true, "GetOIDCVerificationInfo": true,
 	"AcceptInvitation": true, "VerifyOIDCEmail": true, "Signup": true, "VerifySignup": true,
 	"RenderCustomImageSpec": true,
 }
@@ -111,9 +114,21 @@ func auditWrites(rec FailureRecorder, logger *slog.Logger, ops map[string]operat
 			success, failure := tracker.Recorded()
 			switch {
 			case err != nil && !failure && rec != nil:
+				if errors.Is(err, errIdempotentReplayedFailure) {
+					return resp, err
+				}
 				e := errs.From(err)
+				// 修改密码在账号锁定与限流期间直接拒绝，不因持有被盗令牌的高频请求持续刷写审计表。
+				if operationID == "ChangeMyPassword" && (e.Code == errs.CodeRateLimited || e.Code == errs.CodeAccountLocked) {
+					return resp, err
+				}
 				params := map[string]any{"code": e.Code}
 				resourceID := c.Param(op.resourceParam)
+				if resourceID == "" && op.resourceType == "user" && strings.HasPrefix(c.FullPath(), BaseURL+"/me") {
+					if id, ok := auth.FromContext(ctx); ok {
+						resourceID = id.UserID
+					}
+				}
 				sc, resolved := tenant.FromContext(ctx)
 				if resolved && op.resourceParam == "tenant" {
 					resourceID = sc.TenantID // 路径中可能是 slug，统一记录租户 ID

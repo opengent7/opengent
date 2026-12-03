@@ -109,6 +109,8 @@ function ResourceUsagePage({
     search.cursor,
     (cursor) => onSearch({ ...search, ...filters, cursor }),
     report.data?.next_page_token,
+    report.isPlaceholderData,
+    { list: "usage_report", tenant: access.tenant.id, ...filters },
   );
   const download = useMutation({
     mutationFn: (current: UsageFilters) => exportUsageReport(access.tenant.id, current),

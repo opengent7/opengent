@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -15,7 +16,6 @@ import (
 type InstanceService interface {
 	Upgrade(ctx context.Context, instanceID string, in service.UpgradeInput, idempotencyKey string) (*service.UpgradeResult, error)
 	LifecycleTimes(ctx context.Context, insts []service.InstanceView) (map[string]service.InstanceTimes, error)
-	// EnvironmentGate 读取环境 ID 发布闸门（plan-client-instance-environment §6.2）。
 	EnvironmentGate(ctx context.Context) (service.EnvironmentGate, error)
 	List(ctx context.Context, f service.InstanceFilter, pageSize int, pageToken string) (*service.InstancePage, error)
 	Stats(ctx context.Context) (*service.InstanceStats, error)
@@ -40,11 +40,32 @@ type InstanceService interface {
 	Logs(ctx context.Context, instanceID string, tail *int) (*service.InstanceLogs, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (service.InstanceView, error)
-	// SetAgentVersions 设置成员为实例选择的 Agent 版本（第 249 项）。
 	SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (service.InstanceView, error)
-	// AgentVersionChoice 返回实例可选的 Agent 版本（第 249、321 项）。
 	AgentVersionChoice(ctx context.Context, instanceID string) (service.AgentVersionChoice, error)
 	Rename(ctx context.Context, instanceID, name string) (service.InstanceView, error)
+}
+
+// instanceGate 在读取或修改实例行之前读取环境 ID 发布闸门：complete 与实例重置在同一事务提交，先读闸门可保证随后读到的实例行不会早于该闸门（plan-client-instance-environment §6.2）。
+func (a *API) instanceGate(ctx context.Context) (service.EnvironmentGate, error) {
+	return a.Instances.EnvironmentGate(ctx)
+}
+
+// confirmInstanceGate 在读取或修改实例行之后复核闸门与切换水位（environment_id_resync_seq）：
+// 若读前闸门为 complete，但期间发布命令发生过任意切换（含 complete → pending 或 complete → pending → complete），
+// 复核将检测到水位或状态变化并按 pending 收口，避免把跨切换读取到的实例与旧闸门拼在一起返回；复核失败时同样 fail-closed。
+func (a *API) confirmInstanceGate(ctx context.Context, before service.EnvironmentGate) service.EnvironmentGate {
+	if !before.Complete() {
+		return before
+	}
+	after, err := a.Instances.EnvironmentGate(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "recheck environment id rollout after instance query", "error", err)
+		return before.Pending()
+	}
+	if !before.Matches(after) {
+		return before.Pending()
+	}
+	return before
 }
 
 // ConnectInstance 签发配对凭据（只有所有者）。
@@ -58,7 +79,7 @@ func (a *API) ConnectInstance(ctx context.Context, req gen.ConnectInstanceReques
 	}, nil
 }
 
-// CreateMcpConnection 为实例所有者签发 MCP 连接断言（M6 M，D-073）。
+// CreateMcpConnection 为实例所有者签发 MCP 连接断言（D-073）。
 func (a *API) CreateMcpConnection(ctx context.Context, req gen.CreateMcpConnectionRequestObject) (gen.CreateMcpConnectionResponseObject, error) {
 	if a.MCP == nil {
 		return nil, errs.New(errs.CodeUnavailable, "the MCP endpoint is not configured")
@@ -86,7 +107,7 @@ func (a *API) CreateGatewayTicket(ctx context.Context, req gen.CreateGatewayTick
 	return gen.CreateGatewayTicket201JSONResponse{Ticket: out.Ticket, ExpiresAt: out.ExpiresAt.UTC()}, nil
 }
 
-// OpenInstancePreview 为实例所有者生成端口预览地址（M6 P）。
+// OpenInstancePreview 为实例所有者生成端口预览地址。
 func (a *API) OpenInstancePreview(ctx context.Context, req gen.OpenInstancePreviewRequestObject) (gen.OpenInstancePreviewResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -98,7 +119,7 @@ func (a *API) OpenInstancePreview(ctx context.Context, req gen.OpenInstancePrevi
 	return gen.OpenInstancePreview201JSONResponse{Url: out.URL, ExpiresAt: out.ExpiresAt.UTC()}, nil
 }
 
-// OpenInstanceIde 为实例所有者启动 code-server 并返回它的端口预览地址（M6 C17）。
+// OpenInstanceIde 为实例所有者启动 code-server 并返回它的端口预览地址。
 func (a *API) OpenInstanceIde(ctx context.Context, req gen.OpenInstanceIdeRequestObject) (gen.OpenInstanceIdeResponseObject, error) {
 	out, err := a.Instances.OpenIDE(ctx, req.Instance)
 	if err != nil {
@@ -109,8 +130,7 @@ func (a *API) OpenInstanceIde(ctx context.Context, req gen.OpenInstanceIdeReques
 
 // ListInstances 返回实例列表。
 func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObject) (gen.ListInstancesResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +151,7 @@ func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObj
 	if err != nil {
 		return nil, err
 	}
+	gate = a.confirmInstanceGate(ctx, gate)
 	times, err := a.Instances.LifecycleTimes(ctx, page.Items)
 	if err != nil {
 		return nil, err
@@ -156,8 +177,7 @@ func (a *API) GetInstanceStats(ctx context.Context, _ gen.GetInstanceStatsReques
 
 // CreateInstance 创建实例（202）。
 func (a *API) CreateInstance(ctx context.Context, req gen.CreateInstanceRequestObject) (gen.CreateInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -174,14 +194,12 @@ func (a *API) CreateInstance(ctx context.Context, req gen.CreateInstanceRequestO
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.CreateInstance202JSONResponse(dto), nil
+	return gen.CreateInstance202JSONResponse(a.instanceOpDTO(ctx, out, gate)), nil
 }
 
 // GetInstance 返回实例详情。
 func (a *API) GetInstance(ctx context.Context, req gen.GetInstanceRequestObject) (gen.GetInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -189,18 +207,17 @@ func (a *API) GetInstance(ctx context.Context, req gen.GetInstanceRequestObject)
 	if err != nil {
 		return nil, err
 	}
+	gate = a.confirmInstanceGate(ctx, gate)
 	times, err := a.Instances.LifecycleTimes(ctx, []service.InstanceView{inst})
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceDTO(inst, gate)
-	return gen.GetInstance200JSONResponse(withLifecycleTimes(dto, times)), nil
+	return gen.GetInstance200JSONResponse(withLifecycleTimes(instanceDTO(inst, gate), times)), nil
 }
 
 // DeleteInstance 删除实例（进入宽限期；force 时立即清除）。
 func (a *API) DeleteInstance(ctx context.Context, req gen.DeleteInstanceRequestObject) (gen.DeleteInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -210,14 +227,12 @@ func (a *API) DeleteInstance(ctx context.Context, req gen.DeleteInstanceRequestO
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.DeleteInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.DeleteInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // StartInstance 启动实例。
 func (a *API) StartInstance(ctx context.Context, req gen.StartInstanceRequestObject) (gen.StartInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -225,14 +240,12 @@ func (a *API) StartInstance(ctx context.Context, req gen.StartInstanceRequestObj
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.StartInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.StartInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // StopInstance 停止实例。
 func (a *API) StopInstance(ctx context.Context, req gen.StopInstanceRequestObject) (gen.StopInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -240,14 +253,12 @@ func (a *API) StopInstance(ctx context.Context, req gen.StopInstanceRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.StopInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.StopInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // UndeleteInstance 撤销删除。
 func (a *API) UndeleteInstance(ctx context.Context, req gen.UndeleteInstanceRequestObject) (gen.UndeleteInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -255,14 +266,12 @@ func (a *API) UndeleteInstance(ctx context.Context, req gen.UndeleteInstanceRequ
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.UndeleteInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.UndeleteInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // RetryInstance 重试失败的实例。
 func (a *API) RetryInstance(ctx context.Context, req gen.RetryInstanceRequestObject) (gen.RetryInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -270,8 +279,7 @@ func (a *API) RetryInstance(ctx context.Context, req gen.RetryInstanceRequestObj
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.RetryInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.RetryInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // GetOperation 返回操作进度。
@@ -292,8 +300,7 @@ func (a *API) CancelOperation(ctx context.Context, req gen.CancelOperationReques
 	return gen.CancelOperation202JSONResponse(operationDTO(op)), nil
 }
 
-// withLifecycleTimes 填入预计休眠与回收时间、沙箱会话上限与计划内 / 强制重启时间，以及沙箱目标上的唤醒方式（由
-// InstanceService.LifecycleTimes 计算）。
+// withLifecycleTimes 填入预计休眠与回收时间、沙箱会话上限与计划内 / 强制重启时间，以及沙箱目标上的唤醒与升级生效信息。
 func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes) gen.Instance {
 	t := times[out.Id]
 	if t.Hibernate != nil {
@@ -315,10 +322,28 @@ func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes
 	return withSandboxSwitches(out, t)
 }
 
+// singleInstanceDTO 为已提交变更的单实例响应补充生命周期时间与沙箱提示；补充查询失败时只记录告警并返回基础实例视图，不使已提交的写操作报错。
+func (a *API) singleInstanceDTO(ctx context.Context, inst service.InstanceView, gate service.EnvironmentGate) gen.Instance {
+	gate = a.confirmInstanceGate(ctx, gate)
+	out := instanceDTO(inst, gate)
+	times, err := a.Instances.LifecycleTimes(ctx, []service.InstanceView{inst})
+	if err != nil {
+		slog.WarnContext(ctx, "enrich instance lifecycle times after write", "instance_id", inst.ID, "error", err)
+		return out
+	}
+	return withLifecycleTimes(out, times)
+}
+
+func (a *API) instanceOpDTO(ctx context.Context, o *service.InstanceOp, gate service.EnvironmentGate) gen.InstanceOperation {
+	return gen.InstanceOperation{Instance: a.singleInstanceDTO(ctx, o.Instance, gate), Operation: operationDTO(o.Operation)}
+}
+
 func instanceDTO(i service.InstanceView, gate service.EnvironmentGate) gen.Instance {
 	env := gate.For(i)
+	envStatus := gen.InstanceEnvironmentIdStatus(env.Status)
+	rev := max(i.Revision, int64(1))
 	out := gen.Instance{
-		Id: i.ID, ProjectId: i.ProjectID, OwnerId: i.OwnerID, Name: i.Name,
+		Id: i.ID, Revision: &rev, ProjectId: i.ProjectID, OwnerId: i.OwnerID, Name: i.Name,
 		State: gen.InstanceState(i.State), DesiredState: gen.InstanceDesiredState(i.DesiredState),
 		InstanceClass:    i.InstanceClass,
 		Resources:        gen.InstanceResources{CpuMillis: i.CPUMillis, MemoryBytes: i.MemoryBytes, DiskBytes: i.DiskBytes},
@@ -329,8 +354,8 @@ func instanceDTO(i service.InstanceView, gate service.EnvironmentGate) gen.Insta
 		ArchiveExpiresAt: i.ArchiveExpiresAt, DeleteAfter: i.DeleteAfter, KeepAwakeUntil: i.KeepAwakeUntil, LastActiveAt: i.LastActiveAt,
 		CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
 		EgressWarning: egressWarningDTO(i.EgressWarning), RebuildWarning: rebuildWarningDTO(i.RebuildWarning),
-		EnvironmentId: env.ID, EnvironmentUrl: optString(env.URL),
-		EnvironmentIdStatus: gen.InstanceEnvironmentIdStatus(env.Status), EnvironmentIdPending: env.Pending,
+		EnvironmentId: &env.ID, EnvironmentUrl: optString(env.URL),
+		EnvironmentIdStatus: &envStatus, EnvironmentIdPending: &env.Pending,
 	}
 	if len(i.AgentVersions) > 0 {
 		av := gen.InstanceAgentVersions(i.AgentVersions)
@@ -356,8 +381,7 @@ func instanceDTO(i service.InstanceView, gate service.EnvironmentGate) gen.Insta
 
 // HibernateInstance 休眠实例。
 func (a *API) HibernateInstance(ctx context.Context, req gen.HibernateInstanceRequestObject) (gen.HibernateInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -365,14 +389,12 @@ func (a *API) HibernateInstance(ctx context.Context, req gen.HibernateInstanceRe
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.HibernateInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.HibernateInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // WakeInstance 唤醒实例。
 func (a *API) WakeInstance(ctx context.Context, req gen.WakeInstanceRequestObject) (gen.WakeInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -380,14 +402,12 @@ func (a *API) WakeInstance(ctx context.Context, req gen.WakeInstanceRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.WakeInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.WakeInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // SnapshotInstance 为实例创建手动快照。
 func (a *API) SnapshotInstance(ctx context.Context, req gen.SnapshotInstanceRequestObject) (gen.SnapshotInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -395,14 +415,12 @@ func (a *API) SnapshotInstance(ctx context.Context, req gen.SnapshotInstanceRequ
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.SnapshotInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.SnapshotInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // RebuildInstance 重建实例。
 func (a *API) RebuildInstance(ctx context.Context, req gen.RebuildInstanceRequestObject) (gen.RebuildInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -416,14 +434,12 @@ func (a *API) RebuildInstance(ctx context.Context, req gen.RebuildInstanceReques
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.RebuildInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.RebuildInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // RestoreInstance 恢复归档的实例（202）。
 func (a *API) RestoreInstance(ctx context.Context, req gen.RestoreInstanceRequestObject) (gen.RestoreInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -435,14 +451,12 @@ func (a *API) RestoreInstance(ctx context.Context, req gen.RestoreInstanceReques
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.RestoreInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.RestoreInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // ArchiveInstance 由管理员立即回收实例（202）。
 func (a *API) ArchiveInstance(ctx context.Context, req gen.ArchiveInstanceRequestObject) (gen.ArchiveInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -453,14 +467,12 @@ func (a *API) ArchiveInstance(ctx context.Context, req gen.ArchiveInstanceReques
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.ArchiveInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.ArchiveInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // TransferInstance 转移实例所有权。
 func (a *API) TransferInstance(ctx context.Context, req gen.TransferInstanceRequestObject) (gen.TransferInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -471,14 +483,12 @@ func (a *API) TransferInstance(ctx context.Context, req gen.TransferInstanceRequ
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceDTO(inst, gate)
-	return gen.TransferInstance200JSONResponse(dto), nil
+	return gen.TransferInstance200JSONResponse(a.singleInstanceDTO(ctx, inst, gate)), nil
 }
 
 // RestartInstance 重启实例。
 func (a *API) RestartInstance(ctx context.Context, req gen.RestartInstanceRequestObject) (gen.RestartInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -486,14 +496,12 @@ func (a *API) RestartInstance(ctx context.Context, req gen.RestartInstanceReques
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.RestartInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.RestartInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // KeepInstanceAwake 设置保持唤醒。
 func (a *API) KeepInstanceAwake(ctx context.Context, req gen.KeepInstanceAwakeRequestObject) (gen.KeepInstanceAwakeResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -505,14 +513,12 @@ func (a *API) KeepInstanceAwake(ctx context.Context, req gen.KeepInstanceAwakeRe
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceOpDTO(out, gate)
-	return gen.KeepInstanceAwake202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(dto)}, nil
+	return gen.KeepInstanceAwake202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
 }
 
 // PinInstance 钉住实例。
 func (a *API) PinInstance(ctx context.Context, req gen.PinInstanceRequestObject) (gen.PinInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -520,14 +526,12 @@ func (a *API) PinInstance(ctx context.Context, req gen.PinInstanceRequestObject)
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceDTO(inst, gate)
-	return gen.PinInstance200JSONResponse(dto), nil
+	return gen.PinInstance200JSONResponse(a.singleInstanceDTO(ctx, inst, gate)), nil
 }
 
 // UpdateInstance 重命名实例。
 func (a *API) UpdateInstance(ctx context.Context, req gen.UpdateInstanceRequestObject) (gen.UpdateInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -538,14 +542,12 @@ func (a *API) UpdateInstance(ctx context.Context, req gen.UpdateInstanceRequestO
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceDTO(inst, gate)
-	return gen.UpdateInstance200JSONResponse(dto), nil
+	return gen.UpdateInstance200JSONResponse(a.singleInstanceDTO(ctx, inst, gate)), nil
 }
 
-// SetInstanceAgentVersions 设置成员为实例选择的 Agent 版本（需求文档 §9.5"成员选择"，第 249 项）。
+// SetInstanceAgentVersions 设置成员为实例选择的 Agent 版本（需求文档 §9.5"成员选择"）。
 func (a *API) SetInstanceAgentVersions(ctx context.Context, req gen.SetInstanceAgentVersionsRequestObject) (gen.SetInstanceAgentVersionsResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -556,11 +558,10 @@ func (a *API) SetInstanceAgentVersions(ctx context.Context, req gen.SetInstanceA
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceDTO(inst, gate)
-	return gen.SetInstanceAgentVersions200JSONResponse(dto), nil
+	return gen.SetInstanceAgentVersions200JSONResponse(a.singleInstanceDTO(ctx, inst, gate)), nil
 }
 
-// GetInstanceAgentVersions 返回实例可选的 Agent 版本（成员选择版本的界面数据，第 249、321 项）。
+// GetInstanceAgentVersions 返回实例可选的 Agent 版本。
 func (a *API) GetInstanceAgentVersions(ctx context.Context, req gen.GetInstanceAgentVersionsRequestObject) (gen.GetInstanceAgentVersionsResponseObject, error) {
 	c, err := a.Instances.AgentVersionChoice(ctx, req.Instance)
 	if err != nil {
@@ -602,8 +603,7 @@ func agentVersionsIn(v *gen.InstanceAgentVersions) map[string]string {
 
 // UnpinInstance 取消钉住。
 func (a *API) UnpinInstance(ctx context.Context, req gen.UnpinInstanceRequestObject) (gen.UnpinInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -611,8 +611,7 @@ func (a *API) UnpinInstance(ctx context.Context, req gen.UnpinInstanceRequestObj
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceDTO(inst, gate)
-	return gen.UnpinInstance200JSONResponse(dto), nil
+	return gen.UnpinInstance200JSONResponse(a.singleInstanceDTO(ctx, inst, gate)), nil
 }
 
 func operationDTO(o service.OperationView) gen.Operation {
@@ -638,14 +637,9 @@ func operationDTO(o service.OperationView) gen.Operation {
 	return out
 }
 
-func instanceOpDTO(o *service.InstanceOp, gate service.EnvironmentGate) gen.InstanceOperation {
-	return gen.InstanceOperation{Instance: instanceDTO(o.Instance, gate), Operation: operationDTO(o.Operation)}
-}
-
 // UpgradeInstance 升级实例的 Runtime：运行中的实例以重启立即生效（202），否则下次启动时生效（200）。
 func (a *API) UpgradeInstance(ctx context.Context, req gen.UpgradeInstanceRequestObject) (gen.UpgradeInstanceResponseObject, error) {
-	// 先读闸门、后读实例：complete 与实例重置在同一事务提交，之后读到的实例行不会早于该闸门（§6.2）。
-	gate, err := a.Instances.EnvironmentGate(ctx)
+	gate, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -664,8 +658,7 @@ func (a *API) UpgradeInstance(ctx context.Context, req gen.UpgradeInstanceReques
 	if err != nil {
 		return nil, err
 	}
-	dto := instanceDTO(out.Instance, gate)
-	resp := gen.UpgradeInstanceResponse{Instance: dto}
+	resp := gen.UpgradeInstanceResponse{Instance: a.singleInstanceDTO(ctx, out.Instance, gate)}
 	if out.WaitingImage {
 		resp.WaitingImage = &out.WaitingImage
 	}
@@ -677,7 +670,7 @@ func (a *API) UpgradeInstance(ctx context.Context, req gen.UpgradeInstanceReques
 	return gen.UpgradeInstance202JSONResponse(resp), nil
 }
 
-// rebuildWarningDTO 返回实例上保存的重建保护结果（t3code#57；没有时为 nil）。
+// rebuildWarningDTO 返回实例上保存的重建保护结果（没有时为 nil）。
 func rebuildWarningDTO(w *domain.InstanceRebuildWarning) *gen.InstanceRebuildWarning {
 	if w == nil {
 		return nil

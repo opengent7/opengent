@@ -17,7 +17,7 @@
 #   MGUP_BASE=origin/main       查找 old / mid 的主线（first-parent）
 #   MGUP_OLD_REF / MGUP_MID_REF / MGUP_PREIMG_REF 直接指定 old / mid / preimg 的提交
 #   MGUP_RUN='^TestPlanQuotasRollingUpgrade$'  只运行其中一个测试（go test -run，默认两个都运行）
-#   MGUP_PG_IMAGE=postgres:16-alpine
+#   MGUP_PG_IMAGE=postgres:18-alpine
 #   MGUP_KEEP=1                 保留临时目录（各进程日志、CA、实例证书与测试输出），默认结束时删除
 # 结束时只删除本脚本创建的容器、git worktree 与临时目录。
 set -euo pipefail
@@ -90,7 +90,7 @@ done
 for p in "${pids[@]}"; do wait "$p"; done
 
 docker run -d --name "$PG" --label opengent.test=mgup -e POSTGRES_USER=opengent -e POSTGRES_PASSWORD=mgup-pass \
-	-e POSTGRES_DB=opengent -p 127.0.0.1::5432 "${MGUP_PG_IMAGE:-postgres:16-alpine}" >/dev/null
+	-e POSTGRES_DB=opengent -p 127.0.0.1::5432 "${MGUP_PG_IMAGE:-postgres:18-alpine}" >/dev/null
 for _ in $(seq 60); do
 	docker exec "$PG" pg_isready -U opengent -d opengent >/dev/null 2>&1 && break
 	sleep 1

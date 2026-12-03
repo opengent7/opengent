@@ -49,8 +49,6 @@ spec:
                 secretKeyRef:
                   name: {{ include "opengent.secretName" . }}
                   key: postgres-password
-            - name: PGDATA
-              value: /var/lib/postgresql/data/pgdata
           ports:
             - containerPort: 5432
           readinessProbe:
@@ -60,8 +58,9 @@ spec:
           resources:
             {{- toYaml .Values.postgresql.resources | nindent 12 }}
           volumeMounts:
+            # PostgreSQL 18+ 官方镜像默认 PGDATA=/var/lib/postgresql/18/docker，挂载父目录即可避开 PVC 根目录 lost+found。
             - name: data
-              mountPath: /var/lib/postgresql/data
+              mountPath: /var/lib/postgresql
   volumeClaimTemplates:
     - metadata:
         name: data

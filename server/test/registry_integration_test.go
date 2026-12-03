@@ -239,7 +239,7 @@ func TestRegistryTokenEndpoint(t *testing.T) {
 	off := newClient(t, nil)
 	expect(t, off.do(http.MethodGet, tokenPath("", "repository:"+repoA+":pull"), nil, basicAuth(userA, passA)), http.StatusServiceUnavailable, "UNAVAILABLE")
 
-	// --- 实例拉取凭据：按目标类型；镜像不在平台仓库时没有凭据；其他租户的仓库拒绝。
+	// 实例拉取凭据：按目标类型；镜像不在平台仓库时没有凭据；其他租户的仓库拒绝。
 	dockerA := createTargetOfType(t, w.tenantA, "docker")
 	digest := "@sha256:" + strings.Repeat("c", 64)
 	inst := func(target, image string) sqlc.AgentInstance {

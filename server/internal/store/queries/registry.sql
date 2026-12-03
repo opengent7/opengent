@@ -50,6 +50,7 @@ LIMIT 4096;
 -- 镜像存储计量（usage_events.kind = image_storage，平台作用域的汇总任务每次采样）：每个镜像一条，instance_id 记镜像 ID；
 -- 同一租户内被多个镜像共用的层只计入 ID 最小的镜像，合计与配额口径一致。
 -- name: InsertImageStorageSamples :execrows
+-- scope: platform 用量汇总任务跨租户采样自定义镜像层存储占用。
 INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, kind, started_at, value)
 SELECT l.tenant_id, coalesce(ci.project_id, ''), '', l.custom_image_id, '', 'image_storage', sqlc.arg('at'), sum(l.size)::float8
 FROM (
@@ -96,6 +97,7 @@ WHERE u.status IN ('succeeded', 'built', 'rejected', 'failed') AND u.image_ref <
   AND u.id NOT IN (SELECT id FROM retained);
 
 -- name: ListPrunableImageBuilds :many
+-- scope: platform 镜像回收任务扫描超过保留宽限期的未引用构建产物。
 SELECT b.id, b.tenant_id, b.custom_image_id, b.image_ref, ci.key AS image_key
 FROM custom_image_builds b
 JOIN custom_images ci ON ci.id = b.custom_image_id
@@ -108,7 +110,7 @@ LIMIT @max_rows;
 UPDATE custom_image_builds b SET status = 'pruned', updated_at = now()
 WHERE b.tenant_id = @tenant_id AND b.id = @id AND b.status IN ('succeeded', 'built', 'rejected', 'failed')
   AND b.unreferenced_since < @cutoff::timestamptz
-  AND NOT EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id AND i.state <> 'purged');
+  AND NOT EXISTS (SELECT 1 FROM agent_instances i WHERE i.tenant_id = b.tenant_id AND i.custom_image_build_id = b.id AND i.state <> 'purged');
 
 -- 同一产物仍被其他未回收的构建引用（重新扫描的构建与源构建共用 manifest）时不删除 manifest。
 -- name: CountLiveBuildsWithImageRef :one

@@ -79,6 +79,8 @@ export function InstancesTable({
     filters.cursor,
     (cursor) => onFiltersChange({ ...filters, cursor }),
     query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "instances", tenant, ...f, q: f.q || undefined, cursor: undefined },
   );
 
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;

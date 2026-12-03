@@ -41,7 +41,7 @@ func TestCustomImageQuotaUsage(t *testing.T) {
 		return c.do(http.MethodPost, "/custom-images", body, bearer(token), h)
 	}
 
-	// --- 项目级 custom_images：成员是 p2 的项目管理员。项目配额只计该项目的项目自用镜像，租户公用镜像不受限。
+	// 项目级 custom_images：成员是 p2 的项目管理员。项目配额只计该项目的项目自用镜像，租户公用镜像不受限。
 	r := c.do(http.MethodPut, "/projects/"+w.p2+"/quota", map[string]any{"custom_images": 1, "instances": 5}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	require.Equal(t, float64(1), r.body["limits"].(map[string]any)["custom_images"])
@@ -78,7 +78,7 @@ func TestCustomImageQuotaUsage(t *testing.T) {
 		t.Fatal("project quota changes must be audited")
 	}
 
-	// --- 租户镜像用量：存储按新增层 digest 去重（基础层不计、已回收 / 无产物的构建不计）；本月构建分钟只计手动与修订触发。
+	// 租户镜像用量：存储按新增层 digest 去重（基础层不计、已回收 / 无产物的构建不计）；本月构建分钟只计手动与修订触发。
 	rt := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	tenantID, projID := tenantImage.str("id"), projImage.str("id")
 	now := time.Now().UTC()
@@ -135,7 +135,7 @@ func TestCustomImageQuotaUsage(t *testing.T) {
 	require.Equal(t, float64(0), r.body["images"].(map[string]any)["custom_images"], "tenant B sees none of tenant A's images")
 	require.Equal(t, float64(0), r.body["images"].(map[string]any)["storage_bytes"])
 
-	// --- 用量报表：image_build_seconds 与 image_storage_gib_hours；按实例分组时构建 / 镜像以镜像名称为标签。
+	// 用量报表：image_build_seconds 与 image_storage_gib_hours；按实例分组时构建 / 镜像以镜像名称为标签。
 	day := time.Date(2026, 10, 18, 0, 0, 0, 0, time.UTC)
 	buildID := seed(tenantID, "", "manual", "succeeded", "registry.test/a@sha256:6", "[]", 30, day)
 	record := func(project, instance, metric string, value float64) {
@@ -176,7 +176,7 @@ func TestCustomImageQuotaUsage(t *testing.T) {
 	require.True(t, strings.HasSuffix(strings.TrimSpace(header), "snapshot_storage_gib_hours,image_build_seconds,image_storage_gib_hours"), header)
 	require.Contains(t, raw.text, buildID+",Image tenant-one,")
 
-	// --- group_by=custom_image（D-084 第 90 项）：只统计两项镜像指标，构建并入所属镜像；实例指标不出现。
+	// group_by=custom_image（D-084 第 90 项）：只统计两项镜像指标，构建并入所属镜像；实例指标不出现。
 	record(w.p1, "ins_not_an_image", "instance_running_seconds", 3600)
 	r = report(w.adminA, "group_by=custom_image")
 	expect(t, r, http.StatusOK, "")

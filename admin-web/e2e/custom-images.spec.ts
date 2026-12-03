@@ -14,7 +14,6 @@ test.describe("custom images", () => {
     await expect(page).toHaveURL(/\/t\/acme\/config\/custom-images$/);
     await expect(page.getByText("还没有自定义镜像", { exact: true })).toBeVisible();
 
-    // 新建：基本信息 + 规范，右侧实时渲染 Dockerfile。
     await page.getByRole("link", { name: "新建镜像" }).click();
     await expect(page).toHaveURL(/\/config\/custom-images\/new$/);
     await page.getByLabel("名称", { exact: true }).fill("Java 21");
@@ -39,7 +38,6 @@ test.describe("custom images", () => {
       spec: { version: 1, apt: ["postgresql-client"], run: ["echo ready"] },
     });
 
-    // 构建服务未开启：在对话框中说明原因。
     images.buildError = { status: 503, code: "BUILD_SERVICE_UNAVAILABLE" };
     await page.getByRole("button", { name: "构建", exact: true }).first().click();
     const dialog = page.getByRole("dialog", { name: "构建 Java 21" });
@@ -48,7 +46,6 @@ test.describe("custom images", () => {
       "部署未开启镜像构建服务，请联系平台管理员。",
     );
 
-    // 构建服务开启后再试一次：排队成功，切到构建标签页并出现在列表中。
     images.buildError = undefined;
     await dialog.getByRole("button", { name: "开始构建" }).click();
     await expect(dialog).toBeHidden();
@@ -58,7 +55,6 @@ test.describe("custom images", () => {
     await expect(row).toContainText("rt-1.4.0");
     await expect(row.getByRole("button", { name: "取消构建" })).toBeVisible();
 
-    // 构建详情：SSE 回放日志，结束后状态变为“已构建”。
     await row.getByRole("link", { name: /cib_\d+/ }).click();
     await expect(page).toHaveURL(/\/config\/custom-images\/builds\/cib_\d+$/);
     const log = page.getByRole("log", { name: "构建日志" });
@@ -79,7 +75,6 @@ test.describe("custom images", () => {
     const { image, build } = seedBlockedImage(images);
     await page.goto(`./t/acme/config/custom-images/${image.id}?tab=revisions`);
 
-    // 发布被扫描阻断：对话框说明原因并链接到被阻断构建的漏洞标签页。
     const targets = page.getByRole("table", { name: "各 Runtime 版本上的构建" });
     await expect(targets.getByRole("row", { name: /rt-1\.4\.0/ })).toContainText("被阻断");
     const revision = page.getByRole("row", { name: /^r1\b/ });
@@ -90,7 +85,6 @@ test.describe("custom images", () => {
     await dialog.getByRole("link", { name: `查看构建 ${build.id}` }).click();
     await expect(page).toHaveURL(new RegExp(`/builds/${build.id}\\?tab=scan$`));
 
-    // 漏洞标签页：按层汇总、阻断的漏洞与基础层漏洞。
     await expect(page.getByText("新增层有 1 个达到阈值的漏洞，构建被阻断")).toBeVisible();
     const findings = page.getByRole("region", { name: "漏洞明细" });
     await expect(findings.getByRole("row", { name: /CVE-2019-10744/ })).toContainText("触发阻断");
@@ -100,7 +94,6 @@ test.describe("custom images", () => {
     await expect(page).toHaveURL(/layer=added/);
     await expect(findings.getByRole("row", { name: /CVE-2023-4911/ })).toHaveCount(0);
 
-    // 豁免：原因必填，写入请求。
     await page.getByRole("button", { name: "豁免", exact: true }).click();
     dialog = page.getByRole("dialog", { name: "豁免扫描阻断", exact: true });
     await dialog.getByRole("button", { name: "确认豁免" }).click();
@@ -117,12 +110,11 @@ test.describe("custom images", () => {
       page.getByRole("heading", { name: "构建", exact: true, level: 1 }).locator(".."),
     ).toContainText("成功");
 
-    // 回到镜像发布修订：成功后标题显示已发布修订，可用构建出现在各 Runtime 的列表中。
     await page.getByRole("link", { name: image.name }).click();
     await page.getByRole("tab", { name: "修订" }).click();
     await revision.getByRole("button", { name: "发布" }).click();
     dialog = page.getByRole("alertdialog", { name: "发布修订 1" });
-    // 生效方式默认取租户镜像策略（下次启动时切换），可以在发布时单独选择（第 78 项）。
+    // 生效方式默认取租户镜像策略（下次启动时切换），可在发布时单独选择。
     const rollout = dialog.getByRole("group", { name: "使用该镜像的实例何时换到新修订" });
     await expect(rollout.getByRole("button", { name: "下次启动时切换" })).toHaveAttribute(
       "aria-pressed",
@@ -138,7 +130,6 @@ test.describe("custom images", () => {
     await expect(targets.getByRole("row", { name: /rt-1\.4\.0/ })).toContainText(build.id);
     await expect(revision.getByRole("button", { name: "发布" })).toHaveCount(0);
 
-    // 设为项目默认：项目详情的“镜像”标签，可选镜像中出现刚发布的镜像。
     await page.goto("./t/acme/projects/prj_web?tab=images");
     await expect(page.getByText("新实例默认使用：平台标准镜像")).toBeVisible();
     await page.getByRole("combobox", { name: "项目默认镜像" }).click();
@@ -267,7 +258,7 @@ test.describe("custom images", () => {
     await expect(page.getByText(`新实例默认使用：${image.name}`)).toBeVisible();
     await expect(page.getByText("项目没有设置默认镜像，沿用租户默认镜像。")).toBeVisible();
 
-    // 允许成员显式选择平台标准镜像（第 77 项）：只提交改动的字段。
+    // 允许成员显式选择平台标准镜像：只提交改动的字段。
     await page.getByRole("switch", { name: "允许成员选择平台标准镜像" }).click();
     await page.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("镜像设置已保存")).toBeVisible();
@@ -371,7 +362,6 @@ test.describe("custom images", () => {
         },
       },
     );
-    // 使用中的实例：实例列表按 custom_image_id 筛选（服务端），不再在页面中扫描全部实例（第 81 项）。
     const filtered = page.waitForRequest(
       (r) => r.url().includes(`/instances?`) && r.url().includes(`custom_image_id=${image.id}`),
     );
@@ -385,7 +375,7 @@ test.describe("custom images", () => {
   });
 
   test("project admins see why an instance fell back to the standard image", async ({ page }) => {
-    // 回退原因保存在实例上（image_warning），不能读审计日志的项目管理员也能看到（第 83 项）。
+    // 回退原因保存在实例上（image_warning），不能读审计日志的项目管理员也能看到。
     const state = await mockApi(page, { persona: "projectAdmin" });
     const images = await mockCustomImages(page);
     const { image } = seedBlockedImage(images);
@@ -417,13 +407,11 @@ test.describe("custom images", () => {
     await expect(page.getByText("只读", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "新建镜像" })).toHaveCount(0);
 
-    // 镜像详情：构建可以查看，但没有构建、弃用、删除与设置。
     await page.goto(`./t/acme/config/custom-images/${image.id}?tab=builds`);
     await expect(page.getByRole("row", { name: /cib_seed/ })).toBeVisible();
     await expect(page.getByRole("button", { name: "构建", exact: true })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: "设置" })).toHaveCount(0);
 
-    // 租户镜像策略：表单只读。
     await page.goto("./t/acme/settings?tab=images");
     const policy = page.getByRole("region", { name: "自定义镜像策略" });
     await expect(policy.getByText("只读", { exact: true })).toBeVisible();

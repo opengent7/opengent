@@ -41,7 +41,7 @@ FROM skill_versions WHERE tenant_id = $1 AND skill_id = $2 ORDER BY version DESC
 
 -- name: SkillVersionNumbers :many
 -- 各 Skill 当前版本的版本号。
-SELECT s.id, v.version FROM skills s JOIN skill_versions v ON v.id = s.current_version_id WHERE s.tenant_id = $1;
+SELECT s.id, v.version FROM skills s JOIN skill_versions v ON v.tenant_id = s.tenant_id AND v.id = s.current_version_id WHERE s.tenant_id = $1;
 
 -- name: CreateMcpServer :one
 INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, created_by)
@@ -122,7 +122,7 @@ WHERE tenant_id = $1 AND id = $2;
 
 -- name: PluginVersionNumbers :many
 -- 各插件已发布版本的版本号。
-SELECT p.id, v.version FROM agent_plugins p JOIN agent_plugin_versions v ON v.id = p.current_version_id WHERE p.tenant_id = $1;
+SELECT p.id, v.version FROM agent_plugins p JOIN agent_plugin_versions v ON v.tenant_id = p.tenant_id AND v.id = p.current_version_id WHERE p.tenant_id = $1;
 
 -- name: ListCapabilityAssignments :many
 -- 租户层（project_id 为空）与指定项目的下发方式。
@@ -187,7 +187,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running' AND node_id IS NOT
 SELECT nextval('capability_sync_revisions')::bigint;
 
 -- name: ListCapabilitySyncInstances :many
--- 周期对账以显式平台作用域读取全部运行实例；租户变更必须提供 tenant_id。
+-- scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id）。
 SELECT tenant_id, id FROM agent_instances
 WHERE state = 'running' AND node_id IS NOT NULL
   AND (sqlc.narg('tenant_id')::text IS NULL OR tenant_id = sqlc.narg('tenant_id'))

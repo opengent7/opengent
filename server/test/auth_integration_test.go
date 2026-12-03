@@ -298,6 +298,26 @@ func auditCount(t *testing.T, action, resourceID, result string) int {
 	return n
 }
 
+func auditCountByActor(t *testing.T, action, actorID, result string) int {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT count(*) FROM audit_logs WHERE action = $1 AND actor_id = $2 AND result = $3`,
+		action, actorID, result).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 type auditRecord struct {
 	actorID      string
 	resourceType string
@@ -476,7 +496,7 @@ func TestRejectedRefreshesAreAuditedWithoutTokens(t *testing.T) {
 	}
 }
 
-// ids0 从 Access Token 中取出会话 ID（不校验签名，只用于断言）。
+// sessionIDOf 从 Access Token 中取出会话 ID（不校验签名，只用于断言）。
 func sessionIDOf(t *testing.T, access, wantUser string) string {
 	t.Helper()
 	parts := strings.Split(access, ".")
@@ -608,20 +628,45 @@ func TestChangePasswordLockoutAndRateLimit(t *testing.T) {
 	if n := auditCount(t, "changeMyPassword", uid, "failure"); n != 5 {
 		t.Fatalf("changeMyPassword failure audits = %d, want 5", n)
 	}
+	if n := auditCountByActor(t, "changeMyPassword", uid, "failure"); n != 5 {
+		t.Fatalf("changeMyPassword actor failure audits = %d, want 5 (locked short-circuit must not write empty-resource rows)", n)
+	}
 
-	limited := newClient(t, func(cfg *config.Server) { cfg.Auth.LoginRateLimit = 3 })
-	createUser(t, "change-rate@example.com", "change-password-12")
+	limited := newClient(t, func(cfg *config.Server) {
+		cfg.Auth.LoginRateLimit = 3
+		cfg.Secrets.MasterKey = testMasterKey
+	})
+	rateUID := createUser(t, "change-rate@example.com", "change-password-12")
 	login = limited.login("change-rate@example.com", "change-password-12", fromIP("198.51.100.30"))
 	expect(t, login, http.StatusOK, "")
 	access = login.str("access_token")
+	expect(t, limited.do(http.MethodPut, "/me/password", map[string]any{"current_password": "change-password-12", "new_password": "short"},
+		bearer(access), fromIP("198.51.100.30")), http.StatusBadRequest, "WEAK_PASSWORD")
+	if n := auditCount(t, "changeMyPassword", rateUID, "failure"); n != 1 {
+		t.Fatalf("weak password audit must populate resource_id=%s, got count %d", rateUID, n)
+	}
 	for range 3 {
 		expect(t, limited.do(http.MethodPut, "/me/password", map[string]any{"current_password": "wrong-password", "new_password": "another-password-12"},
 			bearer(access), fromIP("198.51.100.30")), http.StatusBadRequest, "INVALID_CURRENT_PASSWORD")
 	}
-	// 按用户计数：换一个来源 IP 仍被限流。
+	// 按用户计数：换一个来源 IP 仍被限流，且限流与幂等重放都不继续刷写审计表。
 	r = limited.do(http.MethodPut, "/me/password", map[string]any{"current_password": "wrong-password", "new_password": "another-password-12"},
-		bearer(access), fromIP("198.51.100.31"))
+		bearer(access), fromIP("198.51.100.31"), idempotencyKey("rate-limit-idem"))
 	expect(t, r, http.StatusTooManyRequests, "RATE_LIMITED")
+	r = limited.do(http.MethodPut, "/me/password", map[string]any{"current_password": "wrong-password", "new_password": "another-password-12"},
+		bearer(access), fromIP("198.51.100.31"), idempotencyKey("rate-limit-idem"))
+	expect(t, r, http.StatusTooManyRequests, "RATE_LIMITED")
+	if n := auditCountByActor(t, "changeMyPassword", rateUID, "failure"); n != 4 {
+		t.Fatalf("changeMyPassword actor failure audits after rate limit + replay = %d, want 4", n)
+	}
+
+	nativeBefore := auditCount(t, "exchangeNativeAuthorization", "", "failure")
+	expect(t, limited.do(http.MethodPost, "/auth/native/token", map[string]any{
+		"code": "unknown-code", "code_verifier": strings.Repeat("v", 43), "redirect_uri": "http://127.0.0.1:9999/callback",
+	}, fromIP("198.51.100.32")), http.StatusUnauthorized, "UNAUTHENTICATED")
+	if n := auditCount(t, "exchangeNativeAuthorization", "", "failure"); n != nativeBefore {
+		t.Fatalf("unattributed native token failure must not write audit rows: got %d, want %d", n, nativeBefore)
+	}
 }
 
 func TestAnonymousRefreshFailuresAreRateLimitedPerIP(t *testing.T) {

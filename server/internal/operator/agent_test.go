@@ -12,6 +12,10 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
@@ -24,6 +28,7 @@ type fakeInstances struct {
 	mu      sync.Mutex
 	items   map[string]*v1alpha1.AgentInstance
 	ensures int
+	rev     int
 	// fail 非空时 Ensure 的结果为 Failed。
 	fail string
 	// ensureErr 非空时 Ensure 直接返回它（例如写入拉取 Secret 被 RBAC 拒绝）。
@@ -32,6 +37,14 @@ type fakeInstances struct {
 	last k8s.EnsureSpec
 	// waiting 非空时 Ensure 后实例停在 Pending（消息为 waiting），WaitResult 一直等到 ctx 结束（Pod 等待调度）。
 	waiting string
+	// stopErr 非空时 Stop 直接返回该错误，模拟撤回写入集群失败。
+	stopErr error
+	// withdrawHook 非空时接管 WithdrawAttempt，用于模拟写入 *-withdraw 成功但删除 Pod 临时失败等场景。
+	withdrawHook func(ctx context.Context, id, expectedAttempt, resourceVersion, withdrawAttempt string) (*v1alpha1.AgentInstance, bool, error)
+	// findDirectHook 非空时接管 FindDirect。
+	findDirectHook func(ctx context.Context, id string) (*v1alpha1.AgentInstance, error)
+	// waitHook 非空时接管 WaitResult，用于模拟进入和离开调度等待。
+	waitHook func(ctx context.Context, id, attempt string, progress func(*v1alpha1.AgentInstance)) (k8s.Result, error)
 }
 
 func newFake() *fakeInstances { return &fakeInstances{items: map[string]*v1alpha1.AgentInstance{}} }
@@ -44,10 +57,22 @@ func (f *fakeInstances) Ensure(_ context.Context, s k8s.EnsureSpec) (*v1alpha1.A
 	if f.ensureErr != nil {
 		return nil, f.ensureErr
 	}
-	ai := &v1alpha1.AgentInstance{Spec: v1alpha1.AgentInstanceSpec{
-		InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
-		Running: true, AttemptID: s.AttemptID,
-	}}
+	if existing, ok := f.items[s.InstanceID]; ok {
+		if k8s.IsSupersededSameOperation(s.AttemptID, existing.Spec.AttemptID) {
+			return existing.DeepCopy(), fmt.Errorf("%w: %s superseded by %s", k8s.ErrAttemptSuperseded, s.AttemptID, existing.Spec.AttemptID)
+		}
+		if s.AttemptID != "" && !existing.Spec.Running && existing.Spec.AttemptID == s.AttemptID+k8s.WithdrawSuffix {
+			return existing.DeepCopy(), nil
+		}
+	}
+	f.rev++
+	ai := &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{ResourceVersion: fmt.Sprintf("%d", f.rev)},
+		Spec: v1alpha1.AgentInstanceSpec{
+			InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
+			Running: true, AttemptID: s.AttemptID,
+		},
+	}
 	ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: s.AttemptID}
 	if f.fail != "" {
 		ai.Status.Phase, ai.Status.Message = v1alpha1.PhaseFailed, f.fail
@@ -56,29 +81,72 @@ func (f *fakeInstances) Ensure(_ context.Context, s k8s.EnsureSpec) (*v1alpha1.A
 		ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhasePending, Message: f.waiting}
 	}
 	f.items[s.InstanceID] = ai
-	return ai, nil
+	return ai.DeepCopy(), nil
 }
 
 func (f *fakeInstances) Stop(_ context.Context, id, attempt string, _ time.Duration) (*v1alpha1.AgentInstance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stopErr != nil {
+		return nil, f.stopErr
+	}
 	ai, ok := f.items[id]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", k8s.ErrNotFound, id)
 	}
+	if k8s.IsSupersededSameOperation(attempt, ai.Spec.AttemptID) {
+		return ai.DeepCopy(), fmt.Errorf("%w: %s superseded by %s", k8s.ErrAttemptSuperseded, attempt, ai.Spec.AttemptID)
+	}
+	f.rev++
+	ai.ResourceVersion = fmt.Sprintf("%d", f.rev)
 	ai.Spec.Running, ai.Spec.AttemptID = false, attempt
 	ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: attempt}
-	return ai, nil
+	return ai.DeepCopy(), nil
 }
 
-func (f *fakeInstances) Delete(_ context.Context, id string) error {
+func (f *fakeInstances) WithdrawAttempt(ctx context.Context, id, expectedAttempt, resourceVersion, withdrawAttempt string) (*v1alpha1.AgentInstance, bool, error) {
+	f.mu.Lock()
+	hook := f.withdrawHook
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, id, expectedAttempt, resourceVersion, withdrawAttempt)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stopErr != nil {
+		return nil, false, f.stopErr
+	}
+	ai, ok := f.items[id]
+	if !ok {
+		return nil, false, fmt.Errorf("%w: %s", k8s.ErrNotFound, id)
+	}
+	if (!ai.Spec.Running && withdrawAttempt != "" && ai.Spec.AttemptID == withdrawAttempt) || ai.Spec.AttemptID != expectedAttempt {
+		return ai.DeepCopy(), false, nil
+	}
+	f.rev++
+	ai.ResourceVersion = fmt.Sprintf("%d", f.rev)
+	ai.Spec.Running, ai.Spec.AttemptID = false, withdrawAttempt
+	ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: withdrawAttempt}
+	return ai.DeepCopy(), true, nil
+}
+
+func (f *fakeInstances) Delete(_ context.Context, id, attempt string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if ai, ok := f.items[id]; ok && k8s.IsSupersededSameOperation(attempt, ai.Spec.AttemptID) {
+		return fmt.Errorf("%w: %s superseded by %s", k8s.ErrAttemptSuperseded, attempt, ai.Spec.AttemptID)
+	}
 	delete(f.items, id)
 	return nil
 }
 
 func (f *fakeInstances) WaitResult(ctx context.Context, id, attempt string, progress func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+	f.mu.Lock()
+	hook := f.waitHook
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, id, attempt, progress)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ai := f.items[id]
@@ -98,6 +166,17 @@ func (f *fakeInstances) WaitResult(ctx context.Context, id, attempt string, prog
 	return k8s.Result{Phase: ai.Status.Phase, Message: ai.Status.Message}, nil
 }
 
+func (f *fakeInstances) WaitStopped(ctx context.Context, id, attempt string) (k8s.Result, error) {
+	f.mu.Lock()
+	ai := f.items[id]
+	hook := f.waitHook
+	f.mu.Unlock()
+	if hook == nil && ai == nil {
+		return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
+	}
+	return f.WaitResult(ctx, id, attempt, nil)
+}
+
 func (f *fakeInstances) WaitGone(context.Context, string) error { return nil }
 
 func (f *fakeInstances) Find(_ context.Context, id string) (*v1alpha1.AgentInstance, error) {
@@ -108,6 +187,16 @@ func (f *fakeInstances) Find(_ context.Context, id string) (*v1alpha1.AgentInsta
 		return nil, fmt.Errorf("%w: %s", k8s.ErrNotFound, id)
 	}
 	return ai.DeepCopy(), nil
+}
+
+func (f *fakeInstances) FindDirect(ctx context.Context, id string) (*v1alpha1.AgentInstance, error) {
+	f.mu.Lock()
+	hook := f.findDirectHook
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, id)
+	}
+	return f.Find(ctx, id)
 }
 
 func (f *fakeInstances) List(context.Context) ([]v1alpha1.AgentInstance, error) {
@@ -229,8 +318,12 @@ func TestUnschedulableEnsureIsWithdrawn(t *testing.T) {
 	f.fail = k8s.MessageUnschedulable + "0/3 nodes are available: 3 Insufficient memory"
 	a, r := newAgent(f)
 	res, st := run(t, a, r, ensureMsg("op_1.1"))
-	if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable || !strings.Contains(res.GetMessage(), "Insufficient memory") {
+	if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable {
 		t.Fatalf("result %v", res)
+	}
+	clean, ok := provider.UnschedulableWithdrawn(res.GetErrorCode() + ": " + res.GetMessage())
+	if !ok || strings.Contains(clean, provider.DetailUnschedulableWithdrawn) || !strings.Contains(clean, "Insufficient memory") {
+		t.Fatalf("UnschedulableWithdrawn(%q) = (%q, %v)", res.GetErrorCode()+": "+res.GetMessage(), clean, ok)
 	}
 	ai, err := f.Find(context.Background(), instID)
 	if err != nil {
@@ -348,4 +441,674 @@ func TestHeartbeatAndReconcile(t *testing.T) {
 	if len(states) != 2 || states["a"] != StateRunning || states["b"] != StateStopped {
 		t.Fatalf("reconcile: %v (instances being deleted must be left out)", states)
 	}
+}
+
+func TestUnschedulableWithdrawFailureAndNotFoundHandling(t *testing.T) {
+	t.Run("stop error reports UNSCHEDULABLE without withdrawn marker for cross-version safety", func(t *testing.T) {
+		f := newFake()
+		f.fail = k8s.MessageUnschedulable + strings.Repeat("0/50 nodes are available: Insufficient cpu. ", 20)
+		f.stopErr = fmt.Errorf("apiserver unavailable")
+		a, r := newAgent(f)
+		res, _ := run(t, a, r, ensureMsg("op_1.1"))
+		detail := res.GetErrorCode() + ": " + res.GetMessage()
+		if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable || !strings.Contains(res.GetMessage(), "[withdraw_pending]") {
+			t.Fatalf("result %v: failed withdrawal must report UNSCHEDULABLE with [withdraw_pending]", res)
+		}
+		if _, ok := provider.UnschedulableWithdrawn(detail); ok {
+			t.Fatalf("unconfirmed withdrawal must not match UnschedulableWithdrawn: %s", detail)
+		}
+	})
+
+	t.Run("ErrNotFound during inline withdraw Stop is treated as confirmed withdrawal", func(t *testing.T) {
+		f := newFake()
+		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
+		f.stopErr = k8s.ErrNotFound
+		a, r := newAgent(f)
+		res, _ := run(t, a, r, ensureMsg("op_1.2"))
+		detail := res.GetErrorCode() + ": " + res.GetMessage()
+		if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable {
+			t.Fatalf("expected UNSCHEDULABLE (not INSTANCE_NOT_FOUND), got %v", res)
+		}
+		if _, ok := provider.UnschedulableWithdrawn(detail); !ok {
+			t.Fatalf("ErrNotFound on withdraw Stop must report confirmed [withdrawn], got %s", detail)
+		}
+	})
+
+	t.Run("ErrNotFound during inline withdraw wait is treated as confirmed withdrawal", func(t *testing.T) {
+		f := newFake()
+		f.waitHook = func(_ context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+			if strings.HasSuffix(attempt, withdrawSuffix) {
+				return k8s.Result{}, k8s.ErrNotFound
+			}
+			return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: k8s.MessageUnschedulable + "0/2 nodes are available"}, nil
+		}
+		a, r := newAgent(f)
+		res, _ := run(t, a, r, ensureMsg("op_1.3"))
+		detail := res.GetErrorCode() + ": " + res.GetMessage()
+		if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable {
+			t.Fatalf("expected UNSCHEDULABLE (not INSTANCE_NOT_FOUND), got %v", res)
+		}
+		if _, ok := provider.UnschedulableWithdrawn(detail); !ok {
+			t.Fatalf("ErrNotFound on withdraw wait must report confirmed [withdrawn], got %s", detail)
+		}
+	})
+}
+
+func TestWaitingEnsureReportsLeavingScheduling(t *testing.T) {
+	f := newFake()
+	f.waitHook = func(_ context.Context, id, attempt string, progress func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		if progress != nil {
+			progress(&v1alpha1.AgentInstance{
+				Spec:   v1alpha1.AgentInstanceSpec{InstanceID: id, Running: true, AttemptID: attempt},
+				Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhasePending, Message: k8s.MessageWaitingForScheduling + "0/1 nodes are available"},
+			})
+			progress(&v1alpha1.AgentInstance{
+				Spec:   v1alpha1.AgentInstanceSpec{InstanceID: id, Running: true, AttemptID: attempt},
+				Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhasePending, Message: "ContainerCreating"},
+			})
+		}
+		f.mu.Lock()
+		if ai := f.items[id]; ai != nil {
+			ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: attempt}
+		}
+		f.mu.Unlock()
+		return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
+	}
+	a, r := newAgent(f)
+	a.HandleControl(context.Background(), ensureMsg("op_1.1"))
+	a.Wait()
+	var details []string
+	for _, m := range r.take() {
+		if st := m.GetStatus(); st != nil {
+			details = append(details, st.GetDetail())
+		}
+	}
+	if len(details) < 3 || !strings.Contains(details[0], provider.DetailWaitingForScheduling) || details[1] != "Pending: ContainerCreating" {
+		t.Fatalf("reported status details = %v, want waiting followed by non-waiting Pending update", details)
+	}
+}
+
+func TestSetScheduleTimeoutExtendsOperationTimeout(t *testing.T) {
+	a, _ := newAgent(newFake())
+	a.SetScheduleTimeout(20 * time.Minute)
+	if a.opTimeout != 25*time.Minute {
+		t.Fatalf("opTimeout = %v, want 25m", a.opTimeout)
+	}
+}
+
+func TestPendingUnschedulableWithdrawalSelfHealsOnHeartbeatAndReconcile(t *testing.T) {
+	f := newFake()
+	f.fail = k8s.MessageUnschedulable + "0/2 nodes are available: Insufficient cpu."
+	f.stopErr = fmt.Errorf("apiserver temporarily unavailable")
+	a, r := newAgent(f)
+
+	res, _ := run(t, a, r, ensureMsg("op_r44.1"))
+	if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable || !strings.Contains(res.GetMessage(), "[withdraw_pending]") {
+		t.Fatalf("expected UNSCHEDULABLE with [withdraw_pending], got %v", res)
+	}
+
+	// 内联撤回失败期间，对账状态必须携带 [attempt=op_r44.1] 以便新版控制面即使丢失最终回报也能进入持久撤回。
+	rep := a.Reconcile(context.Background())
+	if len(rep.GetInstances()) != 1 {
+		t.Fatalf("reconcile instances = %v", rep.GetInstances())
+	}
+	gotAttempt, gotWhy, ok := provider.UnschedulableAttemptFailed(rep.GetInstances()[0].GetDetail())
+	if !ok || gotAttempt != "op_r44.1" || !strings.Contains(gotWhy, "Insufficient cpu") {
+		t.Fatalf("reconcile detail = %q, want attempt=op_r44.1 unschedulable", rep.GetInstances()[0].GetDetail())
+	}
+
+	// 即使混部期间旧版控制面已将操作终结而不再下发 Stop，集群 API 恢复后下一次 Heartbeat 也会自愈把 Spec.Running 收敛为 false。
+	f.mu.Lock()
+	f.stopErr = nil
+	f.mu.Unlock()
+	hb := a.Heartbeat()
+	if hb.GetRunningInstances() != 0 {
+		t.Fatalf("running instances after self-heal heartbeat = %d, want 0", hb.GetRunningInstances())
+	}
+	f.mu.Lock()
+	ai := f.items[instID]
+	f.mu.Unlock()
+	if ai == nil || ai.Spec.Running || ai.Status.Phase != v1alpha1.PhaseStopped {
+		t.Fatalf("AgentInstance after self-heal = %+v, want Running=false Phase=Stopped", ai)
+	}
+}
+
+func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat(t *testing.T) {
+	t.Run("reconnect Reconcile after completed withdrawal carries withdrawn_attempt", func(t *testing.T) {
+		f := newFake()
+		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
+		a, r := newAgent(f)
+		a.SetSender(nil) // 模拟断线丢失最终 OperationResult
+		a.HandleControl(context.Background(), ensureMsg("op_lost.1"))
+		a.Wait()
+
+		a.SetSender(r)
+		rep := a.Reconcile(context.Background())
+		if len(rep.GetInstances()) != 1 {
+			t.Fatalf("reconcile instances = %v", rep.GetInstances())
+		}
+		gotAttempt, ok := provider.UnschedulableAttemptWithdrawn(rep.GetInstances()[0].GetDetail())
+		if !ok || gotAttempt != "op_lost.1" {
+			t.Fatalf("reconcile detail = %q, want Stopped: [withdrawn_attempt=op_lost.1]", rep.GetInstances()[0].GetDetail())
+		}
+	})
+
+	t.Run("stale Heartbeat list snapshot does not stop a newly succeeded Ensure", func(t *testing.T) {
+		f := newFake()
+		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
+		f.stopErr = fmt.Errorf("apiserver unavailable")
+		a, r := newAgent(f)
+		_, _ = run(t, a, r, ensureMsg("op_old.1"))
+
+		staleList, err := f.List(context.Background())
+		if err != nil || len(staleList) != 1 {
+			t.Fatalf("stale list = %v, %v", staleList, err)
+		}
+
+		// 在旧心跳处理 staleList 之前，新一次启动 op_new.1 已成功运行。
+		f.mu.Lock()
+		f.fail = ""
+		f.stopErr = nil
+		f.mu.Unlock()
+		resNew, stNew := run(t, a, r, ensureMsg("op_new.1"))
+		if !resNew.GetOk() || stNew.GetState() != StateRunning {
+			t.Fatalf("new ensure failed: %v %v", resNew, stNew)
+		}
+
+		a.sweepPendingWithdrawals(context.Background(), staleList)
+		f.mu.Lock()
+		cur := f.items[instID]
+		f.mu.Unlock()
+		if cur == nil || !cur.Spec.Running || cur.Spec.AttemptID != "op_new.1" || cur.Status.Phase != v1alpha1.PhaseRunning {
+			t.Fatalf("stale sweep clobbered new ensure: %+v", cur)
+		}
+	})
+
+	t.Run("pending withdrawal survives capacity recovery before next Heartbeat", func(t *testing.T) {
+		f := newFake()
+		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
+		f.stopErr = fmt.Errorf("apiserver unavailable")
+		a, r := newAgent(f)
+		res, _ := run(t, a, r, ensureMsg("op_r54.1"))
+		if res.GetErrorCode() != provider.CodeUnschedulable || !strings.Contains(res.GetMessage(), "[withdraw_pending]") {
+			t.Fatalf("unexpected result: %v", res)
+		}
+
+		// 模拟旧控制面按 UNSCHEDULABLE 结束操作，且下次心跳前集群扩容使同一尝试的阶段变为 Running。
+		f.mu.Lock()
+		f.stopErr = nil
+		f.items[instID].Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: "op_r54.1"}
+		f.mu.Unlock()
+
+		hb := a.Heartbeat()
+		if hb.GetRunningInstances() != 0 {
+			t.Fatalf("running_instances = %d, want 0", hb.GetRunningInstances())
+		}
+		f.mu.Lock()
+		cur := f.items[instID]
+		f.mu.Unlock()
+		if cur == nil || cur.Spec.Running || cur.Spec.AttemptID != "op_r54.1-withdraw" {
+			t.Fatalf("pending withdrawal did not stop recovered pod: %+v", cur)
+		}
+	})
+
+	t.Run("Reconcile under reconcileMu write lock does not deadlock with concurrent Stop holding instance lock", func(t *testing.T) {
+		f := newFake()
+		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
+		f.stopErr = fmt.Errorf("apiserver unavailable")
+		a, r := newAgent(f)
+		_, _ = run(t, a, r, ensureMsg("op_r61.1"))
+
+		stopEntered := make(chan struct{})
+		f.mu.Lock()
+		f.stopErr = nil
+		f.waitHook = func(_ context.Context, _ string, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+			close(stopEntered)
+			return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
+		}
+		f.mu.Unlock()
+
+		// 模拟 tunnel.Agent 全量对账先持有 reconcileMu 写锁，同时 Stop 已完成集群操作并持实例锁等待 reconcileMu 读锁。
+		a.ReconcileGuard().Lock()
+		a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_stop.1", InstanceId: instID}},
+		})
+		<-stopEntered
+		time.Sleep(20 * time.Millisecond)
+
+		reconcileDone := make(chan *tunnelv1.ReconcileReport, 1)
+		go func() {
+			rctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			defer cancel()
+			reconcileDone <- a.Reconcile(rctx)
+		}()
+
+		select {
+		case rep := <-reconcileDone:
+			if rep == nil {
+				t.Fatal("Reconcile returned nil report")
+			}
+		case <-time.After(250 * time.Millisecond):
+			a.ReconcileGuard().Unlock()
+			t.Fatal("Reconcile deadlocked with concurrent Stop holding instance lock")
+		}
+		a.ReconcileGuard().Unlock()
+		a.Wait()
+	})
+
+	t.Run("sweeping a stale list from op_old.1 never clears pending withdrawal recorded for op_new.1", func(t *testing.T) {
+		f := newFake()
+		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
+		f.stopErr = fmt.Errorf("apiserver unavailable")
+		a, r := newAgent(f)
+		_, _ = run(t, a, r, ensureMsg("op_old.1"))
+
+		staleList, err := f.List(context.Background())
+		if err != nil || len(staleList) != 1 {
+			t.Fatalf("stale list = %v, %v", staleList, err)
+		}
+
+		// op_new.1 同样触发调度超时且内联撤回失败，记录新的待撤回尝试。
+		_, _ = run(t, a, r, ensureMsg("op_new.1"))
+
+		// 处理旧快照时 apiserver 仍失败：不得清除 op_new.1 的待撤回记录。
+		a.sweepPendingWithdrawals(context.Background(), staleList)
+
+		// 随后 apiserver 恢复且集群扩容把 op_new.1 标成 Running，下一次心跳仍必须将其撤回停止。
+		f.mu.Lock()
+		f.stopErr = nil
+		f.items[instID].Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: "op_new.1"}
+		f.mu.Unlock()
+
+		hb := a.Heartbeat()
+		if hb.GetRunningInstances() != 0 {
+			t.Fatalf("running_instances = %d, want 0", hb.GetRunningInstances())
+		}
+		f.mu.Lock()
+		cur := f.items[instID]
+		f.mu.Unlock()
+		if cur == nil || cur.Spec.Running || cur.Spec.AttemptID != "op_new.1-withdraw" {
+			t.Fatalf("op_new.1 pending withdrawal lost after stale sweep: %+v", cur)
+		}
+	})
+
+	t.Run("CR-recovered withdrawal retries after partial *-withdraw patch + pod delete failure and across second restart", func(t *testing.T) {
+		for _, restartBetweenHeartbeats := range []bool{false, true} {
+			f := newFake()
+			f.items[instID] = &v1alpha1.AgentInstance{
+				ObjectMeta: metav1.ObjectMeta{ResourceVersion: "1"},
+				Spec: v1alpha1.AgentInstanceSpec{
+					InstanceID: instID, TenantID: "tnt_01k0000000000000000000000a", ProjectID: "prj_01k0000000000000000000000a",
+					Running: true, AttemptID: "op_r72.1",
+				},
+				Status: v1alpha1.AgentInstanceStatus{
+					Phase:             v1alpha1.PhaseFailed,
+					ObservedAttemptID: "op_r72.1",
+					Message:           k8s.MessageUnschedulable + "0/2 nodes available",
+				},
+			}
+			calls := 0
+			podDeleted := false
+			f.withdrawHook = func(_ context.Context, id, expectedAttempt, _ /* rv */, withdrawAttempt string) (*v1alpha1.AgentInstance, bool, error) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				calls++
+				ai := f.items[id]
+				if calls == 1 {
+					// 首次心跳：CR 已成功写出 Running=false, AttemptID=op_r72.1-withdraw，但删除旧 Pod 临时失败。
+					ai.ResourceVersion = "2"
+					ai.Spec.Running, ai.Spec.AttemptID = false, withdrawAttempt
+					return nil, true, fmt.Errorf("transient delete pod failure")
+				}
+				if expectedAttempt != "op_r72.1" || withdrawAttempt != "op_r72.1-withdraw" {
+					return nil, false, fmt.Errorf("unexpected withdraw args (%q, %q)", expectedAttempt, withdrawAttempt)
+				}
+				podDeleted = true
+				ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: withdrawAttempt}
+				return ai.DeepCopy(), false, nil
+			}
+
+			// 以空 pendingWithdrawals 启动首次恢复。
+			a1, _ := newAgent(f)
+			_ = a1.Heartbeat()
+			if calls != 1 || podDeleted {
+				t.Fatalf("after first heartbeat: calls=%d podDeleted=%v, want 1/false", calls, podDeleted)
+			}
+
+			targetAgent := a1
+			if restartBetweenHeartbeats {
+				// 两次心跳之间再次重启 Operator（内存 pendingWithdrawals 再次清空）。
+				targetAgent, _ = newAgent(f)
+			}
+			_ = targetAgent.Heartbeat()
+			if calls != 2 || !podDeleted {
+				t.Fatalf("restart=%v after second heartbeat: calls=%d podDeleted=%v, want 2/true", restartBetweenHeartbeats, calls, podDeleted)
+			}
+
+			// 收敛到 Stopped(ObservedAttemptID=op_r72.1-withdraw) 后不再重复调用 WithdrawAttempt。
+			_ = targetAgent.Heartbeat()
+			if calls != 2 {
+				t.Fatalf("restart=%v after settled third heartbeat: calls=%d, want 2", restartBetweenHeartbeats, calls)
+			}
+		}
+	})
+
+	t.Run("never reports [withdrawn] while CR is still Pending or cache lags, and same-attempt Ensure replay stays stopped", func(t *testing.T) {
+		// 路径 1：实时 CR 已是本次 *-withdraw 且仍处于 Pending（WithdrawAttempt 返回 withdrawn=false），等待未完成时必须报 [withdraw_pending]。
+		f1 := newFake()
+		f1.withdrawHook = func(_ context.Context, id, _ /* expected */, _ /* rv */, withdrawAttempt string) (*v1alpha1.AgentInstance, bool, error) {
+			f1.mu.Lock()
+			defer f1.mu.Unlock()
+			ai := f1.items[id]
+			ai.Spec.Running, ai.Spec.AttemptID = false, withdrawAttempt
+			ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhasePending, Message: "stopping"}
+			return ai.DeepCopy(), false, nil
+		}
+		f1.waitHook = func(_ context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+			if strings.HasSuffix(attempt, k8s.WithdrawSuffix) {
+				return k8s.Result{}, context.DeadlineExceeded
+			}
+			return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: k8s.MessageUnschedulable + "0/2 nodes available"}, nil
+		}
+		a1, r1 := newAgent(f1)
+		res1, _ := run(t, a1, r1, ensureMsg("op_r81a.1"))
+		if res1.GetOk() || !strings.Contains(res1.GetMessage(), "[withdraw_pending]") || strings.Contains(res1.GetMessage(), provider.DetailUnschedulableWithdrawn) {
+			t.Fatalf("path 1 prematurely confirmed withdrawal while Pending: %+v", res1)
+		}
+		if a1.pendingWithdrawal(instID) != "op_r81a.1" {
+			t.Fatalf("pendingWithdrawal = %q, want op_r81a.1", a1.pendingWithdrawal(instID))
+		}
+
+		// 路径 2：WaitStopped 超时后即使缓存停在原尝试 op_r81b.1，只要直连读取确认未由新尝试接管且未 Stopped，仍必须保留 [withdraw_pending]。
+		f2 := newFake()
+		f2.waitHook = func(_ context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+			if strings.HasSuffix(attempt, k8s.WithdrawSuffix) {
+				return k8s.Result{}, context.DeadlineExceeded
+			}
+			return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: k8s.MessageUnschedulable + "0/2 nodes available"}, nil
+		}
+		f2.findDirectHook = func(_ context.Context, _ string) (*v1alpha1.AgentInstance, error) {
+			return &v1alpha1.AgentInstance{
+				Spec:   v1alpha1.AgentInstanceSpec{InstanceID: instID, Running: true, AttemptID: "op_r81b.1"},
+				Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhasePending, Message: "stopping"},
+			}, nil
+		}
+		a2, r2 := newAgent(f2)
+		res2, _ := run(t, a2, r2, ensureMsg("op_r81b.1"))
+		if res2.GetOk() || !strings.Contains(res2.GetMessage(), "[withdraw_pending]") || strings.Contains(res2.GetMessage(), provider.DetailUnschedulableWithdrawn) {
+			t.Fatalf("path 2 prematurely confirmed withdrawal on original attempt: %+v", res2)
+		}
+		if a2.pendingWithdrawal(instID) != "op_r81b.1" {
+			t.Fatalf("pendingWithdrawal = %q, want op_r81b.1", a2.pendingWithdrawal(instID))
+		}
+
+		// 已成功撤回的 op_r82.1 被重放同一条 Ensure(op_r82.1) 时保持停止并回报 [withdrawn]；随后新编号 op_r82.2 正常启动。
+		f3 := newFake()
+		f3.fail = k8s.MessageUnschedulable + "0/2 nodes available"
+		a3, r3 := newAgent(f3)
+		firstRes, _ := run(t, a3, r3, ensureMsg("op_r82.1"))
+		if firstRes.GetOk() || !strings.Contains(firstRes.GetMessage(), provider.DetailUnschedulableWithdrawn) {
+			t.Fatalf("initial unschedulable withdraw = %+v", firstRes)
+		}
+		f3.mu.Lock()
+		f3.fail = ""
+		f3.mu.Unlock()
+		replayRes, replaySt := run(t, a3, r3, ensureMsg("op_r82.1"))
+		if replayRes.GetOk() || !strings.Contains(replayRes.GetMessage(), provider.DetailUnschedulableWithdrawn) || replaySt.GetState() != StateStopped {
+			t.Fatalf("replayed Ensure(op_r82.1) = (%+v, %+v), want withdrawn + stopped", replayRes, replaySt)
+		}
+		nextRes, nextSt := run(t, a3, r3, ensureMsg("op_r82.2"))
+		if !nextRes.GetOk() || nextSt.GetState() != StateRunning {
+			t.Fatalf("new attempt Ensure(op_r82.2) = (%+v, %+v), want ok + running", nextRes, nextSt)
+		}
+
+		// 更高序号 op_r82.2 正在运行时重放旧的 Ensure(op_r82.1)，必须立即以 ATTEMPT_SUPERSEDED 结束且不覆盖运行中的 op_r82.2。
+		staleRes, staleSt := run(t, a3, r3, ensureMsg("op_r82.1"))
+		if staleRes.GetOk() || staleRes.GetErrorCode() != "ATTEMPT_SUPERSEDED" || staleSt.GetState() != StateRunning {
+			t.Fatalf("stale Ensure(op_r82.1) while op_r82.2 running = (%+v, %+v), want ATTEMPT_SUPERSEDED + running", staleRes, staleSt)
+		}
+
+		// 实时 Spec.AttemptID=op.1, Running=false，状态残留 Stopped / ObservedAttemptID=op.1-withdraw 时，
+		// 无论 WaitStopped 返回成功还是超时，两条分支都必须保留 [withdraw_pending] 并登记 pendingWithdrawals。
+		for _, waitTimesOut := range []bool{false, true} {
+			f93 := newFake()
+			firstCall := true
+			f93.waitHook = func(_ context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+				if !strings.HasSuffix(attempt, k8s.WithdrawSuffix) && firstCall {
+					firstCall = false
+					return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: k8s.MessageUnschedulable + "0/2 nodes available"}, nil
+				}
+				if waitTimesOut {
+					return k8s.Result{}, context.DeadlineExceeded
+				}
+				return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
+			}
+			f93.withdrawHook = func(_ context.Context, id, _ /* expected */, _ /* rv */, _ /* withdraw */ string) (*v1alpha1.AgentInstance, bool, error) {
+				f93.mu.Lock()
+				defer f93.mu.Unlock()
+				ai := f93.items[id]
+				ai.Spec.Running, ai.Spec.AttemptID = false, "op_r93.1"
+				ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: "op_r93.1-withdraw"}
+				return ai.DeepCopy(), false, nil
+			}
+			a93, r93 := newAgent(f93)
+			res93, _ := run(t, a93, r93, ensureMsg("op_r93.1"))
+			if res93.GetOk() || !strings.Contains(res93.GetMessage(), "[withdraw_pending]") || strings.Contains(res93.GetMessage(), provider.DetailUnschedulableWithdrawn) {
+				t.Fatalf("waitTimesOut=%v prematurely confirmed [withdrawn]: %+v", waitTimesOut, res93)
+			}
+			if a93.pendingWithdrawal(instID) != "op_r93.1" {
+				t.Fatalf("waitTimesOut=%v pendingWithdrawal = %q, want op_r93.1", waitTimesOut, a93.pendingWithdrawal(instID))
+			}
+			// 延伸到后续心跳与对账——只要实时 CR 仍停留在未收敛状态（Running=false, Spec.AttemptID=op_r93.1），
+			// Heartbeat() 与 Reconcile() 绝不能清掉 pendingWithdrawal；一旦底层恢复正常收敛为 Stopped/op_r93.1-withdraw，下一轮心跳才清理。
+			_ = a93.Heartbeat()
+			if a93.pendingWithdrawal(instID) != "op_r93.1" {
+				t.Fatalf("waitTimesOut=%v Heartbeat cleared unsettled pendingWithdrawal: got %q, want op_r93.1",
+					waitTimesOut, a93.pendingWithdrawal(instID))
+			}
+			_ = a93.Reconcile(context.Background())
+			if a93.pendingWithdrawal(instID) != "op_r93.1" {
+				t.Fatalf("waitTimesOut=%v Reconcile cleared unsettled pendingWithdrawal: got %q, want op_r93.1",
+					waitTimesOut, a93.pendingWithdrawal(instID))
+			}
+			f93.mu.Lock()
+			f93.withdrawHook = nil
+			f93.mu.Unlock()
+			_ = a93.Heartbeat()
+			if a93.pendingWithdrawal(instID) != "" {
+				t.Fatalf("waitTimesOut=%v Heartbeat did not clear pendingWithdrawal after settling Stopped: got %q",
+					waitTimesOut, a93.pendingWithdrawal(instID))
+			}
+		}
+
+		// HandleControl(Stop) 在 informer 缓存未命中但实时 API 中 CR 仍为 Running=true 时绝不能误报 Ok=true。
+		f91 := newFake()
+		a91, r91 := newAgent(f91)
+		a91.opTimeout = 60 * time.Millisecond
+		_, _ = run(t, a91, r91, ensureMsg("op_r91.1"))
+		// 模拟 Stop 调用遇到异常或等待期间实时 CR 仍为 Running=true（不把缓存空当作成功）：
+		f91.mu.Lock()
+		f91.waitHook = func(ctx context.Context, _ string, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+			<-ctx.Done()
+			return k8s.Result{}, ctx.Err()
+		}
+		f91.mu.Unlock()
+		f91.findDirectHook = func(_ context.Context, _ string) (*v1alpha1.AgentInstance, error) {
+			return &v1alpha1.AgentInstance{
+				Spec:   v1alpha1.AgentInstanceSpec{InstanceID: instID, Running: true, AttemptID: "op_r91.1"},
+				Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: "op_r91.1"},
+			}, nil
+		}
+		stopRes, stopSt := run(t, a91, r91, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_stop_r91.1", InstanceId: instID}},
+		})
+		if stopRes.GetOk() || stopSt.GetState() != StateRunning {
+			t.Fatalf("Stop reported success while live CR still Running: (%+v, %+v)", stopRes, stopSt)
+		}
+
+		// 结合真实 k8s.Cluster 验证空 informer 缓存下 HandleControl(Stop) 不会把缓存未命中当作成功：
+		// 必须直连定位并把实时 CR 改为 Running=false，在调和器尚未写入 Stopped 前超时返回 Ok=false，绝不残留 Running=true + Ok=true。
+		sc := runtime.NewScheme()
+		if err := clientgoscheme.AddToScheme(sc); err != nil {
+			t.Fatal(err)
+		}
+		if err := v1alpha1.AddToScheme(sc); err != nil {
+			t.Fatal(err)
+		}
+		liveK8s := fake.NewClientBuilder().WithScheme(sc).WithStatusSubresource(&v1alpha1.AgentInstance{}).Build()
+		emptyInformer := fake.NewClientBuilder().WithScheme(sc).WithStatusSubresource(&v1alpha1.AgentInstance{}).Build()
+		if _, err := k8s.NewCluster(liveK8s).Ensure(context.Background(), k8s.EnsureSpec{
+			AttemptID: "op_real_91.1", InstanceID: instID,
+			TenantID: "tnt_01k0000000000000000000000a", ProjectID: "prj_01k0000000000000000000000a",
+			Image: "img@sha256:00", Resources: v1alpha1.InstanceResources{CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		lagCluster := k8s.NewCluster(&laggingReadClient{Client: liveK8s, reader: emptyInformer}).WithAPIReader(liveK8s)
+		realAgent := New(lagCluster, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		realAgent.opTimeout = 60 * time.Millisecond
+		realRec := &recorder{}
+		realAgent.SetSender(realRec)
+		realStopRes, _ := run(t, realAgent, realRec, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_real_stop.1", InstanceId: instID}},
+		})
+		if realStopRes.GetOk() {
+			t.Fatalf("real Cluster Stop with empty cache reported Ok=true before CR settled Stopped: %+v", realStopRes)
+		}
+		liveAfterStop, err := k8s.NewCluster(liveK8s).FindDirect(context.Background(), instID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if liveAfterStop.Spec.Running || liveAfterStop.Spec.AttemptID != "op_real_stop.1" {
+			t.Fatalf("live CR after Stop with empty cache = %+v, want Running=false AttemptID=op_real_stop.1", liveAfterStop.Spec)
+		}
+
+		// 通过真实 operator.Agent + k8s.Cluster，先创建新一代 op_rebuild.3，再重放旧的 Delete(op_rebuild.2)，
+		// 必须回报 Ok=false / ATTEMPT_SUPERSEDED，且直连查询确认新一代 CR 完好无损。
+		rebuildK8s := fake.NewClientBuilder().WithScheme(sc).WithStatusSubresource(&v1alpha1.AgentInstance{}).Build()
+		rebuildCluster := k8s.NewCluster(rebuildK8s)
+		if _, err := rebuildCluster.Ensure(context.Background(), k8s.EnsureSpec{
+			AttemptID: "op_rebuild.3", InstanceID: instID,
+			TenantID: "tnt_01k0000000000000000000000a", ProjectID: "prj_01k0000000000000000000000a",
+			Image: "img@sha256:00", Resources: v1alpha1.InstanceResources{CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rebuildAgent := New(rebuildCluster, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		rebuildRec := &recorder{}
+		rebuildAgent.SetSender(rebuildRec)
+		staleDelRes, _ := run(t, rebuildAgent, rebuildRec, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{OperationId: "op_rebuild.2", InstanceId: instID}},
+		})
+		if staleDelRes.GetOk() || staleDelRes.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+			t.Fatalf("stale Delete(op_rebuild.2) result = %+v, want Ok=false ATTEMPT_SUPERSEDED", staleDelRes)
+		}
+		survivingCR, err := rebuildCluster.FindDirect(context.Background(), instID)
+		if err != nil || survivingCR.Spec.AttemptID != "op_rebuild.3" {
+			t.Fatalf("CR after stale Delete(op_rebuild.2) = (%+v, %v), want op_rebuild.3 intact", survivingCR, err)
+		}
+
+		// 进行中的 Ensure(op_x.2) 等待期间收到旧序号 Stop(op_x.1) 与 Delete(op_x.1) 时绝不能取消新启动；
+		// 而合法的新序号 Stop(op_y.3) 仍能立即抢占等待中的 Ensure(op_y.2)。
+		f102 := newFake()
+		enteredWait := make(chan struct{})
+		releaseEnsure := make(chan struct{})
+		f102.waitHook = func(ctx context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+			if attempt == "op_x.2" {
+				close(enteredWait)
+				select {
+				case <-ctx.Done():
+					return k8s.Result{}, ctx.Err()
+				case <-releaseEnsure:
+					return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
+				}
+			}
+			return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
+		}
+		a102, r102 := newAgent(f102)
+		a102.HandleControl(context.Background(), ensureMsg("op_x.2"))
+		<-enteredWait
+
+		// 投递旧序号 Stop(op_x.1) 与旧序号 Delete(op_x.1)：都不能抢占取消 op_x.2。
+		a102.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_x.1", InstanceId: instID}},
+		})
+		a102.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{OperationId: "op_x.1", InstanceId: instID}},
+		})
+		time.Sleep(25 * time.Millisecond)
+		close(releaseEnsure)
+		a102.Wait()
+
+		resultsByOp := map[string]*tunnelv1.OperationResult{}
+		var staleCodes []string
+		r102.mu.Lock()
+		for _, m := range r102.msgs {
+			if res := m.GetResult(); res != nil {
+				if res.GetOperationId() == "op_x.2" {
+					resultsByOp["op_x.2"] = res
+				} else if res.GetOperationId() == "op_x.1" {
+					staleCodes = append(staleCodes, res.GetErrorCode())
+				}
+			}
+		}
+		r102.mu.Unlock()
+		if got := resultsByOp["op_x.2"]; got == nil || !got.GetOk() {
+			t.Fatalf("Ensure(op_x.2) should succeed unaffected by stale Stop/Delete(op_x.1), got %+v", got)
+		}
+		if len(staleCodes) != 2 || staleCodes[0] != "ATTEMPT_SUPERSEDED" || staleCodes[1] != "ATTEMPT_SUPERSEDED" {
+			t.Fatalf("stale Stop/Delete(op_x.1) error codes = %v, want [ATTEMPT_SUPERSEDED ATTEMPT_SUPERSEDED]", staleCodes)
+		}
+		if live102, err := f102.FindDirect(context.Background(), instID); err != nil || !live102.Spec.Running || live102.Spec.AttemptID != "op_x.2" {
+			t.Fatalf("live CR after stale Stop/Delete = (%+v, %v), want Running=true op_x.2", live102, err)
+		}
+
+		// 验证合法的新序号 Stop(op_y.3) 仍能立即抢占等待调度的 Ensure(op_y.2)。
+		fPreempt := newFake()
+		enteredY := make(chan struct{})
+		fPreempt.waitHook = func(ctx context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+			if attempt == "op_y.2" {
+				close(enteredY)
+				<-ctx.Done()
+				return k8s.Result{}, ctx.Err()
+			}
+			return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
+		}
+		aPreempt, rPreempt := newAgent(fPreempt)
+		aPreempt.opTimeout = 10 * time.Second
+		aPreempt.HandleControl(context.Background(), ensureMsg("op_y.2"))
+		<-enteredY
+		startPreempt := time.Now()
+		aPreempt.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_y.3", InstanceId: instID}},
+		})
+		aPreempt.Wait()
+		if elapsed := time.Since(startPreempt); elapsed > 2*time.Second {
+			t.Fatalf("newer Stop(op_y.3) did not preempt Ensure(op_y.2) promptly: took %s", elapsed)
+		}
+		var stopY3 *tunnelv1.OperationResult
+		rPreempt.mu.Lock()
+		for _, m := range rPreempt.msgs {
+			if res := m.GetResult(); res != nil && res.GetOperationId() == "op_y.3" {
+				stopY3 = res
+			}
+		}
+		rPreempt.mu.Unlock()
+		if stopY3 == nil || !stopY3.GetOk() {
+			t.Fatalf("newer Stop(op_y.3) result = %+v, want Ok=true", stopY3)
+		}
+	})
+}
+
+type laggingReadClient struct {
+	client.Client
+	reader client.Reader
+}
+
+func (c *laggingReadClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	return c.reader.Get(ctx, key, obj, opts...)
+}
+
+func (c *laggingReadClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	return c.reader.List(ctx, list, opts...)
 }

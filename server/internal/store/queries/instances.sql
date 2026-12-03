@@ -43,12 +43,29 @@ RETURNING *;
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged';
 
 -- name: InstanceHasPlacementHistory :one
--- 已完成调度的创建/重试会离开 schedule 阶段；用于节点记录缺失时阻止本地卷被误迁移。
+-- 已完成调度并曾下发过计算资源的操作会离开 schedule / 未发送的 ensure 阶段；用于节点记录缺失时阻止本地卷被误迁移。
 SELECT EXISTS (
     SELECT 1 FROM operations
     WHERE tenant_id = $1 AND instance_id = $2 AND type IN ('create', 'retry', 'rebuild')
-      AND phase NOT IN ('', 'schedule')
+      AND (ensure_dispatched OR phase NOT IN ('', 'schedule', 'ensure') OR attempts > 0)
 ) AS placed;
+
+-- name: InstanceHasEnsureHistory :one
+-- 实例在此前的操作中是否曾实际下发过 Ensure（或已有快照）：与 max_dispatched_attempt 防复用高水位解耦，
+-- 迁移前停在 schedule 的 create 在升级后以 NO_CAPACITY 结束时 ensure_dispatched 仍为 false，首次 :retry 继续允许创建初始数据卷。
+SELECT (
+    EXISTS (
+        SELECT 1 FROM operations o
+        WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.instance_id = sqlc.arg('instance_id')
+          AND o.id <> sqlc.arg('exclude_operation_id')
+          AND o.ensure_dispatched
+    )
+    OR EXISTS (
+        SELECT 1 FROM snapshots s
+        WHERE s.tenant_id = sqlc.arg('tenant_id') AND s.instance_id = sqlc.arg('instance_id')
+          AND (s.status IN ('uploading', 'available') OR s.wrapped_key IS NOT NULL OR s.format_version = 2)
+    )
+)::boolean AS ensured;
 
 -- name: LockInstance :one
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE;
@@ -149,6 +166,7 @@ ORDER BY created_at, id
 FOR UPDATE;
 
 -- name: ListInstancesToDrain :many
+-- scope: platform 排空资源池节点时需跨租户锁定该节点上的全部使用者实例。
 -- 排空节点时锁定仍可能占用该节点计算资源的实例；过渡中的实例先记录期望状态，当前操作完成后再休眠。
 SELECT * FROM agent_instances
 -- 资源池节点上的实例属于各使用者租户：资源池租户（平台作用域）按节点列出全部实例（M6 R）。
@@ -163,12 +181,27 @@ FOR UPDATE;
 SELECT count(*) FROM agent_instances WHERE tenant_id = $1 AND project_id = $2 AND state <> 'purged';
 
 -- name: ListSchedulableNodes :many
--- 调度候选：指定目标下的节点及其已分配资源（占用计算资源的实例之和）。
+-- 调度候选：指定目标下的节点及其已取得容量的实例之和（只排除仍在启动前 schedule 阶段争取容量的创建/重试/启动/唤醒操作，
+-- 正在运行并提交了 restart / stop / snapshot 等操作的实例仍持有节点容量）。
 SELECT n.*,
        coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
-                 WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS allocated_cpu_millis,
+                 WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])
+                   AND NOT EXISTS (
+                       SELECT 1 FROM operations o
+                       WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
+                         AND o.status IN ('pending', 'running')
+                         AND o.type IN ('create', 'retry', 'start', 'wake')
+                         AND o.phase IN ('', 'schedule')
+                   )), 0)::bigint AS allocated_cpu_millis,
        coalesce((SELECT sum(i.memory_bytes) FROM agent_instances i
-                 WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS allocated_memory_bytes
+                 WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])
+                   AND NOT EXISTS (
+                       SELECT 1 FROM operations o
+                       WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
+                         AND o.status IN ('pending', 'running')
+                         AND o.type IN ('create', 'retry', 'start', 'wake')
+                         AND o.phase IN ('', 'schedule')
+                   )), 0)::bigint AS allocated_memory_bytes
 FROM target_nodes n
 WHERE n.tenant_id = sqlc.arg('tenant_id') AND n.target_id = ANY(sqlc.arg('target_ids')::text[])
   AND n.firewall_healthy
@@ -182,16 +215,47 @@ WHERE n.tenant_id = sqlc.arg('tenant_id') AND n.target_id = ANY(sqlc.arg('target
 ORDER BY n.created_at, n.id;
 
 -- name: ListSchedulablePoolNodes :many
--- 调度候选中的平台资源池节点（M6 R）：已分配资源跨租户汇总（app_pool_node_allocated）。target_ids 已按租户的分配过滤；
+-- 调度候选中的平台资源池节点（M6 R）：已取得容量的资源跨租户汇总（app_pool_node_claimed）。target_ids 已按租户的分配过滤；
 -- 资源池只接入 Agent 模式的机器，没有模式 B 的集群凭据。调用方先对这些目标加咨询锁。
 SELECT n.*, coalesce(a.cpu_millis, 0)::bigint AS allocated_cpu_millis, coalesce(a.memory_bytes, 0)::bigint AS allocated_memory_bytes
 FROM target_nodes n
-CROSS JOIN LATERAL app_pool_node_allocated(n.id, sqlc.arg('running_states')::text[]) a
+CROSS JOIN LATERAL app_pool_node_claimed(n.id, sqlc.arg('running_states')::text[]) a
 WHERE n.tenant_id = app_pool_tenant() AND sqlc.arg('tenant_id')::text <> app_pool_tenant()
   AND n.target_id = ANY(sqlc.arg('target_ids')::text[])
   AND n.firewall_healthy
   AND EXISTS (SELECT 1 FROM execution_targets bt WHERE bt.tenant_id = n.tenant_id AND bt.id = n.target_id AND bt.role = 'instances')
 ORDER BY n.created_at, n.id;
+
+-- name: GetPlacedNodeCapacity :one
+-- 已放置实例启动或唤醒时读取原节点及其已取得容量的资源之和（原节点可能属于平台资源池，或目标可见范围/规格允许类型后来变更，D-115）。
+SELECT n.*,
+       CASE WHEN n.tenant_id = app_pool_tenant()
+            THEN coalesce((SELECT a.cpu_millis FROM app_pool_node_claimed(n.id, sqlc.arg('running_states')::text[]) a), 0)
+            ELSE coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
+                           WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])
+                             AND NOT EXISTS (
+                                 SELECT 1 FROM operations o
+                                 WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.instance_id = i.id
+                                   AND o.status IN ('pending', 'running')
+                                   AND o.type IN ('create', 'retry', 'start', 'wake')
+                                   AND o.phase IN ('', 'schedule')
+                             )), 0)
+       END::bigint AS allocated_cpu_millis,
+       CASE WHEN n.tenant_id = app_pool_tenant()
+            THEN coalesce((SELECT a.memory_bytes FROM app_pool_node_claimed(n.id, sqlc.arg('running_states')::text[]) a), 0)
+            ELSE coalesce((SELECT sum(i.memory_bytes) FROM agent_instances i
+                           WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])
+                             AND NOT EXISTS (
+                                 SELECT 1 FROM operations o
+                                 WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.instance_id = i.id
+                                   AND o.status IN ('pending', 'running')
+                                   AND o.type IN ('create', 'retry', 'start', 'wake')
+                                   AND o.phase IN ('', 'schedule')
+                             )), 0)
+       END::bigint AS allocated_memory_bytes
+FROM agent_instances me
+JOIN target_nodes n ON (n.tenant_id = me.tenant_id OR n.tenant_id = app_pool_tenant()) AND n.id = me.node_id AND n.target_id = me.target_id
+WHERE me.tenant_id = sqlc.arg('tenant_id') AND me.id = sqlc.arg('instance_id');
 
 -- name: RecordInstanceActualState :execrows
 -- 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
@@ -253,8 +317,8 @@ WHERE tenant_id = sqlc.arg('tenant_id')
 -- 同一实例已有进行中的操作时不插入、不返回行（调用方得到 ErrNoRows）：用 ON CONFLICT 而不是让唯一约束报错，
 -- 否则 PostgreSQL 会中止整个事务，调用方即使跳过这个实例，事务也无法提交。
 INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type, requested_by, idempotency_key,
-                        started_at, finished_at, target_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                        started_at, finished_at, target_id, worker_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 2)
 ON CONFLICT (instance_id) WHERE status IN ('pending', 'running') DO NOTHING
 RETURNING *;
 
@@ -309,10 +373,49 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 -- name: GetActiveOperation :one
 SELECT * FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running');
 
--- name: SetOperationPhase :one
--- 进入新阶段：清空上一阶段的节点结果与等待原因；attempts 表示当前阶段已发送指令的次数。
+-- name: ClaimOperationV2 :one
+-- 新版 worker 接手上一版本创建或推进过的操作时同步本阶段重试计数并写入协议版本 2，交接后转入专用 River 队列只由新版推进。
 UPDATE operations
-SET phase = sqlc.arg('phase'), status = 'running', attempts = sqlc.arg('attempts'),
+SET worker_version = 2,
+    phase_attempts = CASE WHEN worker_version < 2 THEN attempts ELSE phase_attempts END,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: SetOperationPhase :one
+-- 进入新阶段：清空上一阶段的节点结果与等待原因；离开停止阶段（例如快照撤回后进入恢复阶段或重建回退）时在同一事务内消费撤回标记。
+UPDATE operations
+SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2, phase_attempts = sqlc.arg('phase_attempts'),
+    withdraw_reason = CASE
+        WHEN sqlc.arg('phase')::text IN ('stop', 'revoke_sessions_before_stop', 'stop_with_pending_session_revoke') THEN withdraw_reason
+        ELSE '' END,
+    withdraw_message = CASE
+        WHEN sqlc.arg('phase')::text IN ('stop', 'revoke_sessions_before_stop', 'stop_with_pending_session_revoke') THEN withdraw_message
+        ELSE '' END,
+    node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
+    phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: BeginOperationCommand :one
+-- 下发节点 / Provider 指令前推进阶段并按 GREATEST(attempts, max_dispatched_attempt) + 1 递增命令序号：
+-- 即使上一版本副本在 restart / HOST_FIREWALL_UNHEALTHY 路径把 attempts 重置为 0，也不会复用已下发过的序号。
+UPDATE operations
+SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2,
+    attempts = GREATEST(attempts, max_dispatched_attempt) + 1,
+    max_dispatched_attempt = GREATEST(attempts, max_dispatched_attempt) + 1,
+    ensure_dispatched = ensure_dispatched OR sqlc.arg('phase')::text IN ('await_ensure', 'await_snapshot_ensure'),
+    phase_attempts = phase_attempts + 1,
+    node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
+    phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: WithdrawOperation :one
+-- 取消等待调度或等待调度超时未确认撤回时转入停止阶段：保留单调递增序号，重置 phase_attempts 并持久记录 withdraw_reason / withdraw_message。
+UPDATE operations
+SET phase = 'stop', status = 'running', worker_version = 2, phase_attempts = 0,
+    withdraw_reason = sqlc.arg('withdraw_reason'), withdraw_message = sqlc.arg('withdraw_message'),
     node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
@@ -346,21 +449,27 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: RecordOperationNodeResult :execrows
--- 节点回报指令结果。operation_id 中带有发送时的 attempts，只接受当前这一次发送的结果；
+-- scope: identity 节点凭隧道身份按操作 ID 与命令序号写回放置在自身上的操作结果。
+-- 节点回报指令结果。operation_id 中带有单调递增的 attempts，新旧版本副本均按 o.attempts 严格匹配当前等待阶段这一次发送的结果，
 -- 并且只接受实例放置在该节点上的操作（平台作用域，按节点限定）。
 UPDATE operations o
 SET node_result = sqlc.arg('node_result'), node_error = sqlc.arg('node_error'), updated_at = now()
 FROM agent_instances i
-WHERE o.id = sqlc.arg('id') AND o.attempts = sqlc.arg('attempts') AND o.status = 'running'
+WHERE o.id = sqlc.arg('id')
+  AND o.attempts = sqlc.arg('attempts')
+  AND o.status = 'running' AND starts_with(o.phase, 'await_')
   AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id = sqlc.arg('node_id');
 
 -- name: RecordOperationProviderResult :execrows
--- API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前这一次发送、且实例没有节点
+-- scope: platform 控制面在沙箱平台调用返回后按操作 ID 与命令序号写回结果。
+-- API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前等待阶段这一次发送、且实例没有节点
 -- （平台作用域）。
 UPDATE operations o
 SET node_result = sqlc.arg('node_result'), node_error = sqlc.arg('node_error'), updated_at = now()
 FROM agent_instances i
-WHERE o.id = sqlc.arg('id') AND o.attempts = sqlc.arg('attempts') AND o.status = 'running'
+WHERE o.id = sqlc.arg('id')
+  AND o.attempts = sqlc.arg('attempts')
+  AND o.status = 'running' AND starts_with(o.phase, 'await_')
   AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id IS NULL;
 
 -- name: GetInstanceAnyState :one
@@ -368,6 +477,7 @@ WHERE o.id = sqlc.arg('id') AND o.attempts = sqlc.arg('attempts') AND o.status =
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2;
 
 -- name: GetInstanceRoute :one
+-- scope: platform Gateway 按实例域名中的全局唯一实例 ID 查找路由与访问条件。
 -- Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
 -- 是否仍是项目成员、租户与项目状态。
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.state, i.node_id,
@@ -519,6 +629,7 @@ UPDATE agent_instances SET next_scheduled_run_at = sqlc.narg('at')
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: ListScheduledWakes :many
+-- scope: platform 定时唤醒任务跨租户扫描即将到期的休眠实例。
 -- 平台作用域：定时任务即将到期的休眠实例（M6 J）。
 SELECT tenant_id, id FROM agent_instances
 WHERE state = 'hibernated' AND next_scheduled_run_at IS NOT NULL AND next_scheduled_run_at <= sqlc.arg('before')
@@ -543,6 +654,13 @@ SET runtime_version_id = sqlc.arg('runtime_version_id'), image = sqlc.arg('image
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetInstanceImageBuild :one
+-- 未放置实例切换到目标架构对应的同镜像构建时更新产物引用，保留尚未就绪的待生效版本与镜像标记。
+UPDATE agent_instances
+SET image = sqlc.arg('image'), custom_image_build_id = sqlc.narg('custom_image_build_id'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
 -- name: SetPendingImage :one
 -- 记录（或清除）待生效的镜像变更：{"custom_image_id": "cim_…"} 或 {"custom_image_id": null}（换回标准镜像）。
 -- 记录换到自定义镜像的变更时清除镜像警告。
@@ -559,11 +677,18 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: GetNodeArch :one
-SELECT arch FROM target_nodes WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+SELECT arch FROM target_nodes WHERE (tenant_id = sqlc.arg('tenant_id') OR tenant_id = app_pool_tenant()) AND id = sqlc.arg('id');
+
+-- name: GetNodeArchAndCluster :one
+SELECT arch, cluster FROM target_nodes WHERE (tenant_id = sqlc.arg('tenant_id') OR tenant_id = app_pool_tenant()) AND id = sqlc.arg('id');
 
 -- name: ListTargetNodeArches :many
--- 指定机器上节点的架构（创建使用自定义镜像的实例时选择构建平台）。
-SELECT DISTINCT arch FROM target_nodes WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = sqlc.arg('target_id') AND arch <> '';
+-- 指定机器上节点的架构（含已授权资源池节点，创建使用自定义镜像的实例时选择构建平台）。
+SELECT DISTINCT arch FROM target_nodes WHERE (tenant_id = sqlc.arg('tenant_id') OR tenant_id = app_pool_tenant()) AND target_id = sqlc.arg('target_id') AND arch <> '';
+
+-- name: ListTargetNodesArchAndCluster :many
+-- 指定机器上节点的架构与集群成员详情（兼容已授权资源池节点与混合架构 K8s 集群）。
+SELECT arch, cluster FROM target_nodes WHERE (tenant_id = sqlc.arg('tenant_id') OR tenant_id = app_pool_tenant()) AND target_id = sqlc.arg('target_id');
 
 -- name: GetImageBuildPlatform :one
 SELECT platform FROM custom_image_builds WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
@@ -618,7 +743,8 @@ CROSS JOIN LATERAL (
     SELECT (extract(epoch FROM o.finished_at - o.created_at) * 1000000)::bigint AS duration_us
     FROM operations o
     WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.target_id = g.tid AND o.wake_kind = k.kind
-      AND o.type = 'wake' AND o.status = 'succeeded' AND o.capacity_waited = false AND o.finished_at IS NOT NULL
+      AND o.type = 'wake' AND o.status = 'succeeded' AND o.capacity_waited = false
+      AND o.finished_at IS NOT NULL AND o.finished_at >= o.created_at
     ORDER BY o.finished_at DESC
     LIMIT 5
 ) s

@@ -3,7 +3,9 @@ package operator
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sort"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	nodev1 "k8s.io/api/node/v1"
@@ -48,19 +50,39 @@ func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 	}
 	requested, external := c.podRequests(ctx)
 	n.External = &tunnelv1.Resources{}
+	var readyArches, allArches []string
+	var fallbackKernel string
 	for i := range nodes.Items {
 		cn := clusterNode(&nodes.Items[i])
 		cn.Requested = requested[cn.GetName()]
 		n.Cluster.Nodes = append(n.Cluster.Nodes, cn)
+		if arch := cn.GetArch(); arch != "" && !slices.Contains(allArches, arch) {
+			allArches = append(allArches, arch)
+		}
+		if fallbackKernel == "" && cn.GetKernel() != "" {
+			fallbackKernel = cn.GetKernel()
+		}
 		if cn.GetReady() {
 			n.Capacity.CpuMillis += cn.GetAllocatable().GetCpuMillis()
 			n.Capacity.MemoryBytes += cn.GetAllocatable().GetMemoryBytes()
 			n.External.CpuMillis += external[cn.GetName()].GetCpuMillis()
 			n.External.MemoryBytes += external[cn.GetName()].GetMemoryBytes()
+			if arch := cn.GetArch(); arch != "" && !slices.Contains(readyArches, arch) {
+				readyArches = append(readyArches, arch)
+			}
+			if n.Kernel == "" && cn.GetKernel() != "" {
+				n.Kernel = cn.GetKernel()
+			}
 		}
-		if n.Arch == "" {
-			n.Arch, n.Kernel = cn.GetArch(), cn.GetKernel()
-		}
+	}
+	arches := readyArches
+	if len(arches) == 0 {
+		arches = allArches
+	}
+	slices.Sort(arches)
+	n.Arch = strings.Join(arches, ",")
+	if n.Kernel == "" {
+		n.Kernel = fallbackKernel
 	}
 	scs := &storagev1.StorageClassList{}
 	if err := c.Reader.List(ctx, scs); err != nil {
@@ -94,7 +116,7 @@ func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 }
 
 // podRequests 按节点汇总已绑定、尚未结束的 Pod 的资源请求：requested 含全部 Pod，external 不含实例 Pod。读取失败时
-// 记录日志并返回空结果（调度退回只按集群总量估算）。
+// 记录日志并返回空结果（各成员节点的 requested 与集群 external 暂按 0 上报，仍保留单成员可分配容量与架构检查）。
 func (c *ClusterInfo) podRequests(ctx context.Context) (requested, external map[string]*tunnelv1.Resources) {
 	requested, external = map[string]*tunnelv1.Resources{}, map[string]*tunnelv1.Resources{}
 	pods := &corev1.PodList{}
@@ -123,7 +145,7 @@ func (c *ClusterInfo) podRequests(ctx context.Context) (requested, external map[
 	return requested, external
 }
 
-// podRequest 按调度器的口径计算 Pod 的资源请求：各容器（含边车式 init 容器）之和与普通 init 容器的最大值取大，
+// podRequest 按调度器的口径计算 Pod 的资源请求：各容器（含边车式 init 容器）之和、普通 init 容器峰值与 Pod 级 Spec.Resources.Requests 取大，
 // 再加上 RuntimeClass 的 overhead。
 func podRequest(p *corev1.Pod) (cpuMillis, memoryBytes int64) {
 	var initCPU, initMem int64
@@ -141,6 +163,10 @@ func podRequest(p *corev1.Pod) (cpuMillis, memoryBytes int64) {
 		memoryBytes += c.Resources.Requests.Memory().Value()
 	}
 	cpuMillis, memoryBytes = max(cpuMillis, initCPU), max(memoryBytes, initMem)
+	if p.Spec.Resources != nil {
+		cpuMillis = max(cpuMillis, p.Spec.Resources.Requests.Cpu().MilliValue())
+		memoryBytes = max(memoryBytes, p.Spec.Resources.Requests.Memory().Value())
+	}
 	cpuMillis += p.Spec.Overhead.Cpu().MilliValue()
 	memoryBytes += p.Spec.Overhead.Memory().Value()
 	return cpuMillis, memoryBytes

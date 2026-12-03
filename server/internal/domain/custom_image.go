@@ -109,7 +109,7 @@ var customImageKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // ValidCustomImageKey 校验镜像 key：小写字母、数字与连字符，会成为仓库路径的一段。
 func ValidCustomImageKey(key string) bool { return customImageKeyPattern.MatchString(key) }
 
-// ---------- 审批状态机 ----------
+// 审批状态机
 
 // ErrRevisionNotPending 表示修订不在待审批状态，不能批准或驳回。
 var ErrRevisionNotPending = errors.New("revision is not pending approval")
@@ -146,7 +146,7 @@ func RevisionPublishable(approval string) bool {
 // RevisionBuildable 报告修订能否构建：被驳回的修订不再构建；待审批的修订可以构建，供审批人查看构建与扫描结果。
 func RevisionBuildable(approval string) bool { return approval != ApprovalRejected }
 
-// ---------- 租户镜像策略与平台构建设置 ----------
+// 租户镜像策略与平台构建设置
 
 // ImagePolicy 是租户的镜像策略（tenants.image_policy）。缺省键取默认值。
 type ImagePolicy struct {
@@ -160,7 +160,7 @@ type ImagePolicy struct {
 	// AllowScanWaiver 表示租户管理员可以带原因豁免扫描阻断（默认 true；平台下限可以禁止）。
 	AllowScanWaiver bool `json:"allow_scan_waiver"`
 
-	// ---- 镜像开关（2026-10-24，image_switches.go）：默认值是已确认的行为 ----
+	// 镜像开关（2026-10-24，image_switches.go）：默认值是已确认的行为
 
 	// BuildBeforeApproval：待审批的项目自用镜像修订能否先构建（默认 true，第 50 项）。
 	BuildBeforeApproval bool `json:"build_before_approval"`
@@ -236,7 +236,7 @@ type ImageBuildSettings struct {
 	// ScanBlockUnfixed 为真时所有租户都阻断没有修复版本的漏洞（平台下限，默认 false）。
 	ScanBlockUnfixed bool `json:"scan_block_unfixed"`
 
-	// ---- 镜像开关（2026-10-24，image_switches.go）：默认值是已确认的行为 ----
+	// 镜像开关（2026-10-24，image_switches.go）：默认值是已确认的行为
 
 	// VerificationMinMode：租户在线验证频率的下限（默认 first_build_per_revision，第 42 项）。
 	VerificationMinMode string `json:"verification_min_mode"`
@@ -311,7 +311,7 @@ func (s ImageBuildSettings) Validate() error {
 	return s.validateSwitches()
 }
 
-// ---------- 规范 v1 ----------
+// 规范 v1
 
 // CustomImageSpecVersion 是当前的规范版本。
 const CustomImageSpecVersion = 1
@@ -645,8 +645,6 @@ func sortedKeys(m map[string]string) []string {
 	slices.Sort(keys)
 	return keys
 }
-
-// ---------- 渲染 ----------
 
 // ContextFile 是构建上下文中的文件（相对上下文根的路径与八进制模式），由构建的 prepare 步骤写出。
 type ContextFile struct {

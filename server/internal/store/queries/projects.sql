@@ -76,10 +76,11 @@ DELETE FROM projects WHERE tenant_id = $1 AND id = $2;
 SELECT count(*) FROM projects WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: ListProjectMembers :many
--- q 按邮箱或姓名搜索，已转义 LIKE 通配符；按 (created_at, user_id) 游标分页。
+-- q 按邮箱或姓名搜索（已转义 LIKE 通配符），user_ids 非空时只返回这些成员；按 (created_at, user_id) 游标分页。
 SELECT pm.user_id, pm.role, pm.created_at, u.email, u.name
 FROM project_members pm JOIN users u ON u.id = pm.user_id
 WHERE pm.tenant_id = sqlc.arg('tenant_id') AND pm.project_id = sqlc.arg('project_id') AND u.kind = 'human'
+  AND (cardinality(sqlc.arg('user_ids')::text[]) = 0 OR pm.user_id = ANY(sqlc.arg('user_ids')::text[]))
   AND (sqlc.narg('q')::text IS NULL OR u.email ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
        OR u.name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL

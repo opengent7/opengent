@@ -3,7 +3,10 @@ package k8s
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -38,8 +41,16 @@ const pendingRequeue = 5 * time.Second
 // 控制面（模式 B）共用；它只依赖 client.Client。
 type Reconciler struct {
 	Client client.Client
+	Reader client.Reader
 	// ScheduleTimeout 是实例 Pod 无法调度时等待的时间；为 0 时使用 DefaultScheduleTimeout。
 	ScheduleTimeout time.Duration
+}
+
+func (r *Reconciler) reader() client.Reader {
+	if r.Reader != nil {
+		return r.Reader
+	}
+	return r.Client
 }
 
 // SetupWithManager 注册控制器：监听 AgentInstance、它拥有的 StatefulSet，以及实例 Pod（Pod 归 StatefulSet 所有，按
@@ -73,8 +84,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	if !ai.DeletionTimestamp.IsZero() {
 		return reconcile.Result{}, nil
 	}
+	// 一旦当前尝试已因调度等待超时进入终态 Failed（unschedulable），在新的 AttemptID 下发或 Spec.Running 置为 false 之前
+	// 在任何可能改写状态的资源操作（如引导 Secret 403）之前直接锁存该终态，防止覆盖撤回依据或因容量恢复回刷为 Running。
+	if ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseFailed &&
+		ai.Status.ObservedAttemptID == ai.Spec.AttemptID && strings.HasPrefix(ai.Status.Message, MessageUnschedulable) {
+		return reconcile.Result{}, nil
+	}
 	sts, err := r.applyResources(ctx, ai)
 	if err != nil {
+		if errors.Is(err, ErrAttemptSuperseded) {
+			return reconcile.Result{}, nil // 已被同一操作的更新尝试接管，随后的事件会按新版本调和
+		}
 		if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
 			// 规格无法应用（例如缩小卷、配额拒绝）：重试不会成功，回报失败让控制面处理。
 			return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, err.Error())
@@ -133,20 +153,54 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 // 令牌不再留在自定义资源里。
 func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInstance, name string, owner metav1.OwnerReference) error {
 	if len(ai.Spec.BootstrapEnv) > 0 {
-		sec, err := RenderBootstrapSecret(ai.Spec.TenantID, ai.Spec.ProjectID, ai.Spec.InstanceID, ai.Spec.BootstrapEnv)
-		if err != nil {
-			return err
+		expectedUID := ai.UID
+		expectedAttempt := ai.Spec.AttemptID
+		expectedEnv := maps.Clone(ai.Spec.BootstrapEnv)
+		guard := func(ctx context.Context, _ *corev1.Secret) error {
+			live := &v1alpha1.AgentInstance{}
+			if err := r.reader().Get(ctx, client.ObjectKeyFromObject(ai), live); err != nil {
+				if apierrors.IsNotFound(err) {
+					return ErrAttemptSuperseded
+				}
+				return fmt.Errorf("get live agent instance %s: %w", ai.Name, err)
+			}
+			if live.UID != expectedUID || live.Spec.AttemptID != expectedAttempt ||
+				len(live.Spec.BootstrapEnv) == 0 || !maps.Equal(live.Spec.BootstrapEnv, expectedEnv) {
+				return ErrAttemptSuperseded
+			}
+			*ai = *live
+			return nil
 		}
-		sec.SetOwnerReferences([]metav1.OwnerReference{owner})
-		if err := ApplyAs(ctx, r.Client, sec, BootstrapFieldOwner); err != nil {
+		if err := applyBootstrapSecretForAttemptWithOwner(
+			ctx, r.Client, r.reader(), ai.Spec.TenantID, ai.Spec.ProjectID, ai.Spec.InstanceID, expectedAttempt, expectedEnv, &owner, guard,
+		); err != nil {
+			if errors.Is(err, ErrAttemptSuperseded) {
+				return err
+			}
 			return fmt.Errorf("apply bootstrap secret %s: %w", name, err)
 		}
-		// bootstrapSecretName 在 CRD 早于本版本时被裁剪，不影响引用（为空即约定的名字）。
-		patch, err := json.Marshal(map[string]any{"spec": map[string]any{"bootstrapEnv": nil, "bootstrapSecretName": name}})
-		if err != nil {
-			return err
+		// bootstrapSecretName 在 CRD 早于本版本时被裁剪，不影响引用（为空即约定的名字）；清理时携带当前 ai.ResourceVersion 乐观锁，
+		// 避免滞后调和覆盖并发产生的新规格或新尝试。
+		clearEnv := func(secretRef string) error {
+			base := ai.DeepCopy()
+			updated := ai.DeepCopy()
+			updated.Spec.BootstrapEnv = nil
+			updated.Spec.BootstrapSecretName = secretRef
+			p := client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
+			if err := r.Client.Patch(ctx, updated, p, client.FieldOwner(FieldOwner)); err != nil {
+				return err
+			}
+			*ai = *updated
+			return nil
 		}
-		if err := r.Client.Patch(ctx, ai, client.RawPatch(types.MergePatchType, patch), client.FieldOwner(FieldOwner)); err != nil {
+		err := clearEnv(name)
+		if err != nil && unknownSpecField(err, "bootstrapSecretName") {
+			err = clearEnv("")
+		}
+		if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+			return ErrAttemptSuperseded
+		}
+		if err != nil {
 			return fmt.Errorf("remove bootstrap env from %s: %w", ai.Name, err)
 		}
 		return nil

@@ -26,7 +26,7 @@ try {
 }
 
 for await (const event of streamEvents(client, { signal })) {
-  if (event.type === "resync") { /* 重新拉取列表 */ }
+  if (event.type === "resync") { /* 重新拉取实例列表；若展示实例告警则分页重载事件历史，遇 403/404 清空缓存告警 */ }
 }
 ```
 

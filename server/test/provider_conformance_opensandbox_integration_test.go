@@ -456,7 +456,6 @@ func TestOpenSandboxConformance(t *testing.T) {
 	})
 }
 
-// serveHubOn 让同一个 Hub 再监听一个容器可达的地址（测试平台默认只监听回环）。
 // testServerNames 是测试平台注册服务与 Hub 证书中的主机名：localhost，另加 OPENGENT_TEST_TUNNEL_SERVER_NAME（真实沙箱平台
 // 按 SNI 放行平台地址、且核对 SNI 解析到的地址时，实例须以能解析到平台的公网主机名作为 tunnel.server_name，例如 Vercel）。
 func testServerNames() []string {
@@ -466,6 +465,7 @@ func testServerNames() []string {
 	return []string{"localhost"}
 }
 
+// serveHubOn 让同一个 Hub 再监听一个容器可达的地址（测试平台默认只监听回环）。
 func serveHubOn(t *testing.T, lp *lifecyclePlatform, addr string) {
 	t.Helper()
 	cert, err := lp.built.CA.IssueServer(testServerNames(), time.Hour)

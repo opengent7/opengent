@@ -35,6 +35,8 @@ export function SignupRequestsPage({ search }: SignupRequestsPageProps) {
     search.cursor,
     (cursor) => void navigate({ search: { ...search, cursor } }),
     query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "signup_requests", status: search.status === "all" ? undefined : search.status },
   );
   const [approving, setApproving] = useState<Request | null>(null);
   const [rejecting, setRejecting] = useState<Request | null>(null);

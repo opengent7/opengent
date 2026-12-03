@@ -378,6 +378,7 @@ type DeleteTargetNodeParams struct {
 	ID       string
 }
 
+// scope: platform 移除资源池节点时需跨租户检查是否仍有使用者租户的实例。
 func (q *Queries) DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteTargetNode, arg.TenantID, arg.TargetID, arg.ID)
 	if err != nil {
@@ -388,7 +389,7 @@ func (q *Queries) DeleteTargetNode(ctx context.Context, arg DeleteTargetNodePara
 
 const getInstanceNode = `-- name: GetInstanceNode :one
 SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external FROM target_nodes n
-JOIN agent_instances i ON i.node_id = n.id AND i.target_id = n.target_id
+JOIN agent_instances i ON (n.tenant_id = i.tenant_id OR n.tenant_id = app_pool_tenant()) AND i.node_id = n.id AND i.target_id = n.target_id
 WHERE i.tenant_id = $1 AND i.id = $2
 `
 
@@ -827,6 +828,34 @@ func (q *Queries) InstanceOnPool(ctx context.Context, arg InstanceOnPoolParams) 
 	return column_1, err
 }
 
+const instancePoolGrantRevoked = `-- name: InstancePoolGrantRevoked :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_instances i
+    JOIN execution_targets t ON t.id = i.target_id
+    WHERE i.tenant_id = $1 AND i.id = $2
+      AND t.tenant_id = app_pool_tenant()
+      AND $1::text <> app_pool_tenant()
+      AND NOT EXISTS (
+          SELECT 1 FROM target_pool_grants g
+          JOIN tenants tn ON tn.id = $1
+          WHERE g.target_id = t.id AND (g.tenant_id = tn.id OR g.plan_id = tn.plan_id)
+      )
+)::boolean
+`
+
+type InstancePoolGrantRevokedParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+// 已放置在平台资源池机器上的实例，当前租户（直接或经套餐）是否已失去该机器的分配（M6 R：撤销分配后休眠的实例不能再唤醒到原机器）。
+func (q *Queries) InstancePoolGrantRevoked(ctx context.Context, arg InstancePoolGrantRevokedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, instancePoolGrantRevoked, arg.TenantID, arg.InstanceID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const isNodeDraining = `-- name: IsNodeDraining :one
 SELECT draining FROM target_nodes WHERE (tenant_id = $1 OR tenant_id = app_pool_tenant()) AND id = $2 FOR SHARE
 `
@@ -908,6 +937,7 @@ type ListK8sAPITargetsRow struct {
 	Healthy       bool
 }
 
+// scope: platform 控制面定期校验模式 B 集群凭据并运行调和。
 // 模式 B 的集群（平台作用域）：控制面定期重新校验凭据，为凭据健康的集群运行调和与组件部署。
 func (q *Queries) ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow, error) {
 	rows, err := q.db.Query(ctx, listK8sAPITargets)
@@ -947,6 +977,7 @@ type ListNodeSettingsNodesRow struct {
 	NodeSettingsHash string
 }
 
+// scope: platform 节点设置同步任务扫描在线节点。
 // 需要下发节点设置（镜像回收阈值，第 78 项）的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 func (q *Queries) ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error) {
 	rows, err := q.db.Query(ctx, listNodeSettingsNodes, cutoff)
@@ -1050,6 +1081,7 @@ type ListPoolGrantsRow struct {
 	PlanName   string
 }
 
+// scope: platform 超级管理员管理平台资源池目标的租户与套餐分配。
 // 平台作用域：资源池分配，可按目标筛选。
 func (q *Queries) ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]ListPoolGrantsRow, error) {
 	rows, err := q.db.Query(ctx, listPoolGrants, targetID)
@@ -1106,6 +1138,7 @@ type ListPrunedSandboxTemplatesRow struct {
 	MemoryMb int32
 }
 
+// scope: platform 模板清扫任务扫描已回收构建遗留的沙箱模板。
 // 自定义镜像的构建被回收后仍留在沙箱目标上的模板（M7-8，plan-custom-images 5.3）：镜像引用只属于已回收（pruned）的构建。
 // 上一次删除失败（error 以 cleanup: 开头）的记录在 retry_before 之后才再次尝试。跨租户，只在平台作用域中调用。
 func (q *Queries) ListPrunedSandboxTemplates(ctx context.Context, arg ListPrunedSandboxTemplatesParams) ([]ListPrunedSandboxTemplatesRow, error) {
@@ -1154,6 +1187,7 @@ type ListRenewableSandboxInstancesRow struct {
 	TargetID string
 }
 
+// scope: platform 沙箱租约续期任务跨租户扫描运行中的沙箱实例。
 // 需要续期的实例（M2 U7）：运行中、位于指定驱动的沙箱目标上。跨租户，只在平台作用域中调用。
 func (q *Queries) ListRenewableSandboxInstances(ctx context.Context, arg ListRenewableSandboxInstancesParams) ([]ListRenewableSandboxInstancesRow, error) {
 	rows, err := q.db.Query(ctx, listRenewableSandboxInstances, arg.States, arg.Drivers)
@@ -1218,16 +1252,28 @@ func (q *Queries) ListSandboxTemplates(ctx context.Context, arg ListSandboxTempl
 const listSchedulableSandboxTargets = `-- name: ListSchedulableSandboxTargets :many
 SELECT c.target_id, c.max_concurrency, c.healthy, c.driver, c.hosting, c.options, c.settings, c.check_result,
        (SELECT count(*) FROM agent_instances i
-        WHERE i.tenant_id = c.tenant_id AND i.target_id = c.target_id AND i.state = ANY($1::text[]))::bigint AS running
+        WHERE i.tenant_id = c.tenant_id AND i.target_id = c.target_id
+          AND i.id <> $1
+          AND i.state = ANY($2::text[])
+          AND NOT EXISTS (
+              SELECT 1 FROM operations o
+              WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
+                AND o.status IN ('pending', 'running')
+                AND (
+                    (o.type IN ('create', 'retry', 'start', 'wake') AND o.phase IN ('', 'schedule'))
+                    OR (o.type IN ('restore', 'rebuild') AND o.phase = 'schedule')
+                )
+          ))::bigint AS running
 FROM target_sandbox_configs c
-WHERE c.tenant_id = $2 AND c.target_id = ANY($3::text[])
+WHERE c.tenant_id = $3 AND c.target_id = ANY($4::text[])
 ORDER BY c.target_id
 `
 
 type ListSchedulableSandboxTargetsParams struct {
-	RunningStates []string
-	TenantID      string
-	TargetIds     []string
+	ExcludeInstanceID string
+	RunningStates     []string
+	TenantID          string
+	TargetIds         []string
 }
 
 type ListSchedulableSandboxTargetsRow struct {
@@ -1242,10 +1288,15 @@ type ListSchedulableSandboxTargetsRow struct {
 	Running        int64
 }
 
-// 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）；驱动、托管方式、选项与
-// 最近一次校验结果用于计算单实例资源上限（M7-1）；设置用于自定义镜像与资源配比过滤（D-083）。
+// 调度候选中的沙箱目标：并发限额与当前已取得容量的实例数（排除自身及仍在启动前 schedule 阶段等待容量的操作，避免并发等待互相占位），
+// 凭据健康的才可调度（M2 U5）；驱动、托管方式、选项与最近一次校验结果用于计算单实例资源上限（M7-1）；设置用于自定义镜像与资源配比过滤（D-083）。
 func (q *Queries) ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error) {
-	rows, err := q.db.Query(ctx, listSchedulableSandboxTargets, arg.RunningStates, arg.TenantID, arg.TargetIds)
+	rows, err := q.db.Query(ctx, listSchedulableSandboxTargets,
+		arg.ExcludeInstanceID,
+		arg.RunningStates,
+		arg.TenantID,
+		arg.TargetIds,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1275,13 +1326,14 @@ func (q *Queries) ListSchedulableSandboxTargets(ctx context.Context, arg ListSch
 }
 
 const listSessionCappedInstances = `-- name: ListSessionCappedInstances :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision
 FROM agent_instances i
 JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
 WHERE i.state = 'running' AND c.driver = ANY($1::text[])
 ORDER BY i.session_deadline NULLS LAST, i.id
 `
 
+// scope: platform 会话上限巡检任务跨租户扫描运行中的限时沙箱实例。
 // 会话有硬上限的驱动（M7-5，E2B / Vercel）的沙箱目标上运行中的实例：周期任务读取会话上限并在上限前计划内重启。跨租户，
 // 只在平台作用域中调用；判定与写入在各租户作用域内。
 func (q *Queries) ListSessionCappedInstances(ctx context.Context, drivers []string) ([]AgentInstance, error) {
@@ -1353,6 +1405,7 @@ func (q *Queries) ListSessionCappedInstances(ctx context.Context, drivers []stri
 			&i.ModelPlatformRestartedAt,
 			&i.EnvironmentIDStatus,
 			&i.EnvironmentIDRunOpID,
+			&i.Revision,
 		); err != nil {
 			return nil, err
 		}
@@ -1684,8 +1737,8 @@ const recordTargetK8sCredentialCheck = `-- name: RecordTargetK8sCredentialCheck 
 UPDATE target_k8s_credentials c
 SET check_result = $1, checked_at = $2, healthy = $3, updated_at = now()
 FROM (SELECT o.target_id, o.healthy, o.check_result FROM target_k8s_credentials o
-      WHERE o.tenant_id = $5 AND o.target_id = $6 FOR UPDATE) old
-WHERE c.target_id = old.target_id AND c.credential_enc = $4
+      WHERE o.tenant_id = $4 AND o.target_id = $6 FOR UPDATE) old
+WHERE c.tenant_id = $4 AND c.target_id = old.target_id AND c.credential_enc = $5
 RETURNING old.healthy AS was_healthy, old.check_result AS was_check_result
 `
 
@@ -1693,8 +1746,8 @@ type RecordTargetK8sCredentialCheckParams struct {
 	CheckResult   []byte
 	CheckedAt     pgtype.Timestamptz
 	Healthy       bool
-	CredentialEnc []byte
 	TenantID      string
+	CredentialEnc []byte
 	TargetID      string
 }
 
@@ -1710,8 +1763,8 @@ func (q *Queries) RecordTargetK8sCredentialCheck(ctx context.Context, arg Record
 		arg.CheckResult,
 		arg.CheckedAt,
 		arg.Healthy,
-		arg.CredentialEnc,
 		arg.TenantID,
+		arg.CredentialEnc,
 		arg.TargetID,
 	)
 	var i RecordTargetK8sCredentialCheckRow

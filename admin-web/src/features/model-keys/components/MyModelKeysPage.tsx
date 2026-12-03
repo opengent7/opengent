@@ -47,7 +47,13 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
     ...myModelKeysQuery(me.user.id, tenant ?? "", cursor),
     enabled: tenant !== undefined,
   });
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "my_model_keys", userId: me.user.id, tenant },
+  );
   const [creating, setCreating] = useState(false);
   const [rotating, setRotating] = useState<ModelVirtualKey | null>(null);
   const [revoking, setRevoking] = useState<ModelVirtualKey | null>(null);

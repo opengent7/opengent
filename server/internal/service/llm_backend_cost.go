@@ -288,8 +288,6 @@ func (s *ModelGatewayService) SweepBackendCosts(ctx context.Context, now time.Ti
 	return nil
 }
 
-// ---------- 报表 ----------
-
 // BackendCostItem 是报表中的一条后端费用（金额为十进制字符串，空表示没有）。
 type BackendCostItem struct {
 	ProviderID, ProviderName, RequestID, AttemptID, BackendRequestID string

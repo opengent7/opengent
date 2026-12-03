@@ -22,7 +22,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// ---- OpenAI Chat Completions --------------------------------------------------
+// OpenAI Chat Completions
 
 type cToolCall struct {
 	Index    *int   `json:"index,omitempty"`

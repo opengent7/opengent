@@ -14,6 +14,7 @@ func TestStreamEventsReconnectBackoff(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name          string
+		contentType   string
 		body          string
 		hold          time.Duration
 		healthy       bool
@@ -27,8 +28,11 @@ func TestStreamEventsReconnectBackoff(t *testing.T) {
 			wantGaps: []time.Duration{20 * time.Millisecond, 20 * time.Millisecond, 20 * time.Millisecond, 20 * time.Millisecond},
 		},
 		{name: "event", body: "event: instance.updated\ndata: {}\n\n", healthy: true},
-		{name: "heartbeat", body: ": heartbeat\n\n", healthy: true},
-		{name: "partial line", body: ":", healthy: true},
+		{name: "established event stream", body: "event: instance.updated\ndata: {}\n\n", hold: time.Second, healthy: true},
+		{name: "immediate comment-only EOF", body: ": connected\n\n"},
+		{name: "immediate partial line", body: ":"},
+		{name: "non-SSE HTML 200", contentType: "text/html; charset=utf-8", body: "<html>login</html>"},
+		{name: "established heartbeat stream", body: ": heartbeat\n\n", hold: time.Second, healthy: true},
 		{name: "quiet established stream", hold: time.Second, healthy: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -41,16 +45,20 @@ func TestStreamEventsReconnectBackoff(t *testing.T) {
 					HTTPClient: &http.Client{Transport: refreshRoundTripper(func(*http.Request) (*http.Response, error) {
 						calls = append(calls, time.Now())
 						var body io.Reader = strings.NewReader("")
+						header := http.Header{"Content-Type": []string{"text/event-stream"}}
 						// Build up backoff before a healthy stream, then verify the next
 						// empty stream uses the initial delay again.
 						if len(calls) == 3 {
 							body = &delayedEventReader{Reader: strings.NewReader(tt.body), delay: tt.hold}
+							if tt.contentType != "" {
+								header.Set("Content-Type", tt.contentType)
+							}
 						}
 						if len(calls) == 5 {
 							cancel()
 						}
 						return &http.Response{
-							StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(body),
+							StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(body),
 						}, nil
 					})},
 				})
@@ -70,7 +78,11 @@ func TestStreamEventsReconnectBackoff(t *testing.T) {
 					wantGaps = tt.wantGaps
 				}
 				if tt.healthy {
-					wantGaps[2], wantGaps[3] = tt.hold, 500*time.Millisecond
+					gap := tt.hold
+					if gap < 500*time.Millisecond {
+						gap += 500 * time.Millisecond
+					}
+					wantGaps[2], wantGaps[3] = gap, 500*time.Millisecond
 				} else {
 					wantGaps[2] += tt.hold
 				}

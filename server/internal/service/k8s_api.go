@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	"k8s.io/apimachinery/pkg/runtime"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -27,9 +25,10 @@ import (
 // （与 Operator 共用 Reconciler，在集群中以 Lease 选主，多个控制面副本只有一个在调和），并部署 / 升级集群内组件
 // （隧道组件与出站代理）。隧道组件尚未注册时为它签发注册令牌。
 type K8sAPIRunner struct {
-	targets  *TargetService
-	images   K8sComponentImages
-	interval time.Duration
+	targets         *TargetService
+	images          K8sComponentImages
+	scheduleTimeout time.Duration
+	interval        time.Duration
 	// recheck 是凭据健康检查的间隔（M2 B3：吊销后 5 分钟内 NotReady）。
 	recheck time.Duration
 	logger  *slog.Logger
@@ -58,12 +57,13 @@ const registrationRetry = 30 * time.Minute
 // NewK8sAPIRunner 创建 K8sAPIRunner。scheduleTimeout 是实例 Pod 无法调度时等待的时间（lifecycle.schedule_timeout）。
 func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, scheduleTimeout time.Duration, logger *slog.Logger) *K8sAPIRunner {
 	return &K8sAPIRunner{
-		targets:  targets,
-		images:   images,
-		interval: 30 * time.Second,
-		recheck:  2 * time.Minute,
-		logger:   logger,
-		running:  map[string]*apiCluster{},
+		targets:         targets,
+		images:          images,
+		scheduleTimeout: scheduleTimeout,
+		interval:        30 * time.Second,
+		recheck:         2 * time.Minute,
+		logger:          logger,
+		running:         map[string]*apiCluster{},
 		reconcile: func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error {
 			return k8s.RunPlatformReconciler(ctx, p.Config, "", scheduleTimeout, logger)
 		},
@@ -196,8 +196,8 @@ func (r *K8sAPIRunner) stopAll() {
 
 // deploy 部署或升级集群内组件；隧道组件尚未注册且没有有效的注册令牌时签发一个。
 func (r *K8sAPIRunner) deploy(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) error {
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+	scheme, err := k8s.ClientScheme()
+	if err != nil {
 		return fmt.Errorf("register kubernetes api types: %w", err)
 	}
 	c, err := client.New(p.Config, client.Options{Scheme: scheme})
@@ -207,7 +207,7 @@ func (r *K8sAPIRunner) deploy(ctx context.Context, row sqlc.ListK8sAPITargetsRow
 	i := r.targets.install
 	spec := k8s.ComponentSpec{
 		OperatorImage: r.images.Operator, EgressImage: r.images.Egress, EnrollAddr: i.EnrollAddr, HubAddr: i.HubAddr,
-		ServerName: i.ServerName, CAFingerprint: i.CAFingerprint, ClusterName: row.Name,
+		ServerName: i.ServerName, CAFingerprint: i.CAFingerprint, ClusterName: row.Name, ScheduleTimeout: r.scheduleTimeout,
 	}
 	registered, err := k8s.TunnelRegistered(ctx, c)
 	if err != nil {

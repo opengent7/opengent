@@ -11,6 +11,7 @@ WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id') AND
   AND i.state <> 'purged';
 
 -- name: UsageForPeriod :many
+-- scope: platform 小时级用量汇总任务跨租户聚合资源与构建用量。
 -- 某个时间段（一小时）内每个实例的各项用量（平台作用域的系统汇总，跨租户）。运行区间按与时间段的重叠部分计算，
 -- 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
 WITH running AS (
@@ -97,6 +98,7 @@ WHERE kind = 'image_storage' AND started_at >= sqlc.arg('period_start')::timesta
 GROUP BY tenant_id, instance_id;
 
 -- name: InsertSnapshotStorageSamples :execrows
+-- scope: platform 用量汇总任务跨租户采样实例快照存储占用。
 -- 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
 -- pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
 INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, instance_class, sandbox_level,
@@ -208,7 +210,7 @@ SELECT i.id, i.name FROM agent_instances i WHERE i.tenant_id = sqlc.arg('tenant_
 UNION ALL
 SELECT ci.id, ci.name FROM custom_images ci WHERE ci.tenant_id = sqlc.arg('tenant_id') AND ci.id = ANY(sqlc.arg('ids')::text[])
 UNION ALL
-SELECT b.id, bi.name FROM custom_image_builds b JOIN custom_images bi ON bi.id = b.custom_image_id
+SELECT b.id, bi.name FROM custom_image_builds b JOIN custom_images bi ON bi.tenant_id = b.tenant_id AND bi.id = b.custom_image_id
 WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: UsageTargetLabels :many

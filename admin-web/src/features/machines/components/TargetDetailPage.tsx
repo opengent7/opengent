@@ -295,8 +295,7 @@ function AccessCard({ tenant, target }: AccessCardProps) {
 
 function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCardProps) {
   const { t } = useTranslation(["machines", "common"]);
-  // 构建机设置只限超级管理员与 Docker 机器（plan-custom-images.md 4.2）；其他角色不显示。平台区（资源池）只有超级管理员
-  // 能进入，租户区按访问上下文判断。
+  // 构建机设置只对超级管理员在 Docker 与 Kubernetes 目标上显示；平台区（资源池）只有超级管理员能进入，租户区按访问上下文判断。
   const access = useCurrentAccess();
   const superAdmin = pool || access?.isSuperAdmin === true;
   const [name, setName] = useState(target.name);

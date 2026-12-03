@@ -17,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/handler"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 type bindingAudit struct {
@@ -127,7 +128,7 @@ func TestAuditResourceTypes(t *testing.T) {
 		"SetCapabilityAssignment": "capability_assignment", "SetInstanceCapabilities": "instance",
 		"DeleteTargetNode": "node", "CordonNode": "node", "UncordonNode": "node", "DrainNode": "node",
 		"UpdateMe": "user", "ChangeMyPassword": "user", "RevokeMySession": "session", "RefreshToken": "session",
-		"SetLifecyclePolicy": "lifecycle_policy",
+		"SetLifecyclePolicy": "lifecycle_policy", "GetOperation": "operation", "CancelOperation": "operation",
 	} {
 		op, ok := ops[name]
 		if !ok {
@@ -188,5 +189,132 @@ func TestPanicInIdempotentWriteReturns500AndFailureAudit(t *testing.T) {
 	}
 	if idempotency.completed != nil {
 		t.Fatalf("panic response must leave reservation pending, completed=%+v", idempotency.completed)
+	}
+}
+
+type fakeBindingTenantResolver struct{}
+
+func (fakeBindingTenantResolver) Resolve(_ context.Context, _ auth.Identity, ref string) (tenant.Scope, error) {
+	return tenant.Scope{TenantID: ref}, nil
+}
+
+type fakeBindingEgressRequests struct{ handler.EgressRequestService }
+
+func (fakeBindingEgressRequests) ListRequests(context.Context, service.EgressRequestListInput) (*service.EgressRequestPage, error) {
+	return &service.EgressRequestPage{}, nil
+}
+
+type fakeBindingMembers struct{ handler.MemberService }
+
+func (fakeBindingMembers) List(context.Context, string, []string, int, string) (*service.MemberPage, error) {
+	return &service.MemberPage{}, nil
+}
+
+type fakeBindingTenants struct{ handler.TenantService }
+
+func (fakeBindingTenants) List(context.Context, service.TenantListInput) (*service.TenantPage, error) {
+	return &service.TenantPage{}, nil
+}
+
+type fakeBindingProjects struct{ handler.ProjectService }
+
+func (fakeBindingProjects) ListMembers(context.Context, string, string, []string, int, string) (*service.ProjectMemberPage, error) {
+	return &service.ProjectMemberPage{}, nil
+}
+
+type fakeBindingAuth struct {
+	handler.AuthService
+	err error
+}
+
+func (f fakeBindingAuth) ChangePassword(context.Context, auth.Identity, string, string) error {
+	return f.err
+}
+
+func TestListQueryValidationThroughRouter(t *testing.T) {
+	h, err := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)), &handler.API{
+		EgressRequests: fakeBindingEgressRequests{},
+		Members:        fakeBindingMembers{},
+		Tenants:        fakeBindingTenants{},
+		Projects:       fakeBindingProjects{},
+	}, Options{
+		Authenticator: fakeAuthn{id: auth.Identity{UserID: "usr_1"}},
+		Tenants:       fakeBindingTenantResolver{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	many := func(param string, n int) string {
+		parts := make([]string, n)
+		for i := range n {
+			parts[i] = param + "=id_" + strings.Repeat("a", 4) + string(rune('a'+i%26))
+		}
+		return strings.Join(parts, "&")
+	}
+
+	for _, tc := range []struct {
+		name   string
+		path   string
+		tenant string
+		status int
+	}{
+		{"egress valid status", "/api/v1/egress-rule-requests?status=pending", "tnt_1", http.StatusOK},
+		{"egress invalid status", "/api/v1/egress-rule-requests?status=bogus", "tnt_1", http.StatusBadRequest},
+		{"tenant members 200 ids", "/api/v1/tenants/tnt_1/members?" + many("user_id", 200), "", http.StatusOK},
+		{"tenant members 201 ids", "/api/v1/tenants/tnt_1/members?" + many("user_id", 201), "", http.StatusBadRequest},
+		{"tenants 200 ids", "/api/v1/tenants?" + many("id", 200), "", http.StatusOK},
+		{"tenants 201 ids", "/api/v1/tenants?" + many("id", 201), "", http.StatusBadRequest},
+		{"project members 200 ids", "/api/v1/projects/prj_1/members?" + many("user_id", 200), "tnt_1", http.StatusOK},
+		{"project members 201 ids", "/api/v1/projects/prj_1/members?" + many("user_id", 201), "tnt_1", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer good")
+			if tc.tenant != "" {
+				req.Header.Set(TenantHeader, tc.tenant)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("%s: status = %d, want %d; body = %s", tc.path, rec.Code, tc.status, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestMeAuditResourceIDAndChangePasswordShortCircuit(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		audits int
+	}{
+		{"wrong password audited with user id", errs.New(errs.CodeInvalidCredentials, "wrong password"), 1},
+		{"rate limited skips failure audit", errs.New(errs.CodeRateLimited, "too many attempts"), 0},
+		{"account locked skips failure audit", errs.New(errs.CodeAccountLocked, "locked"), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			audits := &bindingAudit{}
+			h, err := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)), &handler.API{
+				Auth: fakeBindingAuth{err: tc.err},
+			}, Options{
+				Authenticator: fakeAuthn{id: auth.Identity{UserID: "usr_me"}},
+				Audit:         audits,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/me/password", strings.NewReader(`{"current_password":"old","new_password":"new-password-123"}`))
+			req.Header.Set("Authorization", "Bearer good")
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if len(audits.entries) != tc.audits {
+				t.Fatalf("audits = %+v, want %d", audits.entries, tc.audits)
+			}
+			if tc.audits > 0 && audits.entries[0].ResourceID != "usr_me" {
+				t.Fatalf("audit ResourceID = %q, want usr_me", audits.entries[0].ResourceID)
+			}
+		})
 	}
 }

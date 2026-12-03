@@ -65,7 +65,10 @@ func main() {
 		if err1 != nil || err2 != nil || pgid <= 1 {
 			os.Exit(2)
 		}
-		if err := syscall.Kill(-pgid, syscall.Signal(sig)); err != nil && !errors.Is(err, syscall.ESRCH) {
+		if err := syscall.Kill(-pgid, syscall.Signal(sig)); err != nil {
+			if errors.Is(err, syscall.ESRCH) {
+				os.Exit(oginit.SignalExitNoProcess)
+			}
 			os.Exit(1)
 		}
 		return

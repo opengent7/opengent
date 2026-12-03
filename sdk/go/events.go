@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"iter"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,7 +17,7 @@ import (
 type Event struct {
 	// ID 是续传位置；resync 事件没有 ID。
 	ID string
-	// Type 是 instance.updated、operation.updated 或 resync。
+	// Type 是 instance.updated、instance.warning、operation.updated 或 resync。
 	Type string
 	// Data 是服务端事件的 JSON 对象，由事件类型决定字段。
 	Data map[string]any
@@ -32,8 +33,9 @@ type StreamOptions struct {
 	MaxRetryDelay time.Duration
 }
 
-// StreamEvents 订阅实例事件：断线后自动重连并用 Last-Event-ID 续传；收到 resync 时应重新拉取列表。认证或权限错误
-// （4xx，429 除外）不重连，产出 (Event{}, *APIError) 后结束。取消 ctx 结束订阅。
+// StreamEvents 订阅实例事件：断线后自动重连并用 Last-Event-ID 续传；收到 resync 时应重新拉取实例列表，
+// 如展示实例告警还应按游标分页重载事件历史（GET /instances/{instance}/events）直至恢复当前运行边界，遇 403/404 时清空已缓存告警。
+// 认证或权限错误（4xx，429 除外）不重连，产出 (Event{}, *APIError) 后结束。取消 ctx 结束订阅。
 //
 //	for e, err := range c.StreamEvents(ctx, opengent.StreamOptions{}) { … }
 func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Event, error] {
@@ -86,10 +88,18 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 				}
 				continue
 			}
+			if !isEventStream(resp) {
+				_ = resp.Body.Close()
+				if !backoff() {
+					return
+				}
+				continue
+			}
 			connectedAt := time.Now()
-			body := &eventStreamReader{Reader: resp.Body}
+			receivedEvent := false
 			stop := false
-			for e := range parseSSE(body) {
+			for e := range parseSSE(resp.Body) {
+				receivedEvent = true
 				if e.ID != "" {
 					lastID = e.ID
 				}
@@ -102,9 +112,17 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 			if stop {
 				return
 			}
-			// 心跳或稳定保持的安静连接也表示健康；仅瞬间关闭的空流继续退避。
-			if body.received || time.Since(connectedAt) >= initialDelay {
+			// 至少收到一条有效事件或稳定保持的连接才重置退避；瞬间关闭的空流或仅含注释的响应继续退避。
+			// 收到事件但连接瞬间关闭（如代理发完单条事件后立即断开）时仍等待 initialDelay，避免 0ms 紧循环。
+			elapsed := time.Since(connectedAt)
+			if receivedEvent || elapsed >= initialDelay {
 				delay = initialDelay
+				if elapsed >= initialDelay {
+					continue
+				}
+				if sleep(ctx, initialDelay) != nil {
+					return
+				}
 				continue
 			}
 			if !backoff() {
@@ -114,15 +132,9 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 	}
 }
 
-type eventStreamReader struct {
-	io.Reader
-	received bool
-}
-
-func (r *eventStreamReader) Read(p []byte) (int, error) {
-	n, err := r.Reader.Read(p)
-	r.received = r.received || n > 0
-	return n, err
+func isEventStream(resp *http.Response) bool {
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	return err == nil && strings.EqualFold(mediaType, "text/event-stream")
 }
 
 // parseSSE 解析 text/event-stream：忽略注释（心跳），按空行分隔事件。

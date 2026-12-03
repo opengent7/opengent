@@ -37,7 +37,13 @@ function RouteGroupsTable({ tenant, cursor }: RouteGroupsPageProps) {
   const setCursor = (c: string | undefined) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, cursor: c }), replace: true });
   const query = useQuery(routeGroupsPageQuery(tenant, cursor));
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "route_groups", tenant },
+  );
   const [creating, setCreating] = useState(false);
   const columns: ColumnDef<RouteGroup>[] = [
     {

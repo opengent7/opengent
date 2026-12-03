@@ -1,7 +1,7 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-12-02（Go 默认工具链升级为 go1.27.4，修复 GO-2026-6859 / GO-2026-6809）。此前 2026-11-19（本地 Node.js 改为 26；`make test-race`、`make fuzz`、`make vuln`，D-105；Admin Web 的 axe 检查与 README 截图，D-106）。此前 2026-10-25（`make runtime-image-multiarch`）。此前 2026-10-16（桌面端开发模式的来源）
+> 最后核对：2026-12-03（基线提交 89901416；Go 默认工具链升级为 go1.27.4，修复 GO-2026-6859 / GO-2026-6809）。此前 2026-11-19（本地 Node.js 改为 26；`make test-race`、`make fuzz`、`make vuln`，D-105；Admin Web 的 axe 检查与 README 截图，D-106）。此前 2026-10-25（`make runtime-image-multiarch`）。此前 2026-10-16（桌面端开发模式的来源）
 > 关联代码：Makefile、scripts/go-fuzz.sh、server/go.mod、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链

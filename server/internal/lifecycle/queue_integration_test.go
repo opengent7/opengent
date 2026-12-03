@@ -12,9 +12,13 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
@@ -224,5 +228,226 @@ func TestEgressSyncIsSerializedAndCoalesced(t *testing.T) {
 	var held int
 	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted`).Scan(&held); err != nil || held != 0 {
 		t.Fatalf("the lock must be released after the sync: %d %v", held, err)
+	}
+}
+
+type legacyProbeWorker struct {
+	river.WorkerDefaults[OperationArgs]
+	touched atomic.Int32
+}
+
+func (w *legacyProbeWorker) Work(context.Context, *river.Job[OperationArgs]) error {
+	w.touched.Add(1)
+	return nil
+}
+
+func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
+	ctx := context.Background()
+	db, logger := startQueueDB(t)
+
+	// 植入租户、项目、用户与实例供操作记录引用。
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO users (id, email, name) VALUES ('usr_qh', 'qh@example.com', 'QH');
+			INSERT INTO runtime_versions (id, version, image_ref, t3_version, agent_constraints)
+			VALUES ('rtv_qh', '0.1.0', 'registry.test/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', '0.1.0', '{}');
+			INSERT INTO tenants (id, name, slug, plan_id, default_locale, default_timezone)
+			VALUES ('tnt_qh', 'QH', 'qh', 'pln_default', 'zh-CN', 'Asia/Shanghai');
+			INSERT INTO projects (id, tenant_id, name, slug) VALUES ('prj_qh', 'tnt_qh', 'PQH', 'pqh');
+			INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
+			VALUES ('ins_qh', 'tnt_qh', 'prj_qh', 'usr_qh', 'qh', 'restarting', 'running', 'c', 1000, 1000, 1000, 'rtv_qh', 'registry.test/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'standard');
+		`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctl := NewController(Options{Logger: logger, Store: db})
+	queue, _, err := NewQueue(db.Pool(), ctl, 0, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. New -> Old 隔离：启动仅消费 river.QueueDefault 的模拟 N-1 worker，确认新版 EnqueueOperation 写入的 QueueOperationV2 任务绝不会被旧版领取。
+	legacyProbe := &legacyProbeWorker{}
+	legacyWorkers := river.NewWorkers()
+	river.AddWorker(legacyWorkers, legacyProbe)
+	legacyClient, err := river.NewClient(riverpgxv5.New(db.Pool()), &river.Config{
+		Logger:  logger,
+		Workers: legacyWorkers,
+		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyClient.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = legacyClient.Stop(context.Background()) })
+
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: "tnt_qh"}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, worker_version, withdraw_reason, actor_type)
+			VALUES ('op_v2_only', 'tnt_qh', 'prj_qh', 'ins_qh', 'start', 'running', 'await_stop', 2, 'unschedulable', 'user')`); err != nil {
+			return err
+		}
+		return queue.EnqueueOperation(ctx, tx, "tnt_qh", "op_v2_only")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := legacyProbe.touched.Load(); got != 0 {
+		t.Fatalf("legacy N-1 worker dequeued v2 operation %d times, want 0", got)
+	}
+	_ = legacyClient.Stop(ctx)
+
+	// 2. Old -> New 交接：模拟旧版在默认队列上有运行中任务，且刚刚在 restart 的 stopped() 中将 attempts 从 1 重置回 0。
+	var defaultJobID int64
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: "tnt_qh"}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM operations WHERE id = 'op_v2_only'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, attempts, worker_version, actor_type)
+			VALUES ('op_handoff', 'tnt_qh', 'prj_qh', 'ins_qh', 'restart', 'running', 'await_stop', 1, 1, 'user')`); err != nil {
+			return err
+		}
+		// 模拟 N-1 SetOperationPhase：把 attempts 重置回 0（触发器保留 max_dispatched_attempt = 1）。
+		if _, err := tx.Exec(ctx, `UPDATE operations SET phase = 'ensure', attempts = 0 WHERE id = 'op_handoff'`); err != nil {
+			return err
+		}
+		ins, err := queue.client.InsertTx(ctx, tx, OperationArgs{TenantID: "tnt_qh", OperationID: "op_handoff"}, &river.InsertOpts{
+			Queue:       river.QueueDefault,
+			MaxAttempts: 10,
+			UniqueOpts:  river.UniqueOpts{ByArgs: true},
+		})
+		if err != nil {
+			return err
+		}
+		defaultJobID = ins.Job.ID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool().Exec(ctx, `UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now() WHERE id = $1`, defaultJobID); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &operationWorker{c: ctl}
+	err = w.Work(ctx, &river.Job[OperationArgs]{
+		JobRow: &rivertype.JobRow{ID: defaultJobID, Queue: river.QueueDefault, Kind: OperationArgs{}.Kind(), State: rivertype.JobStateRunning, Attempt: 1},
+		Args:   OperationArgs{TenantID: "tnt_qh", OperationID: "op_handoff"},
+	})
+	if err != nil {
+		t.Fatalf("handoff from default queue failed: %v", err)
+	}
+
+	// 验证交接事务提交当下（无需等待 River 进程异步写完成状态），原 default 任务已经在同一事务内完成，即使此时 worker 立即崩溃也不会被救援回 N-1。
+	var defaultState string
+	if err := db.Pool().QueryRow(ctx, `SELECT state FROM river_job WHERE id = $1`, defaultJobID).Scan(&defaultState); err != nil {
+		t.Fatal(err)
+	}
+	if defaultState != string(rivertype.JobStateCompleted) {
+		t.Fatalf("handed-off default job state right after transaction commit = %q, want %q", defaultState, rivertype.JobStateCompleted)
+	}
+
+	var v2Count int
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE queue = $1 AND state = 'available'`, QueueOperationV2).Scan(&v2Count); err != nil {
+		t.Fatal(err)
+	}
+	if v2Count < 1 {
+		t.Fatalf("expected handed-off job in %s, got %d", QueueOperationV2, v2Count)
+	}
+
+	// 新版 BeginOperationCommand 必须发出 op.2（绝不复用旧阶段发过的 op.1）。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: "tnt_qh"}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		updated, err := q.BeginOperationCommand(ctx, sqlc.BeginOperationCommandParams{
+			TenantID: "tnt_qh", ID: "op_handoff", Phase: phaseAwaitEnsure,
+		})
+		if err != nil {
+			return err
+		}
+		if updated.WorkerVersion != 2 || updated.Attempts != 2 || updated.PhaseAttempts != 1 {
+			t.Fatalf("after Old->New restart handoff: worker_version=%d attempts=%d phase_attempts=%d, want 2/2/1",
+				updated.WorkerVersion, updated.Attempts, updated.PhaseAttempts)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. 回滚排空核验：FORCE RLS 下未开启 app.platform_scope 时查询 operations 返回 0；
+	// 开启 app.platform_scope 的事务查询准确反映活动 v2 操作数，且 DrainV2Only 模式不注册周期清扫也不消费 default 队列。
+	var unscopedOps int
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM operations WHERE worker_version >= 2 AND status IN ('pending', 'running')`).Scan(&unscopedOps); err != nil {
+		t.Fatal(err)
+	}
+	if unscopedOps != 0 {
+		t.Fatalf("expected FORCE RLS unscoped count=0 on non-superuser role, got %d", unscopedOps)
+	}
+	var scopedJobs, scopedOps int
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT
+				(SELECT count(*) FROM river_job WHERE queue = 'instance_operation_v2' AND state IN ('available', 'pending', 'running', 'retryable', 'scheduled')),
+				(SELECT count(*) FROM operations WHERE worker_version >= 2 AND status IN ('pending', 'running'))
+		`).Scan(&scopedJobs, &scopedOps)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if scopedJobs < 1 || scopedOps != 1 {
+		t.Fatalf("platform-scoped rollback check = (jobs=%d, ops=%d), want (>=1, 1)", scopedJobs, scopedOps)
+	}
+
+	drainCtl := NewController(Options{Logger: logger, Store: db, DrainV2Only: true})
+	drainQueue, drainRunner, err := NewQueue(db.Pool(), drainCtl, 2, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var untouchedDefaultID int64
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: "tnt_qh"}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE id = 'op_handoff'`); err != nil {
+			return err
+		}
+		insDef, err := drainQueue.client.InsertTx(ctx, tx, OperationArgs{TenantID: "tnt_qh", OperationID: "op_default_stay"}, &river.InsertOpts{
+			Queue: river.QueueDefault,
+		})
+		if err != nil {
+			return err
+		}
+		untouchedDefaultID = insDef.Job.ID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := drainRunner.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = drainRunner.Stop(context.Background()) })
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var left int
+		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE queue = $1 AND state IN ('available', 'running')`, QueueOperationV2).Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if left == 0 {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	var defState string
+	if err := db.Pool().QueryRow(ctx, `SELECT state FROM river_job WHERE id = $1`, untouchedDefaultID).Scan(&defState); err != nil {
+		t.Fatal(err)
+	}
+	if defState != string(rivertype.JobStateAvailable) {
+		t.Fatalf("DrainV2Only consumed default queue job (state=%q, want available)", defState)
+	}
+	var sweepCount int
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind <> $1`, OperationArgs{}.Kind()).Scan(&sweepCount); err != nil {
+		t.Fatal(err)
+	}
+	if sweepCount != 0 {
+		t.Fatalf("DrainV2Only enqueued %d periodic sweep jobs, want 0", sweepCount)
 	}
 }

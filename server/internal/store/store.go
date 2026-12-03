@@ -118,6 +118,9 @@ type Scope struct {
 	Platform bool
 	// ReadOnly 以只读事务执行（BEGIN READ ONLY）：任何写入都会失败。用于只需要读取的平台作用域查询，例如虚拟 Key 的定位。
 	ReadOnly bool
+	// RepeatableRead 使用 PostgreSQL REPEATABLE READ 隔离级别，使事务内的多次查询共享同一 MVCC 快照。
+	// 该标志不会自动开启 ReadOnly（只读快照查询应同时设置 ReadOnly: true）；用于读写事务时调用方需自行处理并发序列化冲突（SQLSTATE 40001）。
+	RepeatableRead bool
 }
 
 // WithTx 在无租户作用域的事务中执行 fn，用于用户、会话等非租户表。
@@ -145,6 +148,9 @@ func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Qu
 	opts := pgx.TxOptions{}
 	if scope.ReadOnly {
 		opts.AccessMode = pgx.ReadOnly
+	}
+	if scope.RepeatableRead {
+		opts.IsoLevel = pgx.RepeatableRead
 	}
 	tx, err := s.pool.BeginTx(ctx, opts)
 	if err != nil {

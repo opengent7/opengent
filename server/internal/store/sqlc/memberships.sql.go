@@ -202,6 +202,7 @@ type ListMembershipsForUserRow struct {
 	TenantStatus   string
 }
 
+// scope: user 登录用户列出自己所属的全部租户成员关系。
 func (q *Queries) ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error) {
 	rows, err := q.db.Query(ctx, listMembershipsForUser, userID)
 	if err != nil {

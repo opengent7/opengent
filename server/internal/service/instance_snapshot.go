@@ -231,7 +231,7 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		}
 		var targetID pgtype.Text
 		if in.TargetID != "" {
-			if targetID, err = rebuildTarget(ctx, q, inst, in.TargetID); err != nil {
+			if targetID, err = s.rebuildTarget(ctx, q, inst, in.TargetID); err != nil {
 				return err
 			}
 		}
@@ -330,7 +330,10 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 				if err != nil {
 					return err
 				}
-				b, platform, ok, err := lifecycle.ImageBuildFor(ctx, q, inst, img, rv.ID)
+				instForBuild := inst
+				instForBuild.TargetID = targetID
+				instForBuild.NodeID = pgtype.Text{}
+				b, platform, ok, err := lifecycle.ImageBuildFor(ctx, q, instForBuild, img, rv.ID)
 				if err != nil {
 					return err
 				}
@@ -428,8 +431,8 @@ func rebuildFallbackAllowed(ctx context.Context, q *sqlc.Queries, tenantID strin
 	return policy.SnapshotFallbackAllowed(confirmed), nil
 }
 
-// rebuildTarget 校验重建到的执行目标：所属项目可用，且实例规格允许该目标类型。
-func rebuildTarget(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetID string) (pgtype.Text, error) {
+// rebuildTarget 校验重建或恢复到的执行目标：所属项目可用、实例规格允许该目标类型，且使用自定义镜像时目标支持自定义镜像。
+func (s *InstanceService) rebuildTarget(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetID string) (pgtype.Text, error) {
 	targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
 		TenantID: inst.TenantID, ProjectIds: []string{inst.ProjectID}, TargetID: text(targetID),
 	})
@@ -448,6 +451,20 @@ func rebuildTarget(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance
 	}
 	if !domain.TargetTypeAllowed(class.AllowedTargetTypes, targets[0].Type) {
 		return pgtype.Text{}, invalidArgument("target_id", domain.ErrTargetTypeNotAllowed)
+	}
+	pending, _ := domain.ParsePendingImage(inst.PendingImage)
+	usesCustomImage := inst.CustomImageID.Valid
+	if pending != nil {
+		usesCustomImage = pending.CustomImageID != nil && *pending.CustomImageID != ""
+	}
+	if usesCustomImage {
+		ok, err := s.targetRunsCustomImages(ctx, q, inst.TenantID, targetID, targets[0].Type)
+		if err != nil {
+			return pgtype.Text{}, err
+		}
+		if !ok {
+			return pgtype.Text{}, errCustomImageUnsupported("target_id")
+		}
 	}
 	return text(targetID), nil
 }
@@ -635,7 +652,7 @@ func (s *InstanceService) Restore(ctx context.Context, instanceID string, in Res
 		}
 		var targetID pgtype.Text
 		if in.TargetID != "" {
-			if targetID, err = rebuildTarget(ctx, q, inst, in.TargetID); err != nil {
+			if targetID, err = s.rebuildTarget(ctx, q, inst, in.TargetID); err != nil {
 				return err
 			}
 		}

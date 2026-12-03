@@ -119,7 +119,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	h := newHarness(t, binDir, dbURL)
 	step := func(format string, args ...any) { t.Logf("STEP "+format, args...) }
 
-	// ---------------------------------------------------------------- 1. 旧版本：迁移、准备数据、基本功能
+	// 1. 旧版本：迁移、准备数据、基本功能
 	h.startServer("old", nil)
 	h.startGateway("old", nil)
 	if v := d.version(); v != oldVersion {
@@ -235,7 +235,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 		}
 	}
 
-	// ---------------------------------------------------------------- 2. 升级：新版本控制面启动时迁移，旧版本仍在运行
+	// 2. 升级：新版本控制面启动时迁移，旧版本仍在运行
 	h2 := *h // 新版本控制面与旧版本并存：使用另一组 HTTP / 注册端口，共用数据库与 CA
 	h2.server, h2.gw = nil, nil
 	h2.ports.serverHTTP, h2.ports.enroll = freeAddr(t), freeAddr(t)
@@ -279,7 +279,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	h.stopAll()
 	newServer.stop()
 
-	// ---------------------------------------------------------------- 3. 新版本，开关默认关闭
+	// 3. 新版本，开关默认关闭
 	h.startServer("new", nil)
 	h.startGateway("new", nil)
 	checkData("after the upgrade")
@@ -290,7 +290,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	step("3: new version with modelGateway unset: old data intact, /m/ 404 (\"404 page not found\"), /p/ 200 with one ledger event")
 
-	// ---------------------------------------------------------------- 4. 打开模型网关：配置并经 /m/ 调用
+	// 4. 打开模型网关：配置并经 /m/ 调用
 	h.stopAll()
 	h.startServer("new", boolp(true))
 	h.startGateway("new", boolp(true))
@@ -346,7 +346,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	step("4: hourly rollup after the restart matches the events (requests/input tokens/cost) %s in %s rows; GET /usage/llm totals.request_count %v", want, hourlyRows, totals["request_count"])
 
-	// ---------------------------------------------------------------- 5. 滚动升级：旧唯一键的控制面（mid）写小时汇总
+	// 5. 滚动升级：旧唯一键的控制面（mid）写小时汇总
 	hourlyBefore := hourlySnapshot(d)
 	h.stopServer()
 	h.startServer("mid", boolp(true))
@@ -377,7 +377,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	step("5: new server recomputed the hours: totals %s, %s rows, no double counting", want, hourlyRows)
 
-	// ---------------------------------------------------------------- 6. 回滚 A：关闭开关
+	// 6. 回滚 A：关闭开关
 	mgRows := mgCounts(d)
 	h.stopAll()
 	h.startServer("new", boolp(false))
@@ -401,7 +401,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	nextCall("/m/ after re-enabling")
 	step("6: rollback A (modelGateway=false on both): /m/ 404, /p/ 200, schema %s unchanged, model gateway rows kept (%s); re-enabling restored /m/ without reconfiguration", newVersion, mgRows)
 
-	// ---------------------------------------------------------------- 7. 回滚 B1：回退到 mid 的最后一个迁移，运行 mid
+	// 7. 回滚 B1：回退到 mid 的最后一个迁移，运行 mid
 	h.stopAll()
 	eventsCost := d.scalar(`SELECT coalesce(sum(cost_amount), 0)::text FROM llm_usage_events`)
 	hourlyRowsBefore := d.scalar(`SELECT count(*) FROM llm_usage_hourly`)
@@ -449,7 +449,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	step("7: mid server+gateway on the rolled-back schema: API, /m/ (existing published route) and /p/ work; mid rollup keeps hourly totals %s", reqTotal)
 	reportErrors(t, h.server, h.gw)
 
-	// ---------------------------------------------------------------- 8. 回滚 B2：回退到 old 的最后一个迁移，运行 old
+	// 8. 回滚 B2：回退到 old 的最后一个迁移，运行 old
 	h.stopAll()
 	out = gooseDownTo(t, serverDir, dbURL, oldVersion)
 	if v := d.version(); v != oldVersion {
@@ -482,7 +482,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	time.Sleep(5 * time.Second)
 	reportErrors(t, h.server, h.gw)
 
-	// ---------------------------------------------------------------- 9. 再次升级
+	// 9. 再次升级
 	h.stopAll()
 	h.startServer("new", boolp(true))
 	h.startGateway("new", boolp(true))

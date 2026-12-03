@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,7 +71,7 @@ func (s *NodeService) Redeem(ctx context.Context, token string, node *tunnelv1.N
 		}
 		if err := q.CreateTargetNode(ctx, sqlc.CreateTargetNodeParams{
 			ID: nodeID, TenantID: rt.TenantID, TargetID: rt.TargetID,
-			Hostname: truncate(node.GetHostname(), 255), AgentVersion: truncate(node.GetAgentVersion(), 64), Arch: truncate(node.GetArch(), 32),
+			Hostname: truncate(node.GetHostname(), 255), AgentVersion: truncate(node.GetAgentVersion(), 64), Arch: effectiveNodeArch(node),
 		}); err != nil {
 			return err
 		}
@@ -162,7 +163,7 @@ func nodeCapabilitiesOf(nodeID string, n *tunnelv1.NodeInfo) (sqlc.UpdateNodeInf
 	}
 	return sqlc.UpdateNodeInfoParams{
 		ID: nodeID, Hostname: truncate(n.GetHostname(), 255), AgentVersion: truncate(n.GetAgentVersion(), 64),
-		Os: truncate(n.GetOs(), 64), Arch: truncate(n.GetArch(), 32), Kernel: truncate(n.GetKernel(), 128),
+		Os: truncate(n.GetOs(), 64), Arch: effectiveNodeArch(n), Kernel: truncate(n.GetKernel(), 128),
 		FormFactor: truncate(n.GetFormFactor(), 32), Kvm: n.GetKvm(), SandboxRuntimes: runtimes,
 		CgroupVersion: truncate(n.GetCgroupVersion(), 16), Capacity: capacity, Cluster: cluster, External: external,
 	}, nil
@@ -544,6 +545,10 @@ func normalizeRuntimes(in []string) ([]string, error) {
 // JSON 字段与 openapi.yaml 的 ClusterInfo 一致。
 type ClusterInfo struct {
 	Version        string                `json:"version,omitempty"`
+	NodesTruncated *bool                 `json:"nodes_truncated,omitempty"`
+	NodeCount      *int                  `json:"node_count,omitempty"`
+	ReadyNodeCount *int                  `json:"ready_node_count,omitempty"`
+	ReadyArches    *[]string             `json:"ready_arches,omitempty"`
 	Nodes          []ClusterNode         `json:"nodes,omitempty"`
 	StorageClasses []ClusterStorageClass `json:"storage_classes,omitempty"`
 	RuntimeClasses []ClusterRuntimeClass `json:"runtime_classes,omitempty"`
@@ -584,12 +589,64 @@ const (
 	maxNodeLabels     = 64
 )
 
+func effectiveNodeArch(n *tunnelv1.NodeInfo) string {
+	c := n.GetCluster()
+	if c == nil || len(c.GetNodes()) == 0 {
+		return truncate(n.GetArch(), 32)
+	}
+	var readyArches, allArches []string
+	for _, cn := range c.GetNodes() {
+		for _, a := range domain.SplitArches(truncate(cn.GetArch(), 32)) {
+			if !slices.Contains(allArches, a) {
+				allArches = append(allArches, a)
+			}
+			if cn.GetReady() && !slices.Contains(readyArches, a) {
+				readyArches = append(readyArches, a)
+			}
+		}
+	}
+	chosen := readyArches
+	if len(chosen) == 0 {
+		chosen = allArches
+	}
+	if len(chosen) == 0 {
+		return truncate(n.GetArch(), 32)
+	}
+	slices.Sort(chosen)
+	return truncate(strings.Join(chosen, ","), 32)
+}
+
 func clusterInfo(c *tunnelv1.ClusterInfo) ClusterInfo {
 	if c == nil {
 		return ClusterInfo{}
 	}
-	out := ClusterInfo{Version: truncate(c.GetVersion(), 64)}
-	for _, n := range c.GetNodes()[:min(len(c.GetNodes()), maxClusterNodes)] {
+	allNodes := c.GetNodes()
+	nodeCount := len(allNodes)
+	out := ClusterInfo{
+		Version: truncate(c.GetVersion(), 64),
+	}
+	if nodeCount > 0 {
+		readyNodeCount := 0
+		readyArches := []string{}
+		for _, cn := range allNodes {
+			if !cn.GetReady() {
+				continue
+			}
+			readyNodeCount++
+			for _, a := range domain.SplitArches(truncate(cn.GetArch(), 32)) {
+				if !slices.Contains(readyArches, a) {
+					readyArches = append(readyArches, a)
+				}
+			}
+		}
+		slices.Sort(readyArches)
+		truncated := nodeCount > maxClusterNodes
+		out.NodesTruncated = &truncated
+		out.NodeCount = &nodeCount
+		out.ReadyNodeCount = &readyNodeCount
+		out.ReadyArches = &readyArches
+	}
+	for _, n := range allNodes[:min(nodeCount, maxClusterNodes)] {
 		labels := map[string]string{}
 		for k, v := range n.GetLabels() {
 			if len(labels) >= maxNodeLabels {

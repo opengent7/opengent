@@ -72,7 +72,7 @@ func TestOutboundAddressRedLine(t *testing.T) {
 	defer upstream.Close()
 	port := upstream.URL[strings.LastIndex(upstream.URL, ":")+1:]
 
-	// ---- 1. 保存时拒绝 ----
+	// 1. 保存时拒绝
 	models := []map[string]any{{"slug": "gpt-test"}}
 	for _, u := range forbiddenURLs {
 		expectAddressNotAllowed(t, "create provider "+u, c.do(http.MethodPost, "/model-providers", map[string]any{
@@ -121,7 +121,7 @@ func TestOutboundAddressRedLine(t *testing.T) {
 		"issuer": "https://metadata.google.internal", "client_id": "opengent", "client_secret": "s", "role_mappings": []any{}, "enabled": false,
 	}, bearer(w.adminA)), "issuer")
 
-	// ---- 2. 转发时拒绝：真实组装的代换端点 ----
+	// 2. 转发时拒绝：真实组装的代换端点
 	proxy, err := app.NewCredentialProxy(&config.Gateway{
 		Tunnel:  config.Tunnel{ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
@@ -204,7 +204,7 @@ func TestOutboundAddressRedLine(t *testing.T) {
 		}
 	}
 
-	// ---- 3. DNS 重绑定：域名在连接时解析到云元数据地址 ----
+	// 3. DNS 重绑定：域名在连接时解析到云元数据地址
 	direct := http.DefaultTransport.(*http.Transport).Clone()
 	direct.Proxy = nil
 	proxy.Transport = egress.GuardTransport(direct, func(_ context.Context, host string) ([]netip.Addr, error) {

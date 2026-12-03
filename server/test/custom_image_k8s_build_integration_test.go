@@ -386,12 +386,24 @@ func (noInstances) Ensure(context.Context, k8s.EnsureSpec) (*v1alpha1.AgentInsta
 func (noInstances) Stop(context.Context, string, string, time.Duration) (*v1alpha1.AgentInstance, error) {
 	return nil, fmt.Errorf("not used")
 }
-func (noInstances) Delete(context.Context, string) error { return nil }
+
+func (noInstances) WithdrawAttempt(context.Context, string, string, string, string) (*v1alpha1.AgentInstance, bool, error) {
+	return nil, false, fmt.Errorf("not used")
+}
+func (noInstances) Delete(context.Context, string, string) error { return nil }
 func (noInstances) WaitResult(context.Context, string, string, func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+	return k8s.Result{}, fmt.Errorf("not used")
+}
+
+func (noInstances) WaitStopped(context.Context, string, string) (k8s.Result, error) {
 	return k8s.Result{}, fmt.Errorf("not used")
 }
 func (noInstances) WaitGone(context.Context, string) error { return nil }
 func (noInstances) Find(context.Context, string) (*v1alpha1.AgentInstance, error) {
+	return nil, k8s.ErrNotFound
+}
+
+func (noInstances) FindDirect(context.Context, string) (*v1alpha1.AgentInstance, error) {
 	return nil, k8s.ErrNotFound
 }
 func (noInstances) List(context.Context) ([]v1alpha1.AgentInstance, error) { return nil, nil }

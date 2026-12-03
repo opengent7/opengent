@@ -258,8 +258,6 @@ func (d *AgentPackageDelivery) ConfigPackages(ctx context.Context, inst sqlc.Age
 	return out, skips
 }
 
-// ---------- 平台设置 ----------
-
 // AgentPackageSettingsView 是平台设置与它是否实际生效（待确认第 276 项：开关为 package 而部署没有对象存储时不起作用）。
 type AgentPackageSettingsView struct {
 	domain.AgentPackageSettings

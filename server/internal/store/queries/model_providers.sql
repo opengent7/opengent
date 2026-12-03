@@ -53,6 +53,7 @@ SELECT * FROM model_providers WHERE tenant_id = $1 AND secret_id = $2 ORDER BY i
 SELECT * FROM model_providers WHERE secret_id IS NULL AND api_key_enc IS NOT NULL;
 
 -- name: ListModelProvidersMissingLegacyKeys :many
+-- scope: platform 控制面启动时修复兼容密文为空的模型供应商记录。
 -- 已被旧 G4 代码清空兼容密文的供应商（平台作用域，启动时修复，保证上一版本可回退）。
 SELECT p.*, s.value_enc AS key_enc
 FROM model_providers p JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
@@ -99,6 +100,7 @@ SET last_test_ok = NULL, last_test_error_class = '', last_test_latency_ms = 0, l
 WHERE tenant_id = $1 AND last_tested_at IS NOT NULL;
 
 -- name: ListDueModelProviderTests :many
+-- scope: platform 周期任务扫描开启自动连通性测试的到期模型供应商。
 -- 周期任务（平台作用域）：开启了 model_provider_auto_test 的有效租户中，从未测试或上次测试早于 due_before 的供应商。
 SELECT p.tenant_id, p.id
 FROM model_providers p

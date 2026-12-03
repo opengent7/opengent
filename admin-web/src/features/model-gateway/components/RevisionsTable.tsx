@@ -34,7 +34,13 @@ export function RevisionsTable({ tenant, group }: RevisionsTableProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const [cursor, setCursor] = useState<string | undefined>();
   const query = useQuery(routeRevisionsQuery(tenant, group.id, cursor));
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "route_revisions", tenant, groupId: group.id },
+  );
   const [viewing, setViewing] = useState<RouteRevision | null>(null);
   const columns: ColumnDef<RouteRevision>[] = [
     {

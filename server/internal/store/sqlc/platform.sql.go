@@ -12,7 +12,7 @@ import (
 )
 
 const getPlatformSettings = `-- name: GetPlatformSettings :one
-SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout FROM platform_settings WHERE id = 'default'
+SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq FROM platform_settings WHERE id = 'default'
 `
 
 func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -36,6 +36,7 @@ func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, err
 		&i.AgentPackages,
 		&i.InstanceLogs,
 		&i.EnvironmentIDRollout,
+		&i.EnvironmentIDResyncSeq,
 	)
 	return i, err
 }
@@ -53,7 +54,7 @@ type ListPlatformNodeHealthRowsRow struct {
 	LastHeartbeatAt pgtype.Timestamptz
 }
 
-// 平台概览：跨租户与资源池的节点心跳与封锁状态。
+// scope: platform 平台概览：跨租户与资源池的节点心跳与封锁状态。
 func (q *Queries) ListPlatformNodeHealthRows(ctx context.Context) ([]ListPlatformNodeHealthRowsRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformNodeHealthRows)
 	if err != nil {
@@ -117,6 +118,7 @@ type ListPlatformProjectsRow struct {
 	InstanceCount int64
 }
 
+// scope: platform 超级管理员分页查看跨租户项目列表。
 // 跨租户项目列表（平台作用域）；tenant_id / q 为空表示不过滤；q 已转义 LIKE 通配符。
 func (q *Queries) ListPlatformProjects(ctx context.Context, arg ListPlatformProjectsParams) ([]ListPlatformProjectsRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformProjects,
@@ -177,7 +179,7 @@ type ListPlatformTargetHealthRowsRow struct {
 	SandboxHealthy  bool
 }
 
-// 平台概览：跨租户与资源池的执行目标状态输入（配合 domain 层计算就绪状态）。
+// scope: platform 平台概览：跨租户与资源池的执行目标状态输入（配合 domain 层计算就绪状态）。
 func (q *Queries) ListPlatformTargetHealthRows(ctx context.Context) ([]ListPlatformTargetHealthRowsRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformTargetHealthRows)
 	if err != nil {
@@ -240,6 +242,7 @@ type ListPlatformUsersRow struct {
 	Tenants      []byte
 }
 
+// scope: platform 超级管理员跨租户列出平台用户及其所属租户。
 // 跨租户用户列表（平台作用域），附带所属租户；q 已转义 LIKE 通配符。
 func (q *Queries) ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformUsers,
@@ -300,7 +303,7 @@ type PlatformCountInstancesByStateRow struct {
 	Count int32
 }
 
-// 平台概览：跨租户（不含系统租户）按状态统计实例数，不含已清除实例。
+// scope: platform 平台概览：跨租户（不含系统租户）按状态统计实例数，不含已清除实例。
 func (q *Queries) PlatformCountInstancesByState(ctx context.Context) ([]PlatformCountInstancesByStateRow, error) {
 	rows, err := q.db.Query(ctx, platformCountInstancesByState)
 	if err != nil {
@@ -341,7 +344,7 @@ type PlatformDailyUsageRow struct {
 	Total  float64
 }
 
-// 平台概览：跨租户（不含系统租户）按时区汇总每日用量。
+// scope: platform 平台概览：跨租户（不含系统租户）按时区汇总每日用量。
 func (q *Queries) PlatformDailyUsage(ctx context.Context, arg PlatformDailyUsageParams) ([]PlatformDailyUsageRow, error) {
 	rows, err := q.db.Query(ctx, platformDailyUsage, arg.Tz, arg.Since)
 	if err != nil {
@@ -386,7 +389,7 @@ type PlatformDailyWakeDurationRow struct {
 	FailedCount int64
 }
 
-// 平台概览：跨租户（不含系统租户）按时区汇总每日唤醒耗时与非取消失败数。
+// scope: platform 平台概览：跨租户（不含系统租户）按时区汇总每日唤醒耗时与非取消失败数。
 func (q *Queries) PlatformDailyWakeDuration(ctx context.Context, arg PlatformDailyWakeDurationParams) ([]PlatformDailyWakeDurationRow, error) {
 	rows, err := q.db.Query(ctx, platformDailyWakeDuration, arg.Tz, arg.Since)
 	if err != nil {
@@ -457,7 +460,7 @@ type PlatformOverviewCountsRow struct {
 	UsersActive           int64
 }
 
-// 平台概览基础计数：租户（不含系统租户）、待审批注册申请、项目与人类用户。
+// scope: platform 平台概览基础计数：租户（不含系统租户）、待审批注册申请、项目与人类用户。
 func (q *Queries) PlatformOverviewCounts(ctx context.Context) (PlatformOverviewCountsRow, error) {
 	row := q.db.QueryRow(ctx, platformOverviewCounts)
 	var i PlatformOverviewCountsRow
@@ -489,7 +492,7 @@ type PlatformRunningInstanceResourcesRow struct {
 	RunningMemoryBytes int64
 }
 
-// 平台概览：跨租户（不含系统租户）运行中实例的 CPU 与内存占用合计。
+// scope: platform 平台概览：跨租户（不含系统租户）运行中实例的 CPU 与内存占用合计。
 func (q *Queries) PlatformRunningInstanceResources(ctx context.Context, runningStates []string) (PlatformRunningInstanceResourcesRow, error) {
 	row := q.db.QueryRow(ctx, platformRunningInstanceResources, runningStates)
 	var i PlatformRunningInstanceResourcesRow
@@ -537,7 +540,7 @@ type PlatformTopTenantsRow struct {
 	RunningMemoryBytes int64
 }
 
-// 平台概览：按运行中实例数、实例总数与创建时间排序的前 N 个租户及其资源占用。
+// scope: platform 平台概览：按运行中实例数、实例总数与创建时间排序的前 N 个租户及其资源占用。
 func (q *Queries) PlatformTopTenants(ctx context.Context, arg PlatformTopTenantsParams) ([]PlatformTopTenantsRow, error) {
 	rows, err := q.db.Query(ctx, platformTopTenants, arg.RunningStates, arg.LimitCount)
 	if err != nil {
@@ -584,7 +587,7 @@ func (q *Queries) SetImageBuildServiceOn(ctx context.Context, on bool) (int64, e
 }
 
 const setImageBuildSettings = `-- name: SetImageBuildSettings :one
-UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout
+UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq
 `
 
 // 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
@@ -609,12 +612,13 @@ func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) 
 		&i.AgentPackages,
 		&i.InstanceLogs,
 		&i.EnvironmentIDRollout,
+		&i.EnvironmentIDResyncSeq,
 	)
 	return i, err
 }
 
 const setInstanceLogSettings = `-- name: SetInstanceLogSettings :one
-UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout
+UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq
 `
 
 // 实例日志返回前是否替换格式已知的 Key 与令牌（第 228 项），整体替换，由 domain.InstanceLogSettings 校验。
@@ -639,12 +643,13 @@ func (q *Queries) SetInstanceLogSettings(ctx context.Context, instanceLogs []byt
 		&i.AgentPackages,
 		&i.InstanceLogs,
 		&i.EnvironmentIDRollout,
+		&i.EnvironmentIDResyncSeq,
 	)
 	return i, err
 }
 
 const setSecretEnvSettings = `-- name: SetSecretEnvSettings :one
-UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout
+UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq
 `
 
 // 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项），整体替换，由 domain.SecretEnvSettings 校验。
@@ -669,6 +674,7 @@ func (q *Queries) SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (P
 		&i.AgentPackages,
 		&i.InstanceLogs,
 		&i.EnvironmentIDRollout,
+		&i.EnvironmentIDResyncSeq,
 	)
 	return i, err
 }
@@ -736,7 +742,7 @@ const updatePlatformSettings = `-- name: UpdatePlatformSettings :one
 UPDATE platform_settings
 SET branding = $1, default_locale = $2, default_timezone = $3, verification = coalesce($4::jsonb, verification), updated_at = now()
 WHERE id = 'default'
-RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout
+RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq
 `
 
 type UpdatePlatformSettingsParams struct {
@@ -772,6 +778,7 @@ func (q *Queries) UpdatePlatformSettings(ctx context.Context, arg UpdatePlatform
 		&i.AgentPackages,
 		&i.InstanceLogs,
 		&i.EnvironmentIDRollout,
+		&i.EnvironmentIDResyncSeq,
 	)
 	return i, err
 }

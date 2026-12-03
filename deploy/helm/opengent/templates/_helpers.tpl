@@ -223,7 +223,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{/* 控制面的平台仓库与构建服务环境变量。 */}}
 {{- define "opengent.registryEnv" -}}
 - name: OPENGENT_IMAGE_BUILD__ENABLED
-  value: {{ .Values.imageBuild.enabled | quote }}
+  value: {{ .Values.imageBuild.enabled | toString | quote }}
+{{- if not (kindIs "invalid" .Values.imageBuild.allowTenantBuilders) }}
+- name: OPENGENT_IMAGE_BUILD__ALLOW_TENANT_BUILDERS
+  value: {{ .Values.imageBuild.allowTenantBuilders | toString | quote }}
+{{- end }}
+{{- if not (kindIs "invalid" .Values.imageBuild.requireSandboxedBuilders) }}
+- name: OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS
+  value: {{ .Values.imageBuild.requireSandboxedBuilders | toString | quote }}
+{{- end }}
 {{- if not (kindIs "invalid" .Values.imageBuild.trivyDBRepository) }}
 - name: OPENGENT_IMAGE_BUILD__TRIVY_DB_REPOSITORY
   value: {{ .Values.imageBuild.trivyDBRepository | quote }}

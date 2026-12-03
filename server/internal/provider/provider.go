@@ -19,8 +19,33 @@ const CodeRegistrySecretForbidden = "REGISTRY_SECRET_FORBIDDEN"
 const CodeImagePrepareFailed = "IMAGE_PREPARE_FAILED"
 
 // CodeUnschedulable 是实例在执行目标上等待调度超时（K8s Pod 在等待时间内没有被调度）时回报的错误前缀：等待已经发生过，
-// 控制器不再重试，以 NO_CAPACITY 使实例失败。回报前执行目标已撤回这次启动，容量出现后不会再自行启动。
+// 控制器不再重试启动。新版执行目标在确认撤回完成后在消息开头附带 DetailUnschedulableWithdrawn；未带该标记（旧版组件）
+// 或回报 CodeUnschedulableWithdrawFailed 时，控制器先转入停止阶段确认计算资源已撤回，再以 NO_CAPACITY 结束操作。
 const CodeUnschedulable = "UNSCHEDULABLE"
+
+// CodeUnschedulableWithdrawFailed 表示实例在执行目标上等待调度超时，且执行目标立即撤回或确认撤回时失败：
+// 错误码位于回报文本最前端，不受消息长度截断影响；控制器收到后转入停止阶段持续重试撤回，绝不重新下发启动。
+const CodeUnschedulableWithdrawFailed = "UNSCHEDULABLE_WITHDRAW_FAILED"
+
+// DetailUnschedulableWithdrawn 紧跟在 CodeUnschedulable 冒号之后，标识执行目标已完成 Stop 并确认实例进入已停止状态。
+const DetailUnschedulableWithdrawn = "[withdrawn] "
+
+// UnschedulableWithdrawn 判断节点错误文本是否为已确认撤回完成的调度超时，并返回去掉内部确认标记后的诊断文本。
+func UnschedulableWithdrawn(detail string) (clean string, ok bool) {
+	code, rest, hasSep := strings.Cut(detail, ":")
+	if strings.TrimSpace(code) != CodeUnschedulable || !hasSep {
+		return "", false
+	}
+	before, after, found := strings.Cut(rest, DetailUnschedulableWithdrawn)
+	if !found || len(before) > 80 {
+		return "", false
+	}
+	combined := strings.TrimSpace(before + after)
+	if combined == "" {
+		return CodeUnschedulable, true
+	}
+	return CodeUnschedulable + ": " + combined, true
+}
 
 // DetailWaitingForScheduling 是实例实际状态说明中表示正在等待执行目标调度的片段（K8s Pod 尚未被调度、仍在等待时间内）。
 const DetailWaitingForScheduling = "waiting for scheduling: "
@@ -30,6 +55,67 @@ const DetailWaitingForScheduling = "waiting for scheduling: "
 func WaitingForScheduling(detail string) (reason string, ok bool) {
 	_, reason, ok = strings.Cut(detail, DetailWaitingForScheduling)
 	return reason, ok
+}
+
+// DetailUnschedulableFailed 是实例在执行目标上等待调度超时进入终态失败后的说明前缀（例如重连对账上报的 "Failed: unschedulable: …"）。
+const DetailUnschedulableFailed = "unschedulable: "
+
+// UnschedulableAttemptFailed 解析新版执行目标在实例实际状态说明中记录的带尝试编号的调度超时终态
+// （格式："Failed: [attempt=<op>.<n>] unschedulable: <原因>"），用于在最终 OperationResult 丢失时仍把调度超时关联到本次命令并进入持久撤回。
+func UnschedulableAttemptFailed(detail string) (attemptID, reason string, ok bool) {
+	const prefix = "Failed: [attempt="
+	if !strings.HasPrefix(detail, prefix) {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(detail, prefix)
+	id, after, hasClose := strings.Cut(rest, "] ")
+	if !hasClose || id == "" {
+		return "", "", false
+	}
+	why, isUnsched := strings.CutPrefix(after, DetailUnschedulableFailed)
+	if !isUnsched {
+		return "", "", false
+	}
+	return id, strings.TrimSpace(why), true
+}
+
+// LegacyUnschedulableFailed 判断旧版执行目标对账上报的实际状态说明是否为调度超时终态（"Failed: unschedulable: …"），
+// 避免控制器将其误认为 Pod 已离开调度等待而清除 WaitingUnschedulable。
+func LegacyUnschedulableFailed(detail string) (reason string, ok bool) {
+	why, ok := strings.CutPrefix(detail, "Failed: "+DetailUnschedulableFailed)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(why), true
+}
+
+// UnschedulableAttemptWithdrawn 解析执行目标对账上报的已完成调度超时撤回状态（"Stopped: [withdrawn_attempt=<op>.<n>]"）：
+// 当最终 OperationResult 因断线丢失而集群已完成撤回停止时，控制器据此直接以 NO_CAPACITY 收尾，不再重新下发 Ensure。
+func UnschedulableAttemptWithdrawn(detail string) (attemptID string, ok bool) {
+	const prefix = "Stopped: [withdrawn_attempt="
+	rest, hasPrefix := strings.CutPrefix(detail, prefix)
+	if !hasPrefix {
+		return "", false
+	}
+	id, _, hasClose := strings.Cut(rest, "]")
+	if !hasClose || id == "" {
+		return "", false
+	}
+	return id, true
+}
+
+// UnschedulableAttemptWithdrawing 解析执行目标对账上报的正在执行调度超时撤回状态（"<Phase>: [withdrawing_attempt=<op>.<n>] …"）：
+// 当最终 OperationResult 因断线丢失且集群正把该尝试缩容停止时，控制器据此转入持久停止等待，不再重新下发 Ensure。
+func UnschedulableAttemptWithdrawing(detail string) (attemptID, reason string, ok bool) {
+	_, rest, found := strings.Cut(detail, ": [withdrawing_attempt=")
+	if !found {
+		return "", "", false
+	}
+	id, after, hasClose := strings.Cut(rest, "]")
+	if !hasClose || id == "" {
+		return "", "", false
+	}
+	return id, strings.TrimSpace(after), true
 }
 
 // CodeDataNotProtected 是 Provider 拒绝删除未备份的持久数据时的错误前缀（经异步回报的错误文本以它开头）。

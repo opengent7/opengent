@@ -43,6 +43,7 @@ WHERE id = sqlc.arg('id')
 RETURNING *;
 
 -- name: ListPlatformProjects :many
+-- scope: platform 超级管理员分页查看跨租户项目列表。
 -- 跨租户项目列表（平台作用域）；tenant_id / q 为空表示不过滤；q 已转义 LIKE 通配符。
 SELECT p.id, p.tenant_id, p.slug, p.name, p.status, p.created_at,
        t.slug AS tenant_slug, t.name AS tenant_name,
@@ -59,6 +60,7 @@ ORDER BY p.created_at, p.id
 LIMIT sqlc.arg('page_limit');
 
 -- name: ListPlatformUsers :many
+-- scope: platform 超级管理员跨租户列出平台用户及其所属租户。
 -- 跨租户用户列表（平台作用域），附带所属租户；q 已转义 LIKE 通配符。
 SELECT u.id, u.email, u.name, u.status, u.is_super_admin, u.last_login_at, u.created_at,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', t.id, 'slug', t.slug, 'role', m.role) ORDER BY t.slug)
@@ -78,7 +80,7 @@ LIMIT sqlc.arg('page_limit');
 UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING *;
 
 -- name: PlatformOverviewCounts :one
--- 平台概览基础计数：租户（不含系统租户）、待审批注册申请、项目与人类用户。
+-- scope: platform 平台概览基础计数：租户（不含系统租户）、待审批注册申请、项目与人类用户。
 SELECT
     (SELECT count(*) FROM tenants WHERE NOT system)::bigint AS tenants_total,
     (SELECT count(*) FROM tenants WHERE NOT system AND status = 'active')::bigint AS tenants_active,
@@ -91,7 +93,7 @@ SELECT
     (SELECT count(*) FROM users WHERE kind = 'human' AND status = 'active')::bigint AS users_active;
 
 -- name: PlatformCountInstancesByState :many
--- 平台概览：跨租户（不含系统租户）按状态统计实例数，不含已清除实例。
+-- scope: platform 平台概览：跨租户（不含系统租户）按状态统计实例数，不含已清除实例。
 SELECT i.state, count(*)::int AS count
 FROM agent_instances i
 JOIN tenants t ON t.id = i.tenant_id
@@ -100,7 +102,7 @@ GROUP BY i.state
 ORDER BY i.state;
 
 -- name: PlatformRunningInstanceResources :one
--- 平台概览：跨租户（不含系统租户）运行中实例的 CPU 与内存占用合计。
+-- scope: platform 平台概览：跨租户（不含系统租户）运行中实例的 CPU 与内存占用合计。
 SELECT
     coalesce(sum(i.cpu_millis), 0)::bigint AS running_cpu_millis,
     coalesce(sum(i.memory_bytes), 0)::bigint AS running_memory_bytes
@@ -109,7 +111,7 @@ JOIN tenants t ON t.id = i.tenant_id
 WHERE NOT t.system AND i.state = ANY(sqlc.arg('running_states')::text[]);
 
 -- name: ListPlatformTargetHealthRows :many
--- 平台概览：跨租户与资源池的执行目标状态输入（配合 domain 层计算就绪状态）。
+-- scope: platform 平台概览：跨租户与资源池的执行目标状态输入（配合 domain 层计算就绪状态）。
 SELECT et.id, et.tenant_id, et.type, et.access_mode,
        coalesce(kc.healthy, false)::boolean AS k8s_healthy,
        (sc.target_id IS NOT NULL)::boolean AS has_sandbox_cfg,
@@ -120,7 +122,7 @@ LEFT JOIN target_k8s_credentials kc ON kc.tenant_id = et.tenant_id AND kc.target
 LEFT JOIN target_sandbox_configs sc ON sc.tenant_id = et.tenant_id AND sc.target_id = et.id;
 
 -- name: ListPlatformNodeHealthRows :many
--- 平台概览：跨租户与资源池的节点心跳与封锁状态。
+-- scope: platform 平台概览：跨租户与资源池的节点心跳与封锁状态。
 SELECT id, tenant_id, target_id, cordoned, last_heartbeat_at
 FROM target_nodes;
 
@@ -132,7 +134,7 @@ SELECT
 FROM custom_image_builds;
 
 -- name: PlatformDailyUsage :many
--- 平台概览：跨租户（不含系统租户）按时区汇总每日用量。
+-- scope: platform 平台概览：跨租户（不含系统租户）按时区汇总每日用量。
 SELECT (r.period_start AT TIME ZONE sqlc.arg('tz')::text)::date AS day, r.metric, sum(r.value)::float8 AS total
 FROM usage_records r
 JOIN tenants t ON t.id = r.tenant_id
@@ -141,7 +143,7 @@ GROUP BY 1, 2
 ORDER BY 1, 2;
 
 -- name: PlatformDailyWakeDuration :many
--- 平台概览：跨租户（不含系统租户）按时区汇总每日唤醒耗时与非取消失败数。
+-- scope: platform 平台概览：跨租户（不含系统租户）按时区汇总每日唤醒耗时与非取消失败数。
 SELECT (o.finished_at AT TIME ZONE sqlc.arg('tz')::text)::date AS day,
        coalesce(sum(greatest(0, extract(epoch FROM (o.finished_at - o.created_at))) * 1000) FILTER (WHERE o.status = 'succeeded'), 0)::float8 AS duration_ms,
        count(*) FILTER (WHERE o.status = 'succeeded')::bigint AS sample_count,
@@ -153,7 +155,7 @@ WHERE NOT t.system AND o.type = 'wake' AND o.status IN ('succeeded', 'failed')
 GROUP BY day ORDER BY day;
 
 -- name: PlatformTopTenants :many
--- 平台概览：按运行中实例数、实例总数与创建时间排序的前 N 个租户及其资源占用。
+-- scope: platform 平台概览：按运行中实例数、实例总数与创建时间排序的前 N 个租户及其资源占用。
 SELECT t.id, t.slug, t.name, t.status, t.created_at,
        (SELECT count(*) FROM projects p WHERE p.tenant_id = t.id)::bigint AS projects_count,
        coalesce(ins.instances_total, 0)::bigint AS instances_total,

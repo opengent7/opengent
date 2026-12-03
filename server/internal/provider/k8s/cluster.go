@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"strconv"
 	"strings"
@@ -14,9 +15,11 @@ import (
 	nodev1 "k8s.io/api/node/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
@@ -30,6 +33,8 @@ var (
 	// 清单早于自定义镜像 CI2 的修正，或模式 A 的 Chart 权限被改动）。只影响使用平台仓库镜像的实例。
 	ErrRegistrySecretForbidden = errors.New("the in-cluster component is not allowed to write the " + RegistrySecretName +
 		" image pull secret; re-apply the RBAC manifest of this cluster (API mode) or upgrade the operator chart")
+	// ErrAttemptSuperseded 表示同一操作的更高命令序号已写入集群，迟到的旧尝试不得修改凭据或实例资源。
+	ErrAttemptSuperseded = errors.New("instance operation attempt superseded by a newer command")
 )
 
 // LabelArch 是节点架构标签（kubelet 设置）。实例使用按单一架构构建的自定义镜像时，Pod 以它选择节点。
@@ -39,19 +44,36 @@ const LabelArch = corev1.LabelArchStable
 // 因此模板取各停止请求宽限时间的上限。
 const DefaultStopGrace = 120
 
+// WithdrawSuffix 是调度等待超时后撤回启动写回 AgentInstance.Spec.AttemptID 的后缀（<原尝试编号>-withdraw）。
+const WithdrawSuffix = "-withdraw"
+
 // pollInterval 是等待操作结果时读取 AgentInstance 状态的间隔（读取走 informer 缓存）。
 const pollInterval = time.Second
 
 // Cluster 在一个集群上执行实例操作：把期望状态写入 AgentInstance，由 Reconciler 调和为资源，再按尝试编号等待结果。
 // Operator（模式 A）与控制面（模式 B）共用。
 type Cluster struct {
-	c      client.Client
-	logger *slog.Logger
+	c         client.Client
+	apiReader client.Reader
+	logger    *slog.Logger
 }
 
-// NewCluster 创建 Cluster。c 的读取可以走缓存。
+// NewCluster 创建 Cluster。c 的读取可以走缓存；需要强一致直连确认（如撤回旧尝试与按 UID 清理旧 Pod）时通过 WithAPIReader 注入直连读取器。
 func NewCluster(c client.Client) *Cluster {
 	return &Cluster{c: c, logger: slog.New(slog.DiscardHandler)}
+}
+
+// WithAPIReader 设置绕过 informer 缓存的直连 API 读取器（生产 Operator 传入 mgr.GetAPIReader()）。
+func (k *Cluster) WithAPIReader(r client.Reader) *Cluster {
+	k.apiReader = r
+	return k
+}
+
+func (k *Cluster) reader() client.Reader {
+	if k.apiReader != nil {
+		return k.apiReader
+	}
+	return k.c
 }
 
 // WithLogger 设置日志（兼容路径的告警）。
@@ -97,18 +119,34 @@ type Result struct {
 // OK 表示尝试成功。
 func (r Result) OK() bool { return r.Phase != v1alpha1.PhaseFailed }
 
-// Ensure 确保命名空间存在并以 server-side apply 写入运行中的 AgentInstance（幂等：同名资源只会被更新）。
+// Ensure 确保命名空间存在并写入运行中的 AgentInstance：
+//   - 在修改任何凭据 Secret 或 CR 之前先经直连 API 检查：若同一操作已被更高命令序号接管（ErrAttemptSuperseded）或同一尝试已撤回/锁存失败，立即返回不改写；
+//   - 首次创建使用严格仅创建语义（Create），遇 AlreadyExists 直连重读复核；更新已有对象时携带实时 ResourceVersion 乐观锁，遇冲突直连重读复核。
 func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInstance, error) {
 	ns, err := RenderNamespace(s.TenantID, s.ProjectID, NamespaceQuota{})
 	if err != nil {
 		return nil, err
 	}
-	if err := Apply(ctx, k.c, ns.Namespace); err != nil {
-		return nil, fmt.Errorf("apply namespace %s: %w", ns.Namespace.Name, err)
-	}
 	name, err := InstanceName(s.InstanceID)
 	if err != nil {
 		return nil, err
+	}
+	preExisting := &v1alpha1.AgentInstance{}
+	preErr := k.reader().Get(ctx, client.ObjectKey{Namespace: ns.Namespace.Name, Name: name}, preExisting)
+	if preErr != nil && !apierrors.IsNotFound(preErr) {
+		return nil, fmt.Errorf("get agent instance %s: %w", name, preErr)
+	}
+	if preErr == nil {
+		if IsSupersededSameOperation(s.AttemptID, preExisting.Spec.AttemptID) {
+			return preExisting, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, s.AttemptID, preExisting.Spec.AttemptID)
+		}
+		if isAlreadyWithdrawnOrLatchedSameAttempt(preExisting, s.AttemptID) {
+			return preExisting, nil
+		}
+	}
+
+	if err := Apply(ctx, k.c, ns.Namespace); err != nil {
+		return nil, fmt.Errorf("apply namespace %s: %w", ns.Namespace.Name, err)
 	}
 	rc, err := k.runtimeClassFor(ctx, s.SandboxRuntime)
 	if err != nil {
@@ -139,7 +177,7 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 	}
 	// 引导 Secret 先于 AgentInstance 写入：Pod 创建时读取的就是本次启动的引导变量。
 	if len(s.Env) > 0 {
-		if err := applyBootstrapSecret(ctx, k.c, s.TenantID, s.ProjectID, s.InstanceID, s.Env); err != nil {
+		if err := applyBootstrapSecretForAttempt(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.Env); err != nil {
 			if !apierrors.IsForbidden(err) {
 				return nil, err
 			}
@@ -153,30 +191,150 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 	if s.Arch != "" {
 		spec.NodeSelector = map[string]string{LabelArch: s.Arch}
 	}
-	ai := &v1alpha1.AgentInstance{
-		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentInstance"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns.Namespace.Name, Labels: instanceLabels(spec)},
-		Spec:       spec,
+	var patchedExisting, retriedConflict bool
+	for {
+		existing := &v1alpha1.AgentInstance{}
+		getErr := k.reader().Get(ctx, client.ObjectKey{Namespace: ns.Namespace.Name, Name: name}, existing)
+		if getErr != nil && !apierrors.IsNotFound(getErr) {
+			return nil, fmt.Errorf("get agent instance %s: %w", name, getErr)
+		}
+		if getErr == nil {
+			if IsSupersededSameOperation(s.AttemptID, existing.Spec.AttemptID) {
+				return existing, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, s.AttemptID, existing.Spec.AttemptID)
+			}
+			if isAlreadyWithdrawnOrLatchedSameAttempt(existing, s.AttemptID) {
+				return existing, nil
+			}
+		}
+
+		var ai *v1alpha1.AgentInstance
+		if apierrors.IsNotFound(getErr) {
+			ai = &v1alpha1.AgentInstance{
+				TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentInstance"},
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns.Namespace.Name, Labels: instanceLabels(spec)},
+				Spec:       spec,
+			}
+			err = k.createAgentInstance(ctx, ai, s.InstanceID)
+			if apierrors.IsAlreadyExists(err) {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				retriedConflict = true
+				continue
+			}
+		} else {
+			patchedExisting = true
+			ai, err = k.patchExistingAgentInstance(ctx, existing, spec, s.InstanceID)
+			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				retriedConflict = true
+				continue
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("apply agent instance %s: %w", name, err)
+		}
+		if (patchedExisting || retriedConflict) && len(s.Env) > 0 && len(spec.BootstrapEnv) == 0 {
+			if err := applyBootstrapSecretForAttempt(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.Env); err != nil {
+				return nil, err
+			}
+		}
+		return ai, nil
 	}
-	err = Apply(ctx, k.c, ai)
-	if err != nil && unknownSpecField(err, "bootstrapSecretName") {
-		// 集群中的 CRD 早于 bootstrapSecretName（Operator Chart 升级不会更新 crds/，模式 B 的 CRD 随 RBAC 清单由管理员执行），
-		// server-side apply 拒绝未声明的字段。不写该字段重试：调和器按约定的名字引用引导 Secret，行为相同。
-		k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster predates spec.bootstrapSecretName; "+
-			"apply the CRDs of the operator chart (or re-apply the RBAC manifest in API mode)", "instance_id", s.InstanceID)
-		ai.Spec.BootstrapSecretName = ""
-		err = Apply(ctx, k.c, ai)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("apply agent instance %s: %w", name, err)
-	}
-	return ai, nil
 }
 
-// unknownSpecField 判断 server-side apply 因 CRD 未声明 spec.<field> 而失败（API Server 构造 typed patch 时报错，没有专门的
-// 错误原因，只能按消息判断）。
+func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentInstance, instanceID string) error {
+	err := k.c.Create(ctx, ai, client.FieldOwner(FieldOwner))
+	if err != nil && unknownSpecField(err, "bootstrapSecretName") {
+		k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster predates spec.bootstrapSecretName; "+
+			"apply the CRDs of the operator chart (or re-apply the RBAC manifest in API mode)", "instance_id", instanceID)
+		ai.Spec.BootstrapSecretName = ""
+		err = k.c.Create(ctx, ai, client.FieldOwner(FieldOwner))
+	}
+	return err
+}
+
+// patchExistingAgentInstance 使用携带实时 ResourceVersion 乐观锁的 JSON Merge Patch 更新已有 AgentInstance：
+//   - 与首次 Create 同属 Update 字段管理操作，任何退出期望规格的平台可选字段（如从单架构自定义镜像切回标准多架构镜像时清空的
+//     nodeSelector、imagePullSecret、runtimeClassName、egressProxy、bootstrapEnv）都会由 MergeFrom 生成显式 null 清除；
+//   - 保留集群侧原有的 spec.storageClassName。
+func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1alpha1.AgentInstance, desiredSpec v1alpha1.AgentInstanceSpec, instanceID string) (*v1alpha1.AgentInstance, error) {
+	buildTarget := func(spec v1alpha1.AgentInstanceSpec) (*v1alpha1.AgentInstance, client.Patch) {
+		if spec.StorageClassName == "" {
+			spec.StorageClassName = existing.Spec.StorageClassName
+		}
+		base := existing.DeepCopy()
+		updated := existing.DeepCopy()
+		if updated.Labels == nil {
+			updated.Labels = map[string]string{}
+		}
+		maps.Copy(updated.Labels, instanceLabels(spec))
+		updated.Spec = spec
+		return updated, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
+	}
+	updated, patch := buildTarget(desiredSpec)
+	err := k.c.Patch(ctx, updated, patch, client.FieldOwner(FieldOwner))
+	if err != nil && unknownSpecField(err, "bootstrapSecretName") {
+		k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster predates spec.bootstrapSecretName; "+
+			"apply the CRDs of the operator chart (or re-apply the RBAC manifest in API mode)", "instance_id", instanceID)
+		fallbackSpec := desiredSpec
+		fallbackSpec.BootstrapSecretName = ""
+		updated, patch = buildTarget(fallbackSpec)
+		err = k.c.Patch(ctx, updated, patch, client.FieldOwner(FieldOwner))
+	}
+	return updated, err
+}
+
+func isAlreadyWithdrawnOrLatchedSameAttempt(existing *v1alpha1.AgentInstance, attemptID string) bool {
+	if existing == nil || attemptID == "" {
+		return false
+	}
+	if !existing.Spec.Running && existing.Spec.AttemptID == attemptID+WithdrawSuffix {
+		return true
+	}
+	return existing.Spec.Running && existing.Spec.AttemptID == attemptID &&
+		existing.Status.Phase == v1alpha1.PhaseFailed && existing.Status.ObservedAttemptID == attemptID &&
+		strings.HasPrefix(existing.Status.Message, MessageUnschedulable)
+}
+
+// IsSupersededSameOperation 判断 incomingAttempt 是否已被同一操作的更高命令序号（含对应 -withdraw 后缀）或时间戳更晚的生产操作接管。
+func IsSupersededSameOperation(incomingAttempt, existingAttempt string) bool {
+	inOp, inSeq, inOK := parseAttemptSeq(incomingAttempt)
+	curOp, curSeq, curOK := parseAttemptSeq(existingAttempt)
+	if !inOK || !curOK {
+		return false
+	}
+	if inOp == curOp {
+		return inSeq < curSeq
+	}
+	// 生产操作 ID 为 op_<26 位小写 ULID>，前 10 位 Crockford Base32 编码 48 位毫秒时间戳：严格更早的操作不得覆盖后续新操作。
+	return ids.Valid(ids.Operation, inOp) && ids.Valid(ids.Operation, curOp) && inOp[:13] < curOp[:13]
+}
+
+func parseAttemptSeq(attemptID string) (string, int64, bool) {
+	base := strings.TrimSuffix(attemptID, WithdrawSuffix)
+	dot := strings.LastIndexByte(base, '.')
+	if dot <= 0 || dot == len(base)-1 {
+		return "", 0, false
+	}
+	seq, err := strconv.ParseInt(base[dot+1:], 10, 64)
+	if err != nil || seq <= 0 {
+		return "", 0, false
+	}
+	return base[:dot], seq, true
+}
+
+// unknownSpecField 判断因 CRD 未声明 spec.<field> 而被 API Server 拒绝（含 server-side apply 的 field not declared in schema
+// 与严格字段校验下 Create / Merge Patch 的 strict decoding error: unknown field "spec.<field>"）。
 func unknownSpecField(err error, field string) bool {
-	return strings.Contains(err.Error(), ".spec."+field+": field not declared in schema")
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, ".spec."+field+": field not declared in schema") ||
+		strings.Contains(msg, `unknown field "spec.`+field+`"`)
 }
 
 // runtimeClassFor 把沙箱运行时（CRI handler，例如 runsc）映射为集群中的 RuntimeClass；空值与 runc 使用集群默认。
@@ -214,43 +372,190 @@ func RuntimeClassFor(ctx context.Context, c client.Reader, handler string) (stri
 	return "", fmt.Errorf("%w %q", ErrNoRuntimeClass, handler)
 }
 
-// Stop 把实例的期望状态改为停止（StatefulSet 缩到 0，卷保留），并按 grace 删除当前 Pod。
+// Stop 经直连 API 查找实例并将期望状态改为停止（StatefulSet 缩到 0，卷保留），再按 grace 安全删除属于本次停止的旧 Pod。
 func (k *Cluster) Stop(ctx context.Context, instanceID, attemptID string, grace time.Duration) (*v1alpha1.AgentInstance, error) {
-	ai, err := k.Find(ctx, instanceID)
-	if err != nil {
-		return nil, err
-	}
-	patch := client.MergeFrom(ai.DeepCopy())
-	ai.Spec.Running, ai.Spec.AttemptID = false, attemptID
-	if err := k.c.Patch(ctx, ai, patch); err != nil {
-		return nil, fmt.Errorf("stop %s: %w", ai.Name, err)
-	}
-	seconds := int64(grace / time.Second)
-	if seconds <= 0 {
-		seconds = 30
-	}
-	if seconds < int64(ai.Spec.StopGraceSeconds) || ai.Spec.StopGraceSeconds == 0 {
-		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ai.Namespace, Name: ai.Name + "-0"}}
-		if err := k.c.Delete(ctx, pod, client.GracePeriodSeconds(seconds)); err != nil && !apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("delete pod %s: %w", pod.Name, err)
+	for {
+		ai, err := k.findDirect(ctx, instanceID)
+		if err != nil {
+			return nil, err
 		}
+		if IsSupersededSameOperation(attemptID, ai.Spec.AttemptID) {
+			return ai, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, ai.Spec.AttemptID)
+		}
+		patch := client.MergeFromWithOptions(ai.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		ai.Spec.Running, ai.Spec.AttemptID = false, attemptID
+		if err := k.c.Patch(ctx, ai, patch); err != nil {
+			if apierrors.IsConflict(err) {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				continue
+			}
+			if apierrors.IsNotFound(err) {
+				return nil, fmt.Errorf("%w: %s", ErrNotFound, instanceID)
+			}
+			return nil, fmt.Errorf("stop %s: %w", ai.Name, err)
+		}
+		seconds := int64(grace / time.Second)
+		if seconds <= 0 {
+			seconds = 30
+		}
+		if seconds < int64(ai.Spec.StopGraceSeconds) || ai.Spec.StopGraceSeconds == 0 {
+			if err := k.deleteStoppedPod(ctx, instanceID, ai.Namespace, ai.Name, seconds, attemptID); err != nil {
+				return nil, err
+			}
+		}
+		return ai, nil
 	}
-	return ai, nil
 }
 
-// Delete 删除 AgentInstance；前台级联删除保证它在 StatefulSet、Pod 与 PVC 都删除后才消失。已不存在时返回 nil。
-func (k *Cluster) Delete(ctx context.Context, instanceID string) error {
-	ai, err := k.Find(ctx, instanceID)
-	if errors.Is(err, ErrNotFound) {
-		return nil
+// WithdrawAttempt 通过直连 API 读取核对期望尝试编号、运行意图与乐观锁资源版本，撤回未调度的启动（StatefulSet 缩到 0，卷保留）：
+//   - 若实时 API 中当前资源已停止或已被更新的尝试（如新一次 Ensure）接替，即使本地 informer 缓存滞后也绝不覆盖新启动或误删新 Pod；
+//   - 显式删除旧 Pod 前先从直连 API 读取当前 Pod UID，再复核实时 CR 仍处于本次 withdrawAttemptID 且未恢复运行，并以 UID 前置条件约束 Delete。
+func (k *Cluster) WithdrawAttempt(ctx context.Context, instanceID, expectedAttemptID, resourceVersion, withdrawAttemptID string) (*v1alpha1.AgentInstance, bool, error) {
+	for {
+		ai, err := k.findDirect(ctx, instanceID)
+		if err != nil {
+			return nil, false, err
+		}
+		if !ai.Spec.Running && withdrawAttemptID != "" && ai.Spec.AttemptID == withdrawAttemptID {
+			if err := k.deleteWithdrawPod(ctx, instanceID, ai.Namespace, ai.Name, ai.Spec.StopGraceSeconds, withdrawAttemptID); err != nil {
+				return nil, true, err
+			}
+			return ai, false, nil
+		}
+		if ai.Spec.AttemptID != expectedAttemptID {
+			return ai, false, nil
+		}
+		base := ai.DeepCopy()
+		if resourceVersion != "" {
+			base.ResourceVersion = resourceVersion
+		}
+		patch := client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
+		ai.Spec.Running, ai.Spec.AttemptID = false, withdrawAttemptID
+		if err := k.c.Patch(ctx, ai, patch); err != nil {
+			if apierrors.IsConflict(err) {
+				resourceVersion = ""
+				continue
+			}
+			if apierrors.IsNotFound(err) {
+				return nil, false, fmt.Errorf("%w: %s", ErrNotFound, instanceID)
+			}
+			return nil, false, fmt.Errorf("withdraw %s (%s): %w", ai.Name, expectedAttemptID, err)
+		}
+		if err := k.deleteWithdrawPod(ctx, instanceID, ai.Namespace, ai.Name, ai.Spec.StopGraceSeconds, withdrawAttemptID); err != nil {
+			return nil, true, err
+		}
+		return ai, true, nil
 	}
-	if err != nil {
-		return err
+}
+
+func (k *Cluster) deleteWithdrawPod(ctx context.Context, instanceID, namespace, name string, stopGraceSeconds int32, withdrawAttemptID string) error {
+	seconds := int64(30)
+	if stopGraceSeconds > 0 && int64(stopGraceSeconds) < seconds {
+		seconds = int64(stopGraceSeconds)
 	}
-	if err := k.c.Delete(ctx, ai, client.PropagationPolicy(metav1.DeletePropagationForeground)); err != nil && !apierrors.IsNotFound(err) {
+	return k.deleteStoppedPod(ctx, instanceID, namespace, name, seconds, withdrawAttemptID)
+}
+
+func (k *Cluster) deleteStoppedPod(ctx context.Context, instanceID, namespace, name string, graceSeconds int64, expectedStoppedAttemptID string) error {
+	var initialUID types.UID
+	pinned := false
+	for {
+		pod := &corev1.Pod{}
+		if err := k.reader().Get(ctx, client.ObjectKey{Namespace: namespace, Name: name + "-0"}, pod); err != nil {
+			if apierrors.IsNotFound(err) {
+				return nil
+			}
+			return fmt.Errorf("get pod %s-0: %w", name, err)
+		}
+		if pod.DeletionTimestamp != nil {
+			return nil
+		}
+		if !pinned {
+			initialUID = pod.UID
+			pinned = true
+		} else if pod.UID != initialUID {
+			// 原目标 Pod 已消失并被同名新 Pod 替代：绝不触碰替代 Pod。
+			return nil
+		}
+
+		// 先取得待删 Pod 的 UID 与 ResourceVersion，再通过直连 API 确认 AgentInstance 仍停留在本次 expectedStoppedAttemptID（Running=false）：
+		// 根据线性一致性，任何属于后续新尝试（如 op.2）的替代 Pod 只能在 AgentInstance 离开 expectedStoppedAttemptID 之后创建，
+		// 同时叠加 UID + ResourceVersion 前置条件，确保真实 apiserver 与测试客户端都不会误删替代 Pod。
+		liveAI, err := k.findDirect(ctx, instanceID)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if liveAI.Spec.Running || (expectedStoppedAttemptID != "" && liveAI.Spec.AttemptID != expectedStoppedAttemptID) {
+			return nil
+		}
+
+		precond := client.Preconditions{}
+		if pod.UID != "" {
+			uid := pod.UID
+			precond.UID = &uid
+		}
+		if pod.ResourceVersion != "" {
+			rv := pod.ResourceVersion
+			precond.ResourceVersion = &rv
+		}
+		target := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name + "-0"}}
+		err = k.c.Delete(ctx, target, client.GracePeriodSeconds(graceSeconds), precond)
+		if err == nil || apierrors.IsNotFound(err) {
+			return nil
+		}
+		if apierrors.IsConflict(err) {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		return fmt.Errorf("delete pod %s-0: %w", name, err)
+	}
+}
+
+// Delete 经直连 API 查找并按尝试序号保护地删除 AgentInstance：
+//   - 若实时 CR 已属于同一操作的更高命令序号（例如重建已进入新一轮 Ensure），返回 ErrAttemptSuperseded 保护新一代 CR 与 PVC；
+//   - 删除请求携带已核对的 UID 与 ResourceVersion 前置条件（前台级联删除保证 StatefulSet、Pod 与 PVC 都删除后才消失），发生冲突时重新读取判断。
+//
+// 已不存在时返回 nil。
+func (k *Cluster) Delete(ctx context.Context, instanceID, attemptID string) error {
+	for {
+		ai, err := k.findDirect(ctx, instanceID)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if IsSupersededSameOperation(attemptID, ai.Spec.AttemptID) {
+			return fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, ai.Spec.AttemptID)
+		}
+		precond := client.Preconditions{}
+		if ai.UID != "" {
+			uid := ai.UID
+			precond.UID = &uid
+		}
+		if ai.ResourceVersion != "" {
+			rv := ai.ResourceVersion
+			precond.ResourceVersion = &rv
+		}
+		err = k.c.Delete(ctx, ai, client.PropagationPolicy(metav1.DeletePropagationForeground), precond)
+		if err == nil || apierrors.IsNotFound(err) {
+			return nil
+		}
+		if apierrors.IsConflict(err) {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
 		return fmt.Errorf("delete %s: %w", ai.Name, err)
 	}
-	return nil
 }
 
 // WaitResult 等待 AgentInstance 回报 attemptID 的结果，直到 ctx 结束。progress 非空时，期望状态仍是这次尝试、结果未定时
@@ -263,7 +568,7 @@ func (k *Cluster) WaitResult(ctx context.Context, instanceID, attemptID string, 
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return Result{}, err
 		}
-		if ai != nil && ai.Status.ObservedAttemptID == attemptID && settled(ai.Spec, ai.Status.Phase) {
+		if ai != nil && ai.Spec.AttemptID == attemptID && ai.Status.ObservedAttemptID == attemptID && settled(ai.Spec, ai.Status.Phase) {
 			return Result{Phase: ai.Status.Phase, Message: ai.Status.Message}, nil
 		}
 		if ai != nil && progress != nil && ai.Spec.AttemptID == attemptID {
@@ -277,12 +582,36 @@ func (k *Cluster) WaitResult(ctx context.Context, instanceID, attemptID string, 
 	}
 }
 
-// WaitGone 等待 AgentInstance 被删除。
+// WaitStopped 经直连 API 等待 Stop 或撤回指令对应的尝试结算，或确认 AgentInstance 在真实 apiserver 中确已消失
+// （绕过滞后或尚未同步的 informer 缓存，防止缓存未命中时误报 Stopped，并同时要求 Spec.AttemptID 匹配）。
+func (k *Cluster) WaitStopped(ctx context.Context, instanceID, attemptID string) (Result, error) {
+	t := time.NewTicker(pollInterval)
+	defer t.Stop()
+	for {
+		ai, err := k.findDirect(ctx, instanceID)
+		if errors.Is(err, ErrNotFound) {
+			return Result{Phase: v1alpha1.PhaseStopped}, nil
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		if (attemptID == "" || ai.Spec.AttemptID == attemptID) && ai.Status.ObservedAttemptID == attemptID && settled(ai.Spec, ai.Status.Phase) {
+			return Result{Phase: ai.Status.Phase, Message: ai.Status.Message}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+// WaitGone 经直连 API 等待 AgentInstance 被删除。
 func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
 	for {
-		if _, err := k.Find(ctx, instanceID); errors.Is(err, ErrNotFound) {
+		if _, err := k.findDirect(ctx, instanceID); errors.Is(err, ErrNotFound) {
 			return nil
 		} else if err != nil {
 			return err
@@ -297,8 +626,21 @@ func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 
 // Find 按实例 ID 标签查找 AgentInstance（Stop / Delete 消息不带租户与项目，因此跨命名空间查找）。
 func (k *Cluster) Find(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {
+	return findByLabel(ctx, k.c, instanceID)
+}
+
+// FindDirect 绕过 informer 缓存直连 apiserver 按实例 ID 标签查找 AgentInstance。
+func (k *Cluster) FindDirect(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {
+	return k.findDirect(ctx, instanceID)
+}
+
+func (k *Cluster) findDirect(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {
+	return findByLabel(ctx, k.reader(), instanceID)
+}
+
+func findByLabel(ctx context.Context, r client.Reader, instanceID string) (*v1alpha1.AgentInstance, error) {
 	list := &v1alpha1.AgentInstanceList{}
-	if err := k.c.List(ctx, list, client.MatchingLabels{LabelInstance: instanceID}); err != nil {
+	if err := r.List(ctx, list, client.MatchingLabels{LabelInstance: instanceID}); err != nil {
 		return nil, fmt.Errorf("find %s: %w", instanceID, err)
 	}
 	if len(list.Items) == 0 {

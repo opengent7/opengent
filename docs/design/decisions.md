@@ -1,10 +1,27 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-12-01（D-117：T3 Code 基线更新到上游 main `2bc37d9718`）。此前 2026-11-30（D-116：T3 Code 基线更新到上游 main `571203911c`（v0.1.13））。此前 2026-11-27（D-115：容量等待、取消与更细的容量估算；同日 D-114：项目托管云主机的规划边界与休眠历史的数据归属）。此前 2026-11-26（D-113：T3 Code 基线更新到上游 main `b972842270`（v0.1.12），补回 t3code#90 丢失的上游修复，遥测改为设置开关、默认关闭；平台发布 v0.1.12）。此前 2026-11-21（D-109：T3 Code 基线更新到上游 main `e7b1b88bef`；同日 D-108：桌面本地模式临时开放 T3 Connect）。此前 2026-11-20（D-107：T3 Code 基线更新到上游 main `c7157d376d`，补记 t3code#79 的合并祖先）。此前 2026-11-19（D-106：Admin Web 首屏体积、语言分包与 axe 检查；同日 D-105：OpenTelemetry 标为未实现；CI 增加竞态检测与 govulncheck，不可信输入的解析加模糊测试；同日 D-104：T3 Code 基线更新到上游 main `6fd14f46d6`；同时带入 macOS 启动器 UUID 与完整签名修复）。此前 2026-11-17（D-103：T3 Code 基线更新到上游正式标签 `v0.1.10`）。此前 2026-11-13（D-102：T3 Code 基线更新到上游 main `afff0d3efe`；同日 D-101 落地：v0.1.7 已发布，发布后 SSH 节点地址复核完成）。此前 2026-11-07（D-101：版本号跟随 T3 Code 基线，首个发布 v0.1.7；同日 D-100：M6 收尾）。此前 2026-11-06（D-099：ChatGPT 订阅账户暂缓；同日 D-098：取消成员自助 SSH 机器，本地模式经模型 API Key 使用平台模型；同日 D-097：CI 提速；同日 D-096：模型网关的第一个订阅供应商是 ChatGPT）。此前 2026-11-05（D-095：模型网关首版只支持 API Key 供应商，验收后默认开启）。此前 2026-11-05（D-094：T3 Code 基线更新到上游 main `bb4afa5425`）。此前 2026-11-04（D-093：平台不为成员代为连接 SSH 主机；同日 D-092：成员 SSH 机器的连接信息只在客户端本地、停用冻结与删除即清理、规格开关）。此前 2026-11-02（D-091：成员自助 SSH 机器的所有权与冻结语义）。此前 2026-10-30（D-090：Perplexity SPACE 的 Runtime 镜像发布到 Docker Hub 公开仓库）。此前 2026-10-29（D-089：Vercel 不作为 M7 验收项）。此前 2026-10-28（D-088：E2B 云不启用 egress=platform）。此前 2026-10-26（基线提交 3fe1e41f；D-087：桌面自签名方案完成；其余决策保留原核对记录）。此前 2026-10-26（D-086：隔离 domain 的 HTTP 传递依赖）。此前 2026-10-25（D-085：有状态 continuation 的绑定与 D-076 白名单的扩展）。此前 2026-10-24（D-084：第 90–155 项按 D-083 实施；同日 D-083：有替代做法的行为做成管理员开关；同日 D-082：模型网关插件目录）。此前 2026-10-23（D-081：自定义镜像的构建方案、仓库与规范形式）
+> 最后核对：2026-12-03（基线提交 13de2009；D-119：默认自带与测试用 PostgreSQL 升级为 18；D-118：实例环境 ID 平台分配、描述符证据确认与两阶段发布闸门）。此前 2026-12-01（D-117：T3 Code 基线更新到上游 main `2bc37d9718`）。此前 2026-11-30（D-116：T3 Code 基线更新到上游 main `571203911c`（v0.1.13））。此前 2026-11-27（D-115：容量等待、取消与更细的容量估算；同日 D-114：项目托管云主机的规划边界与休眠历史的数据归属）。此前 2026-11-26（D-113：T3 Code 基线更新到上游 main `b972842270`（v0.1.12），补回 t3code#90 丢失的上游修复，遥测改为设置开关、默认关闭；平台发布 v0.1.12）。此前 2026-11-21（D-109：T3 Code 基线更新到上游 main `e7b1b88bef`；同日 D-108：桌面本地模式临时开放 T3 Connect）。此前 2026-11-20（D-107：T3 Code 基线更新到上游 main `c7157d376d`，补记 t3code#79 的合并祖先）。此前 2026-11-19（D-106：Admin Web 首屏体积、语言分包与 axe 检查；同日 D-105：OpenTelemetry 标为未实现；CI 增加竞态检测与 govulncheck，不可信输入的解析加模糊测试；同日 D-104：T3 Code 基线更新到上游 main `6fd14f46d6`；同时带入 macOS 启动器 UUID 与完整签名修复）。此前 2026-11-17（D-103：T3 Code 基线更新到上游正式标签 `v0.1.10`）。此前 2026-11-13（D-102：T3 Code 基线更新到上游 main `afff0d3efe`；同日 D-101 落地：v0.1.7 已发布，发布后 SSH 节点地址复核完成）。此前 2026-11-07（D-101：版本号跟随 T3 Code 基线，首个发布 v0.1.7；同日 D-100：M6 收尾）。此前 2026-11-06（D-099：ChatGPT 订阅账户暂缓；同日 D-098：取消成员自助 SSH 机器，本地模式经模型 API Key 使用平台模型；同日 D-097：CI 提速；同日 D-096：模型网关的第一个订阅供应商是 ChatGPT）。此前 2026-11-05（D-095：模型网关首版只支持 API Key 供应商，验收后默认开启）。此前 2026-11-05（D-094：T3 Code 基线更新到上游 main `bb4afa5425`）。此前 2026-11-04（D-093：平台不为成员代为连接 SSH 主机；同日 D-092：成员 SSH 机器的连接信息只在客户端本地、停用冻结与删除即清理、规格开关）。此前 2026-11-02（D-091：成员自助 SSH 机器的所有权与冻结语义）。此前 2026-10-30（D-090：Perplexity SPACE 的 Runtime 镜像发布到 Docker Hub 公开仓库）。此前 2026-10-29（D-089：Vercel 不作为 M7 验收项）。此前 2026-10-28（D-088：E2B 云不启用 egress=platform）。此前 2026-10-26（基线提交 3fe1e41f；D-087：桌面自签名方案完成；其余决策保留原核对记录）。此前 2026-10-26（D-086：隔离 domain 的 HTTP 传递依赖）。此前 2026-10-25（D-085：有状态 continuation 的绑定与 D-076 白名单的扩展）。此前 2026-10-24（D-084：第 90–155 项按 D-083 实施；同日 D-083：有替代做法的行为做成管理员开关；同日 D-082：模型网关插件目录）。此前 2026-10-23（D-081：自定义镜像的构建方案、仓库与规范形式）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-119 默认自带与集成测试 PostgreSQL 升级为 `postgres:18-alpine`，外部库继续兼容 ≥ 15（2026-12-03，有效）
+
+- 背景：仓库内 Compose、Helm 自带数据库、集成测试（`storetest` / `store_integration_test.go`）与模型网关升级脚本此前停留在 `postgres:16-alpine`；PostgreSQL 18 已趋成熟（18.7），而 PostgreSQL 19 刚发布 `.0`。
+- 决策：
+  - Compose（`deploy/compose/docker-compose.yml`）、Helm Chart（`deploy/helm/opengent/values.yaml` 与 `templates/postgresql.yaml`）、集成测试与升级脚本默认镜像统一升级为 `postgres:18-alpine`。
+  - 适配 PostgreSQL 18+ 官方镜像的卷布局：挂载 `/var/lib/postgresql`，沿用镜像默认的版本化 `PGDATA=/var/lib/postgresql/18/docker`（天然避开 PVC 根目录 `lost+found`）。
+  - 外部数据库最低兼容基线保持 PostgreSQL ≥ 15（`AGENTS.md §3.1`）；集成测试支持通过 `OPENGENT_TEST_PG_IMAGE` 覆盖镜像版本以便按需回归旧版本。已有自带 PG 16 持久化卷的升级须经逻辑导出/导入迁移，不得原地跨大版本挂载。
+
+## D-118 实例环境 ID 由平台按实例 ID 派生，经描述符确认后按发布闸门开放（2026-12-01，有效）
+
+- 背景：`plan-client-instance-environment` 第二期需要让客户端在连接实例之前就知道实例对应的 T3 `environmentId` 与实例入口 URL，同时防止存量旧镜像、热恢复的旧沙箱或滚动升级期间仍把被动访问当作唤醒触发器的旧版服务端与第二期客户端混用。
+- 决策：
+  - 身份派生：每个实例的 `environment_id` 由平台用固定命名空间 UUID 与 `ins_…` 计算 UUIDv5（`internal/pkg/envid`），创建即确定且不占存储列；`og-init` 在每次启动 T3 前将其原子写入 `~/.t3/userdata/environment-id`（`/home/agent/.t3/userdata/environment-id`）。
+  - 描述符证据确认：实例每次进入 `running` 都重置 `environment_id_status = confirming` 并记录本次运行标识；控制面经 `Provider.Dial` 与 mTLS 读取实例描述符（`/.well-known/t3/environment`），仅在同一运行标识下将结果写为 `applied`（匹配）或 `outdated`（旧镜像未读取该文件）。`complete` 下每 5 分钟分批补采仍为 `confirming` 的运行实例。
+  - 两阶段发布闸门：`platform_settings.environment_id_rollout` 默认为 `pending`，此时所有 API、SSE 与幂等缓存重放一律返回 `environment_id_status=confirming`、`environment_id_pending=true`，写回丢弃，第二期客户端不会发起被动连接。仅当步骤 6（worker、Gateway 与配对 API 支持被动访问不唤醒）全部部署并排空旧流量与作业后，才由运维执行 `opengent-server rollout environment-id complete`（重置全部非 `purged` 实例并广播 `resync`）。
+  - 兼容与回滚边界：SDK 将三个环境 ID 字段作为可选字段解析，要求显式 `status == applied && pending == false` 才视为已采用，兼容省略新字段的 N−1 服务端。切回 `pending` 仅停止对外暴露 `applied`，不使不支持被动访问不唤醒的旧版本成为安全回滚目标。
 
 ## D-117 T3 Code 基线更新到上游 main `2bc37d9718`（2026-12-01，有效）
 

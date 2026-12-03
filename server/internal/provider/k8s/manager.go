@@ -61,7 +61,7 @@ func RunPlatformReconciler(ctx context.Context, cfg *rest.Config, leaderNamespac
 	if err != nil {
 		return fmt.Errorf("create manager: %w", err)
 	}
-	if err := (&Reconciler{Client: mgr.GetClient(), ScheduleTimeout: scheduleTimeout}).SetupWithManager(mgr); err != nil {
+	if err := (&Reconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), ScheduleTimeout: scheduleTimeout}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	// 自定义镜像构建（CI7a）：可选，独立的缓存与控制器；集群没有 CRD、构建命名空间或权限时不监视 ImageBuild，具备后

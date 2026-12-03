@@ -1,6 +1,7 @@
 -- 模型网关虚拟 Key（P1，plan-model-gateway-plugins.md §5.3）。除 LocateModelVirtualKey 外都在租户作用域内执行，WHERE 带 tenant_id。
 
 -- name: LocateModelVirtualKey :one
+-- scope: credential 模型网关鉴权第一段按虚拟 Key ID 定位所属租户。
 -- 鉴权第一段（plan §5.3）：Gateway 在一次只读的平台作用域短事务中按 Key ID 等值定位所属租户。只返回 id 与 tenant_id，
 -- 不读取哈希、限制或任何其他租户资源；不提供列表、模糊或可选过滤。定位命中不代表认证成功。
 SELECT id, tenant_id FROM model_virtual_keys WHERE id = sqlc.arg('id');

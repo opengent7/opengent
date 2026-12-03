@@ -71,6 +71,8 @@ export function LlmBackendCostsView({
     search.bc_cursor,
     (cursor) => onSearch({ ...search, view: "llm", llm_view: "backend_costs", bc_cursor: cursor }),
     costs.data?.next_page_token,
+    costs.isPlaceholderData,
+    { list: "llm_backend_costs", tenant: access.tenant.id, ...range },
   );
   const dash = "—";
   const amount = (value: string | undefined, unit: Unit) => {

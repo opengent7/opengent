@@ -486,6 +486,26 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 		if err := json.Unmarshal(n.Cluster, &cluster); err != nil {
 			return gen.Node{}, err
 		}
+		if cluster.NodesTruncated == nil && cluster.Nodes != nil && len(*cluster.Nodes) >= 500 {
+			truncated := true
+			cluster.NodesTruncated = &truncated
+		}
+		isTruncated := cluster.NodesTruncated != nil && *cluster.NodesTruncated
+		if !isTruncated && cluster.Nodes != nil {
+			if cluster.NodeCount == nil {
+				total := len(*cluster.Nodes)
+				cluster.NodeCount = &total
+			}
+			if cluster.ReadyNodeCount == nil {
+				ready := 0
+				for _, cn := range *cluster.Nodes {
+					if cn.Ready {
+						ready++
+					}
+				}
+				cluster.ReadyNodeCount = &ready
+			}
+		}
 		out.Cluster = &cluster
 	}
 	return out, nil

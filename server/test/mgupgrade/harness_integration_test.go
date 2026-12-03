@@ -210,7 +210,7 @@ func (h *harness) caFingerprintCert() *x509.Certificate {
 	return c
 }
 
-// --- 平台 API ---
+// 平台 API
 
 var plainClient = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil}}
 
@@ -287,7 +287,7 @@ func (a api) login(email, pass string) string {
 	return a.must(http.StatusOK, http.MethodPost, "/auth/login", map[string]any{"email": email, "password": pass}, "", "").str("access_token")
 }
 
-// --- 数据库（表所有者 / 超级用户连接，绕过 RLS，只用于准备与核对） ---
+// 数据库（表所有者 / 超级用户连接，绕过 RLS，只用于准备与核对）
 
 type sqlDB struct {
 	t   *testing.T

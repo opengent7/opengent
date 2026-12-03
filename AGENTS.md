@@ -245,7 +245,7 @@ Admin Web 与用户客户端（T3 Code 私有镜像）保持**同一套技术栈
 
 | 关注点 | 选型（版本跟随 t3code 的 pnpm catalog） |
 | --- | --- |
-| 包管理 / 运行时 | pnpm 11、Node.js 26(可以使用nvm use v26.13.1) |
+| 包管理 / 运行时 | 主仓 workspace（`admin-web`、`sdk/typescript`）使用 pnpm 11（`11.10.0`）；`t3code/` 子模块使用 pnpm 12（`12.14.0`）；Node.js 26（`nvm use v26.13.1`） |
 | 构建 / 开发 / 测试 / Lint / 格式化 | **Vite+**（`vp dev` / `vp build` / `vp test` / `vp lint` / `vp fmt`），底层 Vite + Vitest + Oxlint |
 | 语言 | TypeScript（strict），React 19 + React Compiler（`babel-plugin-react-compiler`） |
 | 样式 | Tailwind CSS v4（`@tailwindcss/vite`，CSS-first 配置，无 `tailwind.config.js`） |
@@ -355,7 +355,7 @@ admin-web/
 - 语言决定顺序：用户设置 → 租户默认 → 浏览器 `navigator.language` → `zh-CN`。
 - **后端**：错误 `message`、邮件、站内通知按 `Accept-Language`（或用户设置）本地化，用 `nicksnyder/go-i18n/v2`，文案放在 `server/internal/i18n/locales/*.toml`；错误 `code` 永远不翻译。
 - 新增 key 时必须同时补齐 `zh-CN` 与 `en-US`；CI 检查 key 一致性。
-- 用户客户端（t3code）的翻译范围按需求文档 §11.8 的结论执行，P0 只翻译 OpenGent 新增的界面。
+- 用户客户端（t3code）已接入上游与 OpenGent 共用的 i18n（`zh-CN` / `en-US`），语言设置在"设置 → 通用 → 显示"与平台账号设置中同步生效（需求文档 §11.8、D-113）。
 
 ---
 

@@ -1,9 +1,7 @@
 //go:build integration
 
-// 自定义镜像的管理开关（产品负责人 2026-10-24，待确认第 41、42、50、52、57、64、65、76、77、78 项；第 88 项见
-// target_k8s_credential_integration_test.go）：每个开关的默认值（已确认的行为）与替代做法、平台下限、权限与跨租户、审计，以及
-// 已保存 JSON 的宽松读取。构建产物用 SQL 写入成功的构建记录模拟，节点为模拟节点（与 custom_image_instance_integration_test.go
-// 相同）；在线验证使用 CI4 的构建机替身。
+// 自定义镜像管理开关集成测试：覆盖每个开关的默认值与替代行为、平台下限、权限与跨租户、审计，以及
+// 已保存 JSON 的宽松读取。构建产物用 SQL 写入成功的构建记录模拟，节点为模拟节点；在线验证使用构建机替身。
 package test
 
 import (
@@ -43,7 +41,7 @@ func preserveImageBuildSettings(t *testing.T) {
 	})
 }
 
-// imageSettingsClient 修改平台镜像构建设置：在当前设置上覆盖给出的字段。
+// setImageBuildSwitches 修改平台镜像构建设置：在当前设置上覆盖给出的字段。
 func setImageBuildSwitches(t *testing.T, c *client, super string, fields map[string]any) response {
 	t.Helper()
 	cur := c.do(http.MethodGet, "/platform/image-build-settings", nil, bearer(super))
@@ -70,7 +68,7 @@ func TestImageSwitchesPolicyAndSettings(t *testing.T) {
 	hA := tenantHeader(w.slugA)
 	policyPath := "/tenants/" + w.slugA + "/image-policy"
 
-	// ---- 默认值：已确认的行为；项目管理员可读，成员不可读，其他租户 404。
+	// 默认值：项目管理员可读，成员不可读，其他租户 404。
 	r := c.do(http.MethodGet, policyPath, nil, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	require.Equal(t, true, r.body["build_before_approval"])
@@ -87,7 +85,7 @@ func TestImageSwitchesPolicyAndSettings(t *testing.T) {
 	expect(t, c.do(http.MethodGet, policyPath, nil, bearer(w.auditorA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, policyPath, nil, bearer(w.memberB)), http.StatusNotFound, "NOT_FOUND")
 
-	// ---- 修改不受平台限制的开关；旧客户端省略开关时保持当前值。
+	// 修改不受平台限制的开关；旧客户端省略开关时保持当前值。
 	alt := map[string]any{
 		"build_before_approval": false, "secret_scan_scope": "files_only", "require_tenant_image_verification": true,
 		"upgrade_when_image_not_ready": "wait", "revision_rollout": "when_idle", "verification_mode": "every_build", "blocked_runtime_grace_hours": 6,
@@ -110,7 +108,7 @@ func TestImageSwitchesPolicyAndSettings(t *testing.T) {
 	require.Equal(t, 1, f2count(t, `SELECT count(*) FROM audit_logs WHERE action = 'setTenantImagePolicy' AND resource_id = $1
 	    AND params_digest->>'secret_scan_scope' = 'files_only' AND params_digest->'previous'->>'secret_scan_scope' = 'files_env_run'`, w.tenantA))
 
-	// ---- 平台下限：never、stay、超过上限的等待时长被拒绝（details.field / floor）；无效取值 INVALID_ARGUMENT。
+	// 平台下限：never、stay、超过上限的等待时长被拒绝（details.field / floor）；无效取值 INVALID_ARGUMENT。
 	for _, tc := range []struct {
 		field string
 		value any
@@ -140,7 +138,7 @@ func TestImageSwitchesPolicyAndSettings(t *testing.T) {
 	require.Equal(t, "never", r.str("verification_mode"), "the saved tenant value is kept")
 	require.Equal(t, map[string]any{"verification_mode": "first_build_per_revision", "blocked_runtime_action": "fallback", "blocked_runtime_grace_hours": float64(24)}, r.body["effective_switches"])
 
-	// ---- 已保存 JSON 的宽松读取：未知键忽略，已知开关的未知取值取默认值（较新版本写入、回退后仍能读取）。
+	// 已保存 JSON 的宽松读取：未知键忽略，已知开关的未知取值取默认值（较新版本写入、回退后仍能读取）。
 	f2exec(t, `UPDATE tenants SET image_policy = image_policy || '{"verification_mode":"sampled","future_switch":{"x":1},"revision_rollout":"canary"}'::jsonb WHERE id = $1`, w.tenantA)
 	f2exec(t, `UPDATE platform_settings SET image_build = image_build || '{"super_admin_tenant_image_access":"deny_all","future":1,"node_image_gc":{"max_cache_gib":30}}'::jsonb WHERE id = 'default'`)
 	r = c.do(http.MethodGet, policyPath, nil, bearer(w.adminA))
@@ -153,7 +151,7 @@ func TestImageSwitchesPolicyAndSettings(t *testing.T) {
 	require.Equal(t, "full", s.str("super_admin_tenant_image_access"))
 	require.Equal(t, map[string]any{"min_idle_minutes": float64(60), "max_idle_hours": float64(168), "max_cache_gib": float64(30), "rootfs_unreferenced_hours": float64(24)}, s.body["node_image_gc"])
 
-	// ---- 平台设置：省略开关保持当前值；无效的回收阈值拒绝；租户管理员 403；修改写审计。
+	// 平台设置：省略开关保持当前值；无效的回收阈值拒绝；租户管理员 403；修改写审计。
 	expect(t, setImageBuildSwitches(t, c, w.super, map[string]any{"audit_registry_tokens": true, "notify_existing_k8s_warnings": true}), http.StatusOK, "")
 	legacy := map[string]any{}
 	for k, v := range s.body {
@@ -174,7 +172,7 @@ func TestImageSwitchesPolicyAndSettings(t *testing.T) {
 	require.GreaterOrEqual(t, f2count(t, `SELECT count(*) FROM audit_logs WHERE action = 'updateImageBuildSettings'
 	    AND params_digest->'settings'->>'audit_registry_tokens' = 'true'`), 1)
 
-	// ---- 第 64 项：超级管理员在租户视图中只读。默认 full 与租户管理员相同。
+	// 超级管理员在租户视图中只读；默认 full 与租户管理员相同。
 	spec := map[string]any{"version": 1, "apt": []string{"jq"}}
 	r = c.do(http.MethodPost, "/custom-images", map[string]any{"key": "super-full", "name": "S", "spec": spec}, bearer(w.super), hA)
 	expect(t, r, http.StatusCreated, "")
@@ -237,7 +235,7 @@ func TestImageSwitchesSpecAndApproval(t *testing.T) {
 		f2exec(t, `UPDATE custom_image_builds SET status = 'cancelled', finished_at = now() WHERE tenant_id = $1 AND status = 'queued'`, w.tenantA)
 	})
 
-	// ---- 第 52 项：默认检测环境变量值与构建命令；files_only 时只检测文件内容。
+	// 默认检测环境变量值与构建命令；files_only 时只检测文件内容。
 	secretSpec := map[string]any{
 		"version": 1, "env": map[string]any{"MIRROR_URL": "https://user:pass@mirror.example.com/simple"},
 		"run": []string{"curl -fsSL https://deploy:hunter2@example.com/tool.tgz -o /opt/tool.tgz"},
@@ -268,7 +266,7 @@ func TestImageSwitchesSpecAndApproval(t *testing.T) {
 		"version": 1, "env": map[string]any{"MIRROR_URL": "https://user:pass@mirror.example.com/simple"}, "apt": []string{"git"},
 	}}, bearer(w.adminA), hA), http.StatusBadRequest, "IMAGE_SPEC_INVALID")
 
-	// ---- 第 50 项：项目管理员提交的修订待审批；默认审批前可以构建。
+	// 项目管理员提交的修订待审批；默认审批前可以构建。
 	r = c.do(http.MethodPost, "/custom-images", map[string]any{"key": "proj", "name": "Proj", "project_id": w.p2, "spec": map[string]any{"version": 1, "apt": []string{"git"}}}, bearer(w.memberA), hA)
 	expect(t, r, http.StatusCreated, "")
 	proj := r.str("id")
@@ -333,7 +331,7 @@ func TestImageSwitchesVerification(t *testing.T) {
 		return waitBuild(r.str("id"))
 	}
 
-	// ---- 第 65 项：租户公用镜像没有验证项目。默认跳过在线验证；开启"必须验证"后构建被拒绝，修订不能发布。
+	// 租户公用镜像没有验证项目：默认跳过在线验证；开启"必须验证"后构建被拒绝，修订不能发布。
 	img := c.do(http.MethodPost, "/custom-images", map[string]any{"key": "tw", "name": "TW", "spec": map[string]any{"version": 1, "apt": []string{"jq"}}}, bearer(w.adminA), hA).str("id")
 	r := build(w.adminA, img)
 	require.Equal(t, domain.BuildSucceeded, r.str("status"))
@@ -349,7 +347,7 @@ func TestImageSwitchesVerification(t *testing.T) {
 	// 已判定的构建不变（与扫描策略相同，只对之后判定的构建生效）：之前跳过验证的修订仍可发布。
 	expect(t, c.do(http.MethodPost, "/custom-images/"+img+":publish", map[string]any{"revision": 1}, bearer(w.adminA), hA), http.StatusOK, "")
 
-	// ---- 第 42 项：never（平台下限允许时）不做在线验证；项目自用镜像默认会验证。
+	// never（平台下限允许时）不做在线验证；项目自用镜像默认会验证。
 	expect(t, c.do(http.MethodPut, policyPath, imagePolicyBody(map[string]any{"require_tenant_image_verification": false, "verification_mode": "never"}), bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, setImageBuildSwitches(t, c, w.super, map[string]any{"verification_min_mode": "never"}), http.StatusOK, "")
 	expect(t, c.do(http.MethodPut, policyPath, imagePolicyBody(map[string]any{"require_tenant_image_verification": false, "verification_mode": "never"}), bearer(w.adminA)), http.StatusOK, "")
@@ -396,7 +394,7 @@ func TestImageSwitchesInstances(t *testing.T) {
 	f.seedBuild(img, 1, rtA)
 	f.publish(img, 1)
 
-	// ---- 第 77 项：项目默认镜像存在时，成员默认不能显式选择标准镜像；管理员可以；项目开启后成员可以。
+	// 项目默认镜像存在时，成员默认不能显式选择标准镜像；管理员可以；项目开启后成员可以。
 	expect(t, c.do(http.MethodPatch, "/projects/"+w.p1, map[string]any{"default_custom_image_id": img}, bearer(w.adminA), hA), http.StatusOK, "")
 	r := f.create(w.memberA, w.p1, map[string]any{"use_standard_image": true, "target_id": target})
 	expect(t, r, http.StatusForbidden, "PERMISSION_DENIED")
@@ -436,7 +434,7 @@ func TestImageSwitchesInstances(t *testing.T) {
 	expect(t, r, http.StatusAccepted, "")
 	f.discard(r)
 
-	// ---- 第 76 项：:upgrade 时镜像在目标版本上没有构建。默认 IMAGE_NOT_READY；wait 时记为待生效并排队构建，不重启。
+	// :upgrade 时镜像在目标版本上没有构建：默认 IMAGE_NOT_READY；wait 时记为待生效并排队构建，不重启。
 	r = f.create(w.memberA, w.p1, map[string]any{"custom_image_id": img, "target_id": target})
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
@@ -465,7 +463,7 @@ func TestImageSwitchesInstances(t *testing.T) {
 		return got.str("state") == "running" && got.str("runtime_version_id") == rtB && got.body["pending_runtime_version_id"] == nil
 	})
 
-	// ---- 第 78 项：修订发布的 when_idle。运行中的实例空闲且构建就绪时由周期任务重启生效；活跃时不打断。
+	// 修订发布的 when_idle：运行中的实例空闲且构建就绪时由周期任务重启生效；活跃时不打断。
 	expect(t, c.do(http.MethodPost, "/custom-images/"+img+"/revisions", map[string]any{"spec": map[string]any{"version": 1, "apt": []string{"jq", "git"}}}, bearer(w.adminA), hA), http.StatusCreated, "")
 	build2, _ := f.seedBuild(img, 2, rtB)
 	expect(t, c.do(http.MethodPost, "/custom-images/"+img+":publish", map[string]any{"revision": 2, "rollout": "when_idle"}, bearer(w.adminA), hA), http.StatusOK, "")
@@ -510,7 +508,7 @@ func TestImageSwitchesInstances(t *testing.T) {
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM audit_logs WHERE action = 'publishCustomImage' AND resource_id = $1 AND params_digest->>'rollout' = 'when_idle' AND params_digest->>'revision' = '3'`, img))
 	expect(t, c.do(http.MethodPost, "/custom-images/"+img+":publish", map[string]any{"revision": 3, "rollout": "sometime"}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// ---- 第 78 项：节点回收阈值经隧道下发（默认值，修改后下发新值）。
+	// 节点回收阈值经隧道下发（默认值，修改后下发新值）。
 	syncer := service.NewNodeSettingsSyncer(db, lp.built.Lifecycle.Controller, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	gcOf := func() map[string]int64 {
 		ns := node.nodeSettings.Load()

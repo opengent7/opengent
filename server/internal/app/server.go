@@ -853,6 +853,7 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 	opts.SandboxLimits = router.LimitsFor
 	opts.SandboxCapabilities = router.CapabilitiesOf
 	opts.SandboxShape = router.ShapeMismatch
+	opts.DrainV2Only = cfg.Lifecycle.DrainV2Only
 	c = lifecycle.NewController(opts)
 	workers := cfg.Lifecycle.Workers
 	if workers <= 0 {

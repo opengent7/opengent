@@ -77,13 +77,18 @@ const (
 	ReasonHostFirewallUnhealthy = "HOST_FIREWALL_UNHEALTHY"
 	// ReasonInstanceClassDeleted 表示实例尚未放置时其规格已被删除。
 	ReasonInstanceClassDeleted = "INSTANCE_CLASS_DELETED"
+	// ReasonPoolGrantRevoked 表示实例所在的平台资源池机器已撤销对当前租户的分配，不能再次在该机器上启动或唤醒（M6 R）。
+	ReasonPoolGrantRevoked = "POOL_GRANT_REVOKED"
 	// ReasonRegistrySecretForbidden：K8s 集群内组件不能写入实例命名空间的 og-registry 拉取 Secret（见 provider.CodeRegistrySecretForbidden）。
 	ReasonRegistrySecretForbidden = provider.CodeRegistrySecretForbidden
 	// ReasonImagePrepareFailed：沙箱平台为实例镜像准备镜像副本 / snapshot / 模板失败（见 provider.CodeImagePrepareFailed）。
 	ReasonImagePrepareFailed = provider.CodeImagePrepareFailed
 )
 
-var errInstanceClassDeleted = errors.New("instance class deleted")
+var (
+	errInstanceClassDeleted = errors.New("instance class deleted")
+	errPoolGrantRevoked     = errors.New("pool target grant revoked")
+)
 
 // errNoCustomImageSandbox 表示自有机器没有容量，而可用的沙箱目标都不能运行实例的自定义镜像（驱动不支持或架构不同，M7-8）。
 var errNoCustomImageSandbox = fmt.Errorf("%w: no sandbox target can run this custom image", domain.ErrNoCapacity)
@@ -169,6 +174,8 @@ type Options struct {
 	PollInterval time.Duration
 	// IdleCheckInterval 是空闲休眠检查的间隔，默认 1 分钟（需求文档 §5.3.1）。
 	IdleCheckInterval time.Duration
+	// DrainV2Only 开启回滚排空模式：仅启动 QueueOperationV2 worker，不注册周期清扫也不消费 default 队列。
+	DrainV2Only bool
 }
 
 // ReclaimSweeper 对长期未用的实例发提醒并发起回收（M4 R1，由 service 层实现策略判定）。
@@ -201,10 +208,10 @@ type SandboxSessionSweeper interface {
 	SweepSessions(ctx context.Context, now time.Time) error
 }
 
-// SetSandboxSessionSweeper 设置会话上限前的计划内重启（应用组装时注入）。
+// SetSandboxSessionSweeper 设置会话上限前的计划内重启。
 func (c *Controller) SetSandboxSessionSweeper(s SandboxSessionSweeper) { c.sandboxSessions = s }
 
-// IdleSweeper 检查空闲的运行中实例并发起休眠（L3，由 service 层实现生命周期策略的判定）。
+// IdleSweeper 检查空闲的运行中实例并发起休眠。
 type IdleSweeper interface {
 	SweepIdle(ctx context.Context, now time.Time) error
 }
@@ -248,46 +255,46 @@ type Controller struct {
 	hibernateGrace func(context.Context, sqlc.AgentInstance) (time.Duration, error)
 }
 
-// ModelSyncSweeper 同步到期的模型网关连接的上游模型列表（M6 L，由 service 层实现）。
+// ModelSyncSweeper 同步到期的模型网关连接的上游模型列表。
 type ModelSyncSweeper interface {
 	SweepModelSync(ctx context.Context, now time.Time) error
 }
 
-// ModelGatewayOperator 推进模型网关外部连接的异步操作（托管轮换推理 Key，PR E.7，由 service 层实现）。返回错误时任务重试。
+// ModelGatewayOperator 推进模型网关外部连接的异步操作；返回错误时任务重试。
 type ModelGatewayOperator interface {
 	AdvanceModelGatewayOperation(ctx context.Context, tenantID, operationID string) error
 }
 
-// SetModelGatewayOperator 设置模型网关异步操作的执行方（应用组装时注入）。
+// SetModelGatewayOperator 设置模型网关异步操作的执行方。
 func (c *Controller) SetModelGatewayOperator(o ModelGatewayOperator) { c.modelGatewayOps = o }
 
-// SetModelSyncSweeper 设置模型目录定期同步（应用组装时注入）。
+// SetModelSyncSweeper 设置模型目录定期同步。
 func (c *Controller) SetModelSyncSweeper(s ModelSyncSweeper) { c.modelSync = s }
 
-// ModelProviderTestSweeper 自动测试开启了 model_provider_auto_test 的租户的模型供应商（第 233 项，由 service 层实现）。
+// ModelProviderTestSweeper 自动测试开启了 model_provider_auto_test 的租户的模型供应商。
 type ModelProviderTestSweeper interface {
 	SweepModelProviderTests(ctx context.Context, now time.Time) error
 }
 
-// SetModelProviderTestSweeper 设置模型供应商的定期自动测试（应用组装时注入）。
+// SetModelProviderTestSweeper 设置模型供应商的定期自动测试。
 func (c *Controller) SetModelProviderTestSweeper(s ModelProviderTestSweeper) { c.providerTests = s }
 
-// ImageGCSweeper 回收不再被引用的自定义镜像构建产物（plan-custom-images 5.3，由 service 层实现）。
+// ImageGCSweeper 回收不再被引用的自定义镜像构建产物。
 type ImageGCSweeper interface {
 	SweepImageGC(ctx context.Context, now time.Time) error
 }
 
-// ImageBuildSweeper 派发与清扫自定义镜像构建（plan-custom-images 第四节，CI3，由 service 层实现）。
+// ImageBuildSweeper 派发与清扫自定义镜像构建。
 type ImageBuildSweeper interface {
 	SweepImageBuilds(ctx context.Context, now time.Time) error
 }
 
-// AgentArtifactSweeper 拉取等待中的 Agent 制品（PRD §9.3，由 service 层实现）。
+// AgentArtifactSweeper 拉取等待中的 Agent 制品（PRD §9.3）。
 type AgentArtifactSweeper interface {
 	SweepAgentArtifacts(ctx context.Context) error
 }
 
-// SetAgentPackageSource 设置下发给节点的 Agent 制品来源（PRD §9.7，plan-execution-runtime.md 6.1）：每次下发 Ensure 前调用，
+// SetAgentPackageSource 设置下发给节点的 Agent 制品来源（PRD §9.7）：每次下发 Ensure 前调用，
 // 返回空时实例使用镜像中的 CLI；来源自己处理错误（只记日志），不阻止启动。
 func (c *Controller) SetAgentPackageSource(fn func(context.Context, sqlc.AgentInstance) ([]provider.AgentPackage, provider.AgentPackageOptions)) {
 	c.agentPackages = fn
@@ -296,7 +303,7 @@ func (c *Controller) SetAgentPackageSource(fn func(context.Context, sqlc.AgentIn
 // SetAgentArtifactSweeper 设置制品拉取（只在配置了对象存储时注入）。
 func (c *Controller) SetAgentArtifactSweeper(s AgentArtifactSweeper) { c.agentArtifacts = s }
 
-// AgentArtifactCollector 回收对象存储中不再被引用的制品对象（待确认第 251 项，由 service 层实现）。
+// AgentArtifactCollector 回收对象存储中不再被引用的制品对象。
 type AgentArtifactCollector interface {
 	CollectAgentArtifactObjects(ctx context.Context) (int, error)
 }
@@ -310,41 +317,41 @@ func (c *Controller) SetImageBuildSweeper(s ImageBuildSweeper) { c.imageBuild = 
 // SetImageGCSweeper 设置构建产物回收（只在 image_build.enabled 且平台仓库启用时注入）。
 func (c *Controller) SetImageGCSweeper(s ImageGCSweeper) { c.imageGC = s }
 
-// SetRegistryAuth 设置实例镜像的拉取凭据来源（自定义镜像 CI2）：每次下发 Ensure 前调用，镜像不在平台仓库时返回 nil。
+// SetRegistryAuth 设置实例镜像的拉取凭据来源：每次下发 Ensure 前调用，镜像不在平台仓库时返回 nil。
 func (c *Controller) SetRegistryAuth(fn func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)) {
 	c.registryAuth = fn
 }
 
-// UsageRoller 把原始用量事件按小时汇总（G7，由 service 层实现）。
+// UsageRoller 把原始用量事件按小时汇总。
 type UsageRoller interface {
 	RollupUsage(ctx context.Context, now time.Time) error
 }
 
-// EgressSyncer 把出站策略下发到节点（N2 / N3，由 service 层实现）。
+// EgressSyncer 把出站策略下发到节点。
 type EgressSyncer interface {
 	SyncEgress(ctx context.Context, now time.Time) error
 	// NotifyEgressExpiry 提醒临时规则即将到期（规则已删除或到期时间已变时什么也不做）。
 	NotifyEgressExpiry(ctx context.Context, tenantID, ruleID string, expiresAt time.Time) error
 }
 
-// SetSnapshotStorage 设置快照的对象存储与密钥封装（应用组装时注入）。
+// SetSnapshotStorage 设置快照的对象存储与密钥封装。
 func (c *Controller) SetSnapshotStorage(s SnapshotStorage) { c.o.Snapshots = s }
 
-// EgressRetrySyncer 由需要尽快重试的出站同步实现（M7-6，egress=platform 的收紧在 60 秒内生效）：返回非 0 时出站同步任务
+// EgressRetrySyncer 由需要尽快重试的出站同步实现（egress=platform 的收紧在 60 秒内生效）：返回非 0 时出站同步任务
 // 在这么久之后再次执行（River snooze），期间规则变更放入的同步任务与它合并。
 type EgressRetrySyncer interface {
 	SyncEgressRetry(ctx context.Context, now time.Time) (time.Duration, error)
 }
 
-// SetEgressSyncer 设置出站策略下发（应用组装时注入）。
+// SetEgressSyncer 设置出站策略下发。
 func (c *Controller) SetEgressSyncer(s EgressSyncer) { c.egress = s }
 
-// NodeSettingsSyncer 把平台的节点设置（镜像回收阈值，自定义镜像开关第 78 项）下发到在线节点，与出站策略同一个周期任务执行。
+// NodeSettingsSyncer 把平台的节点设置（镜像回收阈值）下发到在线节点，与出站策略同一个周期任务执行。
 type NodeSettingsSyncer interface {
 	SyncNodeSettings(ctx context.Context, now time.Time) error
 }
 
-// SetNodeSettingsSyncer 设置节点设置的下发（应用组装时注入）。
+// SetNodeSettingsSyncer 设置节点设置的下发。
 func (c *Controller) SetNodeSettingsSyncer(s NodeSettingsSyncer) { c.nodeSettings = s }
 
 type configEntry struct {
@@ -512,6 +519,33 @@ func (c *Controller) tx(ctx context.Context, tenantID string, fn func(q *sqlc.Qu
 	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, fn)
 }
 
+func (c *Controller) handoffOperationToV2(ctx context.Context, job *river.Job[OperationArgs]) error {
+	tenantID, operationID := job.Args.TenantID, job.Args.OperationID
+	if c.queue == nil {
+		return c.Advance(ctx, tenantID, operationID)
+	}
+	return c.tx(ctx, tenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		op, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: tenantID, ID: operationID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && op.Status != OpStatusSucceeded && op.Status != OpStatusFailed {
+			if op.WorkerVersion < 2 {
+				if _, err := q.ClaimOperationV2(ctx, sqlc.ClaimOperationV2Params{TenantID: tenantID, ID: operationID}); err != nil {
+					return err
+				}
+			}
+			if err := c.queue.EnqueueOperation(ctx, tx, tenantID, operationID); err != nil {
+				return err
+			}
+		}
+		if err := c.queue.CompleteOperationJobTx(ctx, tx, job); err != nil {
+			return fmt.Errorf("complete handed-off default job %d: %w", job.ID, err)
+		}
+		return nil
+	})
+}
+
 func (c *Controller) step(ctx context.Context, tenantID, operationID string) (next, error) {
 	var (
 		op   sqlc.Operation
@@ -522,6 +556,11 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 		var err error
 		if op, err = q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: tenantID, ID: operationID}); err != nil {
 			return err
+		}
+		if op.WorkerVersion == 1 && op.Status != OpStatusSucceeded && op.Status != OpStatusFailed {
+			if op, err = q.ClaimOperationV2(ctx, sqlc.ClaimOperationV2Params{TenantID: tenantID, ID: operationID}); err != nil {
+				return err
+			}
 		}
 		inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: op.InstanceID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -623,9 +662,9 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 }
 
 // redirectStartupForDesiredState gives policy and tenant stop requests priority
-// over a queued startup. An Ensure already in flight is allowed to report its
-// result before reusing the operation attempt number for Stop, so a late Ensure
-// result cannot be mistaken for a successful Stop.
+// over a queued startup. An Ensure already in flight waits for its result before
+// transitioning to Stop (which allocates the next monotonic command attempt via
+// BeginOperationCommand), so an in-flight Ensure is settled before stopping.
 func (c *Controller) redirectStartupForDesiredState(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, next, error) {
 	if inst.DesiredState != "stopped" && inst.DesiredState != "hibernated" {
 		return false, next{}, nil
@@ -705,13 +744,16 @@ func (c *Controller) pauseForUnhealthyFirewall(ctx context.Context, op sqlc.Oper
 	}
 
 	if op.Phase != phaseEnsure {
-		attempts := op.Attempts
-		if op.Phase == phaseAwaitEnsure && attempts > 0 {
-			// The Node Agent may have rejected this Ensure because of the same
-			// incident. A safety rejection does not consume the provider budget.
-			attempts--
+		phaseAttempts := int32(0)
+		if op.Phase == phaseAwaitEnsure {
+			phaseAttempts = op.PhaseAttempts
+			if phaseAttempts > 0 {
+				// The Node Agent may have rejected this Ensure because of the same
+				// incident. A safety rejection does not consume the provider budget.
+				phaseAttempts--
+			}
 		}
-		if _, err := c.setPhase(ctx, op, phaseEnsure, attempts); err != nil {
+		if _, err := c.setPhase(ctx, op, phaseEnsure, phaseAttempts); err != nil {
 			return true, next{}, err
 		}
 		c.clearConfig(op.ID)
@@ -747,11 +789,8 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 		if !hasNode {
 			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
 		}
-		// 节点型目标先检查原节点的剩余容量（D-115）；沙箱目标的并发由平台限制，直接启动。
-		if inst.NodeID.Valid {
-			return c.setPhase(ctx, op, phaseSchedule, 0)
-		}
-		return c.setPhase(ctx, op, phaseEnsure, 0)
+		// 节点型目标检查原节点剩余容量，沙箱目标检查所在目标并发上限（D-115：无容量时均等待后重试或超时失败）。
+		return c.setPhase(ctx, op, phaseSchedule, 0)
 	case OpRestart:
 		if !hasNode {
 			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
@@ -787,9 +826,11 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 	return c.fail(ctx, op, inst, "INTERNAL", "unknown operation type "+op.Type)
 }
 
-func (c *Controller) setPhase(ctx context.Context, op sqlc.Operation, phase string, attempts int32) (next, error) {
+func (c *Controller) setPhase(ctx context.Context, op sqlc.Operation, phase string, phaseAttempts int32) (next, error) {
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phase, Attempts: attempts})
+		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
+			TenantID: op.TenantID, ID: op.ID, Phase: phase, PhaseAttempts: phaseAttempts,
+		})
 		return err
 	})
 	if err != nil {
@@ -798,37 +839,120 @@ func (c *Controller) setPhase(ctx context.Context, op sqlc.Operation, phase stri
 	return proceed, nil
 }
 
-// pickOwnThenPool 先在租户自有的机器中选择，没有容量时再用平台资源池（M6 R）。
-func pickOwnThenPool(cands []domain.NodeCandidate, pool map[string]bool, cpu, memory int64) (domain.NodeCandidate, error) {
-	var own, shared []domain.NodeCandidate
-	for _, c := range cands {
-		if pool[c.NodeID] {
-			shared = append(shared, c)
-		} else {
-			own = append(own, c)
+// pickOwnThenPool 先在各候选构建架构上依次检查租户自有的机器，自有机器都没有容量时再依次检查平台资源池（M6 R）。
+func pickOwnThenPool(candsByArch [][]domain.NodeCandidate, pool map[string]bool, cpu, memory int64) (domain.NodeCandidate, int, error) {
+	for idx, cands := range candsByArch {
+		var own []domain.NodeCandidate
+		for _, c := range cands {
+			if !pool[c.NodeID] {
+				own = append(own, c)
+			}
+		}
+		if chosen, err := domain.PickNode(own, cpu, memory, ""); err == nil {
+			return chosen, idx, nil
 		}
 	}
-	chosen, err := domain.PickNode(own, cpu, memory, "")
-	if errors.Is(err, domain.ErrNoCapacity) && len(shared) > 0 {
-		return domain.PickNode(shared, cpu, memory, "")
+	for idx, cands := range candsByArch {
+		var shared []domain.NodeCandidate
+		for _, c := range cands {
+			if pool[c.NodeID] {
+				shared = append(shared, c)
+			}
+		}
+		if len(shared) == 0 {
+			continue
+		}
+		if chosen, err := domain.PickNode(shared, cpu, memory, ""); err == nil {
+			return chosen, idx, nil
+		}
 	}
-	return chosen, err
+	return domain.NodeCandidate{}, -1, domain.ErrNoCapacity
 }
 
 // schedule 选择节点（需求文档 §6.8.7：项目可用的机器；容量按占用计算资源的实例之和计算）。
 // 同一租户的调度串行进行，避免并发创建超出节点容量。
 func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	if op.Type != OpStart && op.Type != OpWake && !inst.NodeID.Valid &&
+		(inst.PendingRuntimeVersionID.Valid || len(inst.PendingImage) > 0 || (inst.CustomImageID.Valid && inst.TargetID.Valid)) {
+		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if op.Type == OpRetry && cur.TargetID.Valid && !cur.NodeID.Valid {
+				if cur.SandboxImage.Valid || cur.ActualState != "" {
+					return nil
+				}
+				placed, perr := q.InstanceHasPlacementHistory(ctx, sqlc.InstanceHasPlacementHistoryParams{
+					TenantID: cur.TenantID, InstanceID: cur.ID,
+				})
+				if perr != nil || placed {
+					return perr
+				}
+			}
+			cur, err = ResolveTargetImage(ctx, q, cur)
+			if err != nil {
+				return err
+			}
+			inst = cur
+			return nil
+		}); err != nil {
+			return next{}, fmt.Errorf("resolve target image of %s: %w", inst.ID, err)
+		}
+	}
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if err := q.LockTenantInstances(ctx, inst.TenantID); err != nil {
 			return err
 		}
+		if curInst, gerr := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); gerr == nil {
+			inst = curInst
+		} else if !errors.Is(gerr, pgx.ErrNoRows) {
+			return gerr
+		}
+		effInst, imageArch, err := EffectiveEnsureInstance(ctx, q, inst)
+		if err != nil {
+			return err
+		}
+		if inst.TargetID.Valid && (op.Type == OpStart || op.Type == OpWake || (op.Type == OpRetry && inst.NodeID.Valid)) {
+			revoked, err := q.InstancePoolGrantRevoked(ctx, sqlc.InstancePoolGrantRevokedParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID,
+			})
+			if err != nil {
+				return err
+			}
+			if revoked {
+				return errPoolGrantRevoked
+			}
+		}
+		placedSandbox := false
+		if !inst.NodeID.Valid && inst.TargetID.Valid {
+			switch op.Type {
+			case OpStart, OpWake:
+				placedSandbox = true
+			case OpRetry:
+				if inst.SandboxImage.Valid || inst.ActualState != "" {
+					placedSandbox = true
+				} else {
+					var perr error
+					placedSandbox, perr = q.InstanceHasPlacementHistory(ctx, sqlc.InstanceHasPlacementHistoryParams{
+						TenantID: inst.TenantID, InstanceID: inst.ID,
+					})
+					if perr != nil {
+						return perr
+					}
+				}
+			}
+		}
 		class, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{
 			TenantID: inst.TenantID, Key: inst.InstanceClass,
 		})
-		// 规格删除后已有实例保留创建时的资源。已放置的实例只会回到原节点，放置时已校验过目标类型，
-		// 可以继续重试；未放置的实例没有可依据的目标类型，只能明确失败。
+		// 规格删除后已有实例保留创建时的资源。已放置的实例只会回到原节点或原沙箱目标，放置时已校验过目标类型，
+		// 可以继续启动或重试；未放置的实例没有可依据的目标类型，只能明确失败。
 		classDeleted := errors.Is(err, pgx.ErrNoRows)
-		if classDeleted && !inst.NodeID.Valid {
+		if classDeleted && !inst.NodeID.Valid && !placedSandbox {
 			return errInstanceClassDeleted
 		}
 		if err != nil && !classDeleted {
@@ -843,12 +967,12 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		runtimes := map[string]string{}
 		var targetIDs, poolIDs, sandboxIDs []string
 		for _, t := range targets {
-			if !classDeleted && !domain.TargetTypeAllowed(class.AllowedTargetTypes, t.Type) {
+			if !classDeleted && !inst.NodeID.Valid && !placedSandbox && !domain.TargetTypeAllowed(class.AllowedTargetTypes, t.Type) {
 				continue
 			}
 			// 使用自定义镜像的实例只调度到能以平台凭据拉取租户镜像的目标（Capabilities.CustomImage，CI2）；沙箱目标按驱动的
 			// 能力与架构在 pickSandbox 中过滤（M7-8）。
-			if inst.CustomImageID.Valid && t.Type != "sandbox" && !domain.TargetSupportsCustomImage(t.Type) {
+			if effInst.CustomImageID.Valid && t.Type != "sandbox" && !domain.TargetSupportsCustomImage(t.Type) {
 				continue
 			}
 			level := domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel)
@@ -891,56 +1015,113 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			pool[n.ID] = true
 			nodes = append(nodes, sqlc.ListSchedulableNodesRow(n))
 		}
-		// 使用自定义镜像的实例只调度到与构建架构相同的节点（构建按架构分别产出，CI5 架构过滤）。
-		imageArch := ""
-		if inst.CustomImageBuildID.Valid {
-			platform, err := q.GetImageBuildPlatform(ctx, sqlc.GetImageBuildPlatformParams{TenantID: inst.TenantID, ID: inst.CustomImageBuildID.String})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		now := timeNow()
+		candsForArch := func(arch string) []domain.NodeCandidate {
+			out := make([]domain.NodeCandidate, 0, len(nodes))
+			for _, n := range nodes {
+				var capacity, external nodeResources
+				_ = json.Unmarshal(n.Capacity, &capacity)
+				_ = json.Unmarshal(n.External, &external)
+				members, archOK := clusterScheduleFilter(n.Arch, n.Cluster, arch)
+				cand := domain.NodeCandidate{
+					NodeID: n.ID, TargetID: n.TargetID, Cordoned: n.Cordoned, Draining: n.Draining,
+					Ready:       domain.NodeStatus(timePtr(n.LastHeartbeatAt), now) == domain.NodeReady,
+					CapacityCPU: capacity.CPUMillis, CapacityMemory: capacity.MemoryBytes,
+					// 不由 OpenGent 管理的负载（NodeInfo.external）同样占用节点资源。
+					// 正在 schedule 阶段等待容量的实例已由查询排除，不再手工扣减自身，避免并发等待的实例互相阻塞。
+					AllocatedCPU: n.AllocatedCpuMillis + external.CPUMillis, AllocatedMemory: n.AllocatedMemoryBytes + external.MemoryBytes,
+					SandboxRuntimes: n.SandboxRuntimes, Members: members,
+				}
+				if op.Type == OpRetry && inst.NodeID.Valid && inst.NodeID.String == n.ID {
+					// K8s 重试时上一次失败但尚未退出的实例 Pod 仍计入其所在成员节点的 requested，集群报告不含按实例的绑定归属；
+					// 已放置实例的重试只检查集群总量，单节点能否容纳交给集群调度器与 schedule_timeout 判断。
+					cand.Members = nil
+				}
+				if rt := runtimes[n.TargetID]; rt != "" && !slices.Contains(n.SandboxRuntimes, rt) {
+					cand.Ready = false
+				}
+				if !archOK {
+					cand.Ready = false
+				}
+				out = append(out, cand)
+			}
+			return out
+		}
+		cands := candsForArch(imageArch)
+		// 提交放置或推进阶段前在固定锁序（先 agent_instances、后 operations）下确认操作尚未收到取消请求，与 CancelOperation 严格串行。
+		var lockedInst sqlc.AgentInstance
+		lockForSchedule := func() error {
+			var err error
+			if lockedInst, err = q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 				return err
 			}
-			imageArch = domain.PlatformArch(platform)
+			curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
+			if err != nil {
+				return err
+			}
+			op = curOp
+			if curOp.CancelRequestedAt.Valid {
+				return errCancelRequested
+			}
+			return nil
 		}
-		cands := make([]domain.NodeCandidate, 0, len(nodes))
-		now := timeNow()
-		for _, n := range nodes {
-			var capacity, external nodeResources
-			_ = json.Unmarshal(n.Capacity, &capacity)
-			_ = json.Unmarshal(n.External, &external)
-			cand := domain.NodeCandidate{
-				NodeID: n.ID, TargetID: n.TargetID, Cordoned: n.Cordoned, Draining: n.Draining,
-				Ready:       domain.NodeStatus(timePtr(n.LastHeartbeatAt), now) == domain.NodeReady,
-				CapacityCPU: capacity.CPUMillis, CapacityMemory: capacity.MemoryBytes,
-				// 不由 OpenGent 管理的负载（NodeInfo.external）同样占用节点资源。
-				AllocatedCPU: n.AllocatedCpuMillis + external.CPUMillis, AllocatedMemory: n.AllocatedMemoryBytes + external.MemoryBytes,
-				SandboxRuntimes: n.SandboxRuntimes, Members: clusterMembersFree(n.Cluster),
-			}
-			if inst.NodeID.Valid && inst.NodeID.String == n.ID {
-				// 重试时实例自身已计入该节点的已分配资源。
-				cand.AllocatedCPU -= inst.CpuMillis
-				cand.AllocatedMemory -= inst.MemoryBytes
-			}
-			if rt := runtimes[n.TargetID]; rt != "" && !slices.Contains(n.SandboxRuntimes, rt) {
-				cand.Ready = false
-			}
-			if imageArch != "" && n.Arch != "" && n.Arch != imageArch {
-				cand.Ready = false
-			}
-			cands = append(cands, cand)
-		}
-		// 启动与唤醒回到原节点，只检查原节点的剩余容量：节点离线或运行时不满足时照常下发，由节点回报结果（与没有容量检查时
-		// 一致）；封锁只阻止新的放置，不阻止原节点上的实例启动。
+		// 启动与唤醒回到原节点或原沙箱目标：节点型目标检查原节点的剩余容量，沙箱目标检查并发限额；节点离线、凭据不健康或运行时不满足时照常下发，
+		// 由目标回报结果；封锁只阻止新的放置，不阻止原节点上的实例启动。
 		if op.Type == OpStart || op.Type == OpWake {
-			for _, cand := range cands {
-				if cand.NodeID == inst.NodeID.String && cand.Ready && !cand.Fits(inst.CpuMillis, inst.MemoryBytes) {
+			if inst.NodeID.Valid {
+				if inst.TargetID.Valid && !slices.Contains(poolIDs, inst.TargetID.String) {
+					if err := q.LockPoolTargets(ctx, []string{inst.TargetID.String}); err != nil {
+						return err
+					}
+				}
+				placed, err := q.GetPlacedNodeCapacity(ctx, sqlc.GetPlacedNodeCapacityParams{
+					RunningStates: domain.RunningStates(), TenantID: inst.TenantID, InstanceID: inst.ID,
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if err == nil && domain.NodeStatus(timePtr(placed.LastHeartbeatAt), now) == domain.NodeReady {
+					var capacity, external nodeResources
+					_ = json.Unmarshal(placed.Capacity, &capacity)
+					_ = json.Unmarshal(placed.External, &external)
+					members, archOK := clusterScheduleFilter(placed.Arch, placed.Cluster, imageArch)
+					if !archOK {
+						return domain.ErrNoCapacity
+					}
+					cand := domain.NodeCandidate{
+						NodeID: placed.ID, TargetID: placed.TargetID, Ready: true,
+						CapacityCPU: capacity.CPUMillis, CapacityMemory: capacity.MemoryBytes,
+						AllocatedCPU:    placed.AllocatedCpuMillis + external.CPUMillis,
+						AllocatedMemory: placed.AllocatedMemoryBytes + external.MemoryBytes,
+						Members:         members,
+					}
+					if !cand.Fits(inst.CpuMillis, inst.MemoryBytes) {
+						return domain.ErrNoCapacity
+					}
+				}
+			} else if inst.TargetID.Valid {
+				rows, err := q.ListSchedulableSandboxTargets(ctx, sqlc.ListSchedulableSandboxTargetsParams{
+					ExcludeInstanceID: inst.ID, RunningStates: domain.RunningStates(), TenantID: inst.TenantID,
+					TargetIds: []string{inst.TargetID.String},
+				})
+				if err != nil {
+					return err
+				}
+				if len(rows) > 0 && rows[0].MaxConcurrency > 0 && rows[0].Running >= int64(rows[0].MaxConcurrency) {
 					return domain.ErrNoCapacity
 				}
+			}
+			if err := lockForSchedule(); err != nil {
+				return err
 			}
 			_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
 			return err
 		}
-		// 已放置实例只能回到原节点；本地持久卷不会随重试迁移。
+		// 已放置实例只能回到原节点或原沙箱目标；本地持久卷与已建沙箱不会随重试迁移。
 		var chosen domain.NodeCandidate
-		if inst.NodeID.Valid {
+		var chosenBuild domain.ImageBuildCandidate
+		switch {
+		case inst.NodeID.Valid:
 			for _, cand := range cands {
 				if cand.NodeID == inst.NodeID.String {
 					if picked, perr := domain.PickNode([]domain.NodeCandidate{cand}, inst.CpuMillis, inst.MemoryBytes, ""); perr == nil {
@@ -951,12 +1132,63 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if chosen.NodeID == "" {
 				return domain.ErrNoCapacity
 			}
-		} else if chosen, err = pickOwnThenPool(cands, pool, inst.CpuMillis, inst.MemoryBytes); err != nil {
-			// 自有机器没有容量时使用沙箱平台（§8.8.1：自有基础设施是默认形态，沙箱平台应对弹性峰值）。
-			if !errors.Is(err, domain.ErrNoCapacity) || len(sandboxIDs) == 0 {
+		case placedSandbox:
+			if chosen.TargetID, err = c.pickSandbox(ctx, q, effInst, []string{inst.TargetID.String}, imageArch); err != nil {
 				return err
 			}
-			if chosen.TargetID, err = c.pickSandbox(ctx, q, inst, sandboxIDs, imageArch); err != nil {
+		default:
+			candsByArch := [][]domain.NodeCandidate{cands}
+			var archBuilds []domain.ImageBuildCandidate
+			if effInst.CustomImageID.Valid {
+				archBuilds = append(archBuilds, domain.ImageBuildCandidate{})
+				for _, altPlatform := range []string{domain.PlatformAMD64, domain.PlatformARM64} {
+					altArch := domain.PlatformArch(altPlatform)
+					if altArch == imageArch {
+						continue
+					}
+					altBuild, ok, berr := ResolveInstanceArchBuild(ctx, q, effInst, []string{altPlatform})
+					if berr != nil {
+						return berr
+					}
+					if !ok {
+						continue
+					}
+					candsByArch = append(candsByArch, candsForArch(altArch))
+					archBuilds = append(archBuilds, altBuild)
+				}
+			}
+			var archIdx int
+			if chosen, archIdx, err = pickOwnThenPool(candsByArch, pool, inst.CpuMillis, inst.MemoryBytes); err != nil {
+				// 自有机器与资源池都没有容量时使用沙箱平台（§8.8.1：自有基础设施是默认形态，沙箱平台应对弹性峰值）。
+				if !errors.Is(err, domain.ErrNoCapacity) || len(sandboxIDs) == 0 {
+					return err
+				}
+				sandboxArch := imageArch
+				var sandboxBuild domain.ImageBuildCandidate
+				if effInst.CustomImageID.Valid && imageArch != sandbox.ImageArch {
+					altBuild, ok, berr := ResolveInstanceArchBuild(ctx, q, effInst, []string{domain.PlatformForArch(sandbox.ImageArch)})
+					if berr != nil {
+						return berr
+					}
+					if ok {
+						sandboxArch, sandboxBuild = sandbox.ImageArch, altBuild
+					}
+				}
+				if chosen.TargetID, err = c.pickSandbox(ctx, q, effInst, sandboxIDs, sandboxArch); err != nil {
+					return err
+				}
+				chosenBuild = sandboxBuild
+			} else if archIdx > 0 && archIdx < len(archBuilds) {
+				chosenBuild = archBuilds[archIdx]
+			}
+		}
+		if err := lockForSchedule(); err != nil {
+			return err
+		}
+		if chosenBuild.BuildID != "" && lockedInst.CustomImageID.Valid && lockedInst.CustomImageID.String == inst.CustomImageID.String {
+			if _, err := q.SetInstanceImageBuild(ctx, sqlc.SetInstanceImageBuildParams{
+				TenantID: inst.TenantID, ID: inst.ID, Image: chosenBuild.ImageRef, CustomImageBuildID: text(chosenBuild.BuildID),
+			}); err != nil {
 				return err
 			}
 		}
@@ -983,6 +1215,9 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
 		return err
 	})
+	if errors.Is(err, errCancelRequested) {
+		return c.cancelled(ctx, op, inst)
+	}
 	if errors.Is(err, errNoCustomImageSandbox) {
 		return c.waitForCapacity(ctx, op, inst,
 			"no available node has enough free capacity for this instance, and no available sandbox target can run its custom image (the driver does not support custom images or the image architecture differs)")
@@ -999,6 +1234,10 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 	if errors.Is(err, errInstanceClassDeleted) {
 		return c.fail(ctx, op, inst, ReasonInstanceClassDeleted,
 			"the instance class "+inst.InstanceClass+" was deleted before this instance was placed on a node")
+	}
+	if errors.Is(err, errPoolGrantRevoked) {
+		return c.fail(ctx, op, inst, ReasonPoolGrantRevoked,
+			"the platform pool target holding this instance is no longer granted to this tenant; rebuild the instance to move it")
 	}
 	if err != nil {
 		return next{}, fmt.Errorf("schedule %s: %w", inst.ID, err)
@@ -1043,16 +1282,15 @@ func (c *Controller) setWaiting(ctx context.Context, op sqlc.Operation, reason, 
 	return nil
 }
 
-// pickSandbox 在沙箱目标中选择凭据健康、未达并发限额的一个（M2 U5）。实例自身已占用的名额不计入。使用自定义镜像的实例
-// 只考虑能运行自定义镜像、且架构与构建相同的目标（M7-8，imageArch 为构建的架构，标准镜像为空）。
+// pickSandbox 在沙箱目标中选择凭据健康、未达并发限额的一个（M2 U5）。实例自身与仍在 schedule 阶段等待容量的操作已由查询排除。
+// 使用自定义镜像的实例只考虑能运行自定义镜像、且架构与构建相同的目标（M7-8，imageArch 为构建的架构，标准镜像为空）。
 func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetIDs []string, imageArch string) (string, error) {
 	rows, err := q.ListSchedulableSandboxTargets(ctx, sqlc.ListSchedulableSandboxTargetsParams{
-		RunningStates: domain.RunningStates(), TenantID: inst.TenantID, TargetIds: targetIDs,
+		ExcludeInstanceID: inst.ID, RunningStates: domain.RunningStates(), TenantID: inst.TenantID, TargetIds: targetIDs,
 	})
 	if err != nil {
 		return "", err
 	}
-	self := slices.Contains(domain.RunningStates(), inst.State)
 	cands := make([]domain.SandboxCandidate, 0, len(rows))
 	for _, r := range rows {
 		opts := map[string]string{}
@@ -1070,9 +1308,6 @@ func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc
 			}
 		}
 		cand := domain.SandboxCandidate{TargetID: r.TargetID, Healthy: r.Healthy, MaxConcurrency: int64(r.MaxConcurrency), Running: r.Running}
-		if self && inst.TargetID.Valid && inst.TargetID.String == r.TargetID {
-			cand.Running--
-		}
 		if c.o.SandboxLimits != nil {
 			var check provider.SandboxCheck
 			_ = json.Unmarshal(r.CheckResult, &check)
@@ -1100,17 +1335,27 @@ func nodeOpID(op sqlc.Operation, attempt int32) string { return fmt.Sprintf("%s.
 func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string,
 	dispatch func(ctx context.Context, p Provider, attemptID string) error,
 ) (next, error) {
-	attempt := op.Attempts + 1
-	if _, err := c.setPhase(ctx, op, awaitPhase, attempt); err != nil {
-		return next{}, err
+	var updated sqlc.Operation
+	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var err error
+		updated, err = q.BeginOperationCommand(ctx, sqlc.BeginOperationCommandParams{
+			TenantID: op.TenantID, ID: op.ID, Phase: awaitPhase,
+		})
+		return err
+	}); err != nil {
+		return next{}, fmt.Errorf("begin command %s of %s: %w", awaitPhase, op.ID, err)
+	}
+	if updated.ID == "" {
+		updated = op
+		updated.Attempts = op.Attempts + 1
+		updated.PhaseAttempts = op.PhaseAttempts + 1
 	}
 	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := dispatch(sctx, c.providerFor(ctx, inst), nodeOpID(op, attempt)); err != nil {
+	if err := dispatch(sctx, c.providerFor(ctx, inst), nodeOpID(updated, updated.Attempts)); err != nil {
 		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
 			"node_id", inst.NodeID.String, "error", err)
-		op.Attempts = attempt
-		return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
+		return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 	}
 	return waitFor(c.o.PollInterval), nil
 }
@@ -1122,6 +1367,21 @@ func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sql
 // sendEnsureTo 下发 Ensure；快照前启动已停止的实例时使用独立的阶段（之后不下发配置，T3 不启动）。
 func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
 	allowCreateData := op.Type == OpCreate && sendPhase != phaseSnapshotEnsure
+	if !allowCreateData && op.Type == OpRetry && sendPhase != phaseSnapshotEnsure && !inst.SandboxImage.Valid && inst.ActualState == "" {
+		// 创建阶段在放置等待期间超时或被取消后，首次重试仍是从未下发过计算资源的新实例，允许首次建卷；
+		// 任何此前已下发过指令或已有快照 / 沙箱记录的实例保持 false，避免数据丢失后创建空沙箱冒充原实例。
+		var ensured bool
+		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			var err error
+			ensured, err = q.InstanceHasEnsureHistory(ctx, sqlc.InstanceHasEnsureHistoryParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID, ExcludeOperationID: op.ID,
+			})
+			return err
+		}); err != nil {
+			return next{}, fmt.Errorf("check ensure history of %s: %w", inst.ID, err)
+		}
+		allowCreateData = !ensured
+	}
 	if sendPhase != phaseSnapshotEnsure && ((op.Type == OpRebuild && inst.State == string(domain.StateRebuilding)) ||
 		(op.Type == OpRestore && inst.State == string(domain.StateProvisioning))) {
 		if err := c.protectRecovery(ctx, op, inst); err != nil {
@@ -1162,39 +1422,19 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 	if err != nil {
 		return next{}, err
 	}
+	// 在登记命令序号（BeginOperationCommand）前完成引导凭据与仓库拉取凭据准备：若准备步骤失败，Provider 从未收到 Ensure，
+	// 不递增 attempts，修复配置后 :retry 仍保留首次建卷资格（AllowCreateData=true）。
+	p := c.providerFor(ctx, inst)
+	prepCtx, prepCancel := context.WithTimeout(ctx, 10*time.Second)
+	env, registryAuth, agentPackages, packageOpts, prepErr := c.prepareEnsure(prepCtx, p, inst)
+	prepCancel()
+	if prepErr != nil {
+		c.o.Logger.WarnContext(ctx, "prepare instance startup", "operation_id", op.ID, "instance_id", inst.ID,
+			"node_id", inst.NodeID.String, "error", prepErr)
+		op.PhaseAttempts++
+		return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
+	}
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
-		env := map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID}
-		// 每次启动都为实例签发引导令牌换取实例证书（M2 V1）：没有节点的目标用它建立实例主动隧道（必需），节点型目标用它
-		// 访问模型凭据代换端点（D-057；平台未配置注册地址时跳过，实例照常启动）。
-		tunneled := p.Capabilities().Access == provider.AccessInstanceTunnel
-		switch {
-		case c.o.TunnelBootstrap != nil:
-			boot, err := c.o.TunnelBootstrap(ctx, inst, tunneled)
-			if errors.Is(err, ErrIdentityUnconfigured) && !tunneled {
-				break
-			}
-			if err != nil {
-				return err
-			}
-			maps.Copy(env, boot)
-		case tunneled:
-			return errors.New("instance tunnels are not configured on this control plane")
-		}
-		var registryAuth *provider.RegistryAuth
-		if c.registryAuth != nil {
-			a, err := c.registryAuth(ctx, inst)
-			if err != nil {
-				return fmt.Errorf("registry credentials for %s: %w", inst.ID, err)
-			}
-			registryAuth = a
-		}
-		var (
-			agentPackages []provider.AgentPackage
-			packageOpts   provider.AgentPackageOptions
-		)
-		if c.agentPackages != nil {
-			agentPackages, packageOpts = c.agentPackages(ctx, inst)
-		}
 		return p.Ensure(ctx, provider.EnsureRequest{
 			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image, RegistryAuth: registryAuth, Arch: arch,
 			AgentPackages: agentPackages, AgentPackageOptions: packageOpts,
@@ -1205,6 +1445,44 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			DataGeneration:  inst.DataGeneration,
 		})
 	})
+}
+
+func (c *Controller) prepareEnsure(ctx context.Context, p Provider, inst sqlc.AgentInstance) (
+	map[string]string, *provider.RegistryAuth, []provider.AgentPackage, provider.AgentPackageOptions, error,
+) {
+	env := map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID}
+	// 每次启动都为实例签发引导令牌换取实例证书（M2 V1）：没有节点的目标用它建立实例主动隧道（必需），节点型目标用它
+	// 访问模型凭据代换端点（D-057；平台未配置注册地址时跳过，实例照常启动）。
+	tunneled := p.Capabilities().Access == provider.AccessInstanceTunnel
+	switch {
+	case c.o.TunnelBootstrap != nil:
+		boot, err := c.o.TunnelBootstrap(ctx, inst, tunneled)
+		if errors.Is(err, ErrIdentityUnconfigured) && !tunneled {
+			break
+		}
+		if err != nil {
+			return nil, nil, nil, provider.AgentPackageOptions{}, err
+		}
+		maps.Copy(env, boot)
+	case tunneled:
+		return nil, nil, nil, provider.AgentPackageOptions{}, errors.New("instance tunnels are not configured on this control plane")
+	}
+	var registryAuth *provider.RegistryAuth
+	if c.registryAuth != nil {
+		a, err := c.registryAuth(ctx, inst)
+		if err != nil {
+			return nil, nil, nil, provider.AgentPackageOptions{}, fmt.Errorf("registry credentials for %s: %w", inst.ID, err)
+		}
+		registryAuth = a
+	}
+	var (
+		agentPackages []provider.AgentPackage
+		packageOpts   provider.AgentPackageOptions
+	)
+	if c.agentPackages != nil {
+		agentPackages, packageOpts = c.agentPackages(ctx, inst)
+	}
+	return env, registryAuth, agentPackages, packageOpts, nil
 }
 
 // imageArch 返回实例自定义镜像构建的架构（amd64、arm64）：自定义镜像按单一架构构建，K8s 目标据此设置 Pod 的
@@ -1229,8 +1507,12 @@ func (c *Controller) imageArch(ctx context.Context, inst sqlc.AgentInstance) (st
 }
 
 func (c *Controller) sendStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	if !c.placed(ctx, inst) {
+		return c.stopped(ctx, op, inst)
+	}
 	// 授权撤销可能发生在另一个生命周期操作期间；停止容器前再检查一次持久标记。
-	if inst.SessionRevokeVersion > 0 {
+	// 取消调度等待或等待调度超时而撤回的 Pod 从未进入配置阶段，保留持久标记待下次启动清理，直接停止释放资源。
+	if inst.SessionRevokeVersion > 0 && effectiveWithdrawReason(op, inst) == "" {
 		return c.setPhase(ctx, op, phaseRevokeBeforeStop, 0)
 	}
 	return c.sendStopCommand(ctx, op, inst, phaseStop, phaseAwaitStop)
@@ -1293,11 +1575,11 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		return onOK(ctx, op, inst)
 	case "error":
 		if retryPhase == phaseEnsure && nodeErrorCode(op.NodeError) == ReasonHostFirewallUnhealthy {
-			attempts := op.Attempts
-			if attempts > 0 {
-				attempts--
+			phaseAttempts := op.PhaseAttempts
+			if phaseAttempts > 0 {
+				phaseAttempts--
 			}
-			if _, err := c.setPhase(ctx, op, phaseEnsure, attempts); err != nil {
+			if _, err := c.setPhase(ctx, op, phaseEnsure, phaseAttempts); err != nil {
 				return next{}, err
 			}
 			c.logStartupPaused(ctx, op, inst, "node rejected instance startup because host firewall is unhealthy")
@@ -1313,26 +1595,75 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		if nodeErrorCode(op.NodeError) == provider.CodeImagePrepareFailed {
 			return c.retryOrFail(ctx, op, inst, retryPhase, ReasonImagePrepareFailed, op.NodeError)
 		}
-		// 执行目标已等待调度超时并撤回了这次启动（K8s Pod 在 schedule_timeout 内没有被调度，D-115）：重试只会再等一轮，
-		// 直接以容量不足失败。
-		if (retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure) && nodeErrorCode(op.NodeError) == provider.CodeUnschedulable {
-			return c.fail(ctx, op, inst, ReasonNoCapacity, op.NodeError)
+		// 执行目标等待调度超时（D-115）：新版组件已确认撤回完成时附带 DetailUnschedulableWithdrawn，直接以容量不足结束；
+		// 撤回失败（CodeUnschedulableWithdrawFailed）或旧版组件（无已撤回证明，含长诊断截断）一律持久转入停止阶段，
+		// 持续重试幂等 Stop 并确认资源已停止或消失后再以容量不足结束，绝不重发 Ensure。
+		if retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure {
+			if clean, ok := provider.UnschedulableWithdrawn(op.NodeError); ok {
+				return c.fail(ctx, op, inst, ReasonNoCapacity, clean)
+			}
+			if code := nodeErrorCode(op.NodeError); code == provider.CodeUnschedulable || code == provider.CodeUnschedulableWithdrawFailed {
+				return c.withdrawUnschedulable(ctx, op, retryPhase, op.NodeError)
+			}
 		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, op.NodeError)
 	}
 	if retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure {
-		// 执行目标回报实例正在等待调度（实际状态说明带 DetailWaitingForScheduling）时在操作上显示等待原因；开始调度后清除。
+		expectedAttempt := nodeOpID(op, op.Attempts)
+		// 最终 OperationResult 因断线丢失时：
+		//   - 若对账已报告本次尝试的撤回停止已完成（Stopped: [withdrawn_attempt=<op>.<n>]），直接按容量不足收尾，不再重发 Ensure；
+		//   - 若对账报告正在撤回本次尝试（[withdrawing_attempt=<op>.<n>]）或仍处带尝试编号的 Failed unschedulable，立即转入持久停止撤回；
+		//   - 旧版组件上报的无标签 Failed: unschedulable 或 Stopped 保留已记录的 WaitingUnschedulable，绝不清空等待依据。
+		if attemptID, ok := provider.UnschedulableAttemptWithdrawn(inst.ActualDetail); ok && attemptID == expectedAttempt {
+			why := op.WaitingMessage
+			if why == "" {
+				why = "the instance pod was not scheduled in time"
+			}
+			return c.fail(ctx, op, inst, ReasonNoCapacity, why)
+		}
+		if attemptID, why, ok := provider.UnschedulableAttemptWithdrawing(inst.ActualDetail); ok && attemptID == expectedAttempt {
+			if why == "" {
+				why = op.WaitingMessage
+			}
+			if why == "" {
+				why = "the instance pod was not scheduled in time"
+			}
+			return c.withdrawUnschedulable(ctx, op, retryPhase, why)
+		}
+		if attemptID, why, ok := provider.UnschedulableAttemptFailed(inst.ActualDetail); ok && attemptID == expectedAttempt {
+			if why == "" {
+				why = "the instance pod was not scheduled in time"
+			}
+			return c.withdrawUnschedulable(ctx, op, retryPhase, why)
+		}
 		reason, msg := "", ""
 		if why, ok := provider.WaitingForScheduling(inst.ActualDetail); ok {
 			reason, msg = WaitingUnschedulable, why
+		} else if why, ok := provider.LegacyUnschedulableFailed(inst.ActualDetail); ok && op.WaitingReason == WaitingUnschedulable {
+			reason, msg = WaitingUnschedulable, why
+		} else if op.WaitingReason == WaitingUnschedulable && strings.HasPrefix(inst.ActualDetail, "Stopped") {
+			reason, msg = WaitingUnschedulable, op.WaitingMessage
 		}
 		if reason != "" || op.WaitingReason == WaitingUnschedulable {
 			if err := c.setWaiting(ctx, op, reason, msg); err != nil {
 				return next{}, err
 			}
+			op.WaitingReason, op.WaitingMessage = reason, msg
 		}
 	}
 	if timeNow().Sub(op.PhaseStartedAt.Time) > timeout {
+		if retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure {
+			if why, ok := provider.WaitingForScheduling(inst.ActualDetail); ok || op.WaitingReason == WaitingUnschedulable {
+				detail := why
+				if detail == "" {
+					detail = op.WaitingMessage
+				}
+				if detail == "" {
+					detail = "the instance pod was not scheduled in time"
+				}
+				return c.withdrawUnschedulable(ctx, op, retryPhase, detail)
+			}
+		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeTimeout, "the node did not report a result in time")
 	}
 	return waitFor(c.o.PollInterval), nil
@@ -1343,15 +1674,17 @@ func nodeErrorCode(detail string) string {
 	return strings.TrimSpace(code)
 }
 
-// retryOrFail 在次数未用完时退避后重新发送，否则使操作失败。清除（purge）不会失败：节点恢复后继续删除。
+// retryOrFail 在本阶段尝试次数未用完时退避后重新发送，否则使操作失败。
+// 清除（purge）与正在撤回已下发启动的停止阶段不会因暂时不可达而放弃：节点或集群恢复后继续确认释放，避免留下孤立的期望运行资源。
 func (c *Controller) retryOrFail(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, retryPhase, code, msg string) (next, error) {
-	if int(op.Attempts) >= c.o.MaxAttempts && op.Type != OpPurge {
+	mustConfirmStop := (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) && effectiveWithdrawReason(op, inst) != ""
+	if int(op.PhaseAttempts) >= c.o.MaxAttempts && op.Type != OpPurge && !mustConfirmStop {
 		return c.fail(ctx, op, inst, code, msg)
 	}
-	if _, err := c.setPhase(ctx, op, retryPhase, op.Attempts); err != nil {
+	if _, err := c.setPhase(ctx, op, retryPhase, op.PhaseAttempts); err != nil {
 		return next{}, err
 	}
-	backoff := min(time.Duration(1<<min(op.Attempts, 6))*time.Second, time.Minute)
+	backoff := min(time.Duration(1<<min(op.PhaseAttempts, 6))*time.Second, time.Minute)
 	return waitFor(backoff), nil
 }
 
@@ -1485,7 +1818,7 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 		return waitFor(2 * c.o.PollInterval), nil
 	}
 
-	attempt := op.Attempts + 1
+	attempt := op.PhaseAttempts + 1
 	c.o.Logger.WarnContext(ctx, "revoke runtime sessions before stop", "instance_id", inst.ID, "attempt", attempt, "error", err)
 	if int(attempt) >= c.o.MaxAttempts {
 		// 权限已由控制面拒绝；继续释放计算资源，并让持久标记在下次启动前强制清理旧会话。
@@ -1590,9 +1923,8 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
 		}
-		cur, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
-			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateRunning),
-		})
+		// 原子写入 running 状态与本次运行的环境 ID 待确认标记并放入采集任务，避免先发出携带上一次运行确认结果的中间事件（§6.2）。
+		cur, err := c.startEnvironmentRun(ctx, q, tx, inst.TenantID, inst.ID, op.ID)
 		if err != nil {
 			return err
 		}
@@ -1617,10 +1949,6 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		}
 		// 启动类操作已按新的配置启动 T3：需要重启的模型变更已生效（第 219 项）。
 		if err := q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
-			return err
-		}
-		// 本次运行的 T3 可能仍用旧的环境 ID（沙箱热恢复、启动已有容器）：重新确认，运行标识为就绪操作的 ID（§6.2）。
-		if err := c.startEnvironmentRun(ctx, q, tx, cur, op.ID); err != nil {
 			return err
 		}
 		switch cur.DesiredState {
@@ -1649,9 +1977,22 @@ func clearRebuildWarningOnSuccess(ctx context.Context, q *sqlc.Queries, op sqlc.
 // stopped 完成停止类操作：停止后为 Stopped，休眠后为 Hibernated；删除（释放计算资源）后保持 DeletePending，
 // 等待宽限期到期；重启在停止后继续启动阶段。休眠期间收到停止要求（停用租户等）时紧接着开始停止。
 func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	// 取消等待容量的启动时已撤回这次启动（cancelWaiting）。
-	if op.CancelRequestedAt.Valid && (op.Type == OpCreate || op.Type == OpRetry || op.Type == OpStart || op.Type == OpWake) {
+	switch effectiveWithdrawReason(op, inst) {
+	case WithdrawCancel:
 		return c.cancelled(ctx, op, inst)
+	case WithdrawUnschedulable:
+		msg := op.WithdrawMessage
+		if msg == "" {
+			msg = provider.CodeUnschedulable
+		}
+		return c.failWith(ctx, op, inst, ReasonNoCapacity, msg, nil)
+	case WithdrawUnschedulableSnapshot:
+		msg := op.WithdrawMessage
+		if msg == "" {
+			msg = provider.CodeUnschedulable
+		}
+		op.Phase = phaseAwaitSnapshotEnsure
+		return c.fail(ctx, op, inst, ReasonNoCapacity, msg)
 	}
 	if op.Type == OpRestart && inst.DesiredState == "running" {
 		return c.setPhase(ctx, op, phaseEnsure, 0)

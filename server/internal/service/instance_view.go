@@ -14,6 +14,7 @@ import (
 // 可空的 ID 以空字符串表示没有；JSON 列已解析为领域类型，无法解析时按没有处理（与响应中省略该字段一致）。
 type InstanceView struct {
 	ID            string
+	Revision      int64
 	ProjectID     string
 	OwnerID       string
 	Name          string
@@ -79,7 +80,7 @@ type OperationView struct {
 
 func newInstanceView(i sqlc.AgentInstance) InstanceView {
 	v := InstanceView{
-		ID: i.ID, ProjectID: i.ProjectID, OwnerID: i.OwnerID, Name: i.Name,
+		ID: i.ID, Revision: i.Revision, ProjectID: i.ProjectID, OwnerID: i.OwnerID, Name: i.Name,
 		State: i.State, DesiredState: i.DesiredState, InstanceClass: i.InstanceClass,
 		CPUMillis: i.CpuMillis, MemoryBytes: i.MemoryBytes, DiskBytes: i.DiskBytes,
 		RuntimeVersionID: i.RuntimeVersionID, PendingRuntimeVersionID: i.PendingRuntimeVersionID.String,

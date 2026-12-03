@@ -34,6 +34,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = sqlc.arg('target_id')
 ORDER BY id;
 
 -- name: ListTunnelEgressTargets :many
+-- scope: platform 控制面启动时扫描 tunnel 模式的沙箱目标重新下发出站规则。
 -- 出站方式为 tunnel 的沙箱目标（第 106 项：启动时重新下发的自动处理）。跨租户，只在平台作用域中调用。
 SELECT c.tenant_id, c.target_id, c.driver
 FROM target_sandbox_configs c

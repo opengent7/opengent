@@ -5,7 +5,6 @@ import { POOL_TENANT } from "~/features/machines/api";
 type Target = components["schemas"]["Target"];
 type SandboxLevel = Target["min_sandbox_level"];
 
-/** 资源池机器可选的最低沙箱等级（至少 gVisor）。 */
 export const POOL_SANDBOX_LEVELS: SandboxLevel[] = ["gvisor", "kata"];
 
 /**
@@ -24,5 +23,4 @@ export function isReadOnlyPool(target: Pick<Target, "pool">, tenant: string): bo
   return target.pool && tenant !== POOL_TENANT;
 }
 
-/** 当前租户是否就是资源池租户（超级管理员在平台区管理资源池机器）。 */
 export const isPoolTenant = (tenant: string) => tenant === POOL_TENANT;

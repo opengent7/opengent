@@ -24,7 +24,11 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Spinner } from "~/components/ui/spinner";
-import { projectKeys, tenantMemberSearchQuery } from "~/features/projects/api";
+import {
+  projectKeys,
+  projectMembersByIdsQuery,
+  tenantMemberSearchQuery,
+} from "~/features/projects/api";
 import { PROJECT_ROLES } from "~/features/projects/components/ProjectMembersTab";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
@@ -73,13 +77,41 @@ export function AddProjectMemberDialog({
     }
     onOpenChange(next);
   }
-  const candidates = (members.data?.items ?? []).filter(
+  const activeMembers = (members.data?.items ?? []).filter(
     (m) => m.status === "active" && !exclude.has(m.user_id),
   );
+  const verifyIds = [
+    ...activeMembers.map((m) => m.user_id),
+    ...(user && !exclude.has(user.value) ? [user.value] : []),
+  ];
+  const existingInProject = useQuery({
+    ...projectMembersByIdsQuery(tenant, projectId, verifyIds),
+    enabled: open && verifyIds.length > 0,
+  });
+  const candidatesVerified =
+    verifyIds.length === 0 || (existingInProject.isSuccess && !existingInProject.isFetching);
+  const alreadyJoined = new Set(
+    candidatesVerified ? (existingInProject.data?.items ?? []).map((m) => m.user_id) : [],
+  );
+  const selectedUserValid =
+    Boolean(user) &&
+    candidatesVerified &&
+    !exclude.has(user!.value) &&
+    !alreadyJoined.has(user!.value);
+  const candidates = candidatesVerified
+    ? activeMembers.filter((m) => !alreadyJoined.has(m.user_id))
+    : [];
   const userItems = candidates.map((m) => ({
     value: m.user_id,
     label: m.name ? `${m.name} · ${m.email}` : m.email,
   }));
+  const pickerLoading =
+    members.isFetching || (verifyIds.length > 0 && existingInProject.isFetching);
+  const queryError = members.isError
+    ? members.error
+    : existingInProject.isError
+      ? existingInProject.error
+      : null;
   const roleItems = PROJECT_ROLES.map((r) => ({ value: r, label: t(`shell:roles.${r}`) }));
 
   return (
@@ -96,16 +128,16 @@ export function AddProjectMemberDialog({
               id="add-member-user"
               label={t("projects:members.member")}
               placeholder={t("projects:members.pick")}
-              value={user}
+              value={selectedUserValid ? user : null}
               options={userItems}
               search={search}
               onSearchChange={setSearch}
               onChange={setUser}
-              loading={members.isFetching}
+              loading={pickerLoading}
               truncated={Boolean(members.data?.next_page_token)}
               emptyText={t("projects:members.noCandidates")}
             />
-            {members.isError ? <ErrorAlert error={members.error} /> : null}
+            {queryError ? <ErrorAlert error={queryError} /> : null}
           </Field>
           <Field>
             <FieldLabel htmlFor="add-member-role">{t("projects:members.role")}</FieldLabel>
@@ -132,7 +164,7 @@ export function AddProjectMemberDialog({
             <Button variant="outline" onClick={() => close(false)}>
               {t("common:actions.cancel")}
             </Button>
-            <Button disabled={!user || add.isPending} onClick={() => add.mutate()}>
+            <Button disabled={!selectedUserValid || add.isPending} onClick={() => add.mutate()}>
               {add.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("common:actions.add")}
             </Button>

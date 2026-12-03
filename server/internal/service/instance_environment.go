@@ -18,10 +18,27 @@ type InstanceEnvironment struct {
 	Pending bool
 }
 
-// EnvironmentGate 是一次请求读到的发布闸门；同一响应中的所有实例使用同一个值。
+// EnvironmentGate 是一次请求读到的发布闸门与切换水位；同一响应中的所有实例使用同一个值。
 type EnvironmentGate struct {
-	rollout string
-	url     func(instanceID string) string
+	rollout   string
+	resyncSeq int64
+	url       func(instanceID string) string
+}
+
+// Complete 报告当前读取到的发布闸门是否为 complete。
+func (g EnvironmentGate) Complete() bool {
+	return g.rollout == domain.EnvironmentIDRolloutComplete
+}
+
+// Matches 报告两次读取是否同属未发生切换的同一轮 complete 发布闸门（含 environment_id_resync_seq 比对，防 complete → pending → complete ABA）。
+func (g EnvironmentGate) Matches(after EnvironmentGate) bool {
+	return g.Complete() && after.Complete() && g.resyncSeq == after.resyncSeq
+}
+
+// Pending 返回共享 URL 生成器但状态强制为 pending 的闸门副本（用于切回 pending 或复核失败时 fail-closed）。
+func (g EnvironmentGate) Pending() EnvironmentGate {
+	g.rollout = domain.EnvironmentIDRolloutPending
+	return g
 }
 
 // For 返回实例的环境 ID 字段：闸门不是 complete 时一律为 confirming / pending。
@@ -34,7 +51,7 @@ func (g EnvironmentGate) For(v InstanceView) InstanceEnvironment {
 	return out
 }
 
-// EnvironmentGate 读取环境 ID 发布闸门（每次请求读行值，不缓存：发布命令切换后各副本立即生效）。
+// EnvironmentGate 读取环境 ID 发布闸门与切换水位（每次请求读行值，不缓存：发布命令切换后各副本立即生效）。
 func (s *InstanceService) EnvironmentGate(ctx context.Context) (EnvironmentGate, error) {
 	g := EnvironmentGate{}
 	if s.conn.EnvDomain != "" {
@@ -42,9 +59,12 @@ func (s *InstanceService) EnvironmentGate(ctx context.Context) (EnvironmentGate,
 	}
 	// platform_settings 没有租户 RLS，任何作用域都能读取。
 	err := s.store.WithScope(ctx, store.Scope{ReadOnly: true}, func(q *sqlc.Queries) error {
-		var err error
-		g.rollout, err = q.GetEnvironmentIDRollout(ctx)
-		return err
+		st, err := q.GetEnvironmentIDRolloutState(ctx)
+		if err != nil {
+			return err
+		}
+		g.rollout, g.resyncSeq = st.EnvironmentIDRollout, st.EnvironmentIDResyncSeq
+		return nil
 	})
 	if err != nil {
 		return EnvironmentGate{}, fmt.Errorf("read environment id rollout: %w", err)

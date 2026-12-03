@@ -162,6 +162,7 @@ type AgentInstance struct {
 	ModelPlatformRestartedAt pgtype.Timestamptz
 	EnvironmentIDStatus      string
 	EnvironmentIDRunOpID     pgtype.Text
+	Revision                 int64
 }
 
 type AgentPlugin struct {
@@ -547,14 +548,15 @@ type InstanceClass struct {
 }
 
 type InstanceEvent struct {
-	Seq        int64
-	TenantID   string
-	ProjectID  string
-	InstanceID string
-	OwnerID    string
-	Type       string
-	Data       []byte
-	CreatedAt  pgtype.Timestamptz
+	Seq             int64
+	TenantID        string
+	ProjectID       string
+	InstanceID      string
+	OwnerID         string
+	Type            string
+	Data            []byte
+	CreatedAt       pgtype.Timestamptz
+	PreviousOwnerID pgtype.Text
 }
 
 type InstancePlatformEgress struct {
@@ -1166,6 +1168,12 @@ type Operation struct {
 	TargetID               pgtype.Text
 	WakeKind               pgtype.Text
 	CapacityWaited         bool
+	PhaseAttempts          int32
+	MaxDispatchedAttempt   int32
+	EnsureDispatched       bool
+	WorkerVersion          int16
+	WithdrawReason         string
+	WithdrawMessage        string
 }
 
 type Plan struct {
@@ -1185,23 +1193,24 @@ type Plan struct {
 }
 
 type PlatformSetting struct {
-	ID                   string
-	Branding             []byte
-	DefaultLocale        string
-	DefaultTimezone      string
-	CreatedAt            pgtype.Timestamptz
-	UpdatedAt            pgtype.Timestamptz
-	Verification         []byte
-	ImageBuild           []byte
-	Relay                []byte
-	SecretEnv            []byte
-	ImageBuildServiceOn  bool
-	SandboxDrivers       []byte
-	SandboxInstance      []byte
-	ModelGateway         []byte
-	AgentPackages        []byte
-	InstanceLogs         []byte
-	EnvironmentIDRollout string
+	ID                     string
+	Branding               []byte
+	DefaultLocale          string
+	DefaultTimezone        string
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	Verification           []byte
+	ImageBuild             []byte
+	Relay                  []byte
+	SecretEnv              []byte
+	ImageBuildServiceOn    bool
+	SandboxDrivers         []byte
+	SandboxInstance        []byte
+	ModelGateway           []byte
+	AgentPackages          []byte
+	InstanceLogs           []byte
+	EnvironmentIDRollout   string
+	EnvironmentIDResyncSeq int64
 }
 
 type Project struct {

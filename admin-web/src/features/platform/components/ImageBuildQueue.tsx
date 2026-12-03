@@ -69,6 +69,13 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
     search.cursor,
     (cursor) => onSearchChange({ ...search, cursor }),
     query.data?.next_page_token,
+    query.isPlaceholderData,
+    {
+      list: "platform_image_builds",
+      status: buildStatusParam(search.status),
+      tenant_id: search.tenant,
+      builder_target_id: search.builder,
+    },
   );
   const builders = (pool.data?.items ?? []).filter((x) => x.role === "builder");
   const filtered = Boolean(search.status || search.tenant || search.builder);

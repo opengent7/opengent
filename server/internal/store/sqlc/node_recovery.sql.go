@@ -48,6 +48,7 @@ const listNodeInstanceTenants = `-- name: ListNodeInstanceTenants :many
 SELECT DISTINCT tenant_id FROM agent_instances WHERE node_id = $1 AND state <> 'purged' ORDER BY tenant_id
 `
 
+// scope: identity 节点上报实例状态时按节点 ID 定位承载的租户集合。
 // 放置在节点上的实例所属的租户（平台作用域）。平台资源池的节点承载多个租户的实例（M6 R），
 // 节点上报按这些租户逐个在租户条件下处理。
 func (q *Queries) ListNodeInstanceTenants(ctx context.Context, nodeID pgtype.Text) ([]string, error) {
@@ -71,7 +72,7 @@ func (q *Queries) ListNodeInstanceTenants(ctx context.Context, nodeID pgtype.Tex
 }
 
 const listNodeRecoveryInstances = `-- name: ListNodeRecoveryInstances :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision
 FROM agent_instances i
 WHERE i.tenant_id = $1
   AND i.node_id = $2
@@ -82,7 +83,7 @@ WHERE i.tenant_id = $1
   AND i.node_recovery_not_before <= $3
   AND EXISTS (
       SELECT 1 FROM target_nodes n
-      WHERE n.id = i.node_id AND n.firewall_healthy -- 节点可能属于平台资源池（M6 R）
+      WHERE (n.tenant_id = i.tenant_id OR n.tenant_id = app_pool_tenant()) AND n.id = i.node_id AND n.firewall_healthy
   )
   AND NOT EXISTS (
       SELECT 1
@@ -172,6 +173,7 @@ func (q *Queries) ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRec
 			&i.ModelPlatformRestartedAt,
 			&i.EnvironmentIDStatus,
 			&i.EnvironmentIDRunOpID,
+			&i.Revision,
 		); err != nil {
 			return nil, err
 		}

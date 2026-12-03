@@ -10,12 +10,16 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -37,6 +41,8 @@ const (
 	imageBuildCancelGrace = 2 * time.Minute
 	// imageBuildLogBatch 是一次清扫删除的过期日志分块数上限（每次清扫最多删除 10 批）。
 	imageBuildLogBatch = 1000
+	// imageBuildTagSweepBudget 是单轮清扫用于补打仓库排查标签的时间上限，避免慢仓库耗尽整轮清扫时限。
+	imageBuildTagSweepBudget = 2 * time.Minute
 	// maxBuildLogPage 是日志接口一页的分块数上限（每块 ≤ 64 KiB）。
 	maxBuildLogPage = 64
 )
@@ -59,14 +65,19 @@ type BuildEgressSource interface {
 
 // ImageBuildService 派发与清扫构建（River 任务 image_build_sweep）。
 type ImageBuildService struct {
-	store    Store
-	audit    *audit.Recorder
-	clk      clock.Clock
-	cfg      ImageBuildConfig
-	nodes    tunnel.NodeControl
-	registry *RegistryService
-	egress   BuildEgressSource
-	logger   *slog.Logger
+	store         Store
+	audit         *audit.Recorder
+	clk           clock.Clock
+	cfg           ImageBuildConfig
+	nodes         tunnel.NodeControl
+	registry      *RegistryService
+	egress        BuildEgressSource
+	logger        *slog.Logger
+	tagMu         sync.Mutex
+	tagSpans      []tagSpan
+	tagCycleTop   tagCursor
+	tagPreferTail bool
+	dupAfter      dupTagCursor
 }
 
 // NewImageBuildService 创建 ImageBuildService。registry 必须已启用（推送令牌与仓库地址）。
@@ -120,37 +131,371 @@ func (s *ImageBuildService) SweepImageBuilds(ctx context.Context, now time.Time)
 	if err := s.dispatch(ctx, settings, now); err != nil {
 		return err
 	}
-	s.tagSucceeded(ctx)
-	return s.purgeLogs(ctx, settings.LogRetentionCutoff(now))
+	if err := s.purgeLogs(ctx, settings.LogRetentionCutoff(now)); err != nil {
+		return err
+	}
+	s.reconcileImageTags(ctx)
+	return nil
 }
 
-// tagSucceeded 给成功的构建在仓库中打排查标签 r<修订>-<Runtime 版本>-<架构>（staging 标签之外；实例只按 digest 引用）。
-// 失败只记日志，下一次清扫重试。
-func (s *ImageBuildService) tagSucceeded(ctx context.Context) {
-	if !s.registry.CanTag() {
+type tagCursor struct {
+	sortAt pgtype.Timestamptz
+	id     pgtype.Text
+}
+
+type tagSpan struct {
+	before tagCursor
+	stopAt tagCursor
+}
+
+type dupTagCursor struct {
+	tenantID      pgtype.Text
+	customImageID pgtype.Text
+	imageTag      pgtype.Text
+}
+
+type imageTagSlot struct {
+	tenantID      string
+	customImageID string
+	tag           string
+}
+
+type imageTagWinner struct {
+	sortAt time.Time
+	id     string
+}
+
+// reconcileImageTags 在独立超时预算内修复重复的历史排查标签，并为成功的构建补打 r<修订>-<Runtime 版本>-<架构> 标签。
+// 待扫区间按不重叠降序分段保存并在新旧两端之间轮流推进：既不让持续到达的新慢构建饿死旧构建，也不在同一周期内重复尝试同一记录。
+func (s *ImageBuildService) reconcileImageTags(ctx context.Context) {
+	if !s.registry.CanTag() || ctx.Err() != nil {
 		return
 	}
+	budget := imageBuildTagSweepBudget
+	if dl, ok := ctx.Deadline(); ok {
+		rem := time.Until(dl)
+		if rem <= 0 {
+			return
+		}
+		if capped := rem - rem/4; capped < budget {
+			budget = capped
+		}
+	}
+	tagCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+
+	s.repairDuplicateTags(ctx, tagCtx, budget)
+	if tagCtx.Err() != nil {
+		return
+	}
+
+	const (
+		batchSize = 50
+		maxSpans  = 64
+	)
+	s.tagMu.Lock()
+	spans := slices.Clone(s.tagSpans)
+	cycleTop := s.tagCycleTop
+	preferTail := s.tagPreferTail
+	s.tagMu.Unlock()
+
+	saveState := func(nextSpans []tagSpan, nextTop tagCursor, nextPreferTail bool) {
+		s.tagMu.Lock()
+		s.tagSpans = slices.Clone(nextSpans)
+		s.tagCycleTop = nextTop
+		s.tagPreferTail = nextPreferTail
+		s.tagMu.Unlock()
+	}
+	resetState := func() {
+		saveState(nil, tagCursor{}, false)
+	}
+
+	if len(spans) == 0 || !cycleTop.sortAt.Valid {
+		spans = []tagSpan{{}}
+		cycleTop = tagCursor{}
+		preferTail = false
+	} else {
+		newestRows, ok := s.queryUntaggedBatch(tagCtx, pgtype.Timestamptz{}, pgtype.Text{}, 1)
+		if !ok {
+			return
+		}
+		if len(newestRows) == 0 {
+			resetState()
+			return
+		}
+		newest := tagCursor{sortAt: newestRows[0].SortAt, id: text(newestRows[0].ID)}
+		if tagCursorBefore(cycleTop.sortAt.Time, cycleTop.id.String, newest.sortAt.Time, newest.id.String) {
+			switch {
+			case !spans[0].before.sortAt.Valid:
+				cycleTop = newest
+			case len(spans) >= maxSpans:
+				spans[0].before = tagCursor{}
+				cycleTop = newest
+			default:
+				spans = append([]tagSpan{{stopAt: cycleTop}}, spans...)
+				cycleTop = newest
+			}
+		}
+	}
+	startedFromTop := len(spans) == 1 && !spans[0].before.sortAt.Valid && !spans[0].stopAt.sortAt.Valid
+	pickTail := preferTail && len(spans) > 1
+	nextPreferTail := !pickTail
+	if len(spans) <= 1 {
+		nextPreferTail = true
+	}
+
+	taggedSlots := make(map[imageTagSlot]imageTagWinner)
+	for range 4 {
+		if len(spans) == 0 {
+			resetState()
+			return
+		}
+		if tagCtx.Err() != nil {
+			saveState(spans, cycleTop, nextPreferTail)
+			return
+		}
+		idx := 0
+		if pickTail && len(spans) > 1 {
+			idx = len(spans) - 1
+		}
+		cur := spans[idx]
+		rows, ok := s.queryUntaggedBatch(tagCtx, cur.before.sortAt, cur.before.id, batchSize)
+		if !ok {
+			saveState(spans, cycleTop, nextPreferTail)
+			return
+		}
+		if !cur.before.sortAt.Valid && len(rows) > 0 {
+			top := tagCursor{sortAt: rows[0].SortAt, id: text(rows[0].ID)}
+			if !cycleTop.sortAt.Valid || tagCursorBefore(cycleTop.sortAt.Time, cycleTop.id.String, top.sortAt.Time, top.id.String) {
+				cycleTop = top
+			}
+		}
+		limit := len(rows)
+		if cur.stopAt.sortAt.Valid {
+			for i, r := range rows {
+				if !tagCursorBefore(cur.stopAt.sortAt.Time, cur.stopAt.id.String, r.SortAt.Time, r.ID) {
+					limit = i
+					break
+				}
+			}
+		}
+		reachedEnd := limit < len(rows) || len(rows) < batchSize
+		window := rows[:limit]
+		if len(window) == 0 {
+			spans = slices.Delete(spans, idx, idx+1)
+			pickTail = !pickTail
+			if len(spans) == 0 {
+				if startedFromTop {
+					resetState()
+					return
+				}
+				spans = []tagSpan{{}}
+				cycleTop = tagCursor{}
+				startedFromTop = true
+			}
+			continue
+		}
+		attempted, completed := s.tagBatchRows(ctx, tagCtx, window, taggedSlots)
+		if attempted > 0 {
+			last := window[attempted-1]
+			spans[idx].before = tagCursor{sortAt: last.SortAt, id: text(last.ID)}
+		}
+		if !completed {
+			if attempted == len(window) && reachedEnd {
+				spans = slices.Delete(spans, idx, idx+1)
+				if len(spans) == 0 {
+					resetState()
+					return
+				}
+			}
+			saveState(spans, cycleTop, nextPreferTail)
+			return
+		}
+		if reachedEnd {
+			spans = slices.Delete(spans, idx, idx+1)
+			pickTail = !pickTail
+			if len(spans) == 0 {
+				if startedFromTop {
+					resetState()
+					return
+				}
+				spans = []tagSpan{{}}
+				cycleTop = tagCursor{}
+				startedFromTop = true
+			}
+		}
+	}
+	saveState(spans, cycleTop, nextPreferTail)
+}
+
+func (s *ImageBuildService) repairDuplicateTags(logCtx, tagCtx context.Context, budget time.Duration) {
+	const dupBatchSize = 25
+	dupCtx, cancel := context.WithTimeout(tagCtx, max(budget/2, time.Millisecond))
+	defer cancel()
+
+	s.tagMu.Lock()
+	cur := s.dupAfter
+	s.tagMu.Unlock()
+	saveDup := func(next dupTagCursor) {
+		s.tagMu.Lock()
+		s.dupAfter = next
+		s.tagMu.Unlock()
+	}
+
+	queryWinners := func(after dupTagCursor) ([]sqlc.ListDuplicateImageBuildTagWinnersRow, bool) {
+		var rows []sqlc.ListDuplicateImageBuildTagWinnersRow
+		err := s.store.WithScope(dupCtx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			var qErr error
+			rows, qErr = q.ListDuplicateImageBuildTagWinners(dupCtx, sqlc.ListDuplicateImageBuildTagWinnersParams{
+				AfterTenantID:      after.tenantID,
+				AfterCustomImageID: after.customImageID,
+				AfterImageTag:      after.imageTag,
+				MaxRows:            dupBatchSize,
+			})
+			return qErr
+		})
+		if err != nil {
+			if dupCtx.Err() == nil {
+				s.logger.WarnContext(logCtx, "list duplicate image build tags", "error", err)
+			}
+			return nil, false
+		}
+		return rows, true
+	}
+
+	winners, ok := queryWinners(cur)
+	if !ok {
+		return
+	}
+	if len(winners) == 0 && cur.tenantID.Valid {
+		cur = dupTagCursor{}
+		winners, ok = queryWinners(cur)
+		if !ok {
+			saveDup(cur)
+			return
+		}
+	}
+	if len(winners) == 0 {
+		saveDup(dupTagCursor{})
+		return
+	}
+	for _, w := range winners {
+		if dupCtx.Err() != nil {
+			saveDup(cur)
+			return
+		}
+		cur = dupTagCursor{
+			tenantID:      text(w.TenantID),
+			customImageID: text(w.CustomImageID),
+			imageTag:      text(w.ImageTag),
+		}
+		reqCtx, reqCancel := context.WithTimeout(dupCtx, 5*time.Second)
+		err := s.registry.TagImage(reqCtx, w.TenantID, w.ImageRef, w.ImageTag)
+		reqCancel()
+		if err != nil {
+			s.logger.WarnContext(logCtx, "repair custom image tag", "tenant_id", w.TenantID, "build_id", w.ID, "error", err)
+			if dupCtx.Err() != nil {
+				saveDup(cur)
+				return
+			}
+			continue
+		}
+		dbCtx, dbCancel := context.WithTimeout(dupCtx, 5*time.Second)
+		err = s.store.WithScope(dbCtx, store.Scope{TenantID: w.TenantID}, func(q *sqlc.Queries) error {
+			return q.ClearDuplicateImageBuildTagsForWinner(dbCtx, sqlc.ClearDuplicateImageBuildTagsForWinnerParams{
+				TenantID: w.TenantID, ID: w.ID, ImageTag: w.ImageTag,
+			})
+		})
+		dbCancel()
+		if err != nil {
+			s.logger.WarnContext(logCtx, "clear superseded duplicate image build tag", "build_id", w.ID, "error", err)
+			if dupCtx.Err() != nil {
+				saveDup(cur)
+				return
+			}
+		}
+	}
+	if len(winners) < dupBatchSize {
+		saveDup(dupTagCursor{})
+		return
+	}
+	saveDup(cur)
+}
+
+func tagCursorBefore(aTime time.Time, aID string, bTime time.Time, bID string) bool {
+	if !aTime.Equal(bTime) {
+		return aTime.Before(bTime)
+	}
+	return aID < bID
+}
+
+func (s *ImageBuildService) queryUntaggedBatch(ctx context.Context, beforeSort pgtype.Timestamptz, beforeID pgtype.Text, batchSize int32) ([]sqlc.ListUntaggedImageBuildsRow, bool) {
 	var rows []sqlc.ListUntaggedImageBuildsRow
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
-		rows, err = q.ListUntaggedImageBuilds(ctx, 20)
+		rows, err = q.ListUntaggedImageBuilds(ctx, sqlc.ListUntaggedImageBuildsParams{
+			BeforeSortAt: beforeSort, BeforeID: beforeID, MaxRows: batchSize,
+		})
 		return err
 	}); err != nil {
-		s.logger.WarnContext(ctx, "list untagged image builds", "error", err)
-		return
+		if ctx.Err() == nil {
+			s.logger.WarnContext(ctx, "list untagged image builds", "error", err)
+		}
+		return nil, false
 	}
-	for _, r := range rows {
+	return rows, true
+}
+
+func (s *ImageBuildService) tagBatchRows(logCtx, tagCtx context.Context, rows []sqlc.ListUntaggedImageBuildsRow, taggedSlots map[imageTagSlot]imageTagWinner) (int, bool) {
+	for i, r := range rows {
+		if tagCtx.Err() != nil {
+			return i, false
+		}
 		tag := domain.ImageTag(r.Revision, r.RuntimeVersion, r.Platform)
-		if err := s.registry.TagImage(ctx, r.TenantID, r.ImageRef, tag); err != nil {
-			s.logger.WarnContext(ctx, "tag custom image build", "tenant_id", r.TenantID, "build_id", r.ID, "error", err)
+		slot := imageTagSlot{
+			tenantID:      r.TenantID,
+			customImageID: r.CustomImageID,
+			tag:           tag,
+		}
+		if w, exists := taggedSlots[slot]; exists && tagCursorBefore(r.SortAt.Time, r.ID, w.sortAt, w.id) {
 			continue
 		}
-		if err := s.store.WithScope(ctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries) error {
-			return q.SetImageBuildTag(ctx, sqlc.SetImageBuildTagParams{ImageTag: tag, TenantID: r.TenantID, ID: r.ID})
-		}); err != nil {
-			s.logger.WarnContext(ctx, "record custom image tag", "build_id", r.ID, "error", err)
+		attempted := i + 1
+		reqCtx, cancel := context.WithTimeout(tagCtx, 5*time.Second)
+		err := s.registry.TagImage(reqCtx, r.TenantID, r.ImageRef, tag)
+		cancel()
+		if err != nil {
+			s.logger.WarnContext(logCtx, "tag custom image build", "tenant_id", r.TenantID, "build_id", r.ID, "error", err)
+			if tagCtx.Err() != nil {
+				return attempted, false
+			}
+			continue
+		}
+		var updated int64
+		dbCtx, dbCancel := context.WithTimeout(tagCtx, 5*time.Second)
+		err = s.store.WithScopeTx(dbCtx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			var txErr error
+			updated, txErr = q.SetImageBuildTag(dbCtx, sqlc.SetImageBuildTagParams{ImageTag: tag, TenantID: r.TenantID, ID: r.ID})
+			if txErr != nil || updated == 0 {
+				return txErr
+			}
+			return q.ClearSupersededImageBuildTags(dbCtx, sqlc.ClearSupersededImageBuildTagsParams{
+				TenantID: r.TenantID, ID: r.ID, ImageTag: tag,
+			})
+		})
+		dbCancel()
+		if err != nil {
+			s.logger.WarnContext(logCtx, "record custom image tag", "build_id", r.ID, "error", err)
+			if tagCtx.Err() != nil {
+				return attempted, false
+			}
+			continue
+		}
+		if updated > 0 {
+			taggedSlots[slot] = imageTagWinner{sortAt: r.SortAt.Time, id: r.ID}
 		}
 	}
+	return len(rows), true
 }
 
 // expire 结束一个超时、取消宽限已过或构建机失联的构建，并尽力通知构建机清理。
@@ -192,24 +537,20 @@ func (s *ImageBuildService) sendCancel(ctx context.Context, nodeID, buildID, rea
 // QUOTA_EXCEEDED 结束；没有空闲构建机时留在队列中。
 func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageBuildSettings, now time.Time) error {
 	var (
-		queued []sqlc.CustomImageBuild
 		active []sqlc.CountActiveImageBuildsByTenantRow
 		rows   []sqlc.ListImageBuilderNodesRow
 	)
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
-		if queued, err = q.ListQueuedImageBuilds(ctx, imageBuildDispatchBatch); err != nil || len(queued) == 0 {
+		if rows, err = q.ListImageBuilderNodes(ctx, ts(now.Add(-nodeHeartbeatGrace))); err != nil || len(rows) == 0 {
 			return err
 		}
-		if active, err = q.CountActiveImageBuildsByTenant(ctx); err != nil {
-			return err
-		}
-		rows, err = q.ListImageBuilderNodes(ctx, ts(now.Add(-nodeHeartbeatGrace)))
+		active, err = q.CountActiveImageBuildsByTenant(ctx)
 		return err
 	}); err != nil {
-		return fmt.Errorf("load image build queue: %w", err)
+		return fmt.Errorf("load image builders: %w", err)
 	}
-	if len(queued) == 0 {
+	if len(rows) == 0 {
 		return nil
 	}
 	perTenant := map[string]int{}
@@ -219,53 +560,120 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 	nodes := make([]domain.BuilderNode, 0, len(rows))
 	for _, r := range rows {
 		var capacity resourceJSON
-		_ = json.Unmarshal(r.Capacity, &capacity) // 容量未知时按 1 个构建计
+		_ = json.Unmarshal(r.Capacity, &capacity) // Docker 节点容量未知时按 1 个构建计，K8s 集群容量未知时不派发（BuilderSlots）
 		nodes = append(nodes, domain.BuilderNode{
-			ID: r.ID, TenantID: r.TenantID, TargetID: r.TargetID, TargetType: r.TargetType, Arch: r.Arch, SandboxRuntimes: r.SandboxRuntimes,
-			CPUMillis: capacity.CPUMillis, MemoryBytes: capacity.MemoryBytes, Role: r.Role, BuildEnabled: r.BuildEnabled,
-			ActiveBuilds: int(r.ActiveBuilds),
+			ID: r.ID, TenantID: r.TenantID, TargetID: r.TargetID, TargetType: r.TargetType,
+			Arch: strings.Join(lifecycle.CandidateArches(r.Arch, r.Cluster), ","), SandboxRuntimes: r.SandboxRuntimes,
+			CPUMillis: capacity.CPUMillis, MemoryBytes: capacity.MemoryBytes,
+			Members: lifecycle.ClusterBuilderMembers(r.Cluster),
+			Role:    r.Role, BuildEnabled: r.BuildEnabled, ActiveBuilds: int(r.ActiveBuilds),
+			ActiveByPlatform: map[string]int{
+				domain.PlatformAMD64: int(r.ActiveAmd64Builds),
+				domain.PlatformARM64: int(r.ActiveArm64Builds),
+			},
 		})
 	}
-	for _, b := range queued {
-		if perTenant[b.TenantID] >= settings.MaxConcurrentPerTenant {
-			continue
+	cpuMillis := int64(settings.CPUCores) * 1000
+	memoryBytes := int64(settings.MemoryGiB) << 30
+	availablePlatforms := func() []string {
+		var out []string
+		for _, p := range []string{domain.PlatformAMD64, domain.PlatformARM64} {
+			if domain.BuilderPlatformHasSlot(nodes, p, ids.PoolTenant, cpuMillis, memoryBytes, s.cfg.RequireSandbox, s.cfg.AllowTenantBuilders) {
+				out = append(out, p)
+			}
 		}
-		req := domain.BuilderRequirements{
-			TenantID: b.TenantID, PoolTenantID: ids.PoolTenant, Platform: b.Platform,
-			CPUMillis: int64(settings.CPUCores) * 1000, MemoryBytes: int64(settings.MemoryGiB) << 30,
-			RequireSandbox: s.cfg.RequireSandbox, AllowTenantBuilders: s.cfg.AllowTenantBuilders,
+		return out
+	}
+	saturatedTenants := func() []string {
+		out := []string{}
+		for tenantID, n := range perTenant {
+			if n >= settings.MaxConcurrentPerTenant {
+				out = append(out, tenantID)
+			}
 		}
-		var (
-			node    domain.BuilderNode
-			started bool
-		)
-		// 指令没有送达的节点（刚断开、心跳尚未过期）在本轮中排除，改选其他构建机。
-		candidates := slices.Clone(nodes)
-		for range len(nodes) {
+		slices.Sort(out)
+		return out
+	}
+
+	var (
+		afterCreatedAt pgtype.Timestamptz
+		afterID        pgtype.Text
+	)
+	for {
+		platforms := availablePlatforms()
+		if len(platforms) == 0 {
+			return nil
+		}
+		excluded := saturatedTenants()
+		var queued []sqlc.CustomImageBuild
+		if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			var err error
+			queued, err = q.ListQueuedImageBuilds(ctx, sqlc.ListQueuedImageBuildsParams{
+				Platforms:       platforms,
+				ExcludedTenants: excluded,
+				AfterCreatedAt:  afterCreatedAt,
+				AfterID:         afterID,
+				MaxRows:         imageBuildDispatchBatch,
+			})
+			return err
+		}); err != nil {
+			return fmt.Errorf("load image build queue: %w", err)
+		}
+		if len(queued) == 0 {
+			return nil
+		}
+		for _, b := range queued {
+			afterCreatedAt = b.CreatedAt
+			afterID = text(b.ID)
+			if perTenant[b.TenantID] >= settings.MaxConcurrentPerTenant {
+				continue
+			}
+			req := domain.BuilderRequirements{
+				TenantID: b.TenantID, PoolTenantID: ids.PoolTenant, Platform: b.Platform,
+				CPUMillis: cpuMillis, MemoryBytes: memoryBytes,
+				RequireSandbox: s.cfg.RequireSandbox, AllowTenantBuilders: s.cfg.AllowTenantBuilders,
+			}
 			var (
-				runtime string
-				ok      bool
-				err     error
+				node    domain.BuilderNode
+				started bool
 			)
-			if node, runtime, ok = domain.SelectBuilder(candidates, req); !ok {
-				break
+			// 指令没有送达的节点（刚断开、心跳尚未过期）在本轮中排除，改选其他构建机。
+			candidates := slices.Clone(nodes)
+			for range len(nodes) {
+				var (
+					runtime string
+					ok      bool
+					err     error
+				)
+				if node, runtime, ok = domain.SelectBuilder(candidates, req); !ok {
+					break
+				}
+				if started, err = s.start(ctx, b, node, runtime, settings, now); err == nil {
+					break
+				}
+				s.logger.WarnContext(ctx, "dispatch image build", "tenant_id", b.TenantID, "build_id", b.ID, "node_id", node.ID, "error", err)
+				candidates = slices.DeleteFunc(candidates, func(n domain.BuilderNode) bool { return n.ID == node.ID })
 			}
-			if started, err = s.start(ctx, b, node, runtime, settings, now); err == nil {
-				break
-			}
-			s.logger.WarnContext(ctx, "dispatch image build", "tenant_id", b.TenantID, "build_id", b.ID, "node_id", node.ID, "error", err)
-			candidates = slices.DeleteFunc(candidates, func(n domain.BuilderNode) bool { return n.ID == node.ID })
-		}
-		if started {
-			perTenant[b.TenantID]++
-			for i := range nodes {
-				if nodes[i].ID == node.ID {
-					nodes[i].ActiveBuilds++
+			if started {
+				perTenant[b.TenantID]++
+				for i := range nodes {
+					if nodes[i].ID == node.ID {
+						nodes[i].ActiveBuilds++
+						if nodes[i].ActiveByPlatform == nil {
+							nodes[i].ActiveByPlatform = map[string]int{}
+						}
+						nodes[i].ActiveByPlatform[b.Platform]++
+					}
+				}
+				if len(availablePlatforms()) == 0 {
+					return nil
 				}
 			}
 		}
+		if len(queued) < imageBuildDispatchBatch {
+			return nil
+		}
 	}
-	return nil
 }
 
 // start 认领排队中的构建并下发 RunImageBuild。指令没有送达时放回队列。返回是否已派发。
@@ -494,7 +902,7 @@ func finishImageBuild(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder,
 	})
 }
 
-// ---------- 构建机回报（NodeService 调用，Gateway 与控制面进程中都可能执行） ----------
+// 构建机回报（NodeService 调用，Gateway 与控制面进程中都可能执行）
 
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
@@ -603,7 +1011,7 @@ func touchImageBuilds(ctx context.Context, st Store, now time.Time, nodeID strin
 	})
 }
 
-// ---------- 用户接口：取消与日志 ----------
+// 用户接口：取消与日志
 
 // SetBuilds 注入构建派发服务（取消时通知构建机、新构建立即触发派发）。
 func (s *CustomImageService) SetBuilds(b *ImageBuildService, enqueue func(context.Context) error) {

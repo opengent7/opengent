@@ -41,13 +41,23 @@ func SetEnvironmentIDRollout(ctx context.Context, db *store.Store, rec *audit.Re
 		}
 		out = EnvironmentRolloutResult{Before: before, After: target, Changed: before != target}
 		if out.Changed {
+			if err := q.SuppressEnvironmentEvents(ctx); err != nil {
+				return err
+			}
 			if target == domain.EnvironmentIDRolloutComplete {
 				runID := ids.New(ids.EnvironmentRun)
 				if out.Affected, err = q.ResetInstanceEnvironmentRuns(ctx, pgtype.Text{String: runID, Valid: true}); err != nil {
 					return err
 				}
+			} else {
+				if err := q.TouchInstanceEnvironmentRollout(ctx); err != nil {
+					return err
+				}
 			}
 			if err := q.SetEnvironmentIDRollout(ctx, target); err != nil {
+				return err
+			}
+			if err := q.NotifyEnvironmentRolloutChanged(ctx); err != nil {
 				return err
 			}
 		}

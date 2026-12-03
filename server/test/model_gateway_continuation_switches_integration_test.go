@@ -348,7 +348,7 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 		return c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", in, bearer(token))
 	}
 
-	// --- 191: continuation_model_mismatch. Default reject: another model name is refused without a call.
+	// 191: continuation_model_mismatch. Default reject: another model name is refused without a call.
 	r1 := ok(identity, body("native-slug", ""), nativeKey, "", "gpt-native-backend")
 	r = c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.adminA))
 	if r.body["security_policy"].(map[string]any)["continuation_model_mismatch"] != "reject" {
@@ -386,7 +386,7 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 		t.Fatalf("requested model of the ignored-mismatch continuation: %q", requested)
 	}
 
-	// --- 195: single_upstream_account. Default off: an external reply is not bound; continuing it is CONTINUATION_EXPIRED.
+	// 195: single_upstream_account. Default off: an external reply is not bound; continuing it is CONTINUATION_EXPIRED.
 	e1 := ok(identity, body("ext-slug", ""), extKey, "", "gpt-ext-backend")
 	if _, found := bindingOf(e1); found {
 		t.Fatal("an external reply was bound by default")
@@ -436,7 +436,7 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	refused(identity, cont("ext-slug", e2), http.StatusForbidden, "CONTINUATION_REVOKED")
 	exec(`UPDATE model_gateway_providers SET status = 'active' WHERE tenant_id = $1 AND id = $2`, w.tenantA, extID)
 
-	// --- 189: the revisions list and detail count the live bindings per revision (counts only); tenant admins only. An
+	// 189: the revisions list and detail count the live bindings per revision (counts only); tenant admins only. An
 	// expired binding (not yet pruned) is not counted.
 	exec(`INSERT INTO model_continuation_bindings (id, tenant_id, project_id, user_id, caller_kind, instance_id, response_hash,
 		route_group_id, revision_id, member_index, provider_id, account_id, expires_at, created_at)
@@ -463,7 +463,7 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/model-route-groups/"+nativeGroup+"/revisions", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/model-route-groups/"+nativeGroup+"/revisions", nil, bearer(w.super), tenantHeader(w.slugB)),
 		http.StatusNotFound, "NOT_FOUND")
-	// --- 195 off again: no new bindings; existing external bindings answer CONTINUATION_UNSUPPORTED without a call
+	// 195 off again: no new bindings; existing external bindings answer CONTINUATION_UNSUPPORTED without a call
 	expect(t, attest(false), http.StatusOK, "")
 	if a := pluginAudits(t, "updateModelGatewayProvider", extID, w.tenantA); !strings.Contains(a[len(a)-1], `"single_upstream_account": false`) {
 		t.Fatalf("connection audits: %v", a)

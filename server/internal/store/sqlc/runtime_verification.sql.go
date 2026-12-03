@@ -183,6 +183,7 @@ type ListUnfinishedRuntimeVerificationsParams struct {
 	MaxRows int32
 }
 
+// scope: platform 在线验证清理任务扫描未完成或实例尚未清除的验证记录。
 // Include completed rows until their instance is purged, so cleanup survives crashes and transitional states.
 func (q *Queries) ListUnfinishedRuntimeVerifications(ctx context.Context, arg ListUnfinishedRuntimeVerificationsParams) ([]RuntimeVerification, error) {
 	rows, err := q.db.Query(ctx, listUnfinishedRuntimeVerifications, arg.AfterID, arg.MaxRows)

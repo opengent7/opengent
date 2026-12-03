@@ -5,6 +5,8 @@ API 变化时这里先检查失败。函数只在调用时访问平台，导入�
 
 from __future__ import annotations
 
+import contextlib
+
 from opengent import APIError, AsyncClient, Client, ErrorCodes, OperationError
 from opengent.models import CreateInstanceRequest, ListInstancesScope
 
@@ -32,9 +34,10 @@ def usage() -> None:
             if e.code == ErrorCodes.QUOTA_EXCEEDED:
                 print(e.details, e.request_id)
 
-        for event in client.stream_events():
-            if event.type == "resync":
-                break  # 重新拉取列表
+        with contextlib.closing(client.stream_events()) as events:
+            for event in events:
+                if event.type == "resync":
+                    break  # 重新拉取实例列表；若展示实例告警则分页重载事件历史，遇 403/404 清空缓存告警
 
 
 async def usage_async() -> None:

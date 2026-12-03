@@ -32,7 +32,13 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
   const native = provider.provider_kind === "native";
   const [cursor, setCursor] = useState<string | undefined>();
   const query = useQuery(gatewayAccountsQuery(tenant, provider.id, cursor));
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "gateway_accounts", tenant, providerId: provider.id },
+  );
   const [dialog, setDialog] = useState<
     { mode: "create" } | { mode: "edit" | "rotate"; account: GatewayAccount } | null
   >(null);

@@ -1,7 +1,7 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-11-26（附带的 WSL runtime 必须是同一提交的 OpenGent CLI 归档，D-113）。此前 2026-11-19（Windows 构建与 `desktop-dev-signing.ps1` 改为 Node.js 26；基线：主仓库 `d4df4ed6`、镜像 `22ffebfdcb`，即 t3code#80；修复 macOS launcher UUID 冲突与签名流程，局域网授权仍需安装后实测）。此前 2026-11-13（v0.1.7 三平台产物、更新源登记与下载验证完成）。此前 2026-11-07（v0.1.7 Windows 构建：密码登录才能签名、Node 24 与 electron-builder 镜像、t3code#72 恢复 Windows 自签名）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087）
+> 最后核对：2026-12-02（基线提交 13de2009；同步当前 Windows 打包步骤的 pnpm 12 与交叉构建示例的 Node 26.13.1）。此前 2026-11-26（附带的 WSL runtime 必须是同一提交的 OpenGent CLI 归档，D-113）。此前 2026-11-19（Windows 构建与 `desktop-dev-signing.ps1` 改为 Node.js 26；基线：主仓库 `d4df4ed6`、镜像 `22ffebfdcb`，即 t3code#80；修复 macOS launcher UUID 冲突与签名流程，局域网授权仍需安装后实测）。此前 2026-11-13（v0.1.7 三平台产物、更新源登记与下载验证完成）。此前 2026-11-07（v0.1.7 Windows 构建：密码登录才能签名、Node 24 与 electron-builder 镜像、t3code#72 恢复 Windows 自签名）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087）
 > 关联代码：server/internal/gateway/downloads.go、server/internal/app/gateway.go、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts、t3code/scripts/lib/opengent-mac-after-pack.ts、t3code/scripts/lib/opengent-mac-uuid.ts、t3code/scripts/lib/opengent-nsis.nsh
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，当前决策见 D-087；D-037 保留为历史记录。
@@ -77,7 +77,7 @@ xcrun dwarfdump --uuid /Applications/OpenGent.app/Contents/MacOS/OpenGent
 ### macOS x64：Apple Silicon 交叉打包与启动
 
 ```bash
-export PATH="$HOME/.local/share/mise/installs/node/26.12.1/bin:$PATH"
+export PATH="$HOME/.local/share/mise/installs/node/26.13.1/bin:$PATH"
 export HTTPS_PROXY=http://127.0.0.1:6152 NODE_USE_ENV_PROXY=1
 export CARGO_HTTP_PROXY="$HTTPS_PROXY"
 rustup target add x86_64-apple-darwin
@@ -130,7 +130,7 @@ sha256sum -c SHA256SUMS
 
 ### 自签名构建：一条命令
 
-Windows 构建机先安装 Node.js 26、pnpm 11、Rust（目标 `x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`）、Python 3、Visual Studio Build Tools 的对应 C++ 工具、对应架构的 Spectre 库与 Windows SDK，检出子模块并执行 `pnpm -C t3code install --frozen-lockfile`。附带 WSL runtime 时还需要 `tar.exe` 和相应 Linux CLI 归档，且必须是同一 t3code 提交用 `scripts/build-t3-runtime.sh` 构建的 OpenGent 归档：上游的 CLI 不认 OpenGent 的遥测开关，会按上游默认发送使用数据（D-113）；普通 Windows 包不必提供它。
+Windows 构建机先安装 Node.js 26、pnpm 12（跟随 `t3code/package.json` 的 `packageManager`，当前 `12.14.0`）、Rust（目标 `x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`）、Python 3、Visual Studio Build Tools 的对应 C++ 工具、对应架构的 Spectre 库与 Windows SDK，检出子模块并执行 `pnpm -C t3code install --frozen-lockfile`。附带 WSL runtime 时还需要 `tar.exe` 和相应 Linux CLI 归档，且必须是同一 t3code 提交用 `scripts/build-t3-runtime.sh` 构建的 OpenGent 归档：上游的 CLI 不认 OpenGent 的遥测开关，会按上游默认发送使用数据（D-113）；普通 Windows 包不必提供它。
 
 在主仓库根目录执行：
 

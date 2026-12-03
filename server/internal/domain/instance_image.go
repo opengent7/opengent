@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -167,20 +168,59 @@ func PlatformForArch(arch string) string {
 	return ""
 }
 
+// SandboxImageArch 是沙箱平台目标统一运行的镜像架构（M7-8：Vercel、Daytona、E2B、OpenSandbox、CubeSandbox）。
+const SandboxImageArch = "amd64"
+
+// AllInstanceArches 返回平台支持的实例与自定义镜像架构全集（按值返回定长数组，不暴露可变全局切片）。
+func AllInstanceArches() [2]string {
+	return [2]string{"amd64", "arm64"}
+}
+
+// SplitArches 拆分节点上报的架构字符串（单节点如 "amd64"，混合架构 K8s 集群如 "amd64,arm64"），去重并保序。
+func SplitArches(arch string) []string {
+	if arch == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(arch, ",") {
+		a := strings.TrimSpace(part)
+		if a != "" && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// NodeSupportsArch 判断上报架构为 nodeArch 的节点是否支持运行 targetArch 架构的镜像；任一方为空时不做架构淘汰。
+func NodeSupportsArch(nodeArch, targetArch string) bool {
+	if targetArch == "" || nodeArch == "" {
+		return true
+	}
+	return slices.Contains(SplitArches(nodeArch), targetArch)
+}
+
 // InstancePlatforms 返回实例可以使用的构建平台（按偏好）：实例已在某个架构的节点上时只能用该架构；指定机器时限于该
 // 机器节点的架构；否则按平台设置的顺序。
 func InstancePlatforms(configured []string, nodeArches []string) []string {
-	if len(nodeArches) == 0 {
+	var arches []string
+	for _, raw := range nodeArches {
+		for _, a := range SplitArches(raw) {
+			if !slices.Contains(arches, a) {
+				arches = append(arches, a)
+			}
+		}
+	}
+	if len(arches) == 0 {
 		return slices.Clone(configured)
 	}
 	var out []string
 	for _, p := range configured {
-		if slices.Contains(nodeArches, archOf(p)) {
+		if slices.Contains(arches, archOf(p)) {
 			out = append(out, p)
 		}
 	}
 	// 节点的架构不在平台设置中（例如只有 arm64 构建）：仍按节点架构查找已有的构建。
-	for _, a := range nodeArches {
+	for _, a := range arches {
 		if p := PlatformForArch(a); p != "" && !slices.Contains(out, p) {
 			out = append(out, p)
 		}
@@ -260,7 +300,7 @@ func compareStrings(a, b string) int {
 	return 0
 }
 
-// ---------- 待生效的镜像变更 ----------
+// 待生效的镜像变更
 
 // PendingImage 是 agent_instances.pending_image：CustomImageID 为 nil 表示换回平台标准镜像。
 type PendingImage struct {
@@ -358,7 +398,7 @@ func PlanPendingApply(currentRuntime, pendingRuntime string, pendingRuntimeUsabl
 	return out
 }
 
-// ---------- 构建就绪判断（升级、发布计划与拉黑回退） ----------
+// 构建就绪判断（升级、发布计划与拉黑回退）
 
 // BlockedImageFallbackAfter 是 Runtime 被拉黑后等待自定义镜像在推荐版本上重建的默认时长；超过后回退到标准镜像（第 41 项，
 // 租户可以在平台上限内修改，见 BlockedImagePolicy）。

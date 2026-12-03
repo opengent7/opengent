@@ -17,7 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// ---- translate_stream_test.go ----
+// translate_stream_test.go
 
 // chatToResponses runs Chat Completions stream chunks through the decoder and
 // the Responses encoder and returns every event written.
@@ -447,7 +447,7 @@ func TestRepeatedToolCallIDKeepsParallelCalls(t *testing.T) {
 	}
 }
 
-// ---- chat_tool_pairing_test.go ----
+// chat_tool_pairing_test.go
 
 // chatTrace renders the message sequence of a Chat request built for an
 // upstream: roles with tool call ids, e.g.
@@ -780,7 +780,7 @@ func TestChatCleanExchangeUntouched(t *testing.T) {
 	}
 }
 
-// ---- split_calls_test.go ----
+// split_calls_test.go
 
 // splitCalls is #1275's request as an agent sent it: one turn's parallel
 // tool_use blocks split over two consecutive assistant messages, answered
@@ -895,7 +895,7 @@ func TestResponsesSplitParallelCallsKeepTheirResults(t *testing.T) {
 	}
 }
 
-// ---- anthropic_schema_test.go ----
+// anthropic_schema_test.go
 
 // A tool offered to an Anthropic-protocol vendor never has anyOf, oneOf or
 // allOf at its input_schema's root, which Anthropic refuses: Codex's
@@ -983,7 +983,7 @@ func TestAnthropicToolSchemaInvalidRequired(t *testing.T) {
 	}
 }
 
-// ---- stop_context_test.go ----
+// stop_context_test.go
 
 // Claude 4.5 and later stop with model_context_window_exceeded when the
 // reply runs into the context window: the reply is cut short, as with
@@ -1018,7 +1018,7 @@ func TestContextWindowStopIsTruncation(t *testing.T) {
 	}
 }
 
-// ---- tool_strict_test.go ----
+// tool_strict_test.go
 
 // TestResponsesToolStrict: a tool sent on to a Responses API says strict, as
 // Codex says it. Left out, the ChatGPT backend held MiniMax Code's tools to
@@ -1073,7 +1073,7 @@ func TestResponsesToolStrict(t *testing.T) {
 	}
 }
 
-// ---- anthropic_ids_test.go ----
+// anthropic_ids_test.go
 
 // A reply on /v1/messages has an Anthropic id, msg_…, whoever served it: a
 // plugin's provider (OpenAI-shaped, chatcmpl-…) as a built-in does.
@@ -1107,7 +1107,7 @@ func TestAnthropicReplyID(t *testing.T) {
 	}
 }
 
-// ---- thinking_block_test.go ----
+// thinking_block_test.go
 
 // A signed thinking block with no text goes with "thinking": "", the
 // field Messages requires. Without it OpenCode Go's Claude models answer
@@ -1140,7 +1140,7 @@ func TestSignedThinkingWithNoTextKeepsTheField(t *testing.T) {
 	}
 }
 
-// ---- responses_allowed_tools_test.go ----
+// responses_allowed_tools_test.go
 
 func TestParseResponsesAllowedTools(t *testing.T) {
 	cases := []struct {

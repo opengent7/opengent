@@ -30,7 +30,13 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const [cursor, setCursor] = useState<string | undefined>();
   const query = useQuery(catalogEntriesQuery(tenant, provider.id, cursor));
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "gateway_catalog", tenant, providerId: provider.id },
+  );
   const [editing, setEditing] = useState<CatalogEntry | "new" | null>(null);
   const [deleting, setDeleting] = useState<CatalogEntry | null>(null);
   const [deleteError, setDeleteError] = useState<unknown>(null);

@@ -19,6 +19,7 @@ UPDATE tenant_invitations SET revoked_at = sqlc.arg('now')::timestamptz, updated
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND accepted_at IS NULL AND revoked_at IS NULL;
 
 -- name: GetInvitationByTokenHash :one
+-- scope: credential 接受邀请时按邀请令牌摘要定位所属租户。
 -- 平台作用域内调用（接受邀请时还不知道租户）；FOR UPDATE 防止同一令牌被并发使用两次。
 SELECT i.*, t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_status
 FROM tenant_invitations i JOIN tenants t ON t.id = i.tenant_id
