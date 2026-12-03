@@ -519,7 +519,7 @@ func effortOfBudget(n int) string {
 	return "xhigh"
 }
 
-// ---- structured output (format.go) ----------------------------------------------
+// structured output (format.go)
 
 // Format is the shape a client asked the answer to come in (structured
 // output), read from whichever API it spoke: Responses' text.format,

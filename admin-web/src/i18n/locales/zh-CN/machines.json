@@ -142,7 +142,10 @@
   },
   "cluster": {
     "title": "集群",
-    "summary": "Kubernetes {version}，{ready} / {total} 个节点就绪。容量按就绪节点合计，节点只用于展示与调度约束。",
+    "summary": "Kubernetes {version}，{ready} / {total} 个节点就绪。总容量按就绪节点合计，调度同时校验同架构就绪节点的单机剩余容量。",
+    "summaryNoNodes": "Kubernetes {version}，未上报成员节点。容量按集群上报总量计算。",
+    "summaryTruncated": "Kubernetes {version}，{ready} / {total} 个节点就绪（仅展示前 {shown} 个节点）。总容量按就绪节点合计；列表截断时单节点容量由集群调度器判定。",
+    "summaryTruncatedUnknown": "Kubernetes {version}，前 {shown} 个节点中 {ready} 个就绪（节点列表已截断）。总容量按就绪节点合计；列表截断时单节点容量由集群调度器判定。",
     "node": "集群节点",
     "ready": "就绪",
     "notReady": "未就绪",
@@ -437,7 +440,8 @@
       "port": "请输入 1 至 65535 之间的整数端口",
       "username": "请输入用户名（不含空格、@ 或 :）",
       "credential": "请提供且仅提供与所选认证方式对应的一项凭据。",
-      "fingerprint": "主机密钥指纹须以 SHA256: 开头。"
+      "fingerprint": "主机密钥指纹须以 SHA256: 开头。",
+      "fingerprintRequired": "生产部署必须填写主机密钥指纹（以 SHA256: 开头）。"
     },
     "errors": {
       "CONFLICT": "此机器已有 SSH 安装正在进行。",

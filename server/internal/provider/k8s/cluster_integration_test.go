@@ -123,7 +123,7 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 			}
 			time.Sleep(time.Second)
 		}
-		if err := k.Delete(ctx, legacyID); err != nil {
+		if err := k.Delete(ctx, legacyID, "op_legacy_del.1"); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -208,7 +208,7 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 	})
 
 	t.Run("delete removes every instance resource", func(t *testing.T) {
-		if err := k.Delete(ctx, instance); err != nil {
+		if err := k.Delete(ctx, instance, "op_5.1"); err != nil {
 			t.Fatal(err)
 		}
 		wctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
@@ -230,7 +230,7 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 			}
 			time.Sleep(time.Second)
 		}
-		if err := k.Delete(ctx, instance); err != nil {
+		if err := k.Delete(ctx, instance, "op_5.2"); err != nil {
 			t.Fatalf("deleting again must be a no-op: %v", err)
 		}
 		if _, err := k.Stop(ctx, instance, "op_6.1", 0); !errors.Is(err, ErrNotFound) {
@@ -367,7 +367,7 @@ func startTestReconciler(t *testing.T, cfg *rest.Config, scheduleTimeout time.Du
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (&Reconciler{Client: mgr.GetClient(), ScheduleTimeout: scheduleTimeout}).SetupWithManager(mgr); err != nil {
+	if err := (&Reconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), ScheduleTimeout: scheduleTimeout}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
 	mctx, stop := context.WithCancel(context.Background())

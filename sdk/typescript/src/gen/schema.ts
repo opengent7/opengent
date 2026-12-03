@@ -1455,7 +1455,7 @@ export interface paths {
     };
     /**
      * 项目成员列表
-     * @description 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+     * @description 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
      *     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     get: operations["listProjectMembers"];
@@ -6993,7 +6993,7 @@ export interface paths {
      *     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
      *     `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
      *     生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
-     *     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
+     *     `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
      *     （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
      *     错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
      */
@@ -10170,10 +10170,18 @@ export interface components {
       /** Format: date-time */
       created_at: string;
     };
-    /** @description K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。节点只用于展示与 nodeSelector，容量以集群为单位。 */
+    /** @description K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。 */
     ClusterInfo: {
       /** @description API Server 版本，例如 v1.36.2+k3s1 */
       version?: string;
+      /** @description 集群节点列表被截断时为 true（新上报在总节点数超过 500 时写入；升级前未携带该字段但恰好保存了 500 条 nodes 的旧记录在读取时同样推断为 true，此时省略 node_count 表示真实总数未知），nodes 最多包含前 500 个节点。 */
+      nodes_truncated?: boolean;
+      /** @description 集群总节点数（含因上限未列入 nodes 的节点）。 */
+      node_count?: number;
+      /** @description 集群就绪节点总数（含因上限未列入 nodes 的就绪节点）。 */
+      ready_node_count?: number;
+      /** @description 集群全部就绪节点的架构去重集合（截断前汇总）。 */
+      ready_arches?: string[];
       nodes?: components["schemas"]["ClusterNode"][];
       storage_classes?: components["schemas"]["ClusterStorageClass"][];
       runtime_classes?: components["schemas"]["ClusterRuntimeClass"][];
@@ -10261,6 +10269,7 @@ export interface components {
     /**
      * @example {
      *       "id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+     *       "revision": 1,
      *       "pinned": false,
      *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
      *       "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
@@ -10289,21 +10298,27 @@ export interface components {
     Instance: {
       id: string;
       /**
+       * Format: int64
+       * @description 同一实例每次持久写入递增的单调版本号，客户端用于丢弃乱序的旧快照与旧事件；滚动升级期间旧版服务端可能省略。
+       */
+      revision?: number;
+      /**
        * Format: uuid
        * @description 平台分配的 T3 环境 ID：UUIDv5（OpenGent 固定命名空间，输入为实例 ID），og-init 每次启动 T3 前写入
-       *     `$T3CODE_HOME/userdata/environment-id`。客户端仍需校验描述符中的 `environmentId` 与之一致。
+       *     `$T3CODE_HOME/userdata/environment-id`。当前版本服务端始终返回该字段；滚动升级期间旧版服务端可能省略，
+       *     缺少时按未采用处理。客户端仍需校验描述符中的 `environmentId` 与之一致。
        */
-      environment_id: string;
+      environment_id?: string;
       /** @description 实例的 Gateway 地址 `{scheme}://{instance_id}.{env_domain}`；部署未配置实例域名时省略。 */
       environment_url?: string;
       /**
        * @description T3 是否已采用 `environment_id`：`confirming` 尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID
-       *     （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布时一律为 `confirming`。
+       *     （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布或旧版服务端省略该字段时按 `confirming` 处理。
        * @enum {string}
        */
-      environment_id_status: "confirming" | "outdated" | "applied";
-      /** @description 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。旧版平台不返回该字段，缺少时按 `true` 处理（以 `environment_id_status == applied` 判断）。 */
-      environment_id_pending: boolean;
+      environment_id_status?: "confirming" | "outdated" | "applied";
+      /** @description 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。当前版本服务端始终返回该字段；旧版平台省略该字段时按 `true` 处理（判断已采用须显式检查 `environment_id_status == applied`）。 */
+      environment_id_pending?: boolean;
       project_id: string;
       owner_id: string;
       name: string;
@@ -17807,6 +17822,8 @@ export interface operations {
       query?: {
         /** @description 搜索词（不区分大小写的包含匹配） */
         q?: components["parameters"]["SearchQuery"];
+        /** @description 只返回这些成员（可重复，例如 `user_id=usr_a&user_id=usr_b`） */
+        user_id?: string[];
         page_size?: components["parameters"]["PageSize"];
         /** @description 上一页响应中的 `next_page_token` */
         page_token?: components["parameters"]["PageToken"];
@@ -23170,6 +23187,7 @@ export interface operations {
            *           "type": "instance.updated",
            *           "data": {
            *             "id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *             "revision": 2,
            *             "state": "running",
            *             "desired_state": "running",
            *             "status_reason": "",
@@ -30932,7 +30950,7 @@ export interface operations {
           /**
            * @example id: 1025
            *     event: instance.updated
-           *     data: {"id":"ins_01j9z3k6x8q2w5e7r9t1y3u5i7","project_id":"prj_01j9z3k6x8q2w5e7r9t1y3u5i7","owner_id":"usr_01j9z3k6x8q2w5e7r9t1y3u5i7","name":"dev","state":"running","desired_state":"running","status_reason":"","status_message":"","pinned":false,"updated_at":"2026-10-12T08:00:00Z"}
+           *     data: {"id":"ins_01j9z3k6x8q2w5e7r9t1y3u5i7","revision":2,"project_id":"prj_01j9z3k6x8q2w5e7r9t1y3u5i7","owner_id":"usr_01j9z3k6x8q2w5e7r9t1y3u5i7","name":"dev","state":"running","desired_state":"running","status_reason":"","status_message":"","pinned":false,"updated_at":"2026-10-12T08:00:00Z"}
            */
           "text/event-stream": string;
         };

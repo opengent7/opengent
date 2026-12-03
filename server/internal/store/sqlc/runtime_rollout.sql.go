@@ -194,6 +194,7 @@ type GetRuntimeRolloutProgressRow struct {
 	Failed       int64
 }
 
+// scope: platform Runtime 灰度发布任务汇总全平台或单租户进度计数。
 func (q *Queries) GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeRolloutProgressParams) (GetRuntimeRolloutProgressRow, error) {
 	row := q.db.QueryRow(ctx, getRuntimeRolloutProgress, arg.TenantID, arg.RolloutID)
 	var i GetRuntimeRolloutProgressRow
@@ -208,7 +209,7 @@ func (q *Queries) GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeR
 }
 
 const listBlockedRuntimeInstances = `-- name: ListBlockedRuntimeInstances :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id FROM agent_instances i JOIN runtime_versions v ON v.id = i.runtime_version_id
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision FROM agent_instances i JOIN runtime_versions v ON v.id = i.runtime_version_id
 WHERE (i.tenant_id = $1 OR app_platform_scope()) AND v.status = 'blocked'
   AND i.state IN ('running', 'hibernated', 'stopped')
   AND i.id > $2 ORDER BY i.id LIMIT $3
@@ -221,6 +222,7 @@ type ListBlockedRuntimeInstancesParams struct {
 }
 
 // Platform sweeper discovery; subsequent locks and writes are tenant-scoped.
+// scope: platform Runtime 拉黑处理任务在平台作用域扫描受影响实例。
 func (q *Queries) ListBlockedRuntimeInstances(ctx context.Context, arg ListBlockedRuntimeInstancesParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listBlockedRuntimeInstances, arg.TenantID, arg.AfterID, arg.MaxRows)
 	if err != nil {
@@ -290,6 +292,7 @@ func (q *Queries) ListBlockedRuntimeInstances(ctx context.Context, arg ListBlock
 			&i.ModelPlatformRestartedAt,
 			&i.EnvironmentIDStatus,
 			&i.EnvironmentIDRunOpID,
+			&i.Revision,
 		); err != nil {
 			return nil, err
 		}
@@ -302,7 +305,7 @@ func (q *Queries) ListBlockedRuntimeInstances(ctx context.Context, arg ListBlock
 }
 
 const listRuntimeRolloutCandidates = `-- name: ListRuntimeRolloutCandidates :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision FROM agent_instances
 WHERE (tenant_id = $1 OR app_platform_scope())
   AND runtime_version_id <> $2 AND state IN ('running', 'hibernated', 'stopped')
   AND id > $3 ORDER BY id LIMIT $4
@@ -316,6 +319,7 @@ type ListRuntimeRolloutCandidatesParams struct {
 }
 
 // Platform sweeper / super-admin progress query; tenant-scoped callers can only see their tenant.
+// scope: platform Runtime 灰度发布任务在平台作用域扫描各租户候选实例。
 func (q *Queries) ListRuntimeRolloutCandidates(ctx context.Context, arg ListRuntimeRolloutCandidatesParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listRuntimeRolloutCandidates,
 		arg.TenantID,
@@ -390,6 +394,7 @@ func (q *Queries) ListRuntimeRolloutCandidates(ctx context.Context, arg ListRunt
 			&i.ModelPlatformRestartedAt,
 			&i.EnvironmentIDStatus,
 			&i.EnvironmentIDRunOpID,
+			&i.Revision,
 		); err != nil {
 			return nil, err
 		}
@@ -442,6 +447,7 @@ type ListRuntimeRolloutTenantsParams struct {
 }
 
 // Platform-only discovery followed by tenant-scoped progress updates.
+// scope: platform Runtime 灰度发布任务跨租户发现受影响的租户集合。
 func (q *Queries) ListRuntimeRolloutTenants(ctx context.Context, arg ListRuntimeRolloutTenantsParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listRuntimeRolloutTenants, arg.TenantID, arg.RolloutID)
 	if err != nil {

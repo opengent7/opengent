@@ -92,6 +92,7 @@ WHERE tenant_id = $1 AND target_id = $2 AND id = $3
 RETURNING *;
 
 -- name: DeleteTargetNode :execrows
+-- scope: platform 移除资源池节点时需跨租户检查是否仍有使用者租户的实例。
 DELETE FROM target_nodes n
 WHERE n.tenant_id = $1 AND n.target_id = $2 AND n.id = $3
   AND NOT EXISTS (
@@ -178,10 +179,11 @@ UPDATE target_k8s_credentials c
 SET check_result = sqlc.arg('check_result'), checked_at = sqlc.arg('checked_at'), healthy = sqlc.arg('healthy'), updated_at = now()
 FROM (SELECT o.target_id, o.healthy, o.check_result FROM target_k8s_credentials o
       WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.target_id = sqlc.arg('target_id') FOR UPDATE) old
-WHERE c.target_id = old.target_id AND c.credential_enc = sqlc.arg('credential_enc')
+WHERE c.tenant_id = sqlc.arg('tenant_id') AND c.target_id = old.target_id AND c.credential_enc = sqlc.arg('credential_enc')
 RETURNING old.healthy AS was_healthy, old.check_result AS was_check_result;
 
 -- name: ListK8sAPITargets :many
+-- scope: platform 控制面定期校验模式 B 集群凭据并运行调和。
 -- 模式 B 的集群（平台作用域）：控制面定期重新校验凭据，为凭据健康的集群运行调和与组件部署。
 SELECT t.id, t.tenant_id, t.name, c.credential_enc, c.check_result, c.checked_at, c.healthy
 FROM execution_targets t
@@ -251,11 +253,22 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = sqlc.arg('target_id') AN
 SELECT p.allow_saas_sandbox FROM tenants t JOIN plans p ON p.id = t.plan_id WHERE t.id = $1;
 
 -- name: ListSchedulableSandboxTargets :many
--- 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）；驱动、托管方式、选项与
--- 最近一次校验结果用于计算单实例资源上限（M7-1）；设置用于自定义镜像与资源配比过滤（D-083）。
+-- 调度候选中的沙箱目标：并发限额与当前已取得容量的实例数（排除自身及仍在启动前 schedule 阶段等待容量的操作，避免并发等待互相占位），
+-- 凭据健康的才可调度（M2 U5）；驱动、托管方式、选项与最近一次校验结果用于计算单实例资源上限（M7-1）；设置用于自定义镜像与资源配比过滤（D-083）。
 SELECT c.target_id, c.max_concurrency, c.healthy, c.driver, c.hosting, c.options, c.settings, c.check_result,
        (SELECT count(*) FROM agent_instances i
-        WHERE i.tenant_id = c.tenant_id AND i.target_id = c.target_id AND i.state = ANY(sqlc.arg('running_states')::text[]))::bigint AS running
+        WHERE i.tenant_id = c.tenant_id AND i.target_id = c.target_id
+          AND i.id <> sqlc.arg('exclude_instance_id')
+          AND i.state = ANY(sqlc.arg('running_states')::text[])
+          AND NOT EXISTS (
+              SELECT 1 FROM operations o
+              WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
+                AND o.status IN ('pending', 'running')
+                AND (
+                    (o.type IN ('create', 'retry', 'start', 'wake') AND o.phase IN ('', 'schedule'))
+                    OR (o.type IN ('restore', 'rebuild') AND o.phase = 'schedule')
+                )
+          ))::bigint AS running
 FROM target_sandbox_configs c
 WHERE c.tenant_id = sqlc.arg('tenant_id') AND c.target_id = ANY(sqlc.arg('target_ids')::text[])
 ORDER BY c.target_id;
@@ -277,6 +290,7 @@ WHERE sandbox_templates.tenant_id = EXCLUDED.tenant_id;
 SELECT * FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2 ORDER BY updated_at DESC LIMIT 50;
 
 -- name: ListRenewableSandboxInstances :many
+-- scope: platform 沙箱租约续期任务跨租户扫描运行中的沙箱实例。
 -- 需要续期的实例（M2 U7）：运行中、位于指定驱动的沙箱目标上。跨租户，只在平台作用域中调用。
 SELECT i.id, i.tenant_id, i.target_id::text AS target_id
 FROM agent_instances i
@@ -287,7 +301,7 @@ ORDER BY i.id;
 -- name: GetInstanceNode :one
 -- 实例所在的节点（节点可能属于平台资源池，M6 R）。
 SELECT n.* FROM target_nodes n
-JOIN agent_instances i ON i.node_id = n.id AND i.target_id = n.target_id
+JOIN agent_instances i ON (n.tenant_id = i.tenant_id OR n.tenant_id = app_pool_tenant()) AND i.node_id = n.id AND i.target_id = n.target_id
 WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id');
 
 -- name: ListGrantedPoolTargets :many
@@ -304,6 +318,7 @@ VALUES ($1, $2, sqlc.narg('tenant_id'), sqlc.narg('plan_id'), $3)
 RETURNING *;
 
 -- name: ListPoolGrants :many
+-- scope: platform 超级管理员管理平台资源池目标的租户与套餐分配。
 -- 平台作用域：资源池分配，可按目标筛选。
 SELECT g.*, t.name AS target_name, coalesce(tn.name, '')::text AS tenant_name, coalesce(p.name, '')::text AS plan_name
 FROM target_pool_grants g
@@ -324,12 +339,28 @@ SELECT EXISTS (
     WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id') AND t.tenant_id = app_pool_tenant()
 )::boolean;
 
+-- name: InstancePoolGrantRevoked :one
+-- 已放置在平台资源池机器上的实例，当前租户（直接或经套餐）是否已失去该机器的分配（M6 R：撤销分配后休眠的实例不能再唤醒到原机器）。
+SELECT EXISTS (
+    SELECT 1 FROM agent_instances i
+    JOIN execution_targets t ON t.id = i.target_id
+    WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id')
+      AND t.tenant_id = app_pool_tenant()
+      AND sqlc.arg('tenant_id')::text <> app_pool_tenant()
+      AND NOT EXISTS (
+          SELECT 1 FROM target_pool_grants g
+          JOIN tenants tn ON tn.id = sqlc.arg('tenant_id')
+          WHERE g.target_id = t.id AND (g.tenant_id = tn.id OR g.plan_id = tn.plan_id)
+      )
+)::boolean;
+
 -- name: CountLiveInstancesOnTarget :one
 -- scope: platform 资源池机器上是各使用者租户的实例。
 -- 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
 SELECT count(*) FROM agent_instances WHERE target_id = sqlc.arg('target_id') AND state <> 'purged';
 
 -- name: ListSessionCappedInstances :many
+-- scope: platform 会话上限巡检任务跨租户扫描运行中的限时沙箱实例。
 -- 会话有硬上限的驱动（M7-5，E2B / Vercel）的沙箱目标上运行中的实例：周期任务读取会话上限并在上限前计划内重启。跨租户，
 -- 只在平台作用域中调用；判定与写入在各租户作用域内。
 SELECT i.*
@@ -355,6 +386,7 @@ WHERE state = 'restarting' AND target_id = ANY(sqlc.arg('target_ids')::text[])
 GROUP BY target_id;
 
 -- name: ListPrunedSandboxTemplates :many
+-- scope: platform 模板清扫任务扫描已回收构建遗留的沙箱模板。
 -- 自定义镜像的构建被回收后仍留在沙箱目标上的模板（M7-8，plan-custom-images 5.3）：镜像引用只属于已回收（pruned）的构建。
 -- 上一次删除失败（error 以 cleanup: 开头）的记录在 retry_before 之后才再次尝试。跨租户，只在平台作用域中调用。
 SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb
@@ -374,6 +406,7 @@ UPDATE sandbox_templates SET status = 'failed', error = @error::text, updated_at
 WHERE tenant_id = @tenant_id AND target_id = @target_id AND name = @name;
 
 -- name: ListNodeSettingsNodes :many
+-- scope: platform 节点设置同步任务扫描在线节点。
 -- 需要下发节点设置（镜像回收阈值，第 78 项）的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 SELECT id, tenant_id, node_settings_hash FROM target_nodes WHERE last_heartbeat_at > sqlc.arg('cutoff');
 

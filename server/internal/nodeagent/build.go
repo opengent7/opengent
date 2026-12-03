@@ -695,8 +695,6 @@ func mergeBuildEgress(p *tunnelv1.EgressPolicy, builds map[string]buildEgressEnt
 	return out, static
 }
 
-// ---------- 日志 ----------
-
 // buildLog 复用受信构建步骤的日志分块与掩码规则，避免节点和 Operator 的凭据保护出现差异。
 type buildLog struct {
 	chunker *imagebuild.LogChunker

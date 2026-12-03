@@ -107,7 +107,7 @@ func ExampleAPIError() {
 	}
 }
 
-// 事件流断线后自动重连并续传；收到 resync 时重新拉取列表。
+// 事件流断线后自动重连并续传；收到 resync 时重新拉取实例列表（展示告警时同步分页重载事件历史，遇 403/404 清空缓存告警）。
 func ExampleClient_StreamEvents() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -121,7 +121,9 @@ func ExampleClient_StreamEvents() {
 		}
 		switch e.Type {
 		case "resync":
-			// 重新拉取实例列表
+			// 重新拉取实例列表；若展示实例告警则分页重载 GET /instances/{instance}/events，遇 403/404 清空缓存告警
+		case "instance.warning":
+			fmt.Println(e.Type, e.Data["instance_id"], e.Data["code"])
 		case "instance.updated", "operation.updated":
 			fmt.Println(e.Type, e.Data["id"])
 		}

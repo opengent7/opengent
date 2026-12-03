@@ -144,7 +144,7 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 		return err
 	}
 
-	// ---------- 策略：平台下限与租户策略 ----------
+	// 策略：平台下限与租户策略
 	r := c.do(http.MethodGet, "/tenants/"+w.slugA+"/image-policy", nil, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	if r.str("scan_block_severity") != "CRITICAL" || r.body["effective"].(map[string]any)["block_severity"] != "CRITICAL" ||
@@ -178,7 +178,7 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 	bad["total_timeout_minutes"] = 1
 	expect(t, c.do(http.MethodPut, "/platform/image-build-settings", bad, bearer(w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// ---------- 已知 CRITICAL 包被阻断，豁免后可以发布 ----------
+	// 已知 CRITICAL 包被阻断，豁免后可以发布
 	spec := map[string]any{"version": 1, "npm": []string{"lodash@4.17.11"}}
 	r = c.do(http.MethodPost, "/custom-images", map[string]any{"key": "vuln", "name": "Vuln", "spec": spec}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusCreated, "")
@@ -250,7 +250,7 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 		t.Fatalf("republish: %v", r.body)
 	}
 
-	// ---------- 扫描失败阻断、不能豁免；重新扫描后通过 ----------
+	// 扫描失败阻断、不能豁免；重新扫描后通过
 	scanner.critical.Store(false)
 	scanner.fail.Store(true)
 	img2 := c.do(http.MethodPost, "/custom-images", map[string]any{"key": "tools", "name": "Tools", "spec": map[string]any{"version": 1, "apt": []string{"jq"}}}, bearer(w.adminA), hA).str("id")
@@ -276,7 +276,7 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPost, "/custom-images/"+img2+":publish", map[string]any{"revision": 1}, bearer(w.adminA), hA), http.StatusOK, "")
 
-	// ---------- 在线验证（项目自用镜像：用该项目与提交人建验证实例、自检、清理） ----------
+	// 在线验证（项目自用镜像：用该项目与提交人建验证实例、自检、清理）
 	node, _, _ := lp.setupFakeNode(t)
 	r = c.do(http.MethodPost, "/custom-images", map[string]any{"key": "proj", "name": "Proj", "project_id": w.p2, "spec": map[string]any{"version": 1, "apt": []string{"git"}}}, bearer(w.memberA), hA)
 	expect(t, r, http.StatusCreated, "")
@@ -347,7 +347,7 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 		t.Fatalf("second build of a verified revision: %v", r.body)
 	}
 
-	// ---------- 存储配额：超出时在推送前拒绝 ----------
+	// 存储配额：超出时在推送前拒绝
 	if _, err := platformExec(`UPDATE tenants SET quota_overrides = quota_overrides || '{"image_storage_gib": 0}'::jsonb WHERE id = $1`, w.tenantA); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// ---------- 回收：未被引用的构建 7 天后回收（manifest 删除），被引用的不回收 ----------
+	// 回收：未被引用的构建 7 天后回收（manifest 删除），被引用的不回收
 	blockedRef := c.do(http.MethodGet, "/custom-image-builds/"+failed, nil, bearer(w.adminA), hA).str("image_ref")
 	now := time.Now().UTC()
 	if err := lp.built.Registry.SweepImageGC(ctx, now); err != nil {

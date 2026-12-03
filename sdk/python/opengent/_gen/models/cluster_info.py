@@ -31,16 +31,27 @@ T = TypeVar("T", bound="ClusterInfo")
 
 @_attrs_define
 class ClusterInfo:
-    """ K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。节点只用于展示与 nodeSelector，容量以集群为单位。
+    """ K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为
+    true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable −
+    requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
 
         Attributes:
             version (Union[Unset, str]): API Server 版本，例如 v1.36.2+k3s1
+            nodes_truncated (Union[Unset, bool]): 集群节点列表被截断时为 true（新上报在总节点数超过 500 时写入；升级前未携带该字段但恰好保存了 500 条 nodes
+                的旧记录在读取时同样推断为 true，此时省略 node_count 表示真实总数未知），nodes 最多包含前 500 个节点。
+            node_count (Union[Unset, int]): 集群总节点数（含因上限未列入 nodes 的节点）。
+            ready_node_count (Union[Unset, int]): 集群就绪节点总数（含因上限未列入 nodes 的就绪节点）。
+            ready_arches (Union[Unset, list[str]]): 集群全部就绪节点的架构去重集合（截断前汇总）。
             nodes (Union[Unset, list['ClusterNode']]):
             storage_classes (Union[Unset, list['ClusterStorageClass']]):
             runtime_classes (Union[Unset, list['ClusterRuntimeClass']]):
      """
 
     version: Union[Unset, str] = UNSET
+    nodes_truncated: Union[Unset, bool] = UNSET
+    node_count: Union[Unset, int] = UNSET
+    ready_node_count: Union[Unset, int] = UNSET
+    ready_arches: Union[Unset, list[str]] = UNSET
     nodes: Union[Unset, list['ClusterNode']] = UNSET
     storage_classes: Union[Unset, list['ClusterStorageClass']] = UNSET
     runtime_classes: Union[Unset, list['ClusterRuntimeClass']] = UNSET
@@ -55,6 +66,18 @@ class ClusterInfo:
         from ..models.cluster_runtime_class import ClusterRuntimeClass
         from ..models.cluster_storage_class import ClusterStorageClass
         version = self.version
+
+        nodes_truncated = self.nodes_truncated
+
+        node_count = self.node_count
+
+        ready_node_count = self.ready_node_count
+
+        ready_arches: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.ready_arches, Unset):
+            ready_arches = self.ready_arches
+
+
 
         nodes: Union[Unset, list[dict[str, Any]]] = UNSET
         if not isinstance(self.nodes, Unset):
@@ -90,6 +113,14 @@ class ClusterInfo:
         })
         if version is not UNSET:
             field_dict["version"] = version
+        if nodes_truncated is not UNSET:
+            field_dict["nodes_truncated"] = nodes_truncated
+        if node_count is not UNSET:
+            field_dict["node_count"] = node_count
+        if ready_node_count is not UNSET:
+            field_dict["ready_node_count"] = ready_node_count
+        if ready_arches is not UNSET:
+            field_dict["ready_arches"] = ready_arches
         if nodes is not UNSET:
             field_dict["nodes"] = nodes
         if storage_classes is not UNSET:
@@ -108,6 +139,15 @@ class ClusterInfo:
         from ..models.cluster_storage_class import ClusterStorageClass
         d = dict(src_dict)
         version = d.pop("version", UNSET)
+
+        nodes_truncated = d.pop("nodes_truncated", UNSET)
+
+        node_count = d.pop("node_count", UNSET)
+
+        ready_node_count = d.pop("ready_node_count", UNSET)
+
+        ready_arches = cast(list[str], d.pop("ready_arches", UNSET))
+
 
         nodes = []
         _nodes = d.pop("nodes", UNSET)
@@ -141,6 +181,10 @@ class ClusterInfo:
 
         cluster_info = cls(
             version=version,
+            nodes_truncated=nodes_truncated,
+            node_count=node_count,
+            ready_node_count=ready_node_count,
+            ready_arches=ready_arches,
             nodes=nodes,
             storage_classes=storage_classes,
             runtime_classes=runtime_classes,

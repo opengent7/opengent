@@ -15,9 +15,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 )
+
+// QueueOperationV2 是启用单调命令序号与持久化撤回语义的新版实例操作队列：
+// 上一版本副本只消费默认队列，因此新版创建或接手交接后的操作只由新版 worker 推进，不会回落到旧版 worker。
+const QueueOperationV2 = "instance_operation_v2"
 
 // OperationArgs 是推进一个操作的任务。
 type OperationArgs struct {
@@ -28,10 +33,14 @@ type OperationArgs struct {
 // Kind 实现 river.JobArgs。
 func (OperationArgs) Kind() string { return "instance_operation" }
 
-// InsertOpts 让同一操作在队列中只有一个任务。等待节点与就绪通过 JobSnooze 实现，不消耗重试次数；
-// 重试只用于数据库等意外错误。
+// InsertOpts 让同一操作在新版队列中只有一个任务（ByQueue 与旧版默认队列中的在途任务互不阻塞交接）。
+// 等待节点与就绪通过 JobSnooze 实现，不消耗重试次数；重试只用于数据库等意外错误。
 func (OperationArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 10, UniqueOpts: river.UniqueOpts{ByArgs: true}}
+	return river.InsertOpts{
+		Queue:       QueueOperationV2,
+		MaxAttempts: 10,
+		UniqueOpts:  river.UniqueOpts{ByArgs: true, ByQueue: true},
+	}
 }
 
 // PurgeArgs 是删除宽限期到期后清除实例的任务（需求文档 §5.3.5）。DeleteAfter 参与去重，
@@ -457,84 +466,94 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		Workers: ws,
 	}
 	if workers > 0 {
-		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: workers}}
-		cfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
-			river.PeriodicInterval(c.o.IdleCheckInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return IdleSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(ReclaimCheckInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return ReclaimSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(time.Minute),
-			func() (river.JobArgs, *river.InsertOpts) { return RuntimeVerificationSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(RuntimeRolloutInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return RuntimeRolloutSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(SnapshotScheduleInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return SnapshotScheduleArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(TenantPurgeInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return TenantPurgeArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(BreakGlassCheckInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return BreakGlassSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(EgressSyncInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return EgressSyncArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(CapabilitySyncInterval),
-			periodicCapabilitySyncJob,
-			&river.PeriodicJobOpts{RunOnStart: true},
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(UsageRollupInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return UsageRollupArgs{}, nil },
-			&river.PeriodicJobOpts{RunOnStart: true},
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(ModelSyncSweepInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return ModelSyncSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(ModelProviderTestSweepInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return ModelProviderTestSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(ImageGCInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return ImageGCArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(ImageBuildSweepInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return ImageBuildSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(SandboxSessionInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return SandboxSessionSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(AgentArtifactSweepInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return AgentArtifactSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(BackendCostSweepInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return BackendCostSweepArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(AgentArtifactGCInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return AgentArtifactGCArgs{}, nil },
-			nil,
-		), river.NewPeriodicJob(
-			river.PeriodicInterval(EnvironmentBackfillInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return EnvironmentBackfillArgs{}, nil },
-			&river.PeriodicJobOpts{RunOnStart: true},
-		)}
+		if c.o.DrainV2Only {
+			cfg.Queues = map[string]river.QueueConfig{
+				QueueOperationV2: {MaxWorkers: workers},
+			}
+		} else {
+			defaultWorkers, v2Workers := splitLifecycleWorkers(workers)
+			cfg.Queues = map[string]river.QueueConfig{
+				river.QueueDefault: {MaxWorkers: defaultWorkers},
+				QueueOperationV2:   {MaxWorkers: v2Workers},
+			}
+			cfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
+				river.PeriodicInterval(c.o.IdleCheckInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return IdleSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(ReclaimCheckInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return ReclaimSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return RuntimeVerificationSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(RuntimeRolloutInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return RuntimeRolloutSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(SnapshotScheduleInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return SnapshotScheduleArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(TenantPurgeInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return TenantPurgeArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(BreakGlassCheckInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return BreakGlassSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(EgressSyncInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return EgressSyncArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(CapabilitySyncInterval),
+				periodicCapabilitySyncJob,
+				&river.PeriodicJobOpts{RunOnStart: true},
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(UsageRollupInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return UsageRollupArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(ModelSyncSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return ModelSyncSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(ModelProviderTestSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return ModelProviderTestSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(ImageGCInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return ImageGCArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(ImageBuildSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return ImageBuildSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(SandboxSessionInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return SandboxSessionSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(AgentArtifactSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return AgentArtifactSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(BackendCostSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return BackendCostSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(AgentArtifactGCInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return AgentArtifactGCArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(EnvironmentBackfillInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return EnvironmentBackfillArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			)}
+		}
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), cfg)
 	if err != nil {
@@ -553,8 +572,48 @@ type operationWorker struct {
 	c *Controller
 }
 
-// Work 推进一个实例操作，等待阶段由 River 延后重试。
+// splitLifecycleWorkers 在默认队列（周期清扫与旧版在途任务交接）与 instance_operation_v2 队列之间分配总并发上限：
+// workers >= 2 时两队列之和严格等于配置值 workers（不突破数据库连接预算）；workers == 1 时各保底 1 个槽位以维持两队列存活。
+func splitLifecycleWorkers(workers int) (defaultWorkers, v2Workers int) {
+	if workers <= 1 {
+		return 1, 1
+	}
+	defaultWorkers = max(1, workers/4)
+	return defaultWorkers, workers - defaultWorkers
+}
+
+// CompleteOperationJobTx 在同一业务事务内将已交接的默认队列任务标记为 completed：
+// River Worker 执行上下文就绪时调用官方 river.JobCompleteTx，直接调用 Work（未经过 Runner 注入 client context）时通过同一 Pilot 原子写入。
+func (q *Queue) CompleteOperationJobTx(ctx context.Context, tx pgx.Tx, job *river.Job[OperationArgs]) error {
+	if _, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil {
+		_, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
+		return err
+	}
+	params := riverdriver.JobSetStateCompleted(job.ID, time.Now().UTC(), nil)
+	rows, err := q.client.Pilot().JobSetStateIfRunningMany(ctx, q.client.Driver().UnwrapExecutor(tx), &riverdriver.JobSetStateIfRunningManyParams{
+		ID:              []int64{params.ID},
+		Attempt:         []*int{params.Attempt},
+		ErrData:         [][]byte{params.ErrData},
+		FinalizedAt:     []*time.Time{params.FinalizedAt},
+		MetadataDoMerge: []bool{false},
+		MetadataUpdates: [][]byte{nil},
+		ScheduledAt:     []*time.Time{params.ScheduledAt},
+		State:           []rivertype.JobState{params.State},
+	})
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return rivertype.ErrNotFound
+	}
+	return nil
+}
+
+// Work 推进一个实例操作；从旧版默认队列领取到在途任务时，在同一事务内完成协议认领、插入 QueueOperationV2 任务并将原默认队列任务标为 completed。
 func (w *operationWorker) Work(ctx context.Context, job *river.Job[OperationArgs]) error {
+	if job.Queue != QueueOperationV2 {
+		return w.c.handoffOperationToV2(ctx, job)
+	}
 	return w.c.Advance(ctx, job.Args.TenantID, job.Args.OperationID)
 }
 

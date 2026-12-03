@@ -3,8 +3,47 @@ import type { CursorPagination } from "~/components/DataTable";
 const STORAGE_KEY = "opengent.cursorPrev";
 const MAX_ENTRIES = 200;
 const FIRST_PAGE = "";
+const CURSOR_PARAMS = new Set(["cursor", "req_cursor", "bc_cursor", "llm_cursor", "page_token"]);
 
 type PrevMap = Record<string, string>;
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item ?? null)).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
+}
+
+function serializeScope(scope?: unknown): string {
+  if (scope !== undefined) {
+    return stableStringify(scope);
+  }
+  if (typeof window === "undefined") {
+    return "";
+  }
+  const params = new URLSearchParams(window.location.search);
+  const entries: [string, string][] = [];
+  for (const [k, v] of params.entries()) {
+    if (!CURSOR_PARAMS.has(k)) {
+      entries.push([k, v]);
+    }
+  }
+  entries.sort(([ak, av], [bk, bv]) =>
+    ak < bk ? -1 : ak > bk ? 1 : av < bv ? -1 : av > bv ? 1 : 0,
+  );
+  const qs = new URLSearchParams(entries).toString();
+  return qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+}
+
+function entryKey(token: string, scope?: unknown): string {
+  return `${serializeScope(scope)}\0${token}`;
+}
 
 function readMap(): PrevMap {
   try {
@@ -26,37 +65,43 @@ function writeMap(map: PrevMap) {
   }
 }
 
-/** 记下“nextToken 的上一页是 cursor”。 */
-export function rememberPrev(nextToken: string, cursor: string | undefined) {
+/** 记下在当前列表与筛选条件下“nextToken 的上一页是 cursor”。忽略自指（例如 keepPreviousData 尚未刷新时重复点击）。 */
+export function rememberPrev(nextToken: string, cursor: string | undefined, scope?: unknown) {
+  if (!nextToken || nextToken === cursor) return;
+  const key = entryKey(nextToken, scope);
   const map = readMap();
-  delete map[nextToken];
-  map[nextToken] = cursor ?? FIRST_PAGE;
+  delete map[key];
+  map[key] = cursor ?? FIRST_PAGE;
   writeMap(map);
 }
 
-/** cursor 的上一页；没有记录时为第一页（undefined）。 */
-export function prevOf(cursor: string): string | undefined {
-  const prev = readMap()[cursor];
-  return prev === undefined || prev === FIRST_PAGE ? undefined : prev;
+/** 当前列表与筛选条件下 cursor 的上一页；没有记录或记录指向自身时为第一页（undefined）。 */
+export function prevOf(cursor: string, scope?: unknown): string | undefined {
+  const prev = readMap()[entryKey(cursor, scope)];
+  return prev === undefined || prev === FIRST_PAGE || prev === cursor ? undefined : prev;
 }
 
 /**
- * 游标分页状态：当前页的 page_token 由页面放在 URL search params 中（可分享）。“上一页”关系按页 token 记在
- * sessionStorage 中，刷新页面或从详情页返回后仍然可用；直接打开别人分享的带 cursor 的链接时没有记录，“上一页”回到第一页。
+ * 游标分页状态：当前页的 page_token 由页面放在 URL search params 中（可分享）。“上一页”关系按“列表路径 + 筛选参数 + 页 token”
+ * 记在 sessionStorage 中，切换筛选条件不会覆盖同一页边界 token 在另一筛选视图下的上一页记录；直接打开别人分享的链接时回到第一页。
  */
 export function useCursorPage(
   cursor: string | undefined,
   setCursor: (cursor: string | undefined) => void,
   nextPageToken: string | undefined,
+  isPlaceholderData = false,
+  scope?: unknown,
 ): CursorPagination {
+  const effectiveNext =
+    !isPlaceholderData && nextPageToken && nextPageToken !== cursor ? nextPageToken : undefined;
   return {
     hasPrev: cursor !== undefined,
-    hasNext: Boolean(nextPageToken),
+    hasNext: Boolean(effectiveNext),
     onNext: () => {
-      if (!nextPageToken) return;
-      rememberPrev(nextPageToken, cursor);
-      setCursor(nextPageToken);
+      if (!effectiveNext) return;
+      rememberPrev(effectiveNext, cursor, scope);
+      setCursor(effectiveNext);
     },
-    onPrev: () => setCursor(cursor === undefined ? undefined : prevOf(cursor)),
+    onPrev: () => setCursor(cursor === undefined ? undefined : prevOf(cursor, scope)),
   };
 }

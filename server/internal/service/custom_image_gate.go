@@ -246,8 +246,6 @@ func finishImageVerification(ctx context.Context, q *sqlc.Queries, rec *audit.Re
 	return setBuildOutcome(ctx, q, rec, b, domain.BuildSucceeded, "", "", domain.VerificationPassed, v.ID)
 }
 
-// ---------- 用户接口 ----------
-
 // WaiveScan 豁免被扫描策略拒绝的构建（租户管理员，必须填写原因），之后进入在线验证或直接成功。
 func (s *CustomImageService) WaiveScan(ctx context.Context, buildID, reason string) (CustomImageBuildView, error) {
 	if reason == "" || utf8.RuneCountInString(reason) > 500 {
@@ -303,6 +301,9 @@ func (s *CustomImageService) WaiveScan(ctx context.Context, buildID, reason stri
 	})
 	if err != nil {
 		return CustomImageBuildView{}, fmt.Errorf("waive scan of %s: %w", buildID, err)
+	}
+	if out.Status == domain.BuildSucceeded && s.enqueueBuild != nil {
+		_ = s.enqueueBuild(ctx)
 	}
 	return out, nil
 }
@@ -535,7 +536,7 @@ func (s *CustomImageService) GetScan(ctx context.Context, buildID, severity, lay
 	return out, nil
 }
 
-// ---------- 租户镜像策略与平台构建设置 ----------
+// 租户镜像策略与平台构建设置
 
 // TenantImagePolicyView 是租户镜像策略、执行时的扫描策略与平台下限，以及执行时的镜像开关与平台限制（2026-10-24）。
 type TenantImagePolicyView struct {

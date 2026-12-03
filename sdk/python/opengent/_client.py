@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Generator, Iterator
 from typing import Any
 
 import httpx
 
 from ._errors import APIError, OperationError
 from ._gen.client import Client as _GenClient
+from ._gen.models.instance import Instance
+from ._gen.models.instance_environment_id_status import InstanceEnvironmentIdStatus
 from ._gen.models.login_request import LoginRequest
 from ._gen.models.login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
 from ._gen.models.operation import Operation
@@ -19,6 +21,20 @@ from ._gen.types import UNSET
 from ._resources import _AsyncResources, _Resources
 from ._sse import Event, SSEParser
 from ._transport import API_PREFIX, AsyncTransport, Retry, SyncTransport, Tokens, _State
+
+
+def _is_event_stream(response: httpx.Response) -> bool:
+    ct = response.headers.get("content-type", "")
+    return ct.split(";", 1)[0].strip().lower() == "text/event-stream"
+
+
+def environment_id_applied(instance: Instance) -> bool:
+    """报告实例是否已确认采用平台分配的 environment_id（兼容省略新字段的旧服务端响应）。"""
+    return (
+        instance.environment_id is not UNSET
+        and instance.environment_id_status == InstanceEnvironmentIdStatus.APPLIED
+        and instance.environment_id_pending is False
+    )
 
 
 def _state(
@@ -162,10 +178,13 @@ class Client(_Resources):
 
     def stream_events(
         self, *, scope: str = "mine", last_event_id: str | None = None, max_retry_delay: float = 30.0
-    ) -> Iterator[Event]:
-        """订阅实例事件：断线后自动重连并用 Last-Event-ID 续传；收到 resync 时应重新拉取列表。4xx（429 除外）抛出
-        APIError 并结束。退出循环即结束订阅。"""
-        last, delay = last_event_id, 0.5
+    ) -> Generator[Event, None, None]:
+        """订阅实例事件：断线后自动重连并用 Last-Event-ID 续传；收到 resync 时应重新拉取实例列表，
+        如展示实例告警还应按游标分页重载事件历史（GET /instances/{instance}/events）直至恢复当前运行边界，
+        遇 403/404 时清空已缓存告警。4xx（429 除外）抛出 APIError 并结束。
+        提前退出请使用 contextlib.closing(...) 或显式调用 close() 立即释放底层连接。"""
+        initial_delay = min(max_retry_delay, 0.5)
+        last, delay = last_event_id, initial_delay
         while True:
             headers = {"Accept": "text/event-stream"}
             if last:
@@ -177,15 +196,21 @@ class Client(_Resources):
                     if response.status_code != 200:
                         if 400 <= response.status_code < 500 and response.status_code != 429:
                             _raise_for(response)
-                    else:
-                        delay = 0.5
+                    elif _is_event_stream(response):
+                        connected_at = time.monotonic()
+                        received_event = False
                         parser = SSEParser()
-                        for line in response.iter_lines():
-                            event = parser.feed(line)
-                            if event is not None:
-                                if event.id:
-                                    last = event.id
-                                yield event
+                        try:
+                            for line in response.iter_lines():
+                                event = parser.feed(line)
+                                if event is not None:
+                                    received_event = True
+                                    if event.id:
+                                        last = event.id
+                                    yield event
+                        finally:
+                            if received_event or time.monotonic() - connected_at >= initial_delay:
+                                delay = initial_delay
             except httpx.TransportError:
                 pass
             time.sleep(delay)
@@ -280,8 +305,13 @@ class AsyncClient(_AsyncResources):
 
     async def stream_events(
         self, *, scope: str = "mine", last_event_id: str | None = None, max_retry_delay: float = 30.0
-    ) -> AsyncIterator[Event]:
-        last, delay = last_event_id, 0.5
+    ) -> AsyncGenerator[Event, None]:
+        """订阅实例事件：断线后自动重连并用 Last-Event-ID 续传；收到 resync 时应重新拉取实例列表，
+        如展示实例告警还应按游标分页重载事件历史（GET /instances/{instance}/events）直至恢复当前运行边界，
+        遇 403/404 时清空已缓存告警。4xx（429 除外）抛出 APIError 并结束。
+        提前退出请使用 contextlib.aclosing(...) 或显式调用 await aclose() 立即释放底层连接。"""
+        initial_delay = min(max_retry_delay, 0.5)
+        last, delay = last_event_id, initial_delay
         while True:
             headers = {"Accept": "text/event-stream"}
             if last:
@@ -294,15 +324,21 @@ class AsyncClient(_AsyncResources):
                         if 400 <= response.status_code < 500 and response.status_code != 429:
                             body = await response.aread()
                             raise APIError.from_response(response.status_code, response.headers, body)
-                    else:
-                        delay = 0.5
+                    elif _is_event_stream(response):
+                        connected_at = time.monotonic()
+                        received_event = False
                         parser = SSEParser()
-                        async for line in response.aiter_lines():
-                            event = parser.feed(line)
-                            if event is not None:
-                                if event.id:
-                                    last = event.id
-                                yield event
+                        try:
+                            async for line in response.aiter_lines():
+                                event = parser.feed(line)
+                                if event is not None:
+                                    received_event = True
+                                    if event.id:
+                                        last = event.id
+                                    yield event
+                        finally:
+                            if received_event or time.monotonic() - connected_at >= initial_delay:
+                                delay = initial_delay
             except httpx.TransportError:
                 pass
             await asyncio.sleep(delay)

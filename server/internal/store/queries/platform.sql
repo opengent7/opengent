@@ -43,6 +43,7 @@ WHERE id = sqlc.arg('id')
 RETURNING *;
 
 -- name: ListPlatformProjects :many
+-- scope: platform 超级管理员分页查看跨租户项目列表。
 -- 跨租户项目列表（平台作用域）；tenant_id / q 为空表示不过滤；q 已转义 LIKE 通配符。
 SELECT p.id, p.tenant_id, p.slug, p.name, p.status, p.created_at,
        t.slug AS tenant_slug, t.name AS tenant_name,
@@ -59,6 +60,7 @@ ORDER BY p.created_at, p.id
 LIMIT sqlc.arg('page_limit');
 
 -- name: ListPlatformUsers :many
+-- scope: platform 超级管理员跨租户列出平台用户及其所属租户。
 -- 跨租户用户列表（平台作用域），附带所属租户；q 已转义 LIKE 通配符。
 SELECT u.id, u.email, u.name, u.status, u.is_super_admin, u.last_login_at, u.created_at,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', t.id, 'slug', t.slug, 'role', m.role) ORDER BY t.slug)

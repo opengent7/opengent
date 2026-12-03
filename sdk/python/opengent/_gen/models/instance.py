@@ -43,25 +43,18 @@ T = TypeVar("T", bound="Instance")
 class Instance:
     """ 
         Example:
-            {'id': 'ins_01j9z3k6x8q2w5e7r9t1y3u5i7', 'pinned': False, 'project_id': 'prj_01j9z3k6x8q2w5e7r9t1y3u5i7',
-                'owner_id': 'usr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'name': 'my-backend-dev', 'state': 'running', 'desired_state':
-                'running', 'instance_class': 'standard-2c4g', 'resources': {'cpu_millis': 2000, 'memory_bytes': 4294967296,
-                'disk_bytes': 21474836480}, 'target_id': 'tgt_01j9z3k6x8q2w5e7r9t1y3u5i7', 'node_id':
-                'nod_01j9z3k6x8q2w5e7r9t1y3u5i7', 'runtime_version_id': 'rtv_01j9z3k6x8q2w5e7r9t1y3u5i7', 'status_reason': '',
-                'status_message': '', 'created_at': '2026-10-11T08:00:00Z', 'updated_at': '2026-10-11T08:01:00Z',
-                'environment_id': 'ea59a095-3a71-56f1-bba3-3f5fb120672c', 'environment_url':
+            {'id': 'ins_01j9z3k6x8q2w5e7r9t1y3u5i7', 'revision': 1, 'pinned': False, 'project_id':
+                'prj_01j9z3k6x8q2w5e7r9t1y3u5i7', 'owner_id': 'usr_01j9z3k6x8q2w5e7r9t1y3u5i7', 'name': 'my-backend-dev',
+                'state': 'running', 'desired_state': 'running', 'instance_class': 'standard-2c4g', 'resources': {'cpu_millis':
+                2000, 'memory_bytes': 4294967296, 'disk_bytes': 21474836480}, 'target_id': 'tgt_01j9z3k6x8q2w5e7r9t1y3u5i7',
+                'node_id': 'nod_01j9z3k6x8q2w5e7r9t1y3u5i7', 'runtime_version_id': 'rtv_01j9z3k6x8q2w5e7r9t1y3u5i7',
+                'status_reason': '', 'status_message': '', 'created_at': '2026-10-11T08:00:00Z', 'updated_at':
+                '2026-10-11T08:01:00Z', 'environment_id': 'ea59a095-3a71-56f1-bba3-3f5fb120672c', 'environment_url':
                 'https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com', 'environment_id_status': 'confirming',
                 'environment_id_pending': True}
 
         Attributes:
             id (str):
-            environment_id (UUID): 平台分配的 T3 环境 ID：UUIDv5（OpenGent 固定命名空间，输入为实例 ID），og-init 每次启动 T3 前写入
-                `$T3CODE_HOME/userdata/environment-id`。客户端仍需校验描述符中的 `environmentId` 与之一致。
-            environment_id_status (InstanceEnvironmentIdStatus): T3 是否已采用 `environment_id`：`confirming`
-                尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID
-                （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布时一律为 `confirming`。
-            environment_id_pending (bool): 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID
-                自动连接实例。旧版平台不返回该字段，缺少时按 `true` 处理（以 `environment_id_status == applied` 判断）。
             project_id (str):
             owner_id (str):
             name (str):
@@ -76,7 +69,16 @@ class Instance:
             pinned (bool): 是否已钉住（豁免长期未用回收）
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
+            revision (Union[Unset, int]): 同一实例每次持久写入递增的单调版本号，客户端用于丢弃乱序的旧快照与旧事件；滚动升级期间旧版服务端可能省略。
+            environment_id (Union[Unset, UUID]): 平台分配的 T3 环境 ID：UUIDv5（OpenGent 固定命名空间，输入为实例 ID），og-init 每次启动 T3 前写入
+                `$T3CODE_HOME/userdata/environment-id`。当前版本服务端始终返回该字段；滚动升级期间旧版服务端可能省略，
+                缺少时按未采用处理。客户端仍需校验描述符中的 `environmentId` 与之一致。
             environment_url (Union[Unset, str]): 实例的 Gateway 地址 `{scheme}://{instance_id}.{env_domain}`；部署未配置实例域名时省略。
+            environment_id_status (Union[Unset, InstanceEnvironmentIdStatus]): T3 是否已采用 `environment_id`：`confirming`
+                尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID
+                （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布或旧版服务端省略该字段时按 `confirming` 处理。
+            environment_id_pending (Union[Unset, bool]): 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID
+                自动连接实例。当前版本服务端始终返回该字段；旧版平台省略该字段时按 `true` 处理（判断已采用须显式检查 `environment_id_status == applied`）。
             target_id (Union[Unset, str]):
             node_id (Union[Unset, str]):
             pending_runtime_version_id (Union[Unset, str]): 待生效的 Runtime 版本（`:upgrade` 后，休眠或停止的实例下次启动时生效）
@@ -131,9 +133,6 @@ class Instance:
      """
 
     id: str
-    environment_id: UUID
-    environment_id_status: InstanceEnvironmentIdStatus
-    environment_id_pending: bool
     project_id: str
     owner_id: str
     name: str
@@ -147,7 +146,11 @@ class Instance:
     pinned: bool
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    revision: Union[Unset, int] = UNSET
+    environment_id: Union[Unset, UUID] = UNSET
     environment_url: Union[Unset, str] = UNSET
+    environment_id_status: Union[Unset, InstanceEnvironmentIdStatus] = UNSET
+    environment_id_pending: Union[Unset, bool] = UNSET
     target_id: Union[Unset, str] = UNSET
     node_id: Union[Unset, str] = UNSET
     pending_runtime_version_id: Union[Unset, str] = UNSET
@@ -185,12 +188,6 @@ class Instance:
         from ..models.pending_instance_image import PendingInstanceImage
         id = self.id
 
-        environment_id = str(self.environment_id)
-
-        environment_id_status = self.environment_id_status.value
-
-        environment_id_pending = self.environment_id_pending
-
         project_id = self.project_id
 
         owner_id = self.owner_id
@@ -217,7 +214,20 @@ class Instance:
 
         updated_at = self.updated_at.isoformat()
 
+        revision = self.revision
+
+        environment_id: Union[Unset, str] = UNSET
+        if not isinstance(self.environment_id, Unset):
+            environment_id = str(self.environment_id)
+
         environment_url = self.environment_url
+
+        environment_id_status: Union[Unset, str] = UNSET
+        if not isinstance(self.environment_id_status, Unset):
+            environment_id_status = self.environment_id_status.value
+
+
+        environment_id_pending = self.environment_id_pending
 
         target_id = self.target_id
 
@@ -296,9 +306,6 @@ class Instance:
         field_dict.update(self.additional_properties)
         field_dict.update({
             "id": id,
-            "environment_id": environment_id,
-            "environment_id_status": environment_id_status,
-            "environment_id_pending": environment_id_pending,
             "project_id": project_id,
             "owner_id": owner_id,
             "name": name,
@@ -313,8 +320,16 @@ class Instance:
             "created_at": created_at,
             "updated_at": updated_at,
         })
+        if revision is not UNSET:
+            field_dict["revision"] = revision
+        if environment_id is not UNSET:
+            field_dict["environment_id"] = environment_id
         if environment_url is not UNSET:
             field_dict["environment_url"] = environment_url
+        if environment_id_status is not UNSET:
+            field_dict["environment_id_status"] = environment_id_status
+        if environment_id_pending is not UNSET:
+            field_dict["environment_id_pending"] = environment_id_pending
         if target_id is not UNSET:
             field_dict["target_id"] = target_id
         if node_id is not UNSET:
@@ -374,18 +389,6 @@ class Instance:
         d = dict(src_dict)
         id = d.pop("id")
 
-        environment_id = UUID(d.pop("environment_id"))
-
-
-
-
-        environment_id_status = InstanceEnvironmentIdStatus(d.pop("environment_id_status"))
-
-
-
-
-        environment_id_pending = d.pop("environment_id_pending")
-
         project_id = d.pop("project_id")
 
         owner_id = d.pop("owner_id")
@@ -427,7 +430,31 @@ class Instance:
 
 
 
+        revision = d.pop("revision", UNSET)
+
+        _environment_id = d.pop("environment_id", UNSET)
+        environment_id: Union[Unset, UUID]
+        if isinstance(_environment_id,  Unset):
+            environment_id = UNSET
+        else:
+            environment_id = UUID(_environment_id)
+
+
+
+
         environment_url = d.pop("environment_url", UNSET)
+
+        _environment_id_status = d.pop("environment_id_status", UNSET)
+        environment_id_status: Union[Unset, InstanceEnvironmentIdStatus]
+        if isinstance(_environment_id_status,  Unset):
+            environment_id_status = UNSET
+        else:
+            environment_id_status = InstanceEnvironmentIdStatus(_environment_id_status)
+
+
+
+
+        environment_id_pending = d.pop("environment_id_pending", UNSET)
 
         target_id = d.pop("target_id", UNSET)
 
@@ -593,9 +620,6 @@ class Instance:
 
         instance = cls(
             id=id,
-            environment_id=environment_id,
-            environment_id_status=environment_id_status,
-            environment_id_pending=environment_id_pending,
             project_id=project_id,
             owner_id=owner_id,
             name=name,
@@ -609,7 +633,11 @@ class Instance:
             pinned=pinned,
             created_at=created_at,
             updated_at=updated_at,
+            revision=revision,
+            environment_id=environment_id,
             environment_url=environment_url,
+            environment_id_status=environment_id_status,
+            environment_id_pending=environment_id_pending,
             target_id=target_id,
             node_id=node_id,
             pending_runtime_version_id=pending_runtime_version_id,

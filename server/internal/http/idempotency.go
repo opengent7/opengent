@@ -128,6 +128,9 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 		}
 		if cached != nil {
 			resourceID := c.Param(meta.op.resourceParam)
+			if resourceID == "" && meta.op.resourceType == "user" && strings.HasPrefix(c.FullPath(), BaseURL+"/me") {
+				resourceID = id.UserID
+			}
 			if meta.op.resourceParam == "tenant" && tenantID != "" {
 				resourceID = tenantID
 			}
@@ -135,12 +138,14 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 			if cached.Status >= http.StatusBadRequest {
 				result = audit.ResultFailure
 			}
-			if err := store.RecordReplay(c.Request.Context(), tenantID, id.UserID, audit.Entry{
-				Action: meta.op.id, ResourceType: meta.op.resourceType, ResourceID: resourceID, Result: result,
-			}); err != nil {
-				writeError(c, logger, errs.Wrap(errs.CodeInternal, "record idempotent replay", err))
-				c.Abort()
-				return
+			if meta.name != "ChangeMyPassword" || !isChangePasswordThrottled(cached.Body) {
+				if err := store.RecordReplay(c.Request.Context(), tenantID, id.UserID, audit.Entry{
+					Action: meta.op.id, ResourceType: meta.op.resourceType, ResourceID: resourceID, Result: result,
+				}); err != nil {
+					writeError(c, logger, errs.Wrap(errs.CodeInternal, "record idempotent replay", err))
+					c.Abort()
+					return
+				}
 			}
 			writeCached(c, regateEnvironment(*cached))
 			if cached.Status >= http.StatusBadRequest {
@@ -180,6 +185,14 @@ func requestFingerprint(key []byte, r *http.Request, body []byte) string {
 	_, _ = io.WriteString(h, r.Method+"\n"+r.URL.EscapedPath()+"\n"+r.URL.RawQuery+"\n")
 	_, _ = h.Write(body)
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func isChangePasswordThrottled(raw []byte) bool {
+	var body errs.Body
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return false
+	}
+	return body.Error.Code == errs.CodeRateLimited || body.Error.Code == errs.CodeAccountLocked
 }
 
 func responseHeaders(header http.Header) http.Header {

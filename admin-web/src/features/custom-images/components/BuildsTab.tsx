@@ -37,7 +37,13 @@ export function BuildsTab({ tenant, image, canManage = true, onBuild }: BuildsTa
   const [cursor, setCursor] = useState<string | undefined>();
   const query = useQuery(buildsQuery(tenant, image.id, cursor));
   const runtimes = useQuery(buildRuntimesQuery(tenant));
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "custom_image_builds", tenant, imageId: image.id },
+  );
   const runtimeName = (id: string) => runtimes.data?.find((r) => r.id === id)?.version ?? id;
 
   const columns: ColumnDef<CustomImageBuild>[] = [

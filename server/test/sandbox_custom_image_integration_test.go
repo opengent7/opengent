@@ -247,7 +247,12 @@ func (p *customImagePlatform) pruneBuild(t *testing.T, buildID string) {
 
 func TestSandboxCustomImageOnVercel(t *testing.T) {
 	p := startCustomImagePlatform(t, func(cfg *config.Server) {
+		cfg.Lifecycle.ScheduleTimeout = 20 * time.Second
 		cfg.Tunnel.EnrollPublicAddr, cfg.Tunnel.HubPublicAddr = "platform.opengent.test:8443", "platform.opengent.test:8444"
+		cfg.ObjectStore = config.ObjectStore{
+			Endpoint: "objects.example.test", Secure: true, Bucket: "snapshots", AccessKey: "ak", SecretKey: "sk",
+			Region: "us-east-1", AddressingStyle: config.AddressingVirtual, PresignTTL: time.Hour,
+		}
 	})
 	c, w := p.c, p.w
 	h := tenantHeader(w.slugA)
@@ -285,6 +290,29 @@ func TestSandboxCustomImageOnVercel(t *testing.T) {
 
 	ref := p.reg.push(t, tenantRepo(t, w.tenantA, "tools"))
 	img, build := p.seedImage(t, "tools", ref, rtID)
+	// 即使平台首选构建架构为 linux/arm64 且同一镜像已有成功构建，显式指定沙箱目标（仅支持 amd64）时仍须选中 linux/amd64 构建。
+	armRef := p.reg.push(t, tenantRepo(t, w.tenantA, "tools"))
+	armBuild := ids.New(ids.CustomImageBuild)
+	imageFixture{t: t, lp: p.lifecyclePlatform}.exec(
+		`INSERT INTO custom_image_builds (id, tenant_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger,
+		 status, image_ref, scan_status, verification_status, started_at, finished_at)
+		 SELECT $1, $2, $3, 1, rv.id, rv.image_ref, 'linux/arm64', 'manual', 'succeeded', $4, 'passed', 'skipped', now(), now()
+		 FROM runtime_versions rv WHERE rv.id = $5`,
+		armBuild, w.tenantA, img, armRef, rtID)
+	var prevImageBuild []byte
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT image_build FROM platform_settings WHERE id = 'default'`).Scan(&prevImageBuild); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE platform_settings SET image_build = jsonb_set(image_build, '{platforms}', '["linux/arm64","linux/amd64"]'::jsonb, true) WHERE id = 'default'`)
+		return err
+	}))
+	t.Cleanup(func() {
+		_ = db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(context.Background(), `UPDATE platform_settings SET image_build = $1 WHERE id = 'default'`, prevImageBuild)
+			return err
+		})
+	})
 
 	// 成员选择自定义镜像：调度到 Vercel 目标（自有机器没有），控制面以机器人凭据从平台仓库拉取，推送到租户 VCR。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "vcl-img", "project_id": w.p1, "custom_image_id": img, "target_id": target},
@@ -307,6 +335,146 @@ func TestSandboxCustomImageOnVercel(t *testing.T) {
 	tpls := templateRecords(t, w.tenantA, target)
 	tag := vercel.CustomRepository + ":ci-" + strings.TrimPrefix(digest, "sha256:")[:12]
 	require.Equal(t, ref, tpls[tag], "the VCR copy is recorded as an image sync on the target: %v", tpls)
+
+	// 原先绑定 ARM64 构建的自定义镜像实例执行 :restore 与不传 runtime_version_id 的 :rebuild（含显式指定与自动溢出到 AMD64 沙箱），
+	// 均须在调度筛选前或调度溢出时解析到 linux/amd64 构建并成功运行。
+	snapResp := c.do(http.MethodPost, "/instances/"+id+":snapshot", nil, bearer(w.memberA), h)
+	expect(t, snapResp, http.StatusAccepted, "")
+	snapID := opOf(snapResp)["snapshot_id"].(string)
+	snapOpID := opOf(snapResp)["id"].(string)
+	eventually(t, "snapshot succeeded", func() bool {
+		return c.do(http.MethodGet, "/operations/"+snapOpID, nil, bearer(w.memberA), h).str("status") == "succeeded"
+	})
+	p.waitState(t, id, "running")
+
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`UPDATE agent_instances
+			 SET state = 'archived', node_id = NULL, target_id = NULL,
+			     custom_image_build_id = $1, image = $2,
+			     archive_snapshot_id = $3, archive_expires_at = now() + interval '30 days'
+			 WHERE tenant_id = $4 AND id = $5`,
+			armBuild, armRef, snapID, w.tenantA, id)
+		return err
+	}))
+	restoreResp := c.do(http.MethodPost, "/instances/"+id+":restore", map[string]any{"target_id": target}, bearer(w.memberA), h)
+	expect(t, restoreResp, http.StatusAccepted, "")
+	running = p.waitState(t, id, "running")
+	require.Equal(t, target, running.str("target_id"))
+	require.Equal(t, build, running.str("custom_image_build_id"))
+
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`UPDATE agent_instances
+			 SET state = 'failed', status_reason = 'NODE_OPERATION_FAILED', node_id = NULL, target_id = NULL,
+			     custom_image_build_id = $1, image = $2
+			 WHERE tenant_id = $3 AND id = $4`,
+			armBuild, armRef, w.tenantA, id)
+		return err
+	}))
+	rebuildResp := c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{"target_id": target, "skip_snapshot": true}, bearer(w.memberA), h)
+	expect(t, rebuildResp, http.StatusAccepted, "")
+	running = p.waitState(t, id, "running")
+	require.Equal(t, target, running.str("target_id"))
+	require.Equal(t, build, running.str("custom_image_build_id"))
+
+	// 封锁 ARM64 节点后不指定 target_id 执行 :restore 与 :rebuild，自动溢出到 AMD64 沙箱同样切换到 linux/amd64 构建。
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET cordoned = true WHERE tenant_id = $1`, w.tenantA); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx,
+			`UPDATE agent_instances
+			 SET state = 'archived', node_id = NULL, target_id = NULL,
+			     custom_image_build_id = $1, image = $2,
+			     archive_snapshot_id = $3, archive_expires_at = now() + interval '30 days'
+			 WHERE tenant_id = $4 AND id = $5`,
+			armBuild, armRef, snapID, w.tenantA, id)
+		return err
+	}))
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":restore", map[string]any{}, bearer(w.memberA), h), http.StatusAccepted, "")
+	running = p.waitState(t, id, "running")
+	require.Equal(t, target, running.str("target_id"))
+	require.Equal(t, build, running.str("custom_image_build_id"))
+
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`UPDATE agent_instances
+			 SET state = 'failed', status_reason = 'NODE_OPERATION_FAILED', node_id = NULL, target_id = NULL,
+			     custom_image_build_id = $1, image = $2
+			 WHERE tenant_id = $3 AND id = $4`,
+			armBuild, armRef, w.tenantA, id)
+		return err
+	}))
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{"skip_snapshot": true}, bearer(w.memberA), h), http.StatusAccepted, "")
+	running = p.waitState(t, id, "running")
+	require.Equal(t, target, running.str("target_id"))
+	require.Equal(t, build, running.str("custom_image_build_id"))
+
+	// 沙箱并发上限为 1 时：唤醒已放置的休眠沙箱须等待容量而不能突破上限；两个显式指定该沙箱的并发创建不会互相占位锁死。
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/plan", map[string]any{"plan_id": "pln_default", "quota_overrides": map[string]any{"member_instances": 100, "member_running_instances": 100, "storage_gib": 10000}}, bearer(w.super)), http.StatusOK, "")
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE target_sandbox_configs SET max_concurrency = 1 WHERE tenant_id = $1 AND target_id = $2`, w.tenantA, target)
+		return err
+	}))
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	p.waitState(t, id, "hibernated")
+
+	rb := c.do(http.MethodPost, "/instances", map[string]any{"name": "vcl-b", "project_id": w.p1, "target_id": target, "use_standard_image": true}, bearer(w.adminA), h)
+	expect(t, rb, http.StatusAccepted, "")
+	idB := instOf(rb)["id"].(string)
+	p.waitState(t, idB, "running")
+
+	wakeResp := c.do(http.MethodPost, "/instances/"+id+":wake", nil, bearer(w.memberA), h)
+	expect(t, wakeResp, http.StatusAccepted, "")
+	wakeOpID := opOf(wakeResp)["id"].(string)
+	eventually(t, "sandbox wake waits on max_concurrency=1", func() bool {
+		op := c.do(http.MethodGet, "/operations/"+wakeOpID, nil, bearer(w.memberA), h)
+		return op.str("status") == "running" && op.str("waiting_reason") == "NO_CAPACITY"
+	})
+	require.Equal(t, "waking", p.instance(w.memberA, id).str("state"))
+
+	expect(t, c.do(http.MethodPost, "/instances/"+idB+":hibernate", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	p.waitState(t, idB, "hibernated")
+	p.waitState(t, id, "running")
+
+	rc1 := c.do(http.MethodPost, "/instances", map[string]any{"name": "vcl-c1", "project_id": w.p1, "target_id": target, "use_standard_image": true}, bearer(w.adminA), h)
+	expect(t, rc1, http.StatusAccepted, "")
+	idC1, opC1 := instOf(rc1)["id"].(string), opOf(rc1)["id"].(string)
+	rc2 := c.do(http.MethodPost, "/instances", map[string]any{"name": "vcl-c2", "project_id": w.p1, "target_id": target, "use_standard_image": true}, bearer(w.adminA), h)
+	expect(t, rc2, http.StatusAccepted, "")
+	idC2, opC2 := instOf(rc2)["id"].(string), opOf(rc2)["id"].(string)
+	eventually(t, "both explicit sandbox creates wait for capacity", func() bool {
+		o1 := c.do(http.MethodGet, "/operations/"+opC1, nil, bearer(w.adminA), h)
+		o2 := c.do(http.MethodGet, "/operations/"+opC2, nil, bearer(w.adminA), h)
+		return o1.str("waiting_reason") == "NO_CAPACITY" && o2.str("waiting_reason") == "NO_CAPACITY"
+	})
+
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	p.waitState(t, id, "hibernated")
+	var winnerID, waiterOp string
+	eventually(t, "one waiting sandbox create claims freed slot without mutual deadlock", func() bool {
+		s1 := p.instance(w.adminA, idC1).str("state")
+		s2 := p.instance(w.adminA, idC2).str("state")
+		if s1 == "running" {
+			winnerID, waiterOp = idC1, opC2
+			return true
+		}
+		if s2 == "running" {
+			winnerID, waiterOp = idC2, opC1
+			return true
+		}
+		return false
+	})
+	require.NotEmpty(t, winnerID)
+	expect(t, c.do(http.MethodPost, "/operations/"+waiterOp+":cancel", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	eventually(t, "cancelled waiter operation finishes", func() bool {
+		return c.do(http.MethodGet, "/operations/"+waiterOp, nil, bearer(w.adminA), h).str("error_code") == "CANCELLED"
+	})
+	for _, extraID := range []string{idB, idC1, idC2} {
+		expect(t, c.do(http.MethodDelete, "/instances/"+extraID+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+		eventually(t, "extra instance purged", func() bool { return p.instance(w.adminA, extraID).status == http.StatusNotFound })
+	}
 
 	// 构建被回收后（实例已删除）删除 VCR 中的副本与记录。
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")

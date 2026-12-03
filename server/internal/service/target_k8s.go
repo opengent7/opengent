@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"k8s.io/apimachinery/pkg/runtime"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -111,8 +109,8 @@ func (s *TargetService) K8sAPIClient(ctx context.Context, tenantID, targetID str
 	if err != nil {
 		return nil, err
 	}
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+	scheme, err := k8s.ClientScheme()
+	if err != nil {
 		return nil, err
 	}
 	return client.New(p.Config, client.Options{Scheme: scheme})

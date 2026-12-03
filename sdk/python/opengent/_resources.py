@@ -4649,6 +4649,7 @@ class ProjectsResource:
         project: str,
         *,
         q: Union[Unset, str] = UNSET,
+        user_id: Union[Unset, list[str]] = UNSET,
         page_size: Union[Unset, int] = 50,
         page_token: Union[Unset, str] = UNSET,
     ) -> ListProjectMembersResponse200:
@@ -4658,6 +4659,7 @@ class ProjectsResource:
                 project,
                 client=self._c._raw,
                 q=q,
+                user_id=user_id,
                 page_size=page_size,
                 page_token=page_token,
                 x_open_gent_tenant=self._c._tenant_value(),
@@ -8570,6 +8572,7 @@ class AsyncProjectsResource:
         project: str,
         *,
         q: Union[Unset, str] = UNSET,
+        user_id: Union[Unset, list[str]] = UNSET,
         page_size: Union[Unset, int] = 50,
         page_token: Union[Unset, str] = UNSET,
     ) -> ListProjectMembersResponse200:
@@ -8579,6 +8582,7 @@ class AsyncProjectsResource:
                 project,
                 client=self._c._raw,
                 q=q,
+                user_id=user_id,
                 page_size=page_size,
                 page_token=page_token,
                 x_open_gent_tenant=self._c._tenant_value(),

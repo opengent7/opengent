@@ -144,7 +144,7 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 		"min_sandbox_level": "standard", "allow_member_capabilities": true, "allow_model_virtual_keys": true,
 	}, bearer(w.super)), http.StatusOK, "")
 
-	// --- 150：个人 API Token。默认拒绝（reason=personal_token）；开启后可以签发、轮换、吊销；关闭后又拒绝。
+	// 150：个人 API Token。默认拒绝（reason=personal_token）；开启后可以签发、轮换、吊销；关闭后又拒绝。
 	pat := c.do(http.MethodPost, "/me/api-tokens", map[string]any{"name": "pat", "scopes": []string{"read", "write"}, "expires_in_days": 1}, bearer(w.memberA))
 	expect(t, pat, http.StatusCreated, "")
 	patToken := pat.str("token")
@@ -164,7 +164,7 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/me/model-keys/"+patKey+":revoke", nil, bearer(patToken), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/me/model-keys/"+patKey+":revoke", nil, bearer(w.memberA), h), http.StatusOK, "")
 
-	// --- 151：签发人范围。默认 all_members：项目成员（p1）可以签发。
+	// 151：签发人范围。默认 all_members：项目成员（p1）可以签发。
 	r = c.do(http.MethodGet, "/me/model-keys", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusOK, "")
 	if pol := r.body["policy"].(map[string]any); pol["issuers"] != "all_members" || pol["member_limit"].(float64) != 20 {
@@ -246,7 +246,7 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 		t.Fatalf("policy audits: %v", a)
 	}
 
-	// --- 152：推理请求审计。默认不写；开启后每次认证成功写一条（不含令牌与哈希）；关闭后不再写。
+	// 152：推理请求审计。默认不写；开启后每次认证成功写一条（不含令牌与哈希）；关闭后不再写。
 	keys := service.NewModelVirtualKeyAuthService(db, clock.Real{}, slog.New(slog.DiscardHandler)).WithAudit(audit.NewRecorder(clock.Real{}))
 	authOnce := func() {
 		t.Helper()

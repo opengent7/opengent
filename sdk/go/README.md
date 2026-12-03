@@ -36,14 +36,14 @@ if errors.As(err, &apiErr) && apiErr.Code == opengent.CodeQuotaExceeded {
 }
 
 for e, err := range c.StreamEvents(ctx, opengent.StreamOptions{}) {
-	if e.Type == "resync" { /* 重新拉取列表 */ }
+	if e.Type == "resync" { /* 重新拉取实例列表；若展示实例告警则分页重载事件历史，遇 403/404 清空缓存告警 */ }
 }
 ```
 
 ## 约定
 
 - **命名：** 资源命名空间取 OpenAPI 的 tag（`Instances`、`AuditLogs`…），方法名取 operationId 去掉资源名词（`createInstance` → `Instances.Create`），规则与 TypeScript SDK 相同。方法返回成功响应体，非 2xx 返回 `*APIError`。
-- **参数：** 只含租户头与 `Idempotency-Key` 的参数结构不出现在方法签名中，由客户端统一注入。
+- **参数：** 只含租户头与 `Idempotency-Key` 的参数结构不出现在方法签名中，由客户端统一注入。已有接口首次新增查询参数或其余请求头后，生成方法会增加 `params *gen.XxxParams` 形参（传 `nil` 使用服务端默认值；例如从 `v0.1.7` 升至 `v0.1.12`+ 时，`c.Projects.ListMembers(ctx, project)` 需改为 `c.Projects.ListMembers(ctx, project, nil)`，或配合 `opengent.Paginate` 按 `NextPageToken` 分页遍历）。
 - **认证：** `Options.APIKey` 或 `OPENGENT_API_KEY` 作为 Bearer 发送，不刷新。用户登录（`Login` 或 `AccessToken` + `RefreshToken`）时，401 会刷新一次后重试。并发 401 共享一次刷新，每个调用可独立取消等待；所有等待者取消后刷新也会取消。刷新不占用状态锁，`SetTenant` / `SetTokens` 可继续执行，旧刷新结果不会覆盖 `SetTokens` 设置的新令牌。共享刷新受 `HTTPClient.Timeout` 限制（未设置时为 60 秒）。
 - **目标地址：** 所有请求及重定向必须与 `BaseURL` 同源（协议、主机与有效端口一致）；跨源请求在发送前返回错误，避免泄露认证头或请求体。自定义 `HTTPClient.CheckRedirect` 和 `Raw` 请求编辑器也受此限制。
 - **幂等：** 仅对已知由服务端保证幂等的认证写接口自动添加随机 `Idempotency-Key`，包括 POST / PATCH / PUT / DELETE，重试复用同一个 key（可用 `DisableAutoIdempotency` 关闭）。公开写接口、创建租户、实例配对、Gateway Ticket、节点注册令牌、桌面授权码、个人 API Token 和服务账号 Key 不受此保证，SDK 不会自动重试；即使调用方显式提供 key，也会移除 `Idempotency-Key` / `X-Idempotency-Key`，避免底层 HTTP Transport 自动重放。`Do` / `Raw` 请求使用相同判定，未知写接口不自动重试。

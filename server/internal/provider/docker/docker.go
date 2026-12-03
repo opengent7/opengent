@@ -47,8 +47,7 @@ const (
 	LabelManaged = "opengent.managed"
 	// LabelInstance 标记资源所属的实例，构建容器不带此标签。
 	LabelInstance = "opengent.instance_id"
-	// LabelTenant 标记资源所属的租户。
-	LabelTenant = "opengent.tenant_id"
+	LabelTenant   = "opengent.tenant_id"
 	// LabelSpecHash 是生成容器时的规格摘要；规格变化时重建容器（保留卷）。
 	LabelSpecHash = "opengent.spec_hash"
 	// LabelScope 是 Options.Scope：同一台主机上先后运行的不同部署（例如本机开发环境与端到端测试的 Compose 项目）各自的
@@ -58,11 +57,8 @@ const (
 
 // 实例状态（节点观测，与 proto InstanceStatus.state 一致）。
 const (
-	// StateRunning 表示实例容器正在运行。
 	StateRunning = "running"
-	// StateStopped 表示实例容器存在但未运行。
 	StateStopped = "stopped"
-	// StateMissing 表示节点上没有对应实例容器。
 	StateMissing = "missing"
 )
 
@@ -90,13 +86,13 @@ type Spec struct {
 	Cmd []string
 	// DNS 是实例使用的 DNS 服务器（出站代理模式下为代理地址，由 Provider 填写）。
 	DNS []netip.Addr
-	// RegistryToken 是镜像在平台仓库时控制面签发的短期拉取令牌（单个仓库的 pull，自定义镜像 CI2）；为空时匿名拉取。
+	// RegistryToken 是镜像在平台仓库时控制面签发的短期拉取令牌（单个仓库的 pull）；为空时匿名拉取。
 	// 只传给本次 ImagePull，不写日志、不落盘。
 	RegistryToken string
 	// AgentPackages 是只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（Node Agent 已在节点缓存中准备好，
 	// PRD §9.7）。计入规格摘要：版本变化时重建容器。
 	AgentPackages []AgentPackageMount `json:",omitempty"`
-	// AgentPackagesStrict 为真时镜像结构不合规（制品挂载点越出镜像 rootfs）让 Ensure 失败（待确认第 262 项，默认跳过该制品）。
+	// AgentPackagesStrict 为真时镜像结构不合规（制品挂载点越出镜像 rootfs）让 Ensure 失败（默认跳过该制品）。
 	// 只有 SSH 节点（systemd）使用：Docker 在容器 rootfs 内解析挂载点。不计入规格摘要。
 	AgentPackagesStrict bool `json:"-"`
 }
@@ -1354,14 +1350,30 @@ func (p *Provider) ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes in
 			return 0, 0, fmt.Errorf("inspect container %s: %w", c.ID, err)
 		}
 		hc := insp.Container.HostConfig
-		cpu := hc.NanoCPUs / 1_000_000
-		if cpu == 0 && hc.CPUQuota > 0 && hc.CPUPeriod > 0 {
-			cpu = hc.CPUQuota * 1000 / hc.CPUPeriod
-		}
-		cpuMillis += cpu
+		cpuMillis += containerCPUMillis(hc)
 		memoryBytes += hc.Memory
 	}
 	return cpuMillis, memoryBytes, nil
+}
+
+// defaultCFSPeriodUs 是 Linux CFS 未显式指定 --cpu-period 时的默认周期（100ms）。
+const defaultCFSPeriodUs = 100_000
+
+func containerCPUMillis(hc *container.HostConfig) int64 {
+	if hc == nil {
+		return 0
+	}
+	if cpu := hc.NanoCPUs / 1_000_000; cpu > 0 {
+		return cpu
+	}
+	if hc.CPUQuota > 0 {
+		period := hc.CPUPeriod
+		if period <= 0 {
+			period = defaultCFSPeriodUs
+		}
+		return hc.CPUQuota * 1000 / period
+	}
+	return 0
 }
 
 // RunningUsage 汇总运行中实例的资源上限（调度用的已分配量，不是实时用量）。

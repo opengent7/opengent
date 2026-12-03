@@ -3,6 +3,20 @@ import { OpenGentOperationError } from "./errors";
 import type { ResultOf } from "./types";
 
 export type Operation = ResultOf<"instances", "getOperation">;
+export type InstanceEnvironmentView = Pick<
+  ResultOf<"instances", "get">,
+  "environment_id" | "environment_id_status" | "environment_id_pending"
+>;
+
+/** 报告实例是否已确认采用平台分配的 environment_id（兼容省略新字段的旧服务端响应）。 */
+export function environmentIdApplied(instance: InstanceEnvironmentView): boolean {
+  return (
+    typeof instance.environment_id === "string" &&
+    instance.environment_id.length > 0 &&
+    instance.environment_id_status === "applied" &&
+    instance.environment_id_pending === false
+  );
+}
 
 export type WaitOptions = {
   /** 超时（毫秒），默认 10 分钟。 */
@@ -37,10 +51,15 @@ export async function waitForOperation(
       throw new Error(`timed out waiting for operation ${operationId}`);
     await new Promise<void>((resolve, reject) => {
       if (signal?.aborted) return reject(signal.reason);
-      const t = setTimeout(resolve, intervalMs);
-      signal?.addEventListener("abort", () => (clearTimeout(t), reject(signal.reason)), {
-        once: true,
-      });
+      const onAbort = () => {
+        clearTimeout(t);
+        reject(signal?.reason);
+      };
+      const t = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, intervalMs);
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
 }

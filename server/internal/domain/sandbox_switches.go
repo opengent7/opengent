@@ -12,7 +12,7 @@ import (
 // 的条目做成开关。租户开关保存在安全策略中（tenants.security_policy，与 RuntimeSwitches 并列），平台开关保存在
 // platform_settings.sandbox_instance。
 
-// ---------- 第 145 项：沙箱目标上 :upgrade 的生效方式（租户策略） ----------
+// 第 145 项：沙箱目标上 :upgrade 的生效方式（租户策略）
 
 const (
 	// SandboxUpgradeOnRebuild 表示沙箱目标上的实例换了 Runtime 版本或镜像后，沙箱继续运行原镜像，直到成员或管理员 :rebuild
@@ -78,7 +78,7 @@ func (s SandboxImage) UpgradePending() bool {
 	return s.Stale() || (s.SandboxImage != "" && (s.PendingRuntime || s.PendingImage))
 }
 
-// ---------- 第 117 项：保存在实例上的出站策略警告 ----------
+// 第 117 项：保存在实例上的出站策略警告
 
 // InstanceEgressWarning 是保存在实例上的最近一次出站策略警告（agent_instances.egress_warning）：离线的客户端与不能读审计的
 // 角色也能看到原因。策略重新下发成功时清除。Code 为 egress_policy_fallback / egress_policy_unenforced；Reason 见
@@ -121,7 +121,7 @@ func ParseEgressWarning(raw []byte) (*InstanceEgressWarning, error) {
 	return &w, nil
 }
 
-// ---------- 第 106、137 项：平台的沙箱实例设置 ----------
+// 第 106、137 项：平台的沙箱实例设置
 
 // MaxSessionRestartWarningMinutes 是强制重启提前提醒的上限（分钟）。
 const MaxSessionRestartWarningMinutes = 240

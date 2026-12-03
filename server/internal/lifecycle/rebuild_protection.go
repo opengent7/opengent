@@ -186,13 +186,13 @@ func warnRebuildNotProtected(ctx context.Context, q *sqlc.Queries, inst sqlc.Age
 			data["snapshot_completed_at"], saved.SnapshotCompletedAt = at.Format(time.RFC3339), &at
 		}
 	}
-	if err := EmitInstanceWarning(ctx, q, inst, data); err != nil {
-		return err
-	}
 	if err := q.SetInstanceRebuildWarning(ctx, sqlc.SetInstanceRebuildWarningParams{
 		TenantID: inst.TenantID, ID: inst.ID, RebuildWarning: domain.MarshalRebuildWarning(saved),
 	}); err != nil {
 		return fmt.Errorf("save rebuild warning: %w", err)
+	}
+	if err := EmitInstanceWarning(ctx, q, inst, data); err != nil {
+		return err
 	}
 	return nil
 }

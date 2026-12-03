@@ -36,7 +36,13 @@ export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
   const { t } = useTranslation(["projects", "common", "shell"]);
   const [cursor, setCursor] = useState<string>();
   const query = useQuery(projectMembersQuery(tenant, project.id, cursor));
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "project_members", tenant, projectId: project.id },
+  );
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
   const invalidate = [projectKeys.members(tenant, project.id)];

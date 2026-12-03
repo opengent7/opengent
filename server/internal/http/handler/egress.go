@@ -5,6 +5,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -106,8 +107,15 @@ type EgressRequestService interface {
 
 // ListEgressRuleRequests 返回出站放行申请。
 func (a *API) ListEgressRuleRequests(ctx context.Context, req gen.ListEgressRuleRequestsRequestObject) (gen.ListEgressRuleRequestsResponseObject, error) {
+	status := ""
+	if st := req.Params.Status; st != nil {
+		if !st.Valid() {
+			return nil, errs.New(errs.CodeInvalidArgument, "invalid status").WithDetails(map[string]any{"field": "status"})
+		}
+		status = string(*st)
+	}
 	page, err := a.EgressRequests.ListRequests(ctx, service.EgressRequestListInput{
-		ProjectID: deref(req.Params.ProjectId), Status: string(deref(req.Params.Status)),
+		ProjectID: deref(req.Params.ProjectId), Status: status,
 		PageSize: deref(req.Params.PageSize), PageToken: deref(req.Params.PageToken),
 		IncludeTotal: deref(req.Params.IncludeTotal),
 	})

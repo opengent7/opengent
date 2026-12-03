@@ -93,7 +93,7 @@ func imagePolicyAuditParams(p domain.ImagePolicy) map[string]any {
 	}
 }
 
-// ---------- 修订发布的 when_idle（第 78 项） ----------
+// 修订发布的 when_idle（第 78 项）
 
 // sweepWhenIdleImages 重启带 when_idle 待生效镜像变更、构建已就绪且空闲的运行中实例（发布计划的周期任务中执行，与
 // when_idle 发布计划使用同一个空闲判断与重启路径 restartIdle）。构建未就绪的实例等待下一轮。
@@ -175,7 +175,7 @@ func pendingImageReady(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 	return ok, err
 }
 
-// ---------- 节点设置的下发（第 78 项） ----------
+// 节点设置的下发（第 78 项）
 
 // NodeSettingsSyncer 把平台的节点设置（镜像回收阈值）下发到在线节点：每个节点记下最近一次下发的摘要，摘要变化或节点重连
 // （UpdateNodeOnConnect 清空摘要）时重新下发。与出站策略同一个周期任务执行（30 秒）。
@@ -268,7 +268,7 @@ func tenantSecretScanScope(ctx context.Context, q *sqlc.Queries, tenantID string
 	return policy.SecretScanScope, nil
 }
 
-// ---------- 构建服务开启后补发 K8s 凭据告警通知（第 88 项） ----------
+// 构建服务开启后补发 K8s 凭据告警通知（第 88 项）
 
 // RecordImageBuildService 在启动时记录构建服务是否开启（buildOn = image_build.enabled 且启用平台仓库）。构建服务由关闭
 // 变为开启、且平台设置 notify_existing_k8s_warnings 开启时，对已存在的 custom_image_pull_secret 告警（凭据健康的模式 B

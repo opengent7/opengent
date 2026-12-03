@@ -46,7 +46,7 @@ x-platform-env: &platform-env
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_DB: ${OPENGENT_DB_NAME:-opengent}
       POSTGRES_USER: ${OPENGENT_DB_USER:-opengent}
@@ -54,7 +54,8 @@ services:
     ports:
       - "127.0.0.1:${OPENGENT_DB_PORT:-5432}:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # PostgreSQL 18+ 官方镜像将 VOLUME 改为 /var/lib/postgresql（默认 PGDATA=/var/lib/postgresql/18/docker）。
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -100,7 +101,7 @@ services:
   # 部署条件与已知的上游错误正文日志见 docs/runtime/ops-deploy-compose.md"Sub2API（可选）"。
   sub2api-db-init:
     profiles: [sub2api]
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     depends_on:
       postgres:
         condition: service_healthy

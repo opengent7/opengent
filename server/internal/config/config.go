@@ -307,8 +307,11 @@ func (o ObjectStore) Enabled() bool { return o.Endpoint != "" }
 
 // Lifecycle 是实例生命周期控制器的配置（M1a 任务 B5）。
 type Lifecycle struct {
-	// Workers 是并发执行的操作数。
+	// Workers 是生命周期队列的总并发上限（>= 2 时在默认队列与 instance_operation_v2 操作队列之间切分，为 1 时两队列各保留 1 个最小槽位）。
 	Workers int `koanf:"workers"`
+	// DrainV2Only 开启回滚排空模式：仅消费 instance_operation_v2 队列，不注册周期清扫任务、不消费 default 队列，
+	// 用于完整回滚到上一版本前阻止后台新建 v2 操作与旧任务交接，直至在途 v2 操作归零。
+	DrainV2Only bool `koanf:"drain_v2_only"`
 	// EnsureTimeout 是等待节点创建并启动容器（含拉取镜像）的上限。
 	EnsureTimeout time.Duration `koanf:"ensure_timeout"`
 	// ReadyTimeout 是容器启动后等待 Runtime 就绪的上限。

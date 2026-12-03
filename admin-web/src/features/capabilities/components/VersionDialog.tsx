@@ -22,6 +22,7 @@ import { secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatBytes } from "~/lib/format";
+import { cn } from "~/lib/utils";
 
 const MAX_ZIP = 10 * 1024 * 1024;
 const NONE = "__none__";
@@ -104,12 +105,15 @@ export function VersionDialog({
                   aria-label={t("capabilities:version.chooseZip")}
                   onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 />
-                <div
-                  role="button"
-                  tabIndex={0}
-                  className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center transition-colors ${dragging ? "border-primary bg-primary/10" : "border-border hover:border-primary/60 hover:bg-muted/40"}`}
+                <button
+                  type="button"
+                  className={cn(
+                    "flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+                    dragging
+                      ? "border-primary bg-primary/10"
+                      : "border-border hover:border-primary/60 hover:bg-muted/40",
+                  )}
                   onClick={() => input.current?.click()}
-                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current?.click()}
                   onDragOver={(e) => {
                     e.preventDefault();
                     setDragging(true);
@@ -125,10 +129,10 @@ export function VersionDialog({
                   <span className="text-sm font-medium">
                     {file ? file.name : t("capabilities:version.chooseZip")}
                   </span>
-                  <span className="text-xs text-muted-foreground">
-                    {file ? formatBytes(file.size) : t(`capabilities:version.zipHelp.${kind}`)}
-                  </span>
-                </div>
+                  {file ? (
+                    <span className="text-xs text-muted-foreground">{formatBytes(file.size)}</span>
+                  ) : null}
+                </button>
                 <FieldDescription>{t(`capabilities:version.zipHelp.${kind}`)}</FieldDescription>
                 {tooBig ? <FieldError>{t("capabilities:version.tooBig")}</FieldError> : null}
               </Field>

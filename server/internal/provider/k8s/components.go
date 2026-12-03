@@ -38,6 +38,8 @@ type ComponentSpec struct {
 	ServerName    string
 	CAFingerprint string
 	ClusterName   string
+	// ScheduleTimeout 不为 0 时传给隧道组件以对齐实例操作上限。
+	ScheduleTimeout time.Duration
 	// RegistrationToken 不为空时写入注册 Secret（隧道组件尚未注册时），IssuedAt 记在 Secret 的注解中。
 	RegistrationToken string
 	IssuedAt          time.Time
@@ -68,6 +70,23 @@ func RenderComponents(s ComponentSpec) []client.Object {
 	env := func(name, value string) corev1.EnvVar { return corev1.EnvVar{Name: name, Value: value} }
 	replicas := int32(2)
 	tunnelLabels := map[string]string{"app.kubernetes.io/name": TunnelDeployment}
+	tunnelEnv := []corev1.EnvVar{
+		{Name: "OPENGENT_OPERATOR_NAMESPACE", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.namespace"}}},
+		env("OPENGENT_OPERATOR_TUNNEL_ONLY", "1"),
+		env("OPENGENT_OPERATOR_IDENTITY_SECRET", TunnelIdentity),
+		env("OPENGENT_OPERATOR_CLUSTER_NAME", s.ClusterName),
+		env("OPENGENT_OPERATOR_ENROLL", s.EnrollAddr),
+		env("OPENGENT_OPERATOR_HUB", s.HubAddr),
+		env("OPENGENT_OPERATOR_SERVER_NAME", s.ServerName),
+		env("OPENGENT_OPERATOR_CA_FINGERPRINT", s.CAFingerprint),
+		env("OPENGENT_OPERATOR_TOKEN_FILE", tunnelTokenMountDir+"/token"),
+		env("OPENGENT_OPERATOR_LEADER_ELECTION", "1"),
+		// 构建 Pod 的受信步骤使用同一镜像（自定义镜像 CI7a）。
+		env("OPENGENT_OPERATOR_IMAGE", s.OperatorImage),
+	}
+	if s.ScheduleTimeout > 0 {
+		tunnelEnv = append(tunnelEnv, env("OPENGENT_OPERATOR_SCHEDULE_TIMEOUT", s.ScheduleTimeout.String()))
+	}
 	tunnel := &appsv1.Deployment{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
 		ObjectMeta: meta(TunnelDeployment),
@@ -81,20 +100,7 @@ func RenderComponents(s ComponentSpec) []client.Object {
 					SecurityContext:    podSecurity,
 					Containers: []corev1.Container{{
 						Name: "tunnel", Image: s.OperatorImage, Args: []string{"run"},
-						Env: []corev1.EnvVar{
-							{Name: "OPENGENT_OPERATOR_NAMESPACE", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.namespace"}}},
-							env("OPENGENT_OPERATOR_TUNNEL_ONLY", "1"),
-							env("OPENGENT_OPERATOR_IDENTITY_SECRET", TunnelIdentity),
-							env("OPENGENT_OPERATOR_CLUSTER_NAME", s.ClusterName),
-							env("OPENGENT_OPERATOR_ENROLL", s.EnrollAddr),
-							env("OPENGENT_OPERATOR_HUB", s.HubAddr),
-							env("OPENGENT_OPERATOR_SERVER_NAME", s.ServerName),
-							env("OPENGENT_OPERATOR_CA_FINGERPRINT", s.CAFingerprint),
-							env("OPENGENT_OPERATOR_TOKEN_FILE", tunnelTokenMountDir+"/token"),
-							env("OPENGENT_OPERATOR_LEADER_ELECTION", "1"),
-							// 构建 Pod 的受信步骤使用同一镜像（自定义镜像 CI7a）。
-							env("OPENGENT_OPERATOR_IMAGE", s.OperatorImage),
-						},
+						Env:   tunnelEnv,
 						Ports: []corev1.ContainerPort{{Name: "health", ContainerPort: 8081}},
 						LivenessProbe: &corev1.Probe{
 							ProbeHandler:        corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromString("health")}},

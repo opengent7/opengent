@@ -4,12 +4,17 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -142,4 +147,443 @@ func TestEnsureCarriesInstanceIdentityBootstrapForAllTargets(t *testing.T) {
 			t.Fatal("ensure was sent without a bootstrap token")
 		}
 	}
+}
+
+func TestWithdrawForCancelAdvancesCommandSequenceAndSkipsLiveRevoke(t *testing.T) {
+	c, st, _ := drainController(t, nil)
+	rec := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessNodeTunnel}}
+	c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return rec }
+
+	inst := sqlc.AgentInstance{
+		ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true},
+		Image: "img@sha256:1", SessionRevokeVersion: 3, DesiredState: "running",
+	}
+	op := sqlc.Operation{ID: "op_test", TenantID: "tnt_test", Type: OpWake}
+	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.ensures) != 1 || rec.ensures[0].AttemptID != "op_test.1" {
+		t.Fatalf("ensures = %+v, want op_test.1", rec.ensures)
+	}
+	// 模拟撤回（Attempts 单调递增保留为 1，PhaseAttempts 重置为 0，WithdrawReason 标记为 cancel）。
+	st.withdraw = WithdrawCancel
+	st.phaseAttempts = 0
+	withdrawingOp := sqlc.Operation{
+		ID: "op_test", TenantID: "tnt_test", Type: OpWake, Phase: phaseStop,
+		Attempts: 1, PhaseAttempts: 0, WithdrawReason: WithdrawCancel,
+	}
+	if _, err := c.sendStop(context.Background(), withdrawingOp, inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.dials) != 0 {
+		t.Fatalf("withdrawing an unconfigured instance must not dial Runtime Agent for session revoke: dials=%v", rec.dials)
+	}
+	if len(rec.stops) != 1 || rec.stops[0].AttemptID != "op_test.2" {
+		t.Fatalf("stops = %+v, want op_test.2 without reusing op_test.1", rec.stops)
+	}
+}
+
+func TestLegacyCancelWithdrawalIsRecognizedOnRollingUpgrade(t *testing.T) {
+	inst := sqlc.AgentInstance{ID: "ins_test", TenantID: "tnt_test", State: "waking", DesiredState: "running"}
+	legacyCancelOp := sqlc.Operation{
+		ID: "op_legacy", TenantID: "tnt_test", Type: OpWake, Phase: phaseAwaitStop,
+		CancelRequestedAt: pgtype.Timestamptz{Valid: true}, WithdrawReason: "",
+	}
+	if got := effectiveWithdrawReason(legacyCancelOp, inst); got != WithdrawCancel {
+		t.Fatalf("legacy cancel withdrawal reason = %q, want %q", got, WithdrawCancel)
+	}
+	policyStopInst := inst
+	policyStopInst.DesiredState = "stopped"
+	if got := effectiveWithdrawReason(legacyCancelOp, policyStopInst); got != "" {
+		t.Fatalf("policy stop must not be misclassified as cancel withdrawal: got %q", got)
+	}
+}
+
+func TestUnschedulableWithdrawPersistenceAndLegacyTruncation(t *testing.T) {
+	c, st, _ := drainController(t, nil)
+	c.o.MaxAttempts = 3
+	rec := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessNodeTunnel}}
+	c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return rec }
+
+	inst := sqlc.AgentInstance{
+		ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true},
+		Image: "img@sha256:1", State: "starting", DesiredState: "running",
+	}
+	// 1. 旧版 Operator 返回超过 500 字符的调度诊断（尾部 ; withdraw: ... 已被截断）：无 [withdrawn] 前缀，必须转入停止阶段确认撤回。
+	longDiag := "UNSCHEDULABLE: " + strings.Repeat("0/50 nodes are available: Insufficient memory. ", 12)
+	if len(longDiag) > 500 {
+		longDiag = longDiag[:500]
+	}
+	op := sqlc.Operation{
+		ID: "op_legacy_unsched", TenantID: "tnt_test", Type: OpStart, Phase: phaseAwaitEnsure,
+		Attempts: 1, PhaseAttempts: 1, NodeResult: "error", NodeError: longDiag,
+	}
+	if _, err := c.awaitNode(context.Background(), op, inst, c.o.EnsureTimeout, phaseEnsure, c.ensured); err != nil {
+		t.Fatal(err)
+	}
+	if st.withdraw != WithdrawUnschedulable || len(st.phases) == 0 || st.phases[len(st.phases)-1] != phaseStop {
+		t.Fatalf("legacy unschedulable must enter phaseStop with WithdrawUnschedulable: withdraw=%q phases=%v", st.withdraw, st.phases)
+	}
+
+	// 2. 新版 Operator 回报 UNSCHEDULABLE_WITHDRAW_FAILED 后，即使连续超过 MaxAttempts 次 Stop 失败也不放弃、不重发 Ensure。
+	st.phases = nil
+	st.withdraw = ""
+	op2 := sqlc.Operation{
+		ID: "op_withdraw_fail", TenantID: "tnt_test", Type: OpStart, Phase: phaseAwaitEnsure,
+		Attempts: 1, PhaseAttempts: 1, NodeResult: "error",
+		NodeError: provider.CodeUnschedulableWithdrawFailed + ": withdraw the unscheduled pod: apiserver down",
+	}
+	if _, err := c.awaitNode(context.Background(), op2, inst, c.o.EnsureTimeout, phaseEnsure, c.ensured); err != nil {
+		t.Fatal(err)
+	}
+	if st.withdraw != WithdrawUnschedulable {
+		t.Fatalf("withdraw = %q, want %q", st.withdraw, WithdrawUnschedulable)
+	}
+	for attempt := int32(1); attempt <= 5; attempt++ {
+		stopOp := sqlc.Operation{
+			ID: "op_withdraw_fail", TenantID: "tnt_test", Type: OpStart, Phase: phaseAwaitStop,
+			Attempts: 1 + attempt, PhaseAttempts: attempt, WithdrawReason: WithdrawUnschedulable,
+			WithdrawMessage: op2.NodeError, NodeResult: "error", NodeError: "PROVIDER_ERROR: apiserver still down",
+		}
+		n, err := c.awaitNode(context.Background(), stopOp, inst, c.o.StopTimeout, phaseStop, c.stopped)
+		if err != nil {
+			t.Fatalf("attempt %d: %v", attempt, err)
+		}
+		if n.done {
+			t.Fatalf("attempt %d must keep retrying Stop until confirmed, not finish early", attempt)
+		}
+	}
+	if len(rec.ensures) != 0 {
+		t.Fatalf("Ensure must never be re-sent after schedule timeout: %v", rec.ensures)
+	}
+}
+
+func TestPreDispatchBootstrapFailureDoesNotAdvanceAttempts(t *testing.T) {
+	c, st, _ := drainController(t, nil)
+	c.o.MaxAttempts = 3
+	rec := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessInstanceTunnel}}
+	c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return rec }
+	c.o.TunnelBootstrap = func(context.Context, sqlc.AgentInstance, bool) (map[string]string, error) {
+		return nil, errors.New("ca temporarily unavailable")
+	}
+
+	inst := sqlc.AgentInstance{
+		ID: "ins_sbx", TenantID: "tnt_test", TargetID: pgtype.Text{String: "tgt_sbx", Valid: true},
+		Image: "img@sha256:1", State: "provisioning",
+	}
+	op := sqlc.Operation{ID: "op_create", TenantID: "tnt_test", Type: OpCreate, Phase: phaseEnsure}
+	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
+		t.Fatal(err)
+	}
+	if st.attempts != 0 || st.phaseAttempts != 1 || len(rec.ensures) != 0 {
+		t.Fatalf("pre-dispatch failure must not increment attempts or call Ensure: attempts=%d phaseAttempts=%d ensures=%d",
+			st.attempts, st.phaseAttempts, len(rec.ensures))
+	}
+}
+
+type lockRaceStore struct {
+	lockedInst sqlc.AgentInstance
+	lockedOp   sqlc.Operation
+	withdrew   bool
+	lockOrder  []string
+}
+
+func (*lockRaceStore) WithScope(context.Context, store.Scope, func(*sqlc.Queries) error) error {
+	return errors.New("unexpected scope")
+}
+
+func (s *lockRaceStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	return fn(sqlc.New(s), nil)
+}
+
+func (*lockRaceStore) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("unexpected exec")
+}
+
+func (*lockRaceStore) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("unexpected query")
+}
+
+func (s *lockRaceStore) QueryRow(_ context.Context, query string, _ ...any) pgx.Row {
+	switch {
+	case strings.Contains(query, "LockInstance"):
+		s.lockOrder = append(s.lockOrder, "instance")
+		return instScanRow{inst: s.lockedInst}
+	case strings.Contains(query, "LockOperation"):
+		s.lockOrder = append(s.lockOrder, "operation")
+		return opScanRow{op: s.lockedOp}
+	case strings.Contains(query, "WithdrawOperation"):
+		s.withdrew = true
+		return reliabilityRow{}
+	default:
+		return reliabilityRow{err: errors.New("unexpected query: " + query)}
+	}
+}
+
+type instScanRow struct{ inst sqlc.AgentInstance }
+
+func (r instScanRow) Scan(dest ...any) error {
+	setStr := func(idx int, val string) {
+		if idx < len(dest) {
+			if p, ok := dest[idx].(*string); ok {
+				*p = val
+			}
+		}
+	}
+	setStr(0, r.inst.ID)
+	setStr(1, r.inst.TenantID)
+	setStr(17, r.inst.ActualDetail)
+	return nil
+}
+
+type opScanRow struct{ op sqlc.Operation }
+
+func (r opScanRow) Scan(dest ...any) error {
+	setStr := func(idx int, val string) {
+		if idx < len(dest) {
+			if p, ok := dest[idx].(*string); ok {
+				*p = val
+			}
+		}
+	}
+	setStr(0, r.op.ID)
+	setStr(1, r.op.TenantID)
+	setStr(3, r.op.InstanceID)
+	setStr(4, r.op.Type)
+	setStr(5, r.op.Status)
+	setStr(6, r.op.Phase)
+	setStr(12, r.op.NodeResult)
+	if len(dest) > 30 {
+		if p, ok := dest[30].(*pgtype.Timestamptz); ok {
+			*p = r.op.CancelRequestedAt
+		}
+	}
+	return nil
+}
+
+func TestCancelWaitingReChecksStateUnderLock(t *testing.T) {
+	staleInst := sqlc.AgentInstance{
+		ID: "ins_race", TenantID: "tnt_test",
+		ActualDetail: "Pending: " + provider.DetailWaitingForScheduling + "0/1 nodes available",
+	}
+	staleOp := sqlc.Operation{
+		ID: "op_race", TenantID: "tnt_test", InstanceID: "ins_race", Type: OpWake,
+		Status: OpStatusRunning, Phase: phaseAwaitEnsure, NodeResult: "",
+		CancelRequestedAt: pgtype.Timestamptz{Valid: true},
+	}
+
+	t.Run("node reported Ensure ok between step read and cancel lock", func(t *testing.T) {
+		freshOp := staleOp
+		freshOp.NodeResult = "ok"
+		st := &lockRaceStore{lockedInst: staleInst, lockedOp: freshOp}
+		c, _, _ := drainController(t, nil)
+		c.o.Store = st
+		handled, n, err := c.cancelWaiting(context.Background(), staleOp, staleInst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.withdrew {
+			t.Fatal("must not withdraw after Ensure already reported ok")
+		}
+		if !handled || n.done {
+			t.Fatalf("expected immediate re-step (handled=true, done=false), got handled=%v next=%+v", handled, n)
+		}
+		if strings.Join(st.lockOrder, "->") != "instance->operation" {
+			t.Fatalf("lock order = %v, want instance->operation", st.lockOrder)
+		}
+	})
+
+	t.Run("pod left scheduling wait between step read and cancel lock", func(t *testing.T) {
+		freshInst := staleInst
+		freshInst.ActualDetail = "Pending: ContainerCreating"
+		st := &lockRaceStore{lockedInst: freshInst, lockedOp: staleOp}
+		c, _, _ := drainController(t, nil)
+		c.o.Store = st
+		handled, _, err := c.cancelWaiting(context.Background(), staleOp, staleInst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.withdrew || handled {
+			t.Fatalf("must not withdraw once pod left scheduling wait: withdrew=%v handled=%v", st.withdrew, handled)
+		}
+		if strings.Join(st.lockOrder, "->") != "instance->operation" {
+			t.Fatalf("lock order = %v, want instance->operation", st.lockOrder)
+		}
+	})
+}
+
+func TestWaitingUnschedulableEnsureTimeoutEntersWithdrawAndPendingRevokeStopKeepsRetrying(t *testing.T) {
+	c, st, _ := drainController(t, nil)
+	c.o.MaxAttempts = 2
+	c.o.EnsureTimeout = 0
+	rec := &recordingProvider{}
+	c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return rec }
+
+	inst := sqlc.AgentInstance{
+		ID: "ins_k8s_to", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_k8s", Valid: true},
+		State: "starting", DesiredState: "running",
+		ActualDetail: "Pending: " + provider.DetailWaitingForScheduling + "0/2 nodes available",
+	}
+	op := sqlc.Operation{
+		ID: "op_k8s_to", TenantID: "tnt_test", InstanceID: "ins_k8s_to", Type: OpStart,
+		Status: OpStatusRunning, Phase: phaseAwaitEnsure, Attempts: 1, PhaseAttempts: 1,
+		WaitingReason: WaitingUnschedulable, WaitingMessage: "0/2 nodes available",
+		PhaseStartedAt: pgtype.Timestamptz{Time: timeNow().Add(-10 * c.o.PollInterval), Valid: true},
+	}
+	n, err := c.awaitNode(context.Background(), op, inst, 0, phaseEnsure, c.ensured)
+	if err != nil || n.done {
+		t.Fatalf("unschedulable ensure timeout must enter stop withdrawal, got next=%+v err=%v", n, err)
+	}
+	if st.withdraw != WithdrawUnschedulable || len(st.phases) == 0 || st.phases[len(st.phases)-1] != phaseStop {
+		t.Fatalf("expected WithdrawUnschedulable -> phaseStop, got withdraw=%q phases=%v", st.withdraw, st.phases)
+	}
+
+	// 旧版在途取消撤回若处在 await_stop_with_pending_session_revoke，超过 MaxAttempts 仍继续重试 Stop 直到确认停止。
+	legacyRevokeStop := sqlc.Operation{
+		ID: "op_legacy_rev", TenantID: "tnt_test", InstanceID: "ins_k8s_to", Type: OpWake,
+		Status: OpStatusRunning, Phase: phaseAwaitStopPendingRevoke, Attempts: 5, PhaseAttempts: 5,
+		CancelRequestedAt: pgtype.Timestamptz{Valid: true},
+		NodeResult:        "error", NodeError: "TIMEOUT: deadline exceeded",
+	}
+	n, err = c.awaitNode(context.Background(), legacyRevokeStop, inst, c.o.StopTimeout, phaseStopWithPendingRevoke, c.stopped)
+	if err != nil || n.done {
+		t.Fatalf("legacy cancel withdraw with pending session revoke must keep retrying Stop: next=%+v err=%v", n, err)
+	}
+	if st.phases[len(st.phases)-1] != phaseStopWithPendingRevoke {
+		t.Fatalf("expected retry phase %s, got %v", phaseStopWithPendingRevoke, st.phases)
+	}
+}
+
+func TestReconnectUnschedulableFailedDoesNotClearWaitingOrRedispatchEnsure(t *testing.T) {
+	t.Run("attempt-tagged Failed unschedulable status immediately enters persistent withdrawal when final result was lost", func(t *testing.T) {
+		c, st, _ := drainController(t, nil)
+		c.o.EnsureTimeout = 15 * time.Minute
+		rec := &recordingProvider{}
+		c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return rec }
+
+		inst := sqlc.AgentInstance{
+			ID: "ins_r43_new", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_k8s", Valid: true},
+			State: "starting", DesiredState: "running",
+			ActualState:  "failed",
+			ActualDetail: "Failed: [attempt=op_r43_new.1] unschedulable: 0/3 nodes are available",
+		}
+		op := sqlc.Operation{
+			ID: "op_r43_new", TenantID: "tnt_test", InstanceID: "ins_r43_new", Type: OpStart,
+			Status: OpStatusRunning, Phase: phaseAwaitEnsure, Attempts: 1, PhaseAttempts: 1,
+			WaitingReason:  WaitingUnschedulable,
+			WaitingMessage: "0/3 nodes are available",
+			PhaseStartedAt: pgtype.Timestamptz{Time: timeNow(), Valid: true},
+		}
+		n, err := c.awaitNode(context.Background(), op, inst, c.o.EnsureTimeout, phaseEnsure, c.ensured)
+		if err != nil || n.done {
+			t.Fatalf("attempt-tagged unschedulable failure must enter withdrawal immediately, got next=%+v err=%v", n, err)
+		}
+		if st.withdraw != WithdrawUnschedulable || len(st.phases) == 0 || st.phases[len(st.phases)-1] != phaseStop {
+			t.Fatalf("expected WithdrawUnschedulable -> phaseStop, got withdraw=%q phases=%v", st.withdraw, st.phases)
+		}
+	})
+
+	t.Run("legacy untagged Failed unschedulable status preserves WaitingUnschedulable until EnsureTimeout withdraws", func(t *testing.T) {
+		c, st, _ := drainController(t, nil)
+		c.o.EnsureTimeout = 15 * time.Minute
+		rec := &recordingProvider{}
+		c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return rec }
+
+		inst := sqlc.AgentInstance{
+			ID: "ins_r43_leg", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_k8s", Valid: true},
+			State: "starting", DesiredState: "running",
+			ActualState:  "failed",
+			ActualDetail: "Failed: unschedulable: 0/3 nodes are available",
+		}
+		op := sqlc.Operation{
+			ID: "op_r43_leg", TenantID: "tnt_test", InstanceID: "ins_r43_leg", Type: OpStart,
+			Status: OpStatusRunning, Phase: phaseAwaitEnsure, Attempts: 1, PhaseAttempts: 1,
+			WaitingReason:  WaitingUnschedulable,
+			WaitingMessage: "0/3 nodes are available",
+			PhaseStartedAt: pgtype.Timestamptz{Time: timeNow(), Valid: true},
+		}
+		// 第一次轮询（尚未到达 EnsureTimeout）：不得清空 WaitingUnschedulable。
+		n, err := c.awaitNode(context.Background(), op, inst, c.o.EnsureTimeout, phaseEnsure, c.ensured)
+		if err != nil || n.done {
+			t.Fatalf("poll before timeout: next=%+v err=%v", n, err)
+		}
+		for _, r := range st.waitingReasons {
+			if r == "" {
+				t.Fatalf("legacy Failed: unschedulable must not clear WaitingUnschedulable: %v", st.waitingReasons)
+			}
+		}
+
+		// 超时轮询：进入持久撤回（绝不回到 phaseEnsure）。
+		op.PhaseStartedAt = pgtype.Timestamptz{Time: timeNow().Add(-20 * time.Minute), Valid: true}
+		n, err = c.awaitNode(context.Background(), op, inst, c.o.EnsureTimeout, phaseEnsure, c.ensured)
+		if err != nil || n.done {
+			t.Fatalf("timeout poll: next=%+v err=%v", n, err)
+		}
+		if st.withdraw != WithdrawUnschedulable || len(st.phases) == 0 || st.phases[len(st.phases)-1] != phaseStop {
+			t.Fatalf("expected WithdrawUnschedulable -> phaseStop (never phaseEnsure), got withdraw=%q phases=%v", st.withdraw, st.phases)
+		}
+	})
+
+	t.Run("Stopped with withdrawn_attempt finishes operation with NO_CAPACITY when final result was lost", func(t *testing.T) {
+		c, st, _ := drainController(t, nil)
+		c.o.EnsureTimeout = 15 * time.Minute
+		rec := &recordingProvider{}
+		c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return rec }
+
+		inst := sqlc.AgentInstance{
+			ID: "ins_r52", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_k8s", Valid: true},
+			State: "starting", DesiredState: "running",
+			ActualState:  "stopped",
+			ActualDetail: "Stopped: [withdrawn_attempt=op_r52.1]",
+		}
+		op := sqlc.Operation{
+			ID: "op_r52", TenantID: "tnt_test", InstanceID: "ins_r52", Type: OpStart,
+			Status: OpStatusRunning, Phase: phaseAwaitEnsure, Attempts: 1, PhaseAttempts: 1,
+			WaitingReason:  WaitingUnschedulable,
+			WaitingMessage: "0/2 nodes available: Insufficient cpu",
+			PhaseStartedAt: pgtype.Timestamptz{Time: timeNow(), Valid: true},
+		}
+		n, err := c.awaitNode(context.Background(), op, inst, c.o.EnsureTimeout, phaseEnsure, c.ensured)
+		if err != nil || !n.done {
+			t.Fatalf("withdrawn_attempt must finish operation immediately with NO_CAPACITY, got next=%+v err=%v", n, err)
+		}
+		if st.finishedCode != ReasonNoCapacity || len(st.phases) != 0 {
+			t.Fatalf("expected ReasonNoCapacity without entering phaseEnsure, got code=%q phases=%v", st.finishedCode, st.phases)
+		}
+	})
+
+	t.Run("Pod that already finished scheduling before EnsureTimeout expires uses fresh waiting reason and is not withdrawn as unschedulable", func(t *testing.T) {
+		c, st, _ := drainController(t, nil)
+		c.o.EnsureTimeout = 15 * time.Minute
+		c.o.MaxAttempts = 3
+		rec := &recordingProvider{}
+		c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return rec }
+
+		inst := sqlc.AgentInstance{
+			ID: "ins_r113", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_k8s", Valid: true},
+			State: "starting", DesiredState: "running",
+			ActualState:  "stopped",
+			ActualDetail: "Pending: starting",
+		}
+		op := sqlc.Operation{
+			ID: "op_r113", TenantID: "tnt_test", InstanceID: "ins_r113", Type: OpStart,
+			Status: OpStatusRunning, Phase: phaseAwaitEnsure, Attempts: 1, PhaseAttempts: 1,
+			WaitingReason:  WaitingUnschedulable,
+			WaitingMessage: "0/2 nodes are available",
+			PhaseStartedAt: pgtype.Timestamptz{Time: timeNow().Add(-20 * time.Minute), Valid: true},
+		}
+		n, err := c.awaitNode(context.Background(), op, inst, c.o.EnsureTimeout, phaseEnsure, c.ensured)
+		if err != nil || n.done {
+			t.Fatalf("expected normal timeout retry into phaseEnsure, got next=%+v err=%v", n, err)
+		}
+		if st.withdraw != "" {
+			t.Fatalf("scheduled Pod was wrongly withdrawn with withdraw_reason=%q", st.withdraw)
+		}
+		if len(st.waitingReasons) == 0 || st.waitingReasons[len(st.waitingReasons)-1] != "" {
+			t.Fatalf("expected waiting_reason cleared to empty, got %v", st.waitingReasons)
+		}
+		if len(st.phases) == 0 || st.phases[len(st.phases)-1] != phaseEnsure {
+			t.Fatalf("expected retry into %s (not phaseStop), got phases=%v", phaseEnsure, st.phases)
+		}
+	})
 }

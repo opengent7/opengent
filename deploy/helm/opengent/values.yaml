@@ -45,7 +45,7 @@ database:
 # 自带的单实例 PostgreSQL（适合试用与小规模私有化；生产建议外部高可用数据库）。
 postgresql:
   enabled: true
-  image: postgres:16-alpine
+  image: postgres:18-alpine
   storage: 10Gi
   storageClassName: ""
   resources: {}
@@ -224,6 +224,10 @@ registry:
 # 自定义镜像构建服务（D-081，默认关闭）；开启后才运行构建产物回收任务（需要 registry.enabled）。
 imageBuild:
   enabled: false
+  # 单租户部署需要让租户自有的机器兼作构建机时置为 true；多租户部署保持 false，只在平台资源池构建机上执行构建。
+  allowTenantBuilders: false
+  # 要求构建容器运行在 gVisor / Kata 沙箱中；生产环境在未开启 allowTenantBuilders 时强制要求为 true。
+  requireSandboxedBuilders: true
   # 漏洞库来源（自定义镜像 CI4，逗号分隔的 OCI 仓库）。null 使用内置默认（mirror.gcr.io 与 ghcr.io）；离线部署改为
   # 内网同步副本；空串表示构建机不下载、只用本机已有的库（见 docs/runtime/ops-image-build.md）。
   trivyDBRepository: null

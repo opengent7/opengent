@@ -16,6 +16,9 @@ func TestWakeEstimate(t *testing.T) {
 		{"even count half-millisecond rounds up", []int64{900000, 1000000, 1001000, 1100000}, intPtr(2)},
 		{"just over a second rounds up", []int64{1000001, 1000001, 1000001}, intPtr(2)},
 		{"five samples", []int64{1000000, 2000000, 30000000, 4000000, 5000000}, intPtr(4)},
+		{"negative samples filtered before median", []int64{-5000000, 2000000, 3000000, 4000000}, intPtr(3)},
+		{"insufficient after filtering negatives", []int64{-1, 1000000, 2000000}, nil},
+		{"zero duration non-negative", []int64{0, 0, 0}, intPtr(0)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

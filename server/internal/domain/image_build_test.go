@@ -108,6 +108,12 @@ func TestBuilderSlots(t *testing.T) {
 	if got := BuilderSlots(BuilderNode{CPUMillis: 1000, MemoryBytes: 1 << 30}, 2000, 4<<30); got != 1 {
 		t.Fatalf("small node slots = %d", got)
 	}
+	if got := BuilderSlots(BuilderNode{TargetType: "kubernetes"}, 2000, 4<<30); got != 0 {
+		t.Fatalf("zero-capacity kubernetes cluster slots = %d, want 0", got)
+	}
+	if got := BuilderSlots(BuilderNode{TargetType: "kubernetes", CPUMillis: 1000, MemoryBytes: 1 << 30}, 2000, 4<<30); got != 0 {
+		t.Fatalf("undersized kubernetes cluster slots = %d, want 0", got)
+	}
 }
 
 func TestSelectBuilder(t *testing.T) {
@@ -167,6 +173,38 @@ func TestSelectBuilder(t *testing.T) {
 			nil, "n1", "kata-runtime",
 		},
 		{
+			"mixed-arch kubernetes cluster builder matches both amd64 and arm64",
+			[]BuilderNode{big(BuilderNode{ID: "n1", TenantID: pool, TargetType: "kubernetes", Role: "builder", Arch: "amd64,arm64", SandboxRuntimes: gv})},
+			nil, "n1", "runsc",
+		},
+		{
+			"all-cordoned zero-capacity kubernetes cluster skipped in favor of healthy cluster",
+			[]BuilderNode{
+				{ID: "cordoned", TenantID: pool, TargetType: "kubernetes", Role: "builder", Arch: "", SandboxRuntimes: gv},
+				{ID: "cordoned-legacy-arch", TenantID: pool, TargetType: "kubernetes", Role: "builder", Arch: "amd64", SandboxRuntimes: gv},
+				big(BuilderNode{ID: "healthy", TenantID: pool, TargetType: "kubernetes", Role: "builder", Arch: "amd64", SandboxRuntimes: gv}),
+			},
+			nil, "healthy", "runsc",
+		},
+		{
+			"undersized or fragmented kubernetes cluster skipped in favor of cluster fitting build pod requests",
+			[]BuilderNode{
+				{ID: "small-k8s", TenantID: pool, TargetType: "kubernetes", Role: "builder", Arch: "amd64", SandboxRuntimes: gv, CPUMillis: 1000, MemoryBytes: 1 << 30},
+				{
+					ID: "fragmented-k8s", TenantID: pool, TargetType: "kubernetes", Role: "builder", Arch: "amd64", SandboxRuntimes: gv,
+					CPUMillis: 4000, MemoryBytes: 8 << 30,
+					Members: []BuilderMember{
+						{Arch: "amd64", CPUMillis: 1000, MemoryBytes: 2 << 30},
+						{Arch: "amd64", CPUMillis: 1000, MemoryBytes: 2 << 30},
+						{Arch: "amd64", CPUMillis: 1000, MemoryBytes: 2 << 30},
+						{Arch: "amd64", CPUMillis: 1000, MemoryBytes: 2 << 30},
+					},
+				},
+				big(BuilderNode{ID: "fits-k8s", TenantID: pool, TargetType: "kubernetes", Role: "builder", Arch: "amd64", SandboxRuntimes: gv}),
+			},
+			nil, "fits-k8s", "runsc",
+		},
+		{
 			"docker builder with only kata is not sandboxed for builds",
 			[]BuilderNode{big(BuilderNode{ID: "n1", TenantID: pool, TargetType: "docker", Role: "builder", Arch: "amd64", SandboxRuntimes: []string{"kata", "runc"}})},
 			nil, "", "",
@@ -194,6 +232,66 @@ func TestSelectBuilder(t *testing.T) {
 		if (c.want == "") == ok || got.ID != c.want || rt != c.rt {
 			t.Errorf("%s: got %q runtime %q ok=%v; want %q runtime %q", c.name, got.ID, rt, ok, c.want, c.rt)
 		}
+	}
+
+	mixedK8s := BuilderNode{
+		ID: "mixed-k8s", TenantID: "tnt_pool", TargetType: "kubernetes", Arch: "amd64,arm64",
+		SandboxRuntimes: []string{"runsc"}, CPUMillis: 4000, MemoryBytes: 8 << 30,
+		Members: []BuilderMember{
+			{Arch: "amd64", CPUMillis: 2000, MemoryBytes: 4 << 30},
+			{Arch: "arm64", CPUMillis: 2000, MemoryBytes: 4 << 30},
+		},
+		Role: "builder", ActiveBuilds: 1,
+		ActiveByPlatform: map[string]int{PlatformAMD64: 1, PlatformARM64: 0},
+	}
+	if slots := BuilderSlots(mixedK8s, 2000, 4<<30); slots != 2 {
+		t.Fatalf("BuilderSlots(mixed-k8s) = %d, want 2", slots)
+	}
+	if _, _, ok := SelectBuilder([]BuilderNode{mixedK8s}, BuilderRequirements{
+		TenantID: "tnt_a", PoolTenantID: "tnt_pool", Platform: PlatformAMD64,
+		CPUMillis: 2000, MemoryBytes: 4 << 30, RequireSandbox: true,
+	}); ok {
+		t.Fatal("expected second linux/amd64 build on saturated amd64 member to be rejected")
+	}
+	if got, _, ok := SelectBuilder([]BuilderNode{mixedK8s}, BuilderRequirements{
+		TenantID: "tnt_a", PoolTenantID: "tnt_pool", Platform: PlatformARM64,
+		CPUMillis: 2000, MemoryBytes: 4 << 30, RequireSandbox: true,
+	}); !ok || got.ID != "mixed-k8s" {
+		t.Fatalf("expected linux/arm64 build on idle arm64 member to be selected, got (%q, %v)", got.ID, ok)
+	}
+	if BuilderPlatformHasSlot([]BuilderNode{mixedK8s}, PlatformAMD64, "tnt_pool", 2000, 4<<30, true, false) {
+		t.Fatal("expected saturated linux/amd64 platform to report no free slot")
+	}
+	if !BuilderPlatformHasSlot([]BuilderNode{mixedK8s}, PlatformARM64, "tnt_pool", 2000, 4<<30, true, false) {
+		t.Fatal("expected idle linux/arm64 platform to report free slot")
+	}
+
+	// 两台混合架构集群均有空闲的 linux/amd64 槽位时，按总进行中构建最少者优先（与文档约定一致）。
+	clusterA := BuilderNode{
+		ID: "cluster-a", TenantID: "tnt_pool", TargetType: "kubernetes", Arch: "amd64,arm64",
+		SandboxRuntimes: []string{"runsc"}, CPUMillis: 32000, MemoryBytes: 64 << 30,
+		Members: []BuilderMember{
+			{Arch: "amd64", CPUMillis: 16000, MemoryBytes: 32 << 30},
+			{Arch: "arm64", CPUMillis: 16000, MemoryBytes: 32 << 30},
+		},
+		Role: "builder", ActiveBuilds: 7,
+		ActiveByPlatform: map[string]int{PlatformAMD64: 0, PlatformARM64: 7},
+	}
+	clusterB := BuilderNode{
+		ID: "cluster-b", TenantID: "tnt_pool", TargetType: "kubernetes", Arch: "amd64,arm64",
+		SandboxRuntimes: []string{"runsc"}, CPUMillis: 32000, MemoryBytes: 64 << 30,
+		Members: []BuilderMember{
+			{Arch: "amd64", CPUMillis: 16000, MemoryBytes: 32 << 30},
+			{Arch: "arm64", CPUMillis: 16000, MemoryBytes: 32 << 30},
+		},
+		Role: "builder", ActiveBuilds: 1,
+		ActiveByPlatform: map[string]int{PlatformAMD64: 1, PlatformARM64: 0},
+	}
+	if got, _, ok := SelectBuilder([]BuilderNode{clusterA, clusterB}, BuilderRequirements{
+		TenantID: "tnt_a", PoolTenantID: "tnt_pool", Platform: PlatformAMD64,
+		CPUMillis: 2000, MemoryBytes: 4 << 30, RequireSandbox: true,
+	}); !ok || got.ID != "cluster-b" {
+		t.Fatalf("expected least-loaded overall builder cluster-b, got (%q, %v)", got.ID, ok)
 	}
 }
 

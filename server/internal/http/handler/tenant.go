@@ -44,8 +44,12 @@ func (a *API) UpdateTenant(ctx context.Context, req gen.UpdateTenantRequestObjec
 
 // ListTenants 跨租户列出租户（超级管理员）。
 func (a *API) ListTenants(ctx context.Context, req gen.ListTenantsRequestObject) (gen.ListTenantsResponseObject, error) {
+	ids := deref(req.Params.Id)
+	if len(ids) > 200 {
+		return nil, errs.New(errs.CodeInvalidArgument, "at most 200 id values are allowed").WithDetails(map[string]any{"field": "id"})
+	}
 	in := service.TenantListInput{
-		Query: deref(req.Params.Q), IDs: deref(req.Params.Id), IncludeTotal: deref(req.Params.IncludeTotal),
+		Query: deref(req.Params.Q), IDs: ids, IncludeTotal: deref(req.Params.IncludeTotal),
 		PageSize: deref(req.Params.PageSize), PageToken: deref(req.Params.PageToken),
 	}
 	if st := req.Params.Status; st != nil {

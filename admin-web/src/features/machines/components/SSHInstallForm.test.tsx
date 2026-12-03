@@ -255,4 +255,22 @@ describe("SSHInstallForm", () => {
       expect(screen.queryByText("server message must not be shown")).toBeNull();
     },
   );
+
+  it("maps INVALID_ARGUMENT on host_key_fingerprint to the fingerprint field error", async () => {
+    vi.spyOn(api.targets, "createSSHInstall").mockRejectedValue(
+      new OpenGentApiError(400, "INVALID_ARGUMENT", "host_key_fingerprint is required", {
+        field: "host_key_fingerprint",
+      }),
+    );
+    const user = userEvent.setup();
+    setup();
+
+    await fillRequiredFields(user);
+    await user.type(screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")), "private-key");
+    await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.submit") }));
+
+    expect(
+      await screen.findByText(i18n.t("machines:sshInstall.validation.fingerprintRequired")),
+    ).toBeVisible();
+  });
 });

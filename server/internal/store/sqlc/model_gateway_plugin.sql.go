@@ -95,6 +95,7 @@ type ListPlatformModelGatewayPluginsRow struct {
 
 // 模型网关插件目录（plan-model-gateway-plugins.md §6.1、§8）：平台允许 / 禁止（model_gateway_plugins，平台表）与租户启用状态
 // （tenant_model_gateway_plugins，租户表，RLS）。manifest 与摘要不在数据库中（modelgateway/catalog）。
+// scope: platform 超级管理员查看平台模型网关插件目录与跨租户连接计数。
 // 超级管理员的平台目录（平台作用域）：每个插件的平台状态、租户默认值，以及有该插件连接的租户数（禁止前评估影响）。
 func (q *Queries) ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPlatformModelGatewayPluginsRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformModelGatewayPlugins)

@@ -1687,7 +1687,10 @@ func (r *InstancesResource) Upgrade(ctx context.Context, instance gen.InstancePa
 	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
 		return nil, err
 	}
-	return resp.JSON200, nil
+	if resp.JSON200 != nil {
+		return resp.JSON200, nil
+	}
+	return resp.JSON202, nil
 }
 
 // Wake 调用 wakeInstance（POST /instances/{instance}:wake）。

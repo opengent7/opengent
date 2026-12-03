@@ -1,8 +1,8 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-26（机器详情只对能管理机器的调用者列出全部指定项目；生效生命周期策略要求机器对项目可见；隐藏租户级出站规则时的剩余线索，第 332、334 项）。此前 2026-10-25（租户安全策略 hide_tenant_egress_rules 与 targets_require_project_membership，第 197、198 项）。此前同日（授权矩阵审计：进入实例的接口对 Token 一律 403；Skill / MCP 维护接口对看不到条目的成员为 404）。此前 2026-10-21（M6 L 阶段 1：模型网关管理接口与密钥用途）、2026-10-20（M6 R：平台资源池；M6 A1：租户 Agent 设置）
-> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/service/platform_pool.go、server/internal/service/catalog_tenant.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/http/scope.go、server/internal/store/migrations/、server/test/（authz_matrix_integration_test.go 为全接口授权矩阵）、server/cmd/ogctl/e2e.go
+> 最后核对：2026-12-02（基线提交 13de2009；补充生产模式 `database.app_role` 与镜像构建机沙箱检查、资源池构建机沙箱要求、邀请与改密限流审计边界、端口预览跨源拦截与 WebSocket 周期重鉴权）。此前 2026-10-26（机器详情只对能管理机器的调用者列出全部指定项目；生效生命周期策略要求机器对项目可见；隐藏租户级出站规则时的剩余线索，第 332、334 项）。此前 2026-10-25（租户安全策略 hide_tenant_egress_rules 与 targets_require_project_membership，第 197、198 项）。此前同日（授权矩阵审计：进入实例的接口对 Token 一律 403；Skill / MCP 维护接口对看不到条目的成员为 404）。此前 2026-10-21（M6 L 阶段 1：模型网关管理接口与密钥用途）、2026-10-20（M6 R：平台资源池；M6 A1：租户 Agent 设置）
+> 关联代码：server/internal/authz/authz.go、server/internal/config/config.go、server/internal/gateway/preview.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/service/platform_pool.go、server/internal/service/catalog_tenant.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/http/scope.go、server/internal/store/migrations/、server/test/（authz_matrix_integration_test.go 为全接口授权矩阵）、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
 
@@ -62,6 +62,11 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 
 **成员私有**：管理员可以管理他人实例的生命周期与资源，但不能进入他人实例、读取会话或 Workspace，除非经过受控访问（见下文）。所有者被移出项目或停用后，自己也不能再操作该实例（管理员可以），其实例转为 `stopped`。
 
+**端口预览（`{port}-{instanceId}.{preview_domain}`）**：仅实例所有者可访问（受控访问与只读分享持有人返回 `404`）。凭 `og_pv` Cookie 访问时，由于不同实例与端口的预览子域同属一个站点，`SameSite=Lax` 不能阻断跨子域请求：
+- **跨源状态变更 HTTP 请求**（非 `GET` / `HEAD` / `OPTIONS`）：根据 `Sec-Fetch-Site` 与 `Origin` 校验同源（主机与端口一致），跨源请求直接返回 `403 PERMISSION_DENIED`。
+- **WebSocket 握手**：凭 `og_pv` 发起的升级同样要求同源并校验实例归属与登录会话，跨源升级返回 `403 PERMISSION_DENIED`。
+- **已建立的预览 WebSocket**：Gateway 每 30 秒重新校验平台登录会话与实例所有权；登出、移出项目、实例转移或停用后立即取消请求上下文并关闭上下游连接。
+
 ## 邮箱域名与租户 SSO（M5 T3）
 
 租户管理员通过 DNS TXT 证明邮箱域名所有权，管理权限复用 `SSOManage`。未验证域名不能开启登录策略；同一域名可以有多个待验证声明，但只能由一个租户验证成功。域名按完整名称匹配，不把子域名自动视为已验证。
@@ -120,14 +125,15 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 - **分配：** 超级管理员用 `/pool-grants` 把资源池机器分配给租户或套餐。租户可用的资源池机器 = 直接分配给它的 + 分配给其当前套餐的；它们加入 `ListVisibleTargets`（项目可用机器与调度器共用），对租户内全部项目可用。
 - **可见性：** 使用资源池的租户只看到资源池标记（`pool=true`）、名称与状态，看不到节点、标签与其他租户的实例；不能修改或删除。
 - **RLS：** `execution_targets` 与 `target_nodes` 增加只读策略，放行"分配给当前租户、或当前租户仍有实例在上面"的资源池行（`app_pool_target_readable`）。`target_nodes` 的 `FOR UPDATE` 策略只为 `FOR SHARE` 行锁，`WITH CHECK (false)` 拒绝任何写入。写操作仍只在资源池租户或平台作用域。
-- **跨租户容量：** 调度器在使用者租户的作用域内，经 `app_pool_node_allocated` 汇总资源池节点上全部租户的已分配资源（函数内临时打开平台作用域，只返回汇总数字），并对资源池目标加事务级咨询锁，避免并发超卖（D-072）。
+- **跨租户容量：** 调度器在使用者租户的作用域内，经 `app_pool_node_claimed`（保留 `app_pool_node_allocated` 兼容滚动升级中的上一版本副本）汇总资源池节点上全部租户已取得容量的实例资源（函数内临时打开平台作用域，只返回汇总数字，排除仍在 `schedule` 阶段等待容量的操作），并对资源池目标加事务级咨询锁，避免并发超卖（D-072）。
 - **节点上报：** 资源池节点承载多个租户的实例，状态与对账按节点上实例所属的租户逐个处理；资源池租户中排空、移除节点在平台作用域执行，能看到使用者租户的实例。防火墙失效通知发给超级管理员。
-- **隔离：** 调度到资源池时实际沙箱等级至少 gVisor（Kata 保持 Kata）；资源池目标只能是 Agent 模式的 Docker 或 K8s，最低沙箱等级不能低于 gVisor。资源池实例的模型凭据只允许代换，租户策略中的"直接注入"不生效。
+- **隔离：** 调度到资源池时实际沙箱等级至少 gVisor（Kata 保持 Kata）；资源池目标只能是 Agent 模式的 Docker 或 K8s，最低沙箱等级不能低于 gVisor。资源池中的自定义镜像构建机（`role=builder`）同样独立强制沙箱隔离（不受部署级 `require_sandboxed_builders` 关闭影响）。资源池实例的模型凭据只允许代换，租户策略中的"直接注入"不生效。
 - **顺序：** 调度先用租户自有的机器，没有容量时用资源池，再不够时用沙箱平台。撤销分配后已有实例继续运行，但休眠后不能再唤醒到这台机器。
 
 ## 审计
 
-- 每个成功的写操作在业务事务内写一条审计，动作名为 OpenAPI 的 `operationId`；失败由中间件补记（`result = failure`）。成功的写操作没有审计时记错误日志，集成测试据此失败。
+- 每个成功的写操作在业务事务内写一条审计，动作名为 OpenAPI 的 `operationId`；失败由中间件补记（`result = failure`；`/me` 下针对当前用户的写接口自动以操作者用户 ID 作为 `resource_id`）。成功的写操作没有审计时记错误日志，集成测试据此失败。
+- 公开或高频认证边界的防刷写规则：公开的接受邀请（`POST /invitations:accept`）先按来源 IP 限流，并在校验邀请令牌有效且需要新建本地账号后才执行 Argon2id 哈希，无效令牌的匿名失败不写审计；桌面端原生令牌兑换（`POST /auth/native/token`）只对可归属的已知授权码记录成功或失败审计，未知授权码、格式错误与限流拒绝不写审计；修改密码（`PUT /me/password`）先检查账号锁定并按用户 ID 限流（沿用 `auth.login_rate_limit`），当前密码错误计入锁定计数并记录审计，而 `ACCOUNT_LOCKED` 与 `RATE_LIMITED` 短路拒绝（含幂等重放）不再重复写入失败审计。
 - 敏感读与系统动作也写审计：`:connect`（只记配对 ID）、实例启动时使用模型供应商 Key（`useModelProviderKeys`）与绑定的密钥（`useInstanceSecrets`，含因不再可用而跳过的密钥）、宽限期到期清除实例（`purgeInstance`，主体为系统）、Idempotency-Key 重放。
 - `audit_logs` 只追加：迁移撤销了应用角色的 UPDATE / DELETE 权限。
 - 查询：`GET /audit-logs` 返回当前租户的记录（时间范围、操作者、动作、资源类型 / ID、结果筛选，按时间倒序游标分页）；`GET /platform/audit-logs` 只允许超级管理员，可按租户筛选，不属于任何租户的记录（如登录失败）只在这里可见。超级管理员的查询本身写审计：以租户视图查询记为 `listAuditLogs`，跨租户查询记为 `listPlatformAuditLogs`（筛选了租户时记在该租户下，该租户管理员可见）；即使同时是该租户的管理员，审计角色仍为 `super_admin`，查询仍被记录。普通租户管理员与审计员的查询不写审计。
@@ -140,7 +146,7 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 
 ## 生产模式启动检查
 
-`mode=production`（默认）时，以下情况拒绝启动：缺少 `auth.signing_key`；既没有预置超级管理员密码，也没有初始密码文件；Gateway 启用实例代理但缺少签名密钥或平台 CA。development 模式才允许临时签名密钥并在日志中输出初始密码。
+`mode=production`（默认）时，以下情况拒绝启动：缺少 `auth.signing_key`；既没有预置超级管理员密码，也没有初始密码文件；控制面或 Gateway 的 `database.app_role` 为空（防止以迁移所用的表所有者连接绕过 PostgreSQL RLS）；启用自定义镜像构建（`image_build.enabled=true`）但同时关闭了 `image_build.require_sandboxed_builders` 且未显式开启单租户自建开关 `image_build.allow_tenant_builders`（注意该配置项本身不自动校验库内租户数量）；Gateway 启用实例代理但缺少签名密钥或平台 CA。development 模式才允许临时签名密钥并在日志中输出初始密码。
 
 ## 安全矩阵
 

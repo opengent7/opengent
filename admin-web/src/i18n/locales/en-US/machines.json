@@ -142,7 +142,10 @@
   },
   "cluster": {
     "title": "Cluster",
-    "summary": "Kubernetes {version}, {ready} of {total} nodes ready. Capacity is the sum of ready nodes; nodes are shown for reference and scheduling constraints.",
+    "summary": "Kubernetes {version}, {ready} of {total} nodes ready. Total capacity is the sum of ready nodes, and scheduling also checks single-node free capacity on matching ready nodes.",
+    "summaryNoNodes": "Kubernetes {version}, member nodes not reported. Capacity uses the reported cluster total.",
+    "summaryTruncated": "Kubernetes {version}, {ready} of {total} nodes ready (showing the first {shown} nodes). Total capacity is the sum of ready nodes; when truncated, single-node fit is decided by the cluster scheduler.",
+    "summaryTruncatedUnknown": "Kubernetes {version}, {ready} ready among the first {shown} nodes (node list truncated). Total capacity is the sum of ready nodes; when truncated, single-node fit is decided by the cluster scheduler.",
     "node": "Cluster node",
     "ready": "Ready",
     "notReady": "Not ready",
@@ -437,7 +440,8 @@
       "port": "Enter a whole-number port from 1 to 65535",
       "username": "Enter a username (no spaces, @ or :)",
       "credential": "Provide exactly one credential matching the selected authentication method.",
-      "fingerprint": "The host key fingerprint must start with SHA256:."
+      "fingerprint": "The host key fingerprint must start with SHA256:.",
+      "fingerprintRequired": "A host key fingerprint starting with SHA256: is required in production deployments."
     },
     "errors": {
       "CONFLICT": "Another SSH installation is already in progress for this machine.",

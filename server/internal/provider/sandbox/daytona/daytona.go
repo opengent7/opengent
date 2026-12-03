@@ -274,7 +274,7 @@ func (d *Driver) call(ctx context.Context, apiKey, method, u string, body, out a
 	return nil
 }
 
-// ---- 凭据校验 ----
+// 凭据校验
 
 // apiKeyInfo 是 GET /api-keys/current 的应答（只取用到的字段）。
 type apiKeyInfo struct {
@@ -385,8 +385,6 @@ func orgLimits(o organization) provider.ResourceLimits {
 		MaxDiskBytes: int64(o.MaxDiskPerSandbox * (1 << 30)),
 	}
 }
-
-// ---- 沙箱 ----
 
 // sandboxInfo 是 Daytona 的沙箱（只取用到的字段）。
 type sandboxInfo struct {
@@ -730,8 +728,6 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	}
 }
 
-// ---- 出站 ----
-
 // platformEgress 是放行平台地址的网络规则与实例内的固定解析。
 type platformEgress struct {
 	// allow 是 IPv4 /32（Daytona 的 networkAllowList 只接受 IPv4 CIDR，最多 10 条）。
@@ -816,7 +812,7 @@ func (d *Driver) resolve(ctx context.Context, host string) ([]netip.Addr, error)
 	return out, err
 }
 
-// ---- Toolbox：启动 og-init 与投递令牌 ----
+// Toolbox：启动 og-init 与投递令牌
 
 // startScript 以 root 启动 og-init：已在运行时不重复（pid 文件对应的进程仍是 og-init；容器的 /run 不是 tmpfs，停止后 pid
 // 文件仍在、编号可能被复用，所以核对命令行）。位置参数是平台主机名的固定解析（"IP 主机名"）：每次替换带标记的行（Docker
@@ -957,7 +953,7 @@ func (d *Driver) toolboxBase(ctx context.Context, t sandbox.Target, s *sandboxIn
 	return strings.TrimRight(raw, "/") + "/" + url.PathEscape(s.ID), nil
 }
 
-// ---- snapshot（模板）----
+// snapshot（模板）
 
 // snapshotInfo 是 Daytona 的 snapshot（只取用到的字段）。
 type snapshotInfo struct {

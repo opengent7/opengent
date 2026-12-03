@@ -123,7 +123,7 @@ type SandboxUpgradeView struct {
 	SandboxRuntimeVersionID string
 }
 
-// ---------- 平台的沙箱实例设置（第 106、137 项） ----------
+// 平台的沙箱实例设置（第 106、137 项）
 
 // sandboxInstanceSettings 读取平台的沙箱实例设置（platform_settings 没有租户 RLS，任何作用域都能读取）。
 func sandboxInstanceSettings(ctx context.Context, q *sqlc.Queries) (domain.SandboxInstanceSettings, error) {

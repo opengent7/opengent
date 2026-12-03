@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -103,9 +104,9 @@ type createImageResult struct {
 }
 
 // resolveCreateImage 按 plan 3.2 的顺序选择镜像，并按 3.3"新建实例"选择构建：平台默认 Runtime 版本上的构建优先，否则取
-// 最新一个仍为 published 且有构建的版本；都没有时 409 IMAGE_NOT_READY。架构按指定机器的节点或平台设置。
+// 最新一个仍为 published 且有构建的版本；都没有时 409 IMAGE_NOT_READY。架构按指定机器的架构（沙箱目标为 amd64，节点型目标按节点）或平台设置。
 func resolveCreateImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, role string, project sqlc.Project,
-	requested string, standard bool, targetID string, defaultRuntime sqlc.RuntimeVersion,
+	requested string, standard bool, targetID, targetType string, defaultRuntime sqlc.RuntimeVersion, checkTarget func() error,
 ) (createImageResult, error) {
 	out := createImageResult{runtimeID: defaultRuntime.ID}
 	defaults, err := q.ListTenantImageDefaults(ctx, sqlc.ListTenantImageDefaultsParams{TenantID: project.TenantID, ProjectID: project.ID})
@@ -149,6 +150,11 @@ func resolveCreateImage(ctx context.Context, q *sqlc.Queries, p authz.Principal,
 	if sel.ImageID == "" {
 		return out, nil
 	}
+	if checkTarget != nil {
+		if err := checkTarget(); err != nil {
+			return out, err
+		}
+	}
 	img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: project.TenantID, ID: sel.ImageID})
 	if err != nil {
 		return out, err
@@ -159,8 +165,20 @@ func resolveCreateImage(ctx context.Context, q *sqlc.Queries, p authz.Principal,
 	}
 	var arches []string
 	if targetID != "" {
-		if arches, err = q.ListTargetNodeArches(ctx, sqlc.ListTargetNodeArchesParams{TenantID: project.TenantID, TargetID: targetID}); err != nil {
-			return out, err
+		if targetType == "sandbox" {
+			arches = []string{domain.SandboxImageArch}
+		} else {
+			rows, err := q.ListTargetNodesArchAndCluster(ctx, sqlc.ListTargetNodesArchAndClusterParams{TenantID: project.TenantID, TargetID: targetID})
+			if err != nil {
+				return out, err
+			}
+			for _, r := range rows {
+				for _, a := range lifecycle.CandidateArches(r.Arch, r.Cluster) {
+					if !slices.Contains(arches, a) {
+						arches = append(arches, a)
+					}
+				}
+			}
 		}
 	}
 	platforms := domain.InstancePlatforms(configured, arches)
@@ -190,7 +208,7 @@ func skippedParams(s []domain.SkippedImage) []map[string]string {
 	return out
 }
 
-// ---------- 系统触发的构建 ----------
+// 系统触发的构建
 
 // queueSystemBuild 为镜像已发布修订在 rv 与 platform 上排队一次构建（trigger 为 runtime_published / runtime_blocked）；
 // 已有进行中的构建时不重复排队，返回 nil。
@@ -280,7 +298,7 @@ func (s *RuntimeRolloutService) QueueRuntimeRebuilds(ctx context.Context, rv sql
 	return queued, nil
 }
 
-// ---------- :upgrade 换镜像 ----------
+// :upgrade 换镜像
 
 // UpgradeInput 是 :upgrade 的参数。SetImage 为真时 CustomImageID 是新的镜像（空串表示换回平台标准镜像）；为假时不换镜像。
 type UpgradeInput struct {
@@ -346,7 +364,7 @@ func upgradeImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, inst 
 	return out, nil
 }
 
-// ---------- 成员可选的镜像 ----------
+// 成员可选的镜像
 
 // ProjectImages 是 GET /projects/{project}/images 的结果。
 type ProjectImages struct {
@@ -415,7 +433,7 @@ func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID st
 	return out, nil
 }
 
-// ---------- 项目与租户的默认镜像 ----------
+// 项目与租户的默认镜像
 
 // checkDefaultImage 校验默认镜像：本租户的镜像（否则 404）、可被选择（已发布、未弃用、对项目可用；否则 INVALID_ARGUMENT）。
 // projectID 为空表示租户默认镜像：只能是租户公用镜像。
@@ -444,7 +462,7 @@ func checkDefaultImage(ctx context.Context, q *sqlc.Queries, tenantID, projectID
 	return nil
 }
 
-// ---------- 发布计划与拉黑升级 ----------
+// 发布计划与拉黑升级
 
 // imageDecision 判断使用自定义镜像的实例能否升级到 runtimeID（domain.DecideImageUpgrade）；需要时排队构建
 // （trigger：拉黑为 runtime_blocked，否则 runtime_published）。构建由周期派发任务执行。

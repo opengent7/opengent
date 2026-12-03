@@ -204,7 +204,13 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const [cursor, setCursor] = useState<string | undefined>();
   const members = useQuery(membersPageQuery(tenant, cursor));
-  const pagination = useCursorPage(cursor, setCursor, members.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    members.data?.next_page_token,
+    members.isPlaceholderData,
+    { list: "member_quotas", tenant },
+  );
   const active = (members.data?.items ?? []).filter((m) => m.status === "active");
   const quotas = useQueries({ queries: active.map((m) => memberQuotaQuery(tenant, m.user_id)) });
   const [editing, setEditing] = useState<(Row & { override?: QuotaLimits }) | null>(null);

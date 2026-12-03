@@ -167,7 +167,7 @@ func (s *Server) Run(ctx context.Context) {
 	}
 }
 
-// --- 连接器侧：RelayService ---
+// 连接器侧：RelayService
 
 // connectorPeer 再次确认对端是连接器（TLS 握手已校验，这里防止配置被改动后漏检）。
 func connectorPeer(ctx context.Context) error {
@@ -339,7 +339,7 @@ func (s *Server) OpenData(ds grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnel
 	return nil
 }
 
-// --- 沙箱侧：三个服务端口 ---
+// 沙箱侧：三个服务端口
 
 // Serve 在 ln 上接受沙箱连接并转发到 svc，直到 ctx 结束或 ln 关闭。返回前关闭 ln，并等待本端口的连接全部结束。
 func (s *Server) Serve(ctx context.Context, svc relayv1.Service, ln net.Listener) error {
@@ -571,7 +571,7 @@ func (s *Server) flushRejects(ctx context.Context) {
 	s.cfg.Logger.WarnContext(ctx, "relay connections rejected in the last minute", "counts", strings.Join(parts, ","))
 }
 
-// --- 证书续期 ---
+// 证书续期
 
 // maybeRenew 在证书剩余有效期不到三分之一、且没有进行中的续期时，选一条会话发送 RenewRequest。
 func (s *Server) maybeRenew() {
@@ -634,8 +634,6 @@ func (s *Server) handleRenewResponse(ctx context.Context, sess *session, r *rela
 	}
 	log.InfoContext(ctx, "relay certificate renewed", "expires_at", s.cfg.Certs.Leaf().NotAfter)
 }
-
-// --- 辅助 ---
 
 // meteredConn 统计沙箱连接的字节数（Read 是沙箱 → 平台，Write 是平台 → 沙箱），并记录最近一次活动时间。
 type meteredConn struct {

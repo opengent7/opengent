@@ -19,6 +19,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg('page_limit');
 
 -- name: ListPlatformAuditLogsPage :many
+-- scope: platform 超级管理员分页查询跨租户审计日志。
 -- 跨租户审计日志（超级管理员，平台作用域）；tenant_id 为空表示全部租户（含不属于任何租户的记录）。
 SELECT * FROM audit_logs
 WHERE (sqlc.narg('tenant_id')::text IS NULL OR tenant_id = sqlc.narg('tenant_id'))

@@ -106,6 +106,7 @@ type ListDueBackendCostProvidersRow struct {
 	ID       string
 }
 
+// scope: platform 周期任务扫描到期的外部模型后端成本同步连接。
 // 周期同步（平台作用域，跨租户）：租户安全策略开启了 record_backend_cost、租户有效、New API / Sub2API 外部连接启用且申请了管理级别，
 // 从未同步或上次同步早于 due_before。
 func (q *Queries) ListDueBackendCostProviders(ctx context.Context, arg ListDueBackendCostProvidersParams) ([]ListDueBackendCostProvidersRow, error) {

@@ -20,6 +20,7 @@ WHERE id = $1 RETURNING *;
 
 -- Platform sweeper / super-admin progress query; tenant-scoped callers can only see their tenant.
 -- name: ListRuntimeRolloutCandidates :many
+-- scope: platform Runtime 灰度发布任务在平台作用域扫描各租户候选实例。
 SELECT * FROM agent_instances
 WHERE (tenant_id = $1 OR app_platform_scope())
   AND runtime_version_id <> $2 AND state IN ('running', 'hibernated', 'stopped')
@@ -27,6 +28,7 @@ WHERE (tenant_id = $1 OR app_platform_scope())
 
 -- Platform-only discovery followed by tenant-scoped progress updates.
 -- name: ListRuntimeRolloutTenants :many
+-- scope: platform Runtime 灰度发布任务跨租户发现受影响的租户集合。
 SELECT DISTINCT tenant_id FROM runtime_rollout_instances
 WHERE (tenant_id = $1 OR app_platform_scope()) AND rollout_id = $2;
 
@@ -48,6 +50,7 @@ FROM agent_instances i WHERE r.tenant_id = $1 AND r.rollout_id = $2
   AND i.tenant_id = $1 AND i.id = r.instance_id AND i.runtime_version_id = $3 AND r.status IN ('pending', 'waiting_image');
 
 -- name: GetRuntimeRolloutProgress :one
+-- scope: platform Runtime 灰度发布任务汇总全平台或单租户进度计数。
 SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
        count(*) FILTER (WHERE status = 'waiting_image')::bigint AS waiting_image,
        count(*) FILTER (WHERE status = 'upgrading')::bigint AS upgrading,
@@ -68,6 +71,7 @@ WHERE tenant_id = $1 AND rollout_id = $2 AND instance_id = $3 AND status = 'pend
 
 -- Platform sweeper discovery; subsequent locks and writes are tenant-scoped.
 -- name: ListBlockedRuntimeInstances :many
+-- scope: platform Runtime 拉黑处理任务在平台作用域扫描受影响实例。
 SELECT i.* FROM agent_instances i JOIN runtime_versions v ON v.id = i.runtime_version_id
 WHERE (i.tenant_id = $1 OR app_platform_scope()) AND v.status = 'blocked'
   AND i.state IN ('running', 'hibernated', 'stopped')

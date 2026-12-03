@@ -743,6 +743,7 @@ type ListDueModelSyncProvidersRow struct {
 	ID       string
 }
 
+// scope: platform 周期任务扫描到期的模型目录同步连接。
 // 到期的定期同步（平台作用域，跨租户）：开启同步、连接启用、从未同步或上次尝试早于 due_before。
 func (q *Queries) ListDueModelSyncProviders(ctx context.Context, arg ListDueModelSyncProvidersParams) ([]ListDueModelSyncProvidersRow, error) {
 	rows, err := q.db.Query(ctx, listDueModelSyncProviders, arg.DueBefore, arg.PageLimit)
@@ -1133,6 +1134,7 @@ type ModelGatewayBackendSharedAcrossTenantsParams struct {
 	Keys     []string
 }
 
+// scope: platform 校验外部后端地址是否已由其他租户登记。
 // 跨租户唯一性检查（PR E.5，平台作用域、只读事务）：其他租户是否有连接的推理地址、管理地址的主机或后端报告的对外地址落在给定的比较键中。
 // 只返回是否冲突，不返回是哪个租户或哪个连接。
 func (q *Queries) ModelGatewayBackendSharedAcrossTenants(ctx context.Context, arg ModelGatewayBackendSharedAcrossTenantsParams) (bool, error) {

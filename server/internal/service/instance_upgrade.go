@@ -92,13 +92,6 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 			return err
 		}
 		target, same := t.imageID, t.same
-		waiting := false
-		if !t.ready {
-			if queued, err = s.upgradeWaitForImage(ctx, q, s.audit, t, rv); err != nil {
-				return err
-			}
-			waiting = true
-		}
 		if in.SetImage && target != "" && inst.TargetID.Valid {
 			// 已放置的实例只回到原目标：换到自定义镜像前确认该目标能运行自定义镜像（沙箱目标按驱动，M7-8）。
 			typ, err := q.GetRegistryTargetType(ctx, sqlc.GetRegistryTargetTypeParams{
@@ -116,6 +109,13 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 					return errCustomImageUnsupported("custom_image_id")
 				}
 			}
+		}
+		waiting := false
+		if !t.ready {
+			if queued, err = s.upgradeWaitForImage(ctx, q, s.audit, t, rv); err != nil {
+				return err
+			}
+			waiting = true
 		}
 		if same {
 			return errs.New(errs.CodeInvalidState, "the instance already runs this runtime version and image").

@@ -17,7 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// ---- Anthropic Messages -----------------------------------------------------
+// Anthropic Messages
 
 type aSource struct {
 	Type      string `json:"type"`

@@ -565,6 +565,7 @@ type ListEgressNodesRow struct {
 	EgressPolicyHash string
 }
 
+// scope: platform 出站策略同步任务列出在线节点。
 // 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 func (q *Queries) ListEgressNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListEgressNodesRow, error) {
 	rows, err := q.db.Query(ctx, listEgressNodes, cutoff)
@@ -854,6 +855,7 @@ type ListNodeEgressInstancesRow struct {
 	ProjectID string
 }
 
+// scope: platform 出站策略同步任务按节点列出承载的实例。
 // 节点上需要出站策略的实例（占用或即将占用计算资源的状态），生成该节点的策略文件（平台作用域的系统任务）。
 func (q *Queries) ListNodeEgressInstances(ctx context.Context, arg ListNodeEgressInstancesParams) ([]ListNodeEgressInstancesRow, error) {
 	rows, err := q.db.Query(ctx, listNodeEgressInstances, arg.NodeID, arg.States)
@@ -894,6 +896,7 @@ type ListPlatformEgressInstancesRow struct {
 	EgressMode    string
 }
 
+// scope: platform 原生出站策略同步任务列出运行中的沙箱实例。
 // 需要同步原生出站策略的实例（M7-6，平台作用域的系统任务）：运行中、在沙箱目标上，且目标为 platform 或实例此前下发过
 // 原生策略（目标改回 tunnel 后要收回为只放行平台地址）。
 func (q *Queries) ListPlatformEgressInstances(ctx context.Context) ([]ListPlatformEgressInstancesRow, error) {
@@ -972,6 +975,7 @@ type ListTunnelEgressInstancesRow struct {
 	ProjectID string
 }
 
+// scope: platform 出站策略同步任务列出经实例主动隧道出站的实例。
 // 经实例主动隧道出站的实例（没有节点、持有实例证书，D-061）：每个实例单独生成策略，发给持有其隧道会话的 Gateway。
 func (q *Queries) ListTunnelEgressInstances(ctx context.Context, states []string) ([]ListTunnelEgressInstancesRow, error) {
 	rows, err := q.db.Query(ctx, listTunnelEgressInstances, states)

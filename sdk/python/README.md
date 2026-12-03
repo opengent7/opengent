@@ -9,6 +9,8 @@ OpenGent 平台 API 的 Python 客户端（AGENTS.md §7），PyPI 包 `opengent
 下面是用法概览；同样的流程（含异步版本）以可类型检查的代码保存在 [`examples/usage.py`](examples/usage.py)，`make sdk-python` 中的 pyright 与 ruff 会检查它与 API 一致。
 
 ```python
+import contextlib
+
 from opengent import APIError, Client, ErrorCodes
 from opengent.models import CreateInstanceRequest, ListInstancesScope
 
@@ -28,9 +30,10 @@ with Client() as client:
         if e.code == ErrorCodes.QUOTA_EXCEEDED:
             print(e.details)
 
-    for event in client.stream_events():
-        if event.type == "resync":
-            ...  # 重新拉取列表
+    with contextlib.closing(client.stream_events()) as events:
+        for event in events:
+            if event.type == "resync":
+                break  # 重新拉取实例列表；若展示实例告警则分页重载事件历史，遇 403/404 清空缓存告警
 ```
 
 异步：`AsyncClient` 的参数相同，方法为协程（`await client.instances.create(...)`），`paginate` 与 `stream_events` 是异步迭代器。

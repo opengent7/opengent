@@ -68,7 +68,7 @@ func TestCapabilities(t *testing.T) {
 	expect(t, post(w.adminA, "/projects/"+w.p1+"/members", map[string]any{"user_id": auditorID, "role": "project_member"}), http.StatusCreated, "")
 	expect(t, post(w.adminA, "/projects/"+w.p3+"/members", map[string]any{"user_id": auditorID, "role": "project_member"}), http.StatusCreated, "")
 
-	// --- Skill：租户公用由租户管理员维护，项目自用由项目管理员维护（memberA 是 p2 的项目管理员、p1 的成员）。
+	// Skill：租户公用由租户管理员维护，项目自用由项目管理员维护（memberA 是 p2 的项目管理员、p1 的成员）。
 	skillBody := map[string]any{"scope": "tenant", "name": "code-review", "applicable_agents": []string{"claude-code"}}
 	expect(t, post(w.memberA, "/skills", skillBody), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/skills", skillBody, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
@@ -109,7 +109,7 @@ func TestCapabilities(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/skills/"+tenantSkill, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// --- MCP：引用密钥只能是对该层级可用的 env / file 密钥；被引用的密钥不能撤销。
+	// MCP：引用密钥只能是对该层级可用的 env / file 密钥；被引用的密钥不能撤销。
 	sec := func(token string, body map[string]any) string {
 		t.Helper()
 		r := post(token, "/secrets", body)
@@ -161,7 +161,7 @@ func TestCapabilities(t *testing.T) {
 		t.Fatalf("config version must increase: %v", r.body)
 	}
 
-	// --- Agent 插件：只有租户管理员；上传后解析审查摘要；未发布前成员看不到；缺少密钥选择不能发布。
+	// Agent 插件：只有租户管理员；上传后解析审查摘要；未发布前成员看不到；缺少密钥选择不能发布。
 	expect(t, post(w.memberA, "/agent-plugins", map[string]any{"name": "sec", "agent": "claude-code"}), http.StatusForbidden, "PERMISSION_DENIED")
 	r = post(w.adminA, "/agent-plugins", map[string]any{"name": "sec", "agent": "claude-code"})
 	expect(t, r, http.StatusCreated, "")
@@ -223,7 +223,7 @@ func TestCapabilities(t *testing.T) {
 	expect(t, post(w.memberA, "/agent-plugins/"+plugin+"/versions/"+version+":approve", nil), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/agent-plugins/"+plugin+"/versions", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// --- 下发方式：项目管理员可以在本项目停用租户公用条目；成员不能设置；租户层只有租户管理员。
+	// 下发方式：项目管理员可以在本项目停用租户公用条目；成员不能设置；租户层只有租户管理员。
 	assign := func(token, project, typ, id, mode string) response {
 		t.Helper()
 		return c.do(http.MethodPut, "/capability-assignments", map[string]any{"project_id": project, "capability_type": typ, "capability_id": id, "mode": mode}, bearer(token), h)
@@ -337,7 +337,7 @@ func TestCapabilities(t *testing.T) {
 		expect(t, assign(w.adminA, w.p1, item.typ, item.id, "inherit"), http.StatusOK, "")
 	}
 
-	// --- 实例开关：p1 的实例看到租户公用条目（不含 p2 的项目条目）；成员可以打开可选、关闭默认；管理员 403。
+	// 实例开关：p1 的实例看到租户公用条目（不含 p2 的项目条目）；成员可以打开可选、关闭默认；管理员 403。
 	r = post(w.memberA, "/instances", map[string]any{"name": "caps", "project_id": w.p1})
 	expect(t, r, http.StatusAccepted, "")
 	inst := instOf(r)["id"].(string)
@@ -385,7 +385,7 @@ func TestCapabilities(t *testing.T) {
 		t.Fatalf("reset to default: %v", got[tenantSkill])
 	}
 
-	// --- 拉黑：只有租户管理员；拉黑后实例上不再出现。
+	// 拉黑：只有租户管理员；拉黑后实例上不再出现。
 	expect(t, c.do(http.MethodPatch, "/skills/"+p2Skill, map[string]any{"status": "blocked"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPatch, "/skills/"+tenantSkill, map[string]any{"status": "blocked"}, bearer(w.adminA), h), http.StatusOK, "")
 	if _, ok := list()[tenantSkill]; ok {

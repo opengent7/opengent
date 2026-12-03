@@ -89,6 +89,7 @@ const getPlatformBrandAssetMeta = `-- name: GetPlatformBrandAssetMeta :one
 SELECT id FROM brand_assets WHERE tenant_id IS NULL AND id = $1
 `
 
+// scope: platform 校验平台级品牌素材（tenant_id IS NULL）。
 // 设置平台品牌时校验 Logo 是平台素材。
 func (q *Queries) GetPlatformBrandAssetMeta(ctx context.Context, id string) (string, error) {
 	row := q.db.QueryRow(ctx, getPlatformBrandAssetMeta, id)

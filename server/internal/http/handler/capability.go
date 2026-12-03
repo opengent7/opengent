@@ -125,7 +125,7 @@ func packageSourceDTO(s service.PackageSourceView) gen.PackageSource {
 	}
 }
 
-// --- Skill ---
+// Skill
 
 func skillDTO(v service.SkillView) gen.Skill {
 	return gen.Skill{
@@ -229,7 +229,7 @@ func (a *API) CreateSkillVersion(ctx context.Context, req gen.CreateSkillVersion
 	return gen.CreateSkillVersion201JSONResponse(skillVersionDTO(v)), nil
 }
 
-// --- MCP Server ---
+// MCP Server
 
 func mcpDTO(v service.McpView) (gen.McpServer, error) {
 	out := gen.McpServer{
@@ -361,7 +361,7 @@ func (a *API) DeleteMcpServer(ctx context.Context, req gen.DeleteMcpServerReques
 	return gen.DeleteMcpServer204Response{}, nil
 }
 
-// --- Agent 插件 ---
+// Agent 插件
 
 func pluginDTO(v service.PluginView) gen.AgentPlugin {
 	refs := make([]gen.PluginSecretRef, 0, len(v.SecretRefs))
@@ -504,7 +504,7 @@ func (a *API) ApproveAgentPluginVersion(ctx context.Context, req gen.ApproveAgen
 	return gen.ApproveAgentPluginVersion200JSONResponse(pluginDTO(v)), nil
 }
 
-// --- 下发方式与实例开关 ---
+// 下发方式与实例开关
 
 func assignmentDTO(v service.AssignmentView) gen.CapabilityAssignment {
 	return gen.CapabilityAssignment{

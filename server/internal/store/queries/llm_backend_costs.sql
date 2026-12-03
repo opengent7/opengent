@@ -63,6 +63,7 @@ ORDER BY c.provider_id, c.raw_unit;
 DELETE FROM llm_backend_costs WHERE tenant_id = $1 AND started_at < sqlc.arg('before');
 
 -- name: ListDueBackendCostProviders :many
+-- scope: platform 周期任务扫描到期的外部模型后端成本同步连接。
 -- 周期同步（平台作用域，跨租户）：租户安全策略开启了 record_backend_cost、租户有效、New API / Sub2API 外部连接启用且申请了管理级别，
 -- 从未同步或上次同步早于 due_before。
 SELECT p.tenant_id, p.id FROM model_gateway_providers p

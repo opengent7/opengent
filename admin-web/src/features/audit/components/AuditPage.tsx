@@ -61,6 +61,17 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     search.cursor,
     (cursor) => set({ cursor }),
     query.data?.next_page_token,
+    query.isPlaceholderData,
+    {
+      list: "audit",
+      scopeTenant: tenant ?? null,
+      filterTenant: tenant ? undefined : search.tenant,
+      range: search.range,
+      actor: search.actor,
+      action: search.action || undefined,
+      resource_type: search.resource_type || undefined,
+      result: search.result,
+    },
   );
   const [open, setOpen] = useState<Entry | null>(null);
   const actorName = (e: Entry) => {

@@ -77,6 +77,8 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
     (cursor) =>
       onSearch({ ...search, ...filters, view: "llm", llm_view: "requests", req_cursor: cursor }),
     requests.data?.next_page_token,
+    requests.isPlaceholderData,
+    { list: "llm_requests", tenant: access.tenant.id, ...requestFilters },
   );
 
   const dash = "—";

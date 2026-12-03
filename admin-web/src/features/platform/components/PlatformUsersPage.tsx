@@ -42,6 +42,8 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
     search.cursor,
     (c) => void navigate({ search: { ...search, cursor: c }, replace: true }),
     query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "platform_users", q: search.q },
   );
   const columns: ColumnDef<User>[] = [
     {

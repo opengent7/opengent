@@ -372,7 +372,7 @@ func (s *EgressService) applyPlatformEgress(ctx context.Context, inst provider.I
 func (s *EgressService) fallBack(ctx context.Context, inst provider.Instance, mode string, minimal provider.NativeEgress, cause error, now time.Time) error {
 	s.logger.WarnContext(ctx, "platform egress policy fell back to platform addresses only", "instance_id", inst.ID, "error", cause)
 	return s.store.WithScopeTx(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		cur, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if err != nil {
 			return err
 		}
@@ -438,14 +438,14 @@ func (s *EgressService) stopUnenforced(ctx context.Context, inst provider.Instan
 // warnEgress 发出出站策略的实例警告，并保存在实例的 egress_warning 上（第 117 项，与 image_warning 相同）：离线的客户端与
 // 不能读审计的角色也能看到原因，策略重新下发成功时清除（recordApplied）。
 func (s *EgressService) warnEgress(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, code, reason string, now time.Time) error {
-	if err := lifecycle.EmitInstanceWarning(ctx, q, inst, map[string]any{"code": code, "reason": reason, "target_id": inst.TargetID.String}); err != nil {
-		return err
-	}
-	return q.SetInstanceEgressWarning(ctx, sqlc.SetInstanceEgressWarningParams{
+	if err := q.SetInstanceEgressWarning(ctx, sqlc.SetInstanceEgressWarningParams{
 		TenantID: inst.TenantID, ID: inst.ID, EgressWarning: domain.MarshalEgressWarning(domain.InstanceEgressWarning{
 			Code: code, Reason: reason, TargetID: inst.TargetID.String, OccurredAt: now,
 		}),
-	})
+	}); err != nil {
+		return err
+	}
+	return lifecycle.EmitInstanceWarning(ctx, q, inst, map[string]any{"code": code, "reason": reason, "target_id": inst.TargetID.String})
 }
 
 // notifyEgress 通知租户管理员（owner 为 true 时另外通知实例所有者）。通知只含实例名与 ID。

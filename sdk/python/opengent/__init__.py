@@ -11,7 +11,7 @@
     client.wait_for_operation(out.operation.id)
 """
 
-from ._client import AsyncClient, Client
+from ._client import AsyncClient, Client, environment_id_applied
 from ._errorcodes import ErrorCodes
 from ._errors import APIError, OperationError
 from ._sse import Event
@@ -28,4 +28,5 @@ __all__ = [
     "Retry",
     "Tokens",
     "__version__",
+    "environment_id_applied",
 ]

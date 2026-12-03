@@ -158,6 +158,7 @@ type ListPlatformAuditLogsPageParams struct {
 	PageLimit       int32
 }
 
+// scope: platform 超级管理员分页查询跨租户审计日志。
 // 跨租户审计日志（超级管理员，平台作用域）；tenant_id 为空表示全部租户（含不属于任何租户的记录）。
 func (q *Queries) ListPlatformAuditLogsPage(ctx context.Context, arg ListPlatformAuditLogsPageParams) ([]AuditLog, error) {
 	rows, err := q.db.Query(ctx, listPlatformAuditLogsPage,

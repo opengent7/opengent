@@ -63,12 +63,13 @@ COPY .build/t3-archive/ /tmp/t3-archive/
 RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
     archive="$(find /tmp/t3-archive -maxdepth 1 -name "*-$key.tar.gz" | sort | tail -n 1)"; \
     if [ -n "$archive" ]; then \
-      mkdir -p /opt/t3 && tar -xzf "$archive" -C /opt/t3 --strip-components=1 \
+      mkdir -p /opt/t3 && tar -xzf "$archive" -C /opt/t3 --strip-components=1 --no-same-owner \
+      && chmod -R a+rX /opt/t3 && chmod a+rx /opt/t3/t3 \
       && ln -sf /opt/t3/t3 /usr/local/bin/t3 && echo "archive $(basename "$archive")" > /opt/t3/SOURCE; \
     else \
       npm install -g "t3@${T3_VERSION}" && npm cache clean --force \
       && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
-    fi; rm -rf /tmp/t3-archive; t3 --version
+    fi; rm -rf /tmp/t3-archive; su -s /bin/sh agent -c 't3 --version'
 # Agent 包装脚本（R8）：拒绝订阅登录子命令；og-init 让 agent 的 PATH 以 /opt/opengent/bin 开头。
 # claude、codex 在 OPENGENT_AGENT_HOME_<KEY> 指向的制品可用时执行制品中的 CLI（PRD §9.7），否则执行上面预装的版本；登记 Runtime 版本
 # 时声明 features 含 agent-packages，平台开关为 package 时控制面才为实例挂载制品（plan-execution-runtime.md 6.1）。

@@ -56,6 +56,13 @@ func TestClusterInfoReportsPodRequests(t *testing.T) {
 			Containers: []corev1.Container{{Name: "c", Resources: req("500m", "1Gi")}},
 			Overhead:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi")},
 		}),
+		// Pod 级资源请求（KEP-2837）高于容器请求时按 Pod 级请求计算：CPU max(100m, 400m) = 400m，内存 max(128Mi, 64Mi) = 128Mi。
+		pod("podlevel", "a", nil, corev1.PodRunning, corev1.PodSpec{
+			Resources: &corev1.ResourceRequirements{Requests: corev1.ResourceList{
+				corev1.ResourceCPU: resource.MustParse("400m"), corev1.ResourceMemory: resource.MustParse("64Mi"),
+			}},
+			Containers: []corev1.Container{{Name: "c", Resources: req("100m", "128Mi")}},
+		}),
 		pod("done", "a", nil, corev1.PodSucceeded, corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Resources: req("2", "2Gi")}}}),
 		pod("pending", "", nil, corev1.PodPending, corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Resources: req("2", "2Gi")}}}),
 		// 未就绪节点上的 Pod 不计入外部占用（该节点的容量也不计入）。
@@ -64,13 +71,13 @@ func TestClusterInfoReportsPodRequests(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 	n := (&ClusterInfo{Reader: c, Logger: slog.New(slog.DiscardHandler)}).NodeInfo(context.Background())
 	const mi = int64(1 << 20)
-	if got := n.GetExternal(); got.GetCpuMillis() != 1850 || got.GetMemoryBytes() != 1344*mi {
+	if got := n.GetExternal(); got.GetCpuMillis() != 2250 || got.GetMemoryBytes() != (1344+128)*mi {
 		t.Fatalf("external = %v", got)
 	}
 	for _, cn := range n.GetCluster().GetNodes() {
 		switch cn.GetName() {
 		case "a":
-			if cn.GetRequested().GetCpuMillis() != 2850 || cn.GetRequested().GetMemoryBytes() != (2048+1344)*mi {
+			if cn.GetRequested().GetCpuMillis() != 3250 || cn.GetRequested().GetMemoryBytes() != (2048+1344+128)*mi {
 				t.Fatalf("node a requested = %v", cn.GetRequested())
 			}
 		case "b":
@@ -79,4 +86,47 @@ func TestClusterInfoReportsPodRequests(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestClusterInfoReportsReadyNodeArchitectures(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	node := func(name, arch, kernel string, ready bool) *corev1.Node {
+		status := corev1.ConditionFalse
+		if ready {
+			status = corev1.ConditionTrue
+		}
+		return &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Status: corev1.NodeStatus{
+				NodeInfo:    corev1.NodeSystemInfo{Architecture: arch, KernelVersion: kernel},
+				Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi")},
+				Conditions:  []corev1.NodeCondition{{Type: corev1.NodeReady, Status: status}},
+			},
+		}
+	}
+
+	t.Run("mixed-arch ready cluster reports sorted distinct architectures", func(t *testing.T) {
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			node("arm-1", "arm64", "6.8.0-arm", true),
+			node("amd-1", "amd64", "6.8.0-amd", true),
+		).Build()
+		n := (&ClusterInfo{Reader: c, Logger: slog.New(slog.DiscardHandler)}).NodeInfo(context.Background())
+		if n.GetArch() != "amd64,arm64" {
+			t.Fatalf("arch = %q, want amd64,arm64", n.GetArch())
+		}
+	})
+
+	t.Run("not-ready first node does not mask ready node architecture", func(t *testing.T) {
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			node("arm-down", "arm64", "6.1.0-down", false),
+			node("amd-ready", "amd64", "6.8.0-ready", true),
+		).Build()
+		n := (&ClusterInfo{Reader: c, Logger: slog.New(slog.DiscardHandler)}).NodeInfo(context.Background())
+		if n.GetArch() != "amd64" || n.GetKernel() != "6.8.0-ready" {
+			t.Fatalf("arch=%q kernel=%q, want amd64 / 6.8.0-ready", n.GetArch(), n.GetKernel())
+		}
+	})
 }

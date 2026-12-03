@@ -241,7 +241,8 @@ func CheckAction(s InstanceState, a InstanceAction, admin bool) error {
 	return ErrInvalidState
 }
 
-// instanceTransitions 是需求文档 §5.2 状态图中的全部边。控制器只按这些边推进状态。
+// instanceTransitions 是需求文档 §5.2 状态图中的常规状态边。
+// 等待容量期间被取消的启动与唤醒另有受限回退边（见 CanTransitionOnCancel），不向常规 Complete 开放。
 var instanceTransitions = map[InstanceState][]InstanceState{
 	StatePending:      {StateProvisioning, StateFailed},
 	StateProvisioning: {StateStarting, StateFailed},
@@ -264,9 +265,23 @@ var instanceTransitions = map[InstanceState][]InstanceState{
 	StateDeleting:      {StatePurged},
 }
 
-// CanTransition 报告 from → to 是否是状态图中的一条边。
+// CanTransition 报告 from → to 是否是常规状态图中的一条边。
 func CanTransition(from, to InstanceState) bool {
 	return slices.Contains(instanceTransitions[from], to)
+}
+
+// CanTransitionOnCancel 报告等待容量期间取消创建、重试、启动或唤醒（D-115）时是否允许从 from 回到 to：
+// 创建与重试回到 Failed；启动回到 Stopped；唤醒回到 Hibernated（若等待期间收到策略停止要求则直接收敛到 Stopped）。
+func CanTransitionOnCancel(from, to InstanceState) bool {
+	switch from {
+	case StatePending, StateProvisioning:
+		return to == StateFailed
+	case StateStarting:
+		return to == StateStopped
+	case StateWaking:
+		return to == StateHibernated || to == StateStopped
+	}
+	return false
 }
 
 // MaxKeepAwake 是成员单次设置"保持唤醒"的上限（需求文档 §5.3.1；可调上限随生命周期策略 G2 提供）。

@@ -910,7 +910,7 @@ type ListCapabilitySyncInstancesRow struct {
 	ID       string
 }
 
-// 周期对账以显式平台作用域读取全部运行实例；租户变更必须提供 tenant_id。
+// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id）。
 func (q *Queries) ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error) {
 	rows, err := q.db.Query(ctx, listCapabilitySyncInstances, tenantID)
 	if err != nil {
@@ -1009,7 +1009,7 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 }
 
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision FROM agent_instances
 WHERE tenant_id = $1 AND state = 'running' AND node_id IS NOT NULL
   AND ($2::text IS NULL OR id = $2)
 `
@@ -1089,6 +1089,7 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 			&i.ModelPlatformRestartedAt,
 			&i.EnvironmentIDStatus,
 			&i.EnvironmentIDRunOpID,
+			&i.Revision,
 		); err != nil {
 			return nil, err
 		}
@@ -1300,7 +1301,7 @@ func (q *Queries) NextSkillVersion(ctx context.Context, arg NextSkillVersionPara
 }
 
 const pluginVersionNumbers = `-- name: PluginVersionNumbers :many
-SELECT p.id, v.version FROM agent_plugins p JOIN agent_plugin_versions v ON v.id = p.current_version_id WHERE p.tenant_id = $1
+SELECT p.id, v.version FROM agent_plugins p JOIN agent_plugin_versions v ON v.tenant_id = p.tenant_id AND v.id = p.current_version_id WHERE p.tenant_id = $1
 `
 
 type PluginVersionNumbersRow struct {
@@ -1346,7 +1347,7 @@ func (q *Queries) RecordInstanceModelPlatformRestart(ctx context.Context, arg Re
 }
 
 const skillVersionNumbers = `-- name: SkillVersionNumbers :many
-SELECT s.id, v.version FROM skills s JOIN skill_versions v ON v.id = s.current_version_id WHERE s.tenant_id = $1
+SELECT s.id, v.version FROM skills s JOIN skill_versions v ON v.tenant_id = s.tenant_id AND v.id = s.current_version_id WHERE s.tenant_id = $1
 `
 
 type SkillVersionNumbersRow struct {

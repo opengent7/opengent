@@ -36,11 +36,11 @@ jobs:
           filters: |
             ci: &ci [".github/workflows/ci.yml", "scripts/ci/**", "Makefile"]
             js: &js ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/**"]
-            go: [*ci, "server/**", "sdk/go/**"]
+            go: [*ci, "server/**", "sdk/go/**", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
             web: [*ci, *js, "admin-web/**", "sdk/typescript/**"]
             sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
             sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
-            t3: [*ci, "t3code", "scripts/fetch-t3-runtime.sh"]
+            t3: [*ci, "t3code", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
             e2e: [*ci, *js, "server/**", "admin-web/**", "sdk/**", "deploy/**", "scripts/**"]
 
   # 文档的相对链接、运行时文档"关联代码"中的路径与文档索引（scripts/check-doc-links.mjs，与 make lint 相同）。代码移动或删除也会
@@ -299,16 +299,20 @@ jobs:
       - name: both architectures are present and complete
         run: |
           rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
+          recorded_rev=$(cat runtime/.build/t3-archive/.t3code-rev)
+          ver=$(cat runtime/.build/t3-archive/.t3code-version)
+          [ "$recorded_rev" = "$rev" ] && [ -n "$ver" ] || { echo "unverified t3-archive metadata for $rev" >&2; exit 1; }
           for arch in x64 arm64; do
-            archive=$(ls runtime/.build/t3-archive/t3-*og-$rev-linux-$arch.tar.gz)
+            archive="runtime/.build/t3-archive/t3-${ver}-linux-${arch}.tar.gz"
+            [ -f "$archive" ] || { echo "missing verified archive $archive for t3code $rev" >&2; exit 1; }
             tar -tzf "$archive" > /tmp/files
             grep -qE '^[^/]+/t3$' /tmp/files && grep -qE '^[^/]+/client/index\.html$' /tmp/files \
               || { echo "incomplete archive: $archive" >&2; exit 1; }
             echo "ok: $(basename "$archive")"
           done
-          # 用户 Web（M3 P2）：制品必须包含。
-          web=$(ls runtime/.build/t3-archive/t3-web-opengent-*og-$rev.tar.gz 2>/dev/null || true)
-          [ -n "$web" ] || { echo "missing user web bundle for t3code $rev" >&2; exit 1; }
+          # 用户 Web（M3 P2）：制品必须包含（make t3-fetch 已校验镜像 commit 标签或 og-<rev> 归属证明及三份归档版本一致）。
+          web="runtime/.build/t3-archive/t3-web-opengent-${ver}.tar.gz"
+          [ -f "$web" ] || { echo "missing user web bundle $web for t3code $rev" >&2; exit 1; }
           tar -tzf "$web" | grep -qxE '(\./)?index\.html' || { echo "incomplete user web: $web" >&2; exit 1; }
           echo "ok: $(basename "$web")"
 

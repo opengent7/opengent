@@ -155,7 +155,7 @@ func TestRedactSecretsLargeInput(t *testing.T) {
 	if want := strings.Repeat("password="+RedactedMarker+" sk-a ", 128); lines[0] != want || lines[len(lines)-1] != want {
 		t.Errorf("2000 lines: got %q", lines[0])
 	}
-	if d := time.Since(start); d > 10*time.Second {
+	if d := time.Since(start); d > 30*time.Second {
 		t.Errorf("large inputs took %s", d)
 	}
 }

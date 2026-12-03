@@ -166,6 +166,7 @@ HAVING sum(l.size) > 0
 
 // 镜像存储计量（usage_events.kind = image_storage，平台作用域的汇总任务每次采样）：每个镜像一条，instance_id 记镜像 ID；
 // 同一租户内被多个镜像共用的层只计入 ID 最小的镜像，合计与配额口径一致。
+// scope: platform 用量汇总任务跨租户采样自定义镜像层存储占用。
 func (q *Queries) InsertImageStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, insertImageStorageSamples, at)
 	if err != nil {
@@ -196,6 +197,7 @@ type ListPrunableImageBuildsRow struct {
 	ImageKey      string
 }
 
+// scope: platform 镜像回收任务扫描超过保留宽限期的未引用构建产物。
 func (q *Queries) ListPrunableImageBuilds(ctx context.Context, arg ListPrunableImageBuildsParams) ([]ListPrunableImageBuildsRow, error) {
 	rows, err := q.db.Query(ctx, listPrunableImageBuilds, arg.Cutoff, arg.MaxRows)
 	if err != nil {
@@ -243,7 +245,7 @@ const markImageBuildPruned = `-- name: MarkImageBuildPruned :execrows
 UPDATE custom_image_builds b SET status = 'pruned', updated_at = now()
 WHERE b.tenant_id = $1 AND b.id = $2 AND b.status IN ('succeeded', 'built', 'rejected', 'failed')
   AND b.unreferenced_since < $3::timestamptz
-  AND NOT EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id AND i.state <> 'purged')
+  AND NOT EXISTS (SELECT 1 FROM agent_instances i WHERE i.tenant_id = b.tenant_id AND i.custom_image_build_id = b.id AND i.state <> 'purged')
 `
 
 type MarkImageBuildPrunedParams struct {

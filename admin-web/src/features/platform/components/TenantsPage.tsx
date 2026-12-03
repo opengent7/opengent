@@ -46,6 +46,8 @@ export function TenantsPage({ cursor }: TenantsPageProps) {
     cursor,
     (c) => void navigate({ search: { cursor: c }, replace: true }),
     query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "platform_tenants" },
   );
   const restore = useRestoreTenant();
   const [restoring, setRestoring] = useState<Tenant | null>(null);

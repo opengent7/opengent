@@ -14,6 +14,7 @@ def _get_kwargs(
     project: str,
     *,
     q: Union[Unset, str] = UNSET,
+    user_id: Union[Unset, list[str]] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
@@ -29,6 +30,13 @@ def _get_kwargs(
     params: dict[str, Any] = {}
 
     params["q"] = q
+
+    json_user_id: Union[Unset, list[str]] = UNSET
+    if not isinstance(user_id, Unset):
+        json_user_id = user_id
+
+
+    params["user_id"] = json_user_id
 
     params["page_size"] = page_size
 
@@ -106,6 +114,7 @@ def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     q: Union[Unset, str] = UNSET,
+    user_id: Union[Unset, list[str]] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
@@ -113,12 +122,13 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, ListProjectMembersResponse200]]:
     """ 项目成员列表
 
-     能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+     能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         project (str):  Example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7.
         q (Union[Unset, str]):  Example: acme.
+        user_id (Union[Unset, list[str]]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
@@ -135,6 +145,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         project=project,
 q=q,
+user_id=user_id,
 page_size=page_size,
 page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,
@@ -152,6 +163,7 @@ def sync(
     *,
     client: Union[AuthenticatedClient, Client],
     q: Union[Unset, str] = UNSET,
+    user_id: Union[Unset, list[str]] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
@@ -159,12 +171,13 @@ def sync(
 ) -> Optional[Union[ErrorBody, ListProjectMembersResponse200]]:
     """ 项目成员列表
 
-     能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+     能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         project (str):  Example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7.
         q (Union[Unset, str]):  Example: acme.
+        user_id (Union[Unset, list[str]]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
@@ -182,6 +195,7 @@ def sync(
         project=project,
 client=client,
 q=q,
+user_id=user_id,
 page_size=page_size,
 page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,
@@ -193,6 +207,7 @@ async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     q: Union[Unset, str] = UNSET,
+    user_id: Union[Unset, list[str]] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
@@ -200,12 +215,13 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, ListProjectMembersResponse200]]:
     """ 项目成员列表
 
-     能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+     能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         project (str):  Example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7.
         q (Union[Unset, str]):  Example: acme.
+        user_id (Union[Unset, list[str]]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
@@ -222,6 +238,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         project=project,
 q=q,
+user_id=user_id,
 page_size=page_size,
 page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,
@@ -239,6 +256,7 @@ async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
     q: Union[Unset, str] = UNSET,
+    user_id: Union[Unset, list[str]] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
@@ -246,12 +264,13 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, ListProjectMembersResponse200]]:
     """ 项目成员列表
 
-     能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+     能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
     错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         project (str):  Example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7.
         q (Union[Unset, str]):  Example: acme.
+        user_id (Union[Unset, list[str]]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
@@ -269,6 +288,7 @@ async def asyncio(
         project=project,
 client=client,
 q=q,
+user_id=user_id,
 page_size=page_size,
 page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,

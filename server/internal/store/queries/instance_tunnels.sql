@@ -15,6 +15,7 @@ SELECT * FROM instance_tunnel_tokens WHERE token_hash = $1 FOR UPDATE;
 UPDATE instance_tunnel_tokens SET used_at = $2, updated_at = now() WHERE id = $1;
 
 -- name: GetInstanceTunnelIdentity :one
+-- scope: identity 隧道连接按证书中的实例 ID 校验状态与当前证书序列号。
 -- 隧道校验用：实例状态、所在目标与当前证书序列号。
 SELECT id, tenant_id, target_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1;
 
@@ -29,6 +30,7 @@ WHERE id = sqlc.arg('id') AND tunnel_cert_serial = sqlc.arg('old_serial') AND tu
   AND state <> ALL (sqlc.arg('closed_states')::text[]);
 
 -- name: GetInstanceCredentialIdentity :one
+-- scope: identity 凭据代换与模型网关按实例证书中的实例 ID 校验访问条件。
 -- 凭据代换端点（D-057）与模型网关（M6 L）：实例所在租户与项目、所有者与执行目标（模型请求账本的归属）、状态与当前证书序列号，
 -- 以及与 Gateway 实例访问（GetInstanceRoute）相同的访问条件：租户与项目状态、所有者的账号与租户成员状态、是否仍是项目成员。
 -- 每次模型请求都查询，成员停用、移出项目与项目归档立即生效（不等实例停止完成）。

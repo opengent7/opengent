@@ -115,7 +115,13 @@ func (s ImageBuildSettings) LogLimitBytes() int64 { return int64(s.LogMiB) << 20
 // MaxBuildLogChunk 是一个日志分块的上限（与 custom_image_build_logs 的 CHECK 一致）。
 const MaxBuildLogChunk = 64 << 10
 
-// ---------- 构建机选择 ----------
+// 构建机选择
+
+// BuilderMember 是 K8s / K3s 构建集群中单个就绪成员节点的可分配容量与架构。
+type BuilderMember struct {
+	Arch                   string
+	CPUMillis, MemoryBytes int64
+}
 
 // BuilderNode 是一台候选构建机节点。
 type BuilderNode struct {
@@ -125,11 +131,15 @@ type BuilderNode struct {
 	Arch                   string
 	SandboxRuntimes        []string
 	CPUMillis, MemoryBytes int64
+	// Members 是完整 K8s / K3s 集群快照中的就绪成员节点（可选；非空时按单节点能容纳的构建 Pod 数上限计算）。
+	Members []BuilderMember
 	// Role 与 BuildEnabled 来自目标：role = builder 的目标属于平台资源池租户、服务全部租户；build_enabled 的租户机器只
 	// 构建本租户的镜像，并且只在部署允许租户机器兼作构建机时使用（单租户部署）。
 	Role         string
 	BuildEnabled bool
 	ActiveBuilds int
+	// ActiveByPlatform 是节点上各构建平台（linux/amd64、linux/arm64）进行中的构建数（可选；非空时混合架构 K8s 集群按各架构独立核对槽位）。
+	ActiveByPlatform map[string]int
 }
 
 // BuilderRequirements 是一次构建对构建机的要求。
@@ -179,8 +189,16 @@ func archOf(platform string) string {
 	return arch
 }
 
-// BuilderSlots 返回节点可以同时执行的构建数：按 CPU 与内存各自能容纳的构建容器数取小，至少 1。
+// BuilderSlots 返回节点可以同时执行的构建数：按 CPU 与内存各自能容纳的构建容器数取小；非集群节点在容量未知或不足一整份限额时仍允许
+// 1 个构建（Docker 仅设 cgroup 上限），K8s / K3s 集群构建 Pod 申请完整 requests，装不下一份时为 0。
 func BuilderSlots(n BuilderNode, cpuMillis, memoryBytes int64) int {
+	return builderSlotsForPlatform(n, "", cpuMillis, memoryBytes)
+}
+
+func builderSlotsForPlatform(n BuilderNode, platform string, cpuMillis, memoryBytes int64) int {
+	if n.TargetType == "kubernetes" && (n.CPUMillis <= 0 || n.MemoryBytes <= 0) {
+		return 0
+	}
 	slots := 1 << 20
 	if cpuMillis > 0 && n.CPUMillis > 0 {
 		slots = min(slots, int(n.CPUMillis/cpuMillis))
@@ -190,6 +208,30 @@ func BuilderSlots(n BuilderNode, cpuMillis, memoryBytes int64) int {
 	}
 	if slots == 1<<20 {
 		slots = 1
+	}
+	if n.TargetType == "kubernetes" {
+		if len(n.Members) > 0 {
+			targetArch := archOf(platform)
+			memberSlots := 0
+			for _, m := range n.Members {
+				if targetArch != "" && m.Arch != "" && !NodeSupportsArch(m.Arch, targetArch) {
+					continue
+				}
+				ms := 1 << 20
+				if cpuMillis > 0 {
+					ms = min(ms, int(m.CPUMillis/cpuMillis))
+				}
+				if memoryBytes > 0 {
+					ms = min(ms, int(m.MemoryBytes/memoryBytes))
+				}
+				if ms == 1<<20 {
+					ms = 1
+				}
+				memberSlots += max(ms, 0)
+			}
+			slots = min(slots, memberSlots)
+		}
+		return max(slots, 0)
 	}
 	return max(slots, 1)
 }
@@ -212,11 +254,19 @@ func SelectBuilder(nodes []BuilderNode, req BuilderRequirements) (BuilderNode, s
 		default:
 			continue
 		}
-		if a := archOf(req.Platform); a != "" && n.Arch != a {
+		if a := archOf(req.Platform); a != "" && !slices.Contains(SplitArches(n.Arch), a) {
 			continue
 		}
 		rt, ok := BuilderSandboxRuntime(n.TargetType, n.SandboxRuntimes, requireSandbox)
-		if !ok || n.ActiveBuilds >= BuilderSlots(n, req.CPUMillis, req.MemoryBytes) {
+		if !ok {
+			continue
+		}
+		totalSlots := BuilderSlots(n, req.CPUMillis, req.MemoryBytes)
+		platformSlots := builderSlotsForPlatform(n, req.Platform, req.CPUMillis, req.MemoryBytes)
+		if platformSlots <= 0 || n.ActiveBuilds >= totalSlots {
+			continue
+		}
+		if n.ActiveByPlatform != nil && req.Platform != "" && n.ActiveByPlatform[req.Platform] >= platformSlots {
 			continue
 		}
 		if !found || n.ActiveBuilds < best.ActiveBuilds {
@@ -226,7 +276,40 @@ func SelectBuilder(nodes []BuilderNode, req BuilderRequirements) (BuilderNode, s
 	return best, runtime, found
 }
 
-// ---------- 并发与配额 ----------
+// BuilderPlatformHasSlot 报告候选构建机中是否至少有一台仍可承接指定架构的新构建，用于派发扫描跳过已无空闲槽位的架构。
+func BuilderPlatformHasSlot(
+	nodes []BuilderNode, platform, poolTenantID string, cpuMillis, memoryBytes int64, requireSandbox, allowTenantBuilders bool,
+) bool {
+	wantArch := archOf(platform)
+	for _, n := range nodes {
+		needSandbox := requireSandbox
+		switch {
+		case n.Role == "builder" && n.TenantID == poolTenantID:
+			needSandbox = true
+		case n.BuildEnabled && allowTenantBuilders:
+		default:
+			continue
+		}
+		if wantArch != "" && !slices.Contains(SplitArches(n.Arch), wantArch) {
+			continue
+		}
+		if _, ok := BuilderSandboxRuntime(n.TargetType, n.SandboxRuntimes, needSandbox); !ok {
+			continue
+		}
+		totalSlots := BuilderSlots(n, cpuMillis, memoryBytes)
+		platformSlots := builderSlotsForPlatform(n, platform, cpuMillis, memoryBytes)
+		if platformSlots <= 0 || n.ActiveBuilds >= totalSlots {
+			continue
+		}
+		if n.ActiveByPlatform != nil && platform != "" && n.ActiveByPlatform[platform] >= platformSlots {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// 并发与配额
 
 // BuildCountsTowardQuota 报告构建耗时是否计入租户的构建分钟配额（第 45 项：Runtime 发布或拉黑触发的自动重建、重扫只计量）。
 func BuildCountsTowardQuota(trigger string) bool {

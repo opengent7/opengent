@@ -137,7 +137,7 @@ func EffectiveCompatibleFallback(platform AgentPackageSettings, tenant TenantAge
 	return platform.CompatibleFallback
 }
 
-// ---------- 成员选择版本（第 249 项） ----------
+// 成员选择版本（第 249 项）
 
 // MaxMemberAgentVersions 是实例上成员选择版本的条目上限（每个可以改用制品的内置 Agent 一项）。
 var MaxMemberAgentVersions = len(AgentPackageAgents)
@@ -223,7 +223,7 @@ func CompatibleChannelVersion(versions []AgentVersionRef, channel string, compat
 	return v
 }
 
-// ---------- 只允许为已验证的版本拉取制品（第 252 项） ----------
+// 只允许为已验证的版本拉取制品（第 252 项）
 
 // ErrArtifactVersionUnverified 表示平台开关 fetch_verified_only 打开时版本还没有通过验证。
 var ErrArtifactVersionUnverified = errors.New("only verified versions can get artifacts on this platform (fetch_verified_only)")
@@ -236,7 +236,7 @@ func CheckArtifactVerified(status string, verifiedOnly bool) error {
 	return nil
 }
 
-// ---------- 成员选择版本的界面数据（第 249、321 项） ----------
+// 成员选择版本的界面数据（第 249、321 项）
 
 // 成员的版本选择对实例不起作用的原因（getInstanceAgentVersions 的 not_applied_reason）。
 const (

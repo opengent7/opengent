@@ -54,7 +54,12 @@ type EgressRequestsTableProps = {
 };
 
 /** 项目放行申请与审批队列（需求文档 §8.6.7）。 */
-export function EgressRequestsTable({
+export function EgressRequestsTable(props: EgressRequestsTableProps) {
+  const scopeKey = `${props.tenant}\u0000${props.projectId ?? ""}\u0000${props.status}`;
+  return <EgressRequestsTableContent key={scopeKey} {...props} />;
+}
+
+function EgressRequestsTableContent({
   tenant,
   status,
   onStatusChange,
@@ -63,13 +68,14 @@ export function EgressRequestsTable({
 }: EgressRequestsTableProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["config", "common"]);
-  const [page, setPage] = useState<{ status: RequestStatus; cursor?: string }>({ status });
-  const cursor = page.status === status ? page.cursor : undefined;
+  const [cursor, setCursor] = useState<string | undefined>(undefined);
   const query = useQuery(egressRequestsQuery(tenant, { status, project_id: projectId }, cursor));
   const pagination = useCursorPage(
     cursor,
-    (next) => setPage({ status, cursor: next }),
+    setCursor,
     query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "egress_requests", tenant, status, projectId },
   );
   const projects = useQuery(tenantProjectsQuery(tenant));
   const members = useMemberNames(

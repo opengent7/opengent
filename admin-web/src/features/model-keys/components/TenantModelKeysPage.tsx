@@ -28,7 +28,13 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
   const setCursor = (c: string | undefined) => setSearch({ cursor: c });
   const query = useQuery(tenantModelKeysQuery(tenant, projectId, cursor));
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "tenant_model_keys", tenant, projectId },
+  );
   const [revoking, setRevoking] = useState<ModelVirtualKey | null>(null);
   const revoke = useApiMutation({
     mutationFn: (key: string) =>

@@ -564,7 +564,7 @@ func TestObserveBuild(t *testing.T) {
 	}
 }
 
-// ---------- 调和器（fake client） ----------
+// 调和器（fake client）
 
 func buildScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()

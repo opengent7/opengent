@@ -130,6 +130,8 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     search.llm_cursor,
     (cursor) => onSearch({ ...search, from, to, tz, view: "llm", llm_cursor: cursor }),
     report.data?.next_page_token,
+    report.isPlaceholderData,
+    { list: "llm_report", tenant: access.tenant.id, groupBy, ...filters },
   );
   const download = useMutation({
     mutationFn: () => exportLlmUsageReport(access.tenant.id, filters, groupBy),

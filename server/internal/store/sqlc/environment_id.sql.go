@@ -11,6 +11,90 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const enterInstanceRunning = `-- name: EnterInstanceRunning :one
+UPDATE agent_instances
+SET state = 'running', status_reason = '', status_message = '',
+    environment_id_status = 'confirming', environment_id_run_op_id = $1,
+    state_changed_at = now(), updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision
+`
+
+type EnterInstanceRunningParams struct {
+	RunID    pgtype.Text
+	TenantID string
+	ID       string
+}
+
+// 实例就绪进入 running 时原子更新状态与环境 ID 运行标识，避免先发出携带上一次运行确认结果的中间事件。
+func (q *Queries) EnterInstanceRunning(ctx context.Context, arg EnterInstanceRunningParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, enterInstanceRunning, arg.RunID, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+		&i.PendingRuntimeVersionID,
+		&i.NextScheduledRunAt,
+		&i.DataGeneration,
+		&i.CustomImageID,
+		&i.CustomImageBuildID,
+		&i.PendingImage,
+		&i.PlatformEntry,
+		&i.ImageWarning,
+		&i.SessionDeadline,
+		&i.SessionCheckedAt,
+		&i.SandboxImage,
+		&i.SandboxRuntimeVersionID,
+		&i.EgressWarning,
+		&i.SessionWarnedAt,
+		&i.RebuildWarning,
+		&i.ModelRestartRequiredAt,
+		&i.AgentVersions,
+		&i.ModelPlatformRestartedAt,
+		&i.EnvironmentIDStatus,
+		&i.EnvironmentIDRunOpID,
+		&i.Revision,
+	)
+	return i, err
+}
+
 const getEnvironmentIDRollout = `-- name: GetEnvironmentIDRollout :one
 SELECT environment_id_rollout FROM platform_settings WHERE id = 'default'
 `
@@ -21,6 +105,23 @@ func (q *Queries) GetEnvironmentIDRollout(ctx context.Context) (string, error) {
 	var environment_id_rollout string
 	err := row.Scan(&environment_id_rollout)
 	return environment_id_rollout, err
+}
+
+const getEnvironmentIDRolloutState = `-- name: GetEnvironmentIDRolloutState :one
+SELECT environment_id_rollout, environment_id_resync_seq FROM platform_settings WHERE id = 'default'
+`
+
+type GetEnvironmentIDRolloutStateRow struct {
+	EnvironmentIDRollout   string
+	EnvironmentIDResyncSeq int64
+}
+
+// 读取环境 ID 发布闸门与最近一次闸门切换的事件水位（续传早于该水位的 SSE 流必须 resync）。
+func (q *Queries) GetEnvironmentIDRolloutState(ctx context.Context) (GetEnvironmentIDRolloutStateRow, error) {
+	row := q.db.QueryRow(ctx, getEnvironmentIDRolloutState)
+	var i GetEnvironmentIDRolloutStateRow
+	err := row.Scan(&i.EnvironmentIDRollout, &i.EnvironmentIDResyncSeq)
+	return i, err
 }
 
 const listEnvironmentConfirmingInstances = `-- name: ListEnvironmentConfirmingInstances :many
@@ -64,8 +165,20 @@ func (q *Queries) ListEnvironmentConfirmingInstances(ctx context.Context, arg Li
 	return items, nil
 }
 
+const notifyEnvironmentRolloutChanged = `-- name: NotifyEnvironmentRolloutChanged :exec
+SELECT pg_notify('og_events', jsonb_build_object('type', 'environment.resync', 'seq', environment_id_resync_seq)::text)
+FROM platform_settings WHERE id = 'default'
+`
+
+// 发布闸门实际切换时通知所有在线事件流发出 resync，携带本次切换水位 seq 供已在 Open 阶段发出同轮 resync 的流去重。
+func (q *Queries) NotifyEnvironmentRolloutChanged(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, notifyEnvironmentRolloutChanged)
+	return err
+}
+
 const resetInstanceEnvironmentRuns = `-- name: ResetInstanceEnvironmentRuns :execrows
-UPDATE agent_instances SET environment_id_status = 'confirming', environment_id_run_op_id = $1
+UPDATE agent_instances
+SET environment_id_status = 'confirming', environment_id_run_op_id = $1, updated_at = now()
 WHERE state <> 'purged'
 `
 
@@ -79,10 +192,14 @@ func (q *Queries) ResetInstanceEnvironmentRuns(ctx context.Context, runID pgtype
 }
 
 const setEnvironmentIDRollout = `-- name: SetEnvironmentIDRollout :exec
-UPDATE platform_settings SET environment_id_rollout = $1, updated_at = now() WHERE id = 'default'
+UPDATE platform_settings
+SET environment_id_rollout = $1,
+    environment_id_resync_seq = nextval(pg_get_serial_sequence('instance_events', 'seq')),
+    updated_at = now()
+WHERE id = 'default'
 `
 
-// 调用方已持有 LockPlatformSettings 行锁。
+// 调用方已持有 LockPlatformSettings 行锁；推进事件序列并记录切换水位，确保重连的客户端丢弃切换前（seq <= 水位）的事件积压，先收到 resync（重载列表与告警历史）再补发切换后的有界可见事件。
 func (q *Queries) SetEnvironmentIDRollout(ctx context.Context, rollout string) error {
 	_, err := q.db.Exec(ctx, setEnvironmentIDRollout, rollout)
 	return err
@@ -102,7 +219,8 @@ func (q *Queries) ShareEnvironmentIDRollout(ctx context.Context) (string, error)
 }
 
 const startInstanceEnvironmentRun = `-- name: StartInstanceEnvironmentRun :exec
-UPDATE agent_instances SET environment_id_status = 'confirming', environment_id_run_op_id = $3
+UPDATE agent_instances
+SET environment_id_status = 'confirming', environment_id_run_op_id = $3, updated_at = now()
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -112,14 +230,37 @@ type StartInstanceEnvironmentRunParams struct {
 	RunID    pgtype.Text
 }
 
-// 实例进入 running 的就绪事务中调用（plan-client-instance-environment §6.2）：环境 ID 待重新确认，记下本次运行标识。
+// 实例进入 running 时重置环境 ID 为待确认并记下本次运行标识（plan-client-instance-environment §6.2）。
 func (q *Queries) StartInstanceEnvironmentRun(ctx context.Context, arg StartInstanceEnvironmentRunParams) error {
 	_, err := q.db.Exec(ctx, startInstanceEnvironmentRun, arg.TenantID, arg.ID, arg.RunID)
 	return err
 }
 
+const suppressEnvironmentEvents = `-- name: SuppressEnvironmentEvents :exec
+SELECT set_config('app.suppress_environment_events', 'on', true)
+`
+
+// 发布命令批量重置实例环境确认状态时抑制逐行触发器事件，统一发送 environment.resync。
+func (q *Queries) SuppressEnvironmentEvents(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, suppressEnvironmentEvents)
+	return err
+}
+
+const touchInstanceEnvironmentRollout = `-- name: TouchInstanceEnvironmentRollout :exec
+UPDATE agent_instances
+SET updated_at = now()
+WHERE state <> 'purged'
+`
+
+// scope: platform 发布命令 pending：推进未清理实例的 revision 与 updated_at，使回滚前的在途响应或旧副本无法按版本号覆盖回滚后的状态。
+func (q *Queries) TouchInstanceEnvironmentRollout(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, touchInstanceEnvironmentRollout)
+	return err
+}
+
 const writeInstanceEnvironmentStatus = `-- name: WriteInstanceEnvironmentStatus :execrows
-UPDATE agent_instances SET environment_id_status = $3
+UPDATE agent_instances
+SET environment_id_status = $3, updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND state = 'running'
   AND environment_id_run_op_id = $4 AND environment_id_status = 'confirming'
 `

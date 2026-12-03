@@ -57,3 +57,10 @@ func (c *Client) WaitForOperation(ctx context.Context, operationID string, o Wai
 		}
 	}
 }
+
+// EnvironmentIDApplied 报告实例是否已由运行环境确认采用平台分配的 environment_id（要求显式返回 status == applied 且 pending == false，兼容省略新字段的旧服务端响应）。
+func EnvironmentIDApplied(inst gen.Instance) bool {
+	return inst.EnvironmentId != nil && *inst.EnvironmentId != "" &&
+		inst.EnvironmentIdStatus != nil && *inst.EnvironmentIdStatus == gen.InstanceEnvironmentIdStatusApplied &&
+		inst.EnvironmentIdPending != nil && !*inst.EnvironmentIdPending
+}

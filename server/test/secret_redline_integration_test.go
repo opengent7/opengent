@@ -157,7 +157,7 @@ func TestSecretRedLines(t *testing.T) {
 	}))
 	t.Cleanup(modelUpstream.Close)
 
-	// ---- 1. 密钥：租户 / 项目 / 成员三个作用域，创建与轮换 ----
+	// 1. 密钥：租户 / 项目 / 成员三个作用域，创建与轮换
 	for _, s := range []struct {
 		token string
 		body  map[string]any
@@ -177,7 +177,7 @@ func TestSecretRedLines(t *testing.T) {
 	rl.do(false, http.MethodPost, "/secrets", map[string]any{"scope": "tenant", "name": "rl-bad", "type": "env", "env_name": "PATH", "value": rl.mark("rejected_secret")}, bearer(w.adminA), h)
 	rl.do(false, http.MethodGet, "/secrets", nil, bearer(w.memberA), h)
 
-	// ---- 2. 模型供应商（代换方式）：创建、轮换；实例经 /p/ 调用回显 Key 的上游 ----
+	// 2. 模型供应商（代换方式）：创建、轮换；实例经 /p/ 调用回显 Key 的上游
 	r = rl.do(false, http.MethodPost, "/model-providers", map[string]any{
 		"type": "openai", "name": "rl-provider", "base_url": modelUpstream.URL + "/v1", "api_key": rl.mark("model_provider_key"),
 		"models": []map[string]any{{"slug": "gpt-rl"}}, "allowed_project_ids": []string{w.p1},
@@ -186,7 +186,7 @@ func TestSecretRedLines(t *testing.T) {
 	legacyProvider := r.str("id")
 	expect(t, rl.do(false, http.MethodPatch, "/model-providers/"+legacyProvider, map[string]any{"api_key": rl.mark("model_provider_key_rotated")}, bearer(w.adminA), h), http.StatusOK, "")
 
-	// ---- 3. 机器与实例：注册令牌、带密钥的实例、:connect 配对凭据、Gateway 票据、预览票据 ----
+	// 3. 机器与实例：注册令牌、带密钥的实例、:connect 配对凭据、Gateway 票据、预览票据
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	f, _, _ := lp.setupFakeNode(t)
 	r = rl.do(false, http.MethodPost, "/targets", map[string]any{"name": "rl-docker", "type": "docker"}, bearer(w.adminA), h)
@@ -213,7 +213,7 @@ func TestSecretRedLines(t *testing.T) {
 	rl.issued("preview ticket", pu.Query().Get("og_ticket"))
 	rl.do(false, http.MethodGet, "/instances/"+inst, nil, bearer(w.memberA), h)
 
-	// ---- 4. 个人 API Token 与服务账号 Key：签发、使用、吊销后再用 ----
+	// 4. 个人 API Token 与服务账号 Key：签发、使用、吊销后再用
 	r = rl.do(true, http.MethodPost, "/me/api-tokens", map[string]any{"name": "rl", "scopes": []string{"read", "write"}, "expires_in_days": 1}, bearer(w.memberA))
 	expect(t, r, http.StatusCreated, "")
 	apiToken, apiTokenID := r.str("token"), r.str("id")
@@ -231,7 +231,7 @@ func TestSecretRedLines(t *testing.T) {
 	expect(t, rl.do(false, http.MethodGet, "/projects/"+w.p1, nil, bearer(saKey), h), http.StatusOK, "")
 	rl.do(false, http.MethodGet, "/audit-logs", nil, bearer(saKey), h)
 
-	// ---- 5. 密码：修改（当前密码错误、成功）、错误密码登录、新密码登录 ----
+	// 5. 密码：修改（当前密码错误、成功）、错误密码登录、新密码登录
 	pwUser := "rl-pw-" + w.slugA + "@example.com"
 	oldPassword := rl.mark("old_password")
 	createUser(t, pwUser, oldPassword)
@@ -255,7 +255,7 @@ func TestSecretRedLines(t *testing.T) {
 	rl.issued("rotated refresh token", r.str("refresh_token"))
 	rl.issued("refreshed access token", r.str("access_token"))
 
-	// ---- 6. 新租户的初始密码、邀请（邮件令牌 + 接受时的密码）、自助注册 ----
+	// 6. 新租户的初始密码、邀请（邮件令牌 + 接受时的密码）、自助注册
 	r = rl.do(true, http.MethodPost, "/tenants", map[string]any{
 		"name": "RL", "slug": uniqueSlug("rl-tenant"), "admin": map[string]any{"email": "rl-owner-" + w.slugA + "@example.com", "name": "Owner"},
 	}, bearer(w.super))
@@ -280,7 +280,7 @@ func TestSecretRedLines(t *testing.T) {
 	expect(t, r, http.StatusOK, "")
 	rl.issued("signup access token", r.str("access_token"))
 
-	// ---- 7. SSO：OIDC client secret（令牌端点在错误中回显），企业微信 corp secret（连接测试时 IdP 不可达）----
+	// 7. SSO：OIDC client secret（令牌端点在错误中回显），企业微信 corp secret（连接测试时 IdP 不可达）
 	var issuer string
 	idpSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -325,7 +325,7 @@ func TestSecretRedLines(t *testing.T) {
 		t.Fatalf("wecom check against a closed port: %v", r.body)
 	}
 
-	// ---- 8. K8s 凭据：API Server 在 401 正文中回显 Token；kubeconfig 方式 ----
+	// 8. K8s 凭据：API Server 在 401 正文中回显 Token；kubeconfig 方式
 	kubeAPI := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		echoed["kube"].Add(1)
 		rw.WriteHeader(http.StatusUnauthorized)
@@ -359,7 +359,7 @@ current-context: x
 	rl.do(false, http.MethodPost, "/targets/"+k8sTarget+"/k8s-credential:verify", nil, bearer(w.adminA), h)
 	rl.do(false, http.MethodGet, "/targets/"+k8sTarget+"/k8s-credential", nil, bearer(w.adminA), h)
 
-	// ---- 9. SSH 安装：密码正确（安装成功）与错误（认证失败）----
+	// 9. SSH 安装：密码正确（安装成功）与错误（认证失败）
 	sshPassword := rl.mark("ssh_password")
 	sshSrv := startFakeSSHWithPassword(t, sshPassword)
 	sshHost, sshPortText, _ := net.SplitHostPort(sshSrv.addr)
@@ -379,7 +379,7 @@ current-context: x
 	}
 	rl.do(false, http.MethodPost, "/targets/"+sshTarget+"/ssh-installs", map[string]any{"host": sshHost, "port": sshPort, "username": "ubuntu", "private_key": rl.mark("ssh_private_key")}, bearer(w.adminA), h)
 
-	// ---- 10. 沙箱机器：平台 API 在错误正文中回显 API Key ----
+	// 10. 沙箱机器：平台 API 在错误正文中回显 API Key
 	sandboxAPI := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		echoed["sandbox"].Add(1)
 		msg, _ := json.Marshal(echo(r))
@@ -404,7 +404,7 @@ current-context: x
 	rl.do(false, http.MethodPost, "/targets/"+sandboxTarget+"/sandbox-credential:verify", nil, bearer(w.adminA), h)
 	rl.do(false, http.MethodGet, "/targets/"+sandboxTarget, nil, bearer(w.adminA), h)
 
-	// ---- 11. 平台仓库的机器人凭据：正确与错误的密码换取令牌 ----
+	// 11. 平台仓库的机器人凭据：正确与错误的密码换取令牌
 	regTarget := createTargetOfType(t, w.tenantA, "kubernetes")
 	robotUser, robotPass, err := regEnv.svc.RobotCredential(ctx, w.tenantA, regTarget)
 	if err != nil {
@@ -416,7 +416,7 @@ current-context: x
 	rl.issued("registry token", r.str("token"))
 	rl.do(false, http.MethodGet, tokenPath("opengent-registry", "repository:opengent/platform/runtime:pull"), nil, basicAuth(robotUser, rl.mark("registry_wrong_password")))
 
-	// ---- 12. 模型网关：自有供应商账户（上游回显 Key）、New API 推理与管理 Key、连接测试、额度读取、虚拟 Key 调用 /m/ ----
+	// 12. 模型网关：自有供应商账户（上游回显 Key）、New API 推理与管理 Key、连接测试、额度读取、虚拟 Key 调用 /m/
 	for _, k := range []string{"new-api"} {
 		enableGatewayPlugin(t, c, w.adminA, h, k)
 	}
@@ -563,7 +563,6 @@ current-context: x
 	// 账本等异步写入落库。
 	time.Sleep(500 * time.Millisecond)
 
-	// ---- 检查 ----
 	if len(rl.markers) < 60 {
 		t.Fatalf("only %d markers were seeded", len(rl.markers))
 	}

@@ -5,17 +5,20 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from uuid import UUID
 
 import httpx
 import pytest
 
-from opengent import APIError, AsyncClient, Client, ErrorCodes, OperationError, Retry, Tokens
+from opengent import APIError, AsyncClient, Client, ErrorCodes, OperationError, Retry, Tokens, environment_id_applied
 from opengent.models import (
     UNSET,
     CreateApiTokenRequest,
     CreateApiTokenRequestScopesItem,
     CreateInstanceRequest,
+    InstanceEnvironmentIdStatus,
     ProjectUpdate,
+    UpgradeInstanceRequest,
 )
 
 FAST = Retry(attempts=3, base_delay=0.001, max_delay=0.002)
@@ -251,6 +254,148 @@ def test_stream_events_stops_on_auth_error() -> None:
     assert e.value.code == ErrorCodes.PERMISSION_DENIED
 
 
+def test_stream_events_backoff_on_html_and_supports_closing(monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+    import time as time_mod
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(time_mod, "sleep", sleeps.append)
+    calls = 0
+
+    def handler(_r: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= 3:
+            return httpx.Response(200, text="<html>login</html>", headers={"Content-Type": "text/html"})
+        return httpx.Response(
+            200,
+            text='id: 5\nevent: instance.updated\ndata: {"id":"ins_1"}\n\n',
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    with contextlib.closing(client(handler).stream_events()) as stream:
+        first = next(stream)
+        assert first.id == "5"
+    assert sleeps == [0.5, 1.0, 2.0]
+
+    stream2 = client(handler).stream_events()
+    assert next(stream2).id == "5"
+    stream2.close()
+
+
+def test_async_stream_events_backoff_and_aclosing(monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(d: float) -> None:
+        sleeps.append(d)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    calls = 0
+
+    def handler(_r: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return httpx.Response(200, text=": connected\n\n", headers={"Content-Type": "text/event-stream"})
+        return httpx.Response(
+            200,
+            text='id: 6\nevent: instance.updated\ndata: {"id":"ins_1"}\n\n',
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    async def run() -> None:
+        async with AsyncClient(
+            base_url="https://og.test", api_key="k", tenant="acme", transport=httpx.MockTransport(handler)
+        ) as c:
+            async with contextlib.aclosing(c.stream_events()) as stream:
+                first = await anext(stream)
+                assert first.id == "6"
+            stream2 = c.stream_events()
+            assert (await anext(stream2)).id == "6"
+            await stream2.aclose()
+
+    asyncio.run(run())
+    assert sleeps == [0.5, 1.0]
+
+
+def test_stream_events_resets_backoff_on_mid_body_transport_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+    import time as time_mod
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(time_mod, "sleep", sleeps.append)
+    calls = 0
+
+    class DroppingSyncStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b'id: 1\nevent: instance.updated\ndata: {"id":"ins_1"}\n\n'
+            raise httpx.ReadError("connection reset")
+
+    def handler(_r: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return httpx.Response(200, text=": connected\n\n", headers={"Content-Type": "text/event-stream"})
+        if calls == 3:
+            return httpx.Response(200, stream=DroppingSyncStream(), headers={"Content-Type": "text/event-stream"})
+        return httpx.Response(
+            200,
+            text='id: 2\nevent: instance.updated\ndata: {"id":"ins_1"}\n\n',
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    with contextlib.closing(client(handler).stream_events()) as stream:
+        assert next(stream).id == "1"
+        assert next(stream).id == "2"
+    # Attempt 1 -> 0.5s, Attempt 2 -> 1.0s, Attempt 3 delivered event 1 then raised ReadError -> reset to 0.5s!
+    assert sleeps == [0.5, 1.0, 0.5]
+
+
+def test_async_stream_events_resets_backoff_on_mid_body_transport_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(d: float) -> None:
+        sleeps.append(d)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    calls = 0
+
+    class DroppingAsyncStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'id: 1\nevent: instance.updated\ndata: {"id":"ins_1"}\n\n'
+            raise httpx.ReadError("connection reset")
+
+    def handler(_r: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return httpx.Response(200, text=": connected\n\n", headers={"Content-Type": "text/event-stream"})
+        if calls == 3:
+            return httpx.Response(200, stream=DroppingAsyncStream(), headers={"Content-Type": "text/event-stream"})
+        return httpx.Response(
+            200,
+            text='id: 2\nevent: instance.updated\ndata: {"id":"ins_1"}\n\n',
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    async def run() -> None:
+        async with (
+            AsyncClient(
+                base_url="https://og.test", api_key="k", tenant="acme", transport=httpx.MockTransport(handler)
+            ) as c,
+            contextlib.aclosing(c.stream_events()) as stream,
+        ):
+            assert (await anext(stream)).id == "1"
+            assert (await anext(stream)).id == "2"
+
+    asyncio.run(run())
+    assert sleeps == [0.5, 1.0, 0.5]
+
+
 def test_async_client() -> None:
     keys: list[str] = []
 
@@ -268,3 +413,45 @@ def test_async_client() -> None:
 
     asyncio.run(run())
     assert len(keys) == 2 and keys[0] == keys[1] != ""
+
+
+def test_instance_n_minus_one_compatibility() -> None:
+    legacy = instance()
+    legacy.pop("environment_id")
+    legacy.pop("environment_id_status")
+    legacy.pop("environment_id_pending")
+    applied = instance() | {
+        "environment_id_status": "applied",
+        "environment_id_pending": False,
+    }
+    mode = {"applied": False}
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        inst = applied if mode["applied"] else legacy
+        if r.method == "GET" and r.url.path == "/api/v1/instances":
+            return httpx.Response(200, json={"items": [inst]})
+        if r.method == "GET" and r.url.path == "/api/v1/instances/ins_1":
+            return httpx.Response(200, json=inst)
+        if r.method == "POST" and r.url.path == "/api/v1/instances/ins_1:wake":
+            return httpx.Response(202, json={"instance": inst, "operation": operation("pending")})
+        if r.method == "POST" and r.url.path == "/api/v1/instances/ins_1:upgrade":
+            return httpx.Response(202, json={"instance": inst, "operation": operation("pending")})
+        raise AssertionError(f"unexpected {r.method} {r.url.path}")
+
+    c = client(handler)
+    got = c.instances.get("ins_1")
+    assert got.environment_id is UNSET
+    assert got.environment_id_status is UNSET
+    assert got.environment_id_pending is UNSET
+    assert environment_id_applied(got) is False
+    assert environment_id_applied(c.instances.list().items[0]) is False
+    assert environment_id_applied(c.instances.wake("ins_1").instance) is False
+    upgraded = c.instances.upgrade("ins_1", body=UpgradeInstanceRequest(runtime_version_id="rtv_2"))
+    assert environment_id_applied(upgraded.instance) is False
+
+    mode["applied"] = True
+    got_applied = c.instances.get("ins_1")
+    assert got_applied.environment_id == UUID("ea59a095-3a71-56f1-bba3-3f5fb120672c")
+    assert got_applied.environment_id_status == InstanceEnvironmentIdStatus.APPLIED
+    assert got_applied.environment_id_pending is False
+    assert environment_id_applied(got_applied) is True

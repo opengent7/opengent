@@ -14,6 +14,7 @@ WHERE runtime_version_id = sqlc.arg(runtime_version_id) AND custom_image_build_i
 ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(max_rows);
 
 -- name: ListUnfinishedRuntimeVerifications :many
+-- scope: platform 在线验证清理任务扫描未完成或实例尚未清除的验证记录。
 -- Include completed rows until their instance is purged, so cleanup survives crashes and transitional states.
 SELECT v.* FROM runtime_verifications v
 WHERE (sqlc.arg(after_id)::text = '' OR v.id > sqlc.arg(after_id))

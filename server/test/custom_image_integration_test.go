@@ -27,7 +27,7 @@ func TestCustomImages(t *testing.T) {
 	}
 	spec := map[string]any{"version": 1, "apt": []string{"postgresql-client"}, "env": map[string]string{"PGCONNECT_TIMEOUT": "10"}}
 
-	// --- 规范预览：租户管理员与项目管理员；审计员 403；其他租户 404。
+	// 规范预览：租户管理员与项目管理员；审计员 403；其他租户 404。
 	r := do(http.MethodPost, w.adminA, "/custom-images:render", map[string]any{"spec": spec}, hA)
 	expect(t, r, http.StatusOK, "")
 	if r.body["valid"] != true || r.str("dockerfile") == "" || r.str("profile_script") == "" || len(r.str("spec_hash")) != 64 {
@@ -41,7 +41,7 @@ func TestCustomImages(t *testing.T) {
 	expect(t, do(http.MethodPost, w.auditorA, "/custom-images:render", map[string]any{"spec": spec}, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, do(http.MethodPost, w.memberB, "/custom-images:render", map[string]any{"spec": spec}, hA), http.StatusNotFound, "NOT_FOUND")
 
-	// --- 新建：租户公用镜像只能由租户管理员创建；项目自用镜像由该项目的项目管理员创建（memberA 是 p2 的项目管理员）。
+	// 新建：租户公用镜像只能由租户管理员创建；项目自用镜像由该项目的项目管理员创建（memberA 是 p2 的项目管理员）。
 	tenantBody := map[string]any{"key": "java-21", "name": "Java 21", "spec": spec}
 	expect(t, do(http.MethodPost, w.memberA, "/custom-images", tenantBody, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, do(http.MethodPost, w.memberB, "/custom-images", tenantBody, hA), http.StatusNotFound, "NOT_FOUND")
@@ -84,7 +84,7 @@ func TestCustomImages(t *testing.T) {
 		t.Fatalf("admin-created project revision: %v", r.body)
 	}
 
-	// --- 读取：项目管理员可以只读查看对其项目可用的租户公用镜像；审计员（不在任何项目）看不到未发布的镜像；跨租户 404。
+	// 读取：项目管理员可以只读查看对其项目可用的租户公用镜像；审计员（不在任何项目）看不到未发布的镜像；跨租户 404。
 	expect(t, do(http.MethodGet, w.adminA, "/custom-images/"+tenantImage, nil, hA), http.StatusOK, "")
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images/"+tenantImage, nil, hA), http.StatusOK, "")
 	expect(t, do(http.MethodGet, w.auditorA, "/custom-images/"+tenantImage, nil, hA), http.StatusNotFound, "NOT_FOUND")
@@ -113,7 +113,7 @@ func TestCustomImages(t *testing.T) {
 	}
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images?project_id="+w.p3, nil, hA), http.StatusNotFound, "NOT_FOUND")
 
-	// --- 修改：可用项目只用于租户公用镜像；验证所有者必须是项目成员。
+	// 修改：可用项目只用于租户公用镜像；验证所有者必须是项目成员。
 	expect(t, do(http.MethodPatch, w.memberA, "/custom-images/"+tenantImage, map[string]any{"description": "x"}, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, do(http.MethodPatch, w.memberB, "/custom-images/"+tenantImage, map[string]any{"description": "x"}, hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, do(http.MethodPatch, w.adminA, "/custom-images/"+tenantImage, map[string]any{"allowed_project_ids": []string{ids.New(ids.Project)}}, hA), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -132,7 +132,7 @@ func TestCustomImages(t *testing.T) {
 	}
 	expect(t, do(http.MethodPatch, w.memberA, "/custom-images/"+projImage, map[string]any{"allowed_project_ids": []string{w.p1}}, hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// --- 修订：相同规范 409；新规范递增；项目自用镜像的修订待审批。
+	// 修订：相同规范 409；新规范递增；项目自用镜像的修订待审批。
 	expect(t, do(http.MethodPost, w.adminA, "/custom-images/"+tenantImage+"/revisions", map[string]any{"spec": spec}, hA), http.StatusConflict, "CONFLICT")
 	spec2 := map[string]any{"version": 1, "apt": []string{"postgresql-client", "maven"}}
 	r = do(http.MethodPost, w.adminA, "/custom-images/"+tenantImage+"/revisions", map[string]any{"spec": spec2}, hA)
@@ -157,7 +157,7 @@ func TestCustomImages(t *testing.T) {
 	}
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images/"+projImage+"/revisions/2", nil, hA), http.StatusOK, "")
 
-	// --- 审批：只有租户管理员；只有待审批的修订；驳回必须填写原因。
+	// 审批：只有租户管理员；只有待审批的修订；驳回必须填写原因。
 	approve := func(token, image, rev string, h opt) response {
 		return do(http.MethodPost, token, "/custom-images/"+image+"/revisions/"+rev+":approve", nil, h)
 	}
@@ -185,7 +185,7 @@ func TestCustomImages(t *testing.T) {
 		t.Fatal("missing custom image audit records")
 	}
 
-	// --- 构建：部署没有开启时 503；权限在开关之前判定。
+	// 构建：部署没有开启时 503；权限在开关之前判定。
 	expect(t, do(http.MethodPost, w.adminA, "/custom-images/"+tenantImage+":build", nil, hA), http.StatusServiceUnavailable, "BUILD_SERVICE_UNAVAILABLE")
 	expect(t, do(http.MethodPost, w.memberA, "/custom-images/"+projImage+":build", nil, hA), http.StatusServiceUnavailable, "BUILD_SERVICE_UNAVAILABLE")
 	expect(t, do(http.MethodPost, w.memberB, "/custom-images/"+tenantImage+":build", nil, hB), http.StatusNotFound, "NOT_FOUND")
@@ -245,7 +245,7 @@ func TestCustomImages(t *testing.T) {
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images/"+tenantImage+"/builds", nil, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, do(http.MethodGet, w.memberA, "/custom-image-builds/"+tenantBuild, nil, hA), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// --- 删除：仍被实例使用时 409 IMAGE_IN_USE；权限同创建。
+	// 删除：仍被实例使用时 409 IMAGE_IN_USE；权限同创建。
 	ctx := context.Background()
 	instanceID := ids.New(ids.Instance)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {

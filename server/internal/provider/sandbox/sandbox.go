@@ -282,7 +282,7 @@ var ErrTemplateInUse = errors.New("the template is still used by sandboxes on th
 
 // ImageArch 是沙箱平台运行的镜像架构（M7-8）：Vercel、Daytona、E2B 只运行 linux/amd64，OpenSandbox 与 CubeSandbox 的
 // 部署也按 amd64 处理。使用按单一架构构建的自定义镜像的实例只调度到架构相同的沙箱目标（与节点的架构过滤相同）。
-const ImageArch = "amd64"
+const ImageArch = domain.SandboxImageArch
 
 // ImagePrepareError 把驱动准备镜像（VCR 同步、镜像仓库登记、snapshot / 模板构建）的失败标记为
 // provider.CodeImagePrepareFailed：控制器按次数重试，用完后以该原因使实例失败，消息带平台给出的原因。

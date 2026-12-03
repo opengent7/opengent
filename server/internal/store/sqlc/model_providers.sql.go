@@ -266,6 +266,7 @@ type ListDueModelProviderTestsRow struct {
 	ID       string
 }
 
+// scope: platform 周期任务扫描开启自动连通性测试的到期模型供应商。
 // 周期任务（平台作用域）：开启了 model_provider_auto_test 的有效租户中，从未测试或上次测试早于 due_before 的供应商。
 func (q *Queries) ListDueModelProviderTests(ctx context.Context, arg ListDueModelProviderTestsParams) ([]ListDueModelProviderTestsRow, error) {
 	rows, err := q.db.Query(ctx, listDueModelProviderTests, arg.DueBefore, arg.PageLimit)
@@ -452,6 +453,7 @@ type ListModelProvidersMissingLegacyKeysRow struct {
 	KeyEnc             []byte
 }
 
+// scope: platform 控制面启动时修复兼容密文为空的模型供应商记录。
 // 已被旧 G4 代码清空兼容密文的供应商（平台作用域，启动时修复，保证上一版本可回退）。
 func (q *Queries) ListModelProvidersMissingLegacyKeys(ctx context.Context) ([]ListModelProvidersMissingLegacyKeysRow, error) {
 	rows, err := q.db.Query(ctx, listModelProvidersMissingLegacyKeys)

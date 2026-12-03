@@ -1,8 +1,8 @@
 # 版本与发布
 
 > 状态：有效
-> 最后核对：2026-12-01（增加环境 ID 发布命令）。此前 2026-11-19（发布前检查加入 `make test-race`，`govulncheck` 改为 `make vuln`，D-105）。此前 2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
-> 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、deploy/docker/docker-bake.hcl、scripts/build-image-binaries.sh、scripts/package-charts.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、sdk/go/version.go、sdk/python/pyproject.toml、sdk/typescript/package.json、deploy/helm/*/Chart.yaml
+> 最后核对：2026-12-03（基线提交 13de2009；补充 Go SDK 参数演进检查与 v0.1.12 发布说明不兼容变更勘误）。此前 2026-12-02（同步环境 ID 三种 SDK 可选兼容与 `environmentIdApplied` 判定、滚动升级顺序及 `instance_operation_v2` 回滚排空要求）。此前 2026-12-01（增加环境 ID 发布命令）。此前 2026-11-19（发布前检查加入 `make test-race`，`govulncheck` 改为 `make vuln`，D-105）。此前 2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
+> 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、deploy/docker/docker-bake.hcl、scripts/build-image-binaries.sh、scripts/package-charts.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、server/internal/service/environment_id_rollout.go、server/internal/lifecycle/queue.go、server/internal/tools/apicompat/main.go、server/internal/tools/gensdk/main.go、sdk/go/resources.gen.go、sdk/go/version.go、sdk/python/pyproject.toml、sdk/typescript/package.json、deploy/helm/*/Chart.yaml
 
 ## 版本号
 
@@ -13,7 +13,7 @@ OpenGent 的版本号跟随 t3code 子模块的基线版本（D-101）：发布�
 | 平台镜像（server、gateway、node、egress、operator、relay） | 发布标签：`registry.cn-hangzhou.aliyuncs.com/opengent/<组件>:v0.1.7`；二进制内的版本同为标签（`scripts/build-image-binaries.sh` 的 `VERSION`） |
 | Helm Chart（`opengent`、`opengent-operator`） | 打包时由标签决定：Chart `0.1.7`、`appVersion` `v0.1.7`（与镜像标签一致，`scripts/package-charts.sh`）；`Chart.yaml` 中的版本同步改为同一个值，便于从源码安装 |
 | 桌面端 | t3code 基线版本（`apps/desktop/package.json`），与平台相同；需要时用 `T3CODE_DESKTOP_VERSION` 覆盖 |
-| 实例 Runtime（t3 制品） | `scripts/build-t3-runtime.sh` 生成 `<基线版本>-og-<t3code 短提交号>`，制品镜像标签是 t3code 提交号；在 Admin Web 中登记为 Runtime 版本，不随平台版本改名 |
+| 实例 Runtime（t3 制品） | `scripts/build-t3-runtime.sh` 按 `scripts/t3-version.sh` 推导版本（精确匹配标签 `v<基线版本>` 时为 `<基线版本>`，基线已含预发布段时为 `<基线版本>.og-<t3code 10 位提交号>`，其余提交为 `<基线版本>-og-<t3code 10 位提交号>`），制品镜像标签是 t3code 10 位提交号；在 Admin Web 中登记为 Runtime 版本，不随平台版本改名 |
 | SDK（Go、Python、TypeScript） | `sdk/go/version.go`、`sdk/python/pyproject.toml` 与 `opengent/_version.py`、`sdk/typescript/package.json` 与 `src/version.ts` 中的同一个值；Go SDK 另打子模块标签 `sdk/go/v0.1.7` |
 
 1.0 之前接口路径仍为 `/api/v1`，次版本可能包含不兼容变更，在发布说明中标注。数据库迁移保证向前兼容一个版本（AGENTS.md §3.8）。
@@ -22,7 +22,7 @@ OpenGent 的版本号跟随 t3code 子模块的基线版本（D-101）：发布�
 
 在发布提交上全部通过后才打标签：
 
-1. 工作区干净，`make gen` 之后没有 diff。
+1. 工作区干净，`make gen` 之后没有 diff，`make api-compat` 通过，并执行 `git diff sdk/go/v<上一发布版本>..HEAD -- sdk/go/resources.gen.go server/internal/config/` 核对源码级与配置校验的不兼容变更（`make api-compat` 只检查 HTTP `operationId`、方法与路径未删除或移动；已有接口首次新增查询参数或非内置请求头时，`gensdk` 会在 `sdk/go/resources.gen.go` 的对应方法上增加 `params *gen.XxxParams` 形参，必须在发布说明"不兼容变更"中列出迁移写法）。
 2. `make lint`、`make test`、`make test-race`、`make test-int`（需要 Docker 的集成测试在 Linux 上运行）、`make sdk`、`make e2e`。
 3. 两种架构的镜像都能构建（`docker buildx bake -f deploy/docker/docker-bake.hcl`）；t3code 子模块提交的 Runtime 制品已发布（`make t3-fetch` 能取到）。
 4. 干净环境验收：Compose 部署跑通 `scripts/e2e-m1a.sh` 的主流程与 `admin-web` 的 `e2e:live`；Helm 部署（K3s）跑通主流程；SSH 机器与一个沙箱平台目标各创建一个实例并完成真实回合。
@@ -69,11 +69,31 @@ opengent-server rollout environment-id pending  [--config FILE]   # 仅用于在
 两条命令幂等（重复执行输出 `noop`），在 `platform_settings` 行锁下执行，并写审计 `setEnvironmentIdRollout`（来源 `cli:用户@主机`、
 切换前后状态、`changed` / `noop`、受影响实例数）。`complete` 之后不支持回滚到不含本功能的版本承接流量或作业。
 
-**升级顺序（不兼容）**：`Instance` 新增的 `environment_id`、`environment_id_status`、`environment_id_pending` 是必填字段。
-先升级平台，再升级客户端与三种 SDK；新版 SDK 连旧版平台时：Python SDK 解析 `Instance` 失败；TypeScript 得到 `undefined`；
-Go SDK 得到零值（`EnvironmentIdPending == false`、`EnvironmentIdStatus == ""`）。因此判断能否自动连接时一律以
-`environment_id_status == "applied"` 为准（旧平台的缺省值不会满足），不要只看 `environment_id_pending == false`。
+**SDK 兼容与升级顺序**：
+- `Instance` 新增的 `environment_id`、`environment_id_status`、`environment_id_pending` 在 OpenAPI 与三种 SDK（Go / Python / TypeScript）中均为**可选字段**，新版 SDK 连接尚未升级的旧版平台（省略这三个字段）时均可正常反序列化，不会报错（Go 得到 `nil` 指针、Python 得到 `UNSET`、TypeScript 得到 `undefined`）。调用方判断能否按环境 ID 自动连接时一律使用 SDK 的辅助函数（Go `opengent.EnvironmentIDApplied`、Python `environment_id_applied`、TypeScript `environmentIdApplied`）：必须**同时满足** `environment_id` 非空、`environment_id_status == "applied"` 且显式收到 `environment_id_pending == false`（缺省或 `true` 一律按未采用处理）。
+- 滚动升级顺序：先升级控制面（`server`）与 `gateway`，再升级 `operator` 与 `node` Agent，最后在旧副本与在途请求排空后执行 `opengent-server rollout environment-id complete`。即使混部期间新 `operator` 先与旧 `server` 通信，内联撤回失败的未调度 Pod 也会由集群调和器锁存失败终态、并由 `operator` 在重连对账与心跳轮询中按期望尝试与资源版本前置条件自愈收敛为 `Running=false`。
+- **完整回滚排空要求（`instance_operation_v2`）**：无论 `environment_id_rollout` 是否仍为 `pending`，新版 `server` 创建或从 `default` 队列原子交接的实例操作都会在专用队列 `instance_operation_v2` 上推进（`lifecycle.workers >= 2` 时总上限在 `default` 与 `instance_operation_v2` 之间切分，两队列之和严格等于 `workers`；`lifecycle.workers == 1` 时两队列各保留 1 个最小槽位，合计上限为 2），而上一版本（N−1）只消费 `default` 队列。若需要把全部 `server` 副本完整回滚到 N−1，按以下三步执行：
+  1. **切断新增与交接，仅排空 v2 队列**：将外部与内部 API 流量切回 N−1 `server` 副本（N−1 将新操作写入 `default` 队列且 `worker_version=1`），仅保留至少 1 个开启 `OPENGENT_LIFECYCLE__DRAIN_V2_ONLY=true`（`lifecycle.drain_v2_only: true`）的新版 `server` 副本——该模式下新版副本不注册周期清扫任务（阻止后台空闲休眠、回收、会话轮换、Runtime 发布等继续新建 v2 操作），也不消费 `default` 队列（阻止将 N−1 任务继续交接到 `instance_operation_v2`），全部 `lifecycle.workers` 槽位专门推进存量 `instance_operation_v2` 任务直至终态。
+  2. **在显式平台作用域内核验跨租户归零**：`operations` 表启用了 `FORCE ROW LEVEL SECURITY`（策略按 `app.platform_scope = 'on'` 或当前事务的 `app.tenant_id` 过滤），非超级用户角色（含表所有者与 `opengent_app`）未设置作用域时返回 `0` 行，仅设置 `app.tenant_id` 时也只能看到该租户的行；完整回滚排空必须在同一事务内显式开启 `app.platform_scope = 'on'` 跨全部租户核验：
+     ```sql
+     BEGIN;
+     SET LOCAL app.platform_scope = 'on';
+     SELECT
+       (SELECT count(*) FROM river_job
+        WHERE queue = 'instance_operation_v2'
+          AND state IN ('available', 'pending', 'running', 'retryable', 'scheduled')) AS v2_jobs,
+       (SELECT count(*) FROM operations
+        WHERE worker_version >= 2 AND status IN ('pending', 'running')) AS v2_active_ops;
+     COMMIT;
+     ```
+  3. **停止排空副本**：确认同一事务返回的 `v2_jobs = 0` 且 `v2_active_ops = 0` 后，再停止最后一个 `OPENGENT_LIFECYCLE__DRAIN_V2_ONLY=true` 的新版 `server` 副本，避免未完成操作留在 `instance_operation_v2` 中占用实例的唯一活动操作位。
 
 ## 发布说明
 
-发布说明写在 GitHub Release 中：新功能、不兼容变更（接口、配置项、迁移）、升级步骤与已知问题。不另建 CHANGELOG 文件。
+发布说明写在 GitHub Release 中：新功能、不兼容变更（接口、SDK 调用签名、配置项与生产模式校验、迁移）、升级步骤与已知问题。不另建 CHANGELOG 文件。
+
+### 已发布版本勘误
+
+- **`v0.1.12`（相对 `v0.1.7`）**：GitHub Release `v0.1.12` 的"不兼容变更"栏原写"无接口、配置项或数据库迁移变更"，遗漏了以下两项升级要求（更新远端 Release 说明时应同步补入）：
+  - **Go SDK 调用签名（`sdk/go/v0.1.12`，PR #460）**：`GET /projects/{project}/members`（`listProjectMembers`）新增可选分页参数 `page_size`、`page_token` 后，`(*opengent.ProjectsResource).ListMembers` 由 `ListMembers(ctx, project, reqEditors...)` 变为 `ListMembers(ctx, project, params, reqEditors...)`，返回结构同步增加 `NextPageToken *string`。从 `sdk/go/v0.1.7` 升级的 Go 调用方需改为 `client.Projects.ListMembers(ctx, project, nil)`（读取默认首页）或配合 `opengent.Paginate` 遍历全部成员；Python 与 TypeScript SDK 因使用可选命名参数 / 可选 `query` 字段保持调用兼容。
+  - **生产模式配置校验（PR #469、#470）**：`mode=production`（默认）下，`server` 与 `gateway` 拒绝空的 `database.app_role`（防止绕过 PostgreSQL RLS）；开启 `image_build.enabled=true` 时，仅当同时设置 `image_build.allow_tenant_builders=true`（单租户部署）才允许关闭 `image_build.require_sandboxed_builders`，且资源池构建机始终强制沙箱运行时。

@@ -9090,9 +9090,20 @@ type ChangePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
-// ClusterInfo K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。节点只用于展示与 nodeSelector，容量以集群为单位。
+// ClusterInfo K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
 type ClusterInfo struct {
-	Nodes          *[]ClusterNode         `json:"nodes,omitempty"`
+	// NodeCount 集群总节点数（含因上限未列入 nodes 的节点）。
+	NodeCount *int           `json:"node_count,omitempty"`
+	Nodes     *[]ClusterNode `json:"nodes,omitempty"`
+
+	// NodesTruncated 集群节点列表被截断时为 true（新上报在总节点数超过 500 时写入；升级前未携带该字段但恰好保存了 500 条 nodes 的旧记录在读取时同样推断为 true，此时省略 node_count 表示真实总数未知），nodes 最多包含前 500 个节点。
+	NodesTruncated *bool `json:"nodes_truncated,omitempty"`
+
+	// ReadyArches 集群全部就绪节点的架构去重集合（截断前汇总）。
+	ReadyArches *[]string `json:"ready_arches,omitempty"`
+
+	// ReadyNodeCount 集群就绪节点总数（含因上限未列入 nodes 的就绪节点）。
+	ReadyNodeCount *int                   `json:"ready_node_count,omitempty"`
 	RuntimeClasses *[]ClusterRuntimeClass `json:"runtime_classes,omitempty"`
 	StorageClasses *[]ClusterStorageClass `json:"storage_classes,omitempty"`
 
@@ -10547,15 +10558,16 @@ type Instance struct {
 	EgressWarning *InstanceEgressWarning `json:"egress_warning,omitempty"`
 
 	// EnvironmentId 平台分配的 T3 环境 ID：UUIDv5（OpenGent 固定命名空间，输入为实例 ID），og-init 每次启动 T3 前写入
-	// `$T3CODE_HOME/userdata/environment-id`。客户端仍需校验描述符中的 `environmentId` 与之一致。
-	EnvironmentId string `json:"environment_id"`
+	// `$T3CODE_HOME/userdata/environment-id`。当前版本服务端始终返回该字段；滚动升级期间旧版服务端可能省略，
+	// 缺少时按未采用处理。客户端仍需校验描述符中的 `environmentId` 与之一致。
+	EnvironmentId *string `json:"environment_id,omitempty"`
 
-	// EnvironmentIdPending 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。旧版平台不返回该字段，缺少时按 `true` 处理（以 `environment_id_status == applied` 判断）。
-	EnvironmentIdPending bool `json:"environment_id_pending"`
+	// EnvironmentIdPending 为 `true` 时（`environment_id_status` 不是 `applied`）客户端不得以该环境 ID 自动连接实例。当前版本服务端始终返回该字段；旧版平台省略该字段时按 `true` 处理（判断已采用须显式检查 `environment_id_status == applied`）。
+	EnvironmentIdPending *bool `json:"environment_id_pending,omitempty"`
 
 	// EnvironmentIdStatus T3 是否已采用 `environment_id`：`confirming` 尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID
-	// （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布时一律为 `confirming`。
-	EnvironmentIdStatus InstanceEnvironmentIdStatus `json:"environment_id_status"`
+	// （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布或旧版服务端省略该字段时按 `confirming` 处理。
+	EnvironmentIdStatus *InstanceEnvironmentIdStatus `json:"environment_id_status,omitempty"`
 
 	// EnvironmentUrl 实例的 Gateway 地址 `{scheme}://{instance_id}.{env_domain}`；部署未配置实例域名时省略。
 	EnvironmentUrl *string `json:"environment_url,omitempty"`
@@ -10610,9 +10622,12 @@ type Instance struct {
 	RebuildWarning *InstanceRebuildWarning `json:"rebuild_warning,omitempty"`
 
 	// ReclaimAt 按生效策略预计长期未用回收的时间（只对休眠或停止、未钉住的实例给出）。回收前的提醒晚发时实际回收会推迟（D-064）
-	ReclaimAt        *time.Time        `json:"reclaim_at,omitempty"`
-	Resources        InstanceResources `json:"resources"`
-	RuntimeVersionId string            `json:"runtime_version_id"`
+	ReclaimAt *time.Time        `json:"reclaim_at,omitempty"`
+	Resources InstanceResources `json:"resources"`
+
+	// Revision 同一实例每次持久写入递增的单调版本号，客户端用于丢弃乱序的旧快照与旧事件；滚动升级期间旧版服务端可能省略。
+	Revision         *int64 `json:"revision,omitempty"`
+	RuntimeVersionId string `json:"runtime_version_id"`
 
 	// Sandbox 实例所在沙箱平台目标对成员可见的提示（只对位于沙箱目标（`type=sandbox`）上的实例给出，其他实例省略）。按目标驱动的能力
 	// 计算，不暴露目标的其他配置：目标未分配给实例所在项目、成员无权查看目标时也给出。实例可见的角色（含所有者）都能读取。
@@ -10640,7 +10655,7 @@ type Instance struct {
 type InstanceDesiredState string
 
 // InstanceEnvironmentIdStatus T3 是否已采用 `environment_id`：`confirming` 尚未读到本次运行的描述符，`outdated` 描述符仍是旧 ID
-// （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布时一律为 `confirming`。
+// （需重启或重建以完成升级），`applied` 已采用。平台尚未完成环境 ID 发布或旧版服务端省略该字段时按 `confirming` 处理。
 type InstanceEnvironmentIdStatus string
 
 // InstanceState 实例状态（需求文档 §5.2），小写下划线形式
@@ -13253,7 +13268,7 @@ type Node struct {
 	Capacity      NodeResources `json:"capacity"`
 	CgroupVersion string        `json:"cgroup_version"`
 
-	// Cluster K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。节点只用于展示与 nodeSelector，容量以集群为单位。
+	// Cluster K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
 	Cluster   *ClusterInfo `json:"cluster,omitempty"`
 	Cordoned  bool         `json:"cordoned"`
 	CreatedAt time.Time    `json:"created_at"`
@@ -18171,8 +18186,11 @@ type ListProjectImagesParams struct {
 // ListProjectMembersParams defines parameters for ListProjectMembers.
 type ListProjectMembersParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
-	Q        *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
-	PageSize *PageSize    `form:"page_size,omitempty" json:"page_size,omitempty"`
+	Q *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
+
+	// UserId 只返回这些成员（可重复，例如 `user_id=usr_a&user_id=usr_b`）
+	UserId   *[]string `form:"user_id,omitempty" json:"user_id,omitempty"`
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
@@ -20837,7 +20855,7 @@ type ClientInterface interface {
 	// 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 	// `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
 	// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
-	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
+	// `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
 	//
@@ -23336,7 +23354,7 @@ type ClientInterface interface {
 
 	// ListProjectMembers 项目成员列表
 	//
-	// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+	// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
 	// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Corresponds with GET /projects/{project}/members (the `ListProjectMembers` operationId).
@@ -27294,7 +27312,7 @@ func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *Dele
 // 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 // `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
 // 生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
-// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
+// `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
 //
@@ -32095,7 +32113,7 @@ func (c *Client) ListProjectImages(ctx context.Context, project string, params *
 
 // ListProjectMembers 项目成员列表
 //
-// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
 // 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Corresponds with GET /projects/{project}/members (the `ListProjectMembers` operationId).
@@ -51056,6 +51074,18 @@ func NewListProjectMembersRequest(server string, project ProjectPath, params *Li
 
 		}
 
+		if params.UserId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "user_id", *params.UserId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.PageSize != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
@@ -59830,7 +59860,7 @@ type ClientWithResponsesInterface interface {
 	// 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 	// `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
 	// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
-	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
+	// `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
 	//
@@ -62565,7 +62595,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListProjectMembersWithResponse 项目成员列表
 	//
-	// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+	// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
 	// 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -91822,7 +91852,7 @@ func (c *ClientWithResponses) DeleteEgressRuleWithResponse(ctx context.Context, 
 // 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 // `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
 // 生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
-// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
+// `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
 //
@@ -95939,7 +95969,7 @@ func (c *ClientWithResponses) ListProjectImagesWithResponse(ctx context.Context,
 
 // ListProjectMembersWithResponse 项目成员列表
 //
-// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，按加入时间游标分页。
+// 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
 // 错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Returns a wrapper object for the known response body format(s).

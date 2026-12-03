@@ -2,6 +2,7 @@
 -- （tenant_model_gateway_plugins，租户表，RLS）。manifest 与摘要不在数据库中（modelgateway/catalog）。
 
 -- name: ListPlatformModelGatewayPlugins :many
+-- scope: platform 超级管理员查看平台模型网关插件目录与跨租户连接计数。
 -- 超级管理员的平台目录（平台作用域）：每个插件的平台状态、租户默认值，以及有该插件连接的租户数（禁止前评估影响）。
 SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, g.allow_dedicated_management, g.updated_by, g.created_at, g.updated_at,
        (SELECT count(DISTINCT p.tenant_id) FROM model_gateway_providers p WHERE p.plugin_key = g.plugin_key)::bigint AS tenants_with_connections,

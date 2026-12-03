@@ -151,19 +151,19 @@ function Presets({ tenant }: PresetsProps) {
 function Blocks({ tenant, search, set }: BlocksProps) {
   const { t } = useTranslation(["config", "common"]);
   const { localDateTimeToRFC3339 } = useTimeZoneFormats();
-  const query = useQuery(
-    egressBlocksQuery(tenant, {
-      instance_id: search.instance,
-      host: search.host,
-      since: localDateTimeToRFC3339(search.since),
-      until: localDateTimeToRFC3339(search.until),
-      cursor: search.cursor,
-    }),
-  );
+  const blockFilter = {
+    instance_id: search.instance,
+    host: search.host || undefined,
+    since: localDateTimeToRFC3339(search.since),
+    until: localDateTimeToRFC3339(search.until),
+  };
+  const query = useQuery(egressBlocksQuery(tenant, { ...blockFilter, cursor: search.cursor }));
   const pagination = useCursorPage(
     search.cursor,
     (cursor) => set({ cursor }),
     query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "egress_blocks", tenant, ...blockFilter },
   );
   const columns: ColumnDef<Block>[] = [
     {

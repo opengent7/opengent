@@ -125,6 +125,7 @@ type GetSSORouteRow struct {
 	RequireSso bool
 }
 
+// scope: public 登录页按已验证邮箱域名发现租户 SSO 入口。
 // Anonymous login discovery needs an explicit platform scope, like GetTenantBySlug in SSO.loadEnabled.
 // The domain is globally unique once verified; return no private tenant configuration.
 func (q *Queries) GetSSORoute(ctx context.Context, arg GetSSORouteParams) (GetSSORouteRow, error) {

@@ -4,12 +4,17 @@ import (
 	"context"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
 // ListTenantMembers 返回租户成员目录。
 func (a *API) ListTenantMembers(ctx context.Context, req gen.ListTenantMembersRequestObject) (gen.ListTenantMembersResponseObject, error) {
-	page, err := a.Members.List(ctx, deref(req.Params.Q), deref(req.Params.UserId), deref(req.Params.PageSize), deref(req.Params.PageToken))
+	userIDs := deref(req.Params.UserId)
+	if len(userIDs) > 200 {
+		return nil, errs.New(errs.CodeInvalidArgument, "at most 200 user_id values are allowed").WithDetails(map[string]any{"field": "user_id"})
+	}
+	page, err := a.Members.List(ctx, deref(req.Params.Q), userIDs, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
 		return nil, err
 	}

@@ -130,6 +130,8 @@ func auditResourceType(tag, operationID string) string {
 		return "capability_assignment"
 	case "ListInstanceCapabilities", "SetInstanceCapabilities":
 		return "instance"
+	case "GetOperation", "CancelOperation":
+		return "operation"
 	case "ListMyNotifications":
 		return "notification"
 	case "ListTenantAgents", "UpdateTenantAgent":

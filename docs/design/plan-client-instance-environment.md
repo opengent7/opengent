@@ -1,7 +1,7 @@
 # 客户端与平台融合：云端环境、Provider 与"选 Agent 即开始"（需求与方案）
 
 > 状态：草稿（待评审；第九节的问题未定）
-> 最后核对：2026-11-30（新增 6.13 休眠与唤醒体验补齐、步骤 15–17、9.14–9.19，对照 vmbridge `9898bf1`、t3code `95d066fb6f`）。此前 2026-11-27（基线 829ba380；区分查看设备缓存与唤醒工作，补充第二期验收，未实测）。此前 2026-11-22（基线提交 dc048039，t3code 63bdca7561；只读了代码，未运行验证，未验证项见第十节）
+> 最后核对：2026-12-02（基线提交 13de2009，t3code `ea19d48e65`；标注步骤 4、5、15 的已合并边界与待跟进项）。此前 2026-11-30（新增 6.13 休眠与唤醒体验补齐、步骤 15–17、9.14–9.19，对照 vmbridge `9898bf1`、t3code `95d066fb6f`）。此前 2026-11-27（基线 829ba380；区分查看设备缓存与唤醒工作，补充第二期验收，未实测）。此前 2026-11-22（基线提交 dc048039，t3code 63bdca7561；只读了代码，未运行验证，未验证项见第十节）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/apps/web/src/connection/platform.ts、t3code/apps/web/src/hooks/useHandleNewThread.ts、t3code/packages/client-runtime/src/connection/registry.ts、t3code/packages/client-runtime/src/platform/source.ts、t3code/packages/opengent-instances/、t3code/apps/server/src/opengent/、server/internal/runtimeagent/config.go、server/internal/runtimeagent/models.go、server/internal/runtimeagent/acp.go、server/internal/oginit/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/service/model_virtual_key.go、server/api/openapi.yaml
 
 M3 交付的客户端把 OpenGent 的概念（实例、Agent、模型供应商）外挂在 T3 Code 的概念（环境、Provider）旁边。本文给出把两套概念合成一套的需求、设计、业务逻辑和实施步骤。需求口径以 PRD 为准；本文与 PRD 现有表述不一致的地方集中列在第十一节，评审通过后再改 PRD。
@@ -660,8 +660,8 @@ sequenceDiagram
 | 止血 | 1 停用非运行实例的环境 | t3code | 实例变为非运行时把它的环境设为停用，运行时启用（`environmentCatalog.setEnabled`） | 客户端已收到非运行状态后停止重连、休眠能保持；点实例仍能显式唤醒并连上（目录过期、WS 票据、自动补凭据的不唤醒验收归步骤 6） | 0 确认 |
 | 一 | 2 流程编排与入口 | t3code | `ensureEnvironmentAndStart` 与入口对话框；连接仍用现有配对 | START-1 至 START-6；5.7 的每一行；6.13 W5 | 9.5、9.6、9.12 |
 | 一 | 3 首次登录引导 | t3code | 没有实例时直接打开入口 | START-7 | 2 |
-| 二 | 4 环境 ID | server、runtime | 先做第十节的验证；og-init 写入 ID；控制面经 `Provider.Dial` 读取描述符确认采用（含已运行实例的一次性后台采集）；`Instance` 增加 `environment_id`、`environment_url`、`environment_id_pending`、`environment_id_status`；发布闸门 `environment_id_rollout` 列与发布命令。**步骤 4 只验收**迁移、运行标识与 `pending` 行为（所有实例返回 `confirming`、第二期客户端零连接）；`complete` 在步骤 6 的服务端改动全部部署并排空后执行，`applied` 与客户端连接在步骤 6 验收 | `pending` 阶段：所有实例返回 `confirming`、第二期客户端零连接；以下 `applied` 相关项在步骤 6 执行 `complete` 后验收：已采用新版（`applied`）的新建、重启、重建后描述符的 ID 与接口返回一致；旧沙箱热恢复后仍 pending，描述符确认采用后才解除；按目标与现有升级策略判定：节点型已安排新版 Runtime 时，重启且描述符匹配后解除；沙箱 `on_rebuild` 时普通重启仍 pending、重建且匹配后解除；`auto_rebuild` 时按实际返回的操作类型与描述符判定；pending 期间第二期客户端零连接；节点型目标与主动隧道沙箱各一例；集成测试 | 9.1 |
-| 二 | 5 实例目录 | t3code | `InstanceDirectory`；侧边栏、详情、提示改为读它 | 行为不变；事件流断开时退回轮询的单元测试 | 无 |
+| 二 | 4 环境 ID | server、runtime | （**服务端已合并：#481 及后续事件/SDK 修复；`complete` 验收仍在步骤 6**）先做第十节的验证；og-init 写入 ID；控制面经 `Provider.Dial` 读取描述符确认采用（含已运行实例的后台采集）；`Instance` 增加 `environment_id`、`environment_url`、`environment_id_pending`、`environment_id_status`；发布闸门 `environment_id_rollout` 列与发布命令。**步骤 4 只验收**迁移、运行标识与 `pending` 行为（所有实例返回 `confirming`、第二期客户端零连接）；`complete` 在步骤 6 的服务端改动全部部署并排空后执行，`applied` 与客户端连接在步骤 6 验收 | `pending` 阶段：所有实例返回 `confirming`、第二期客户端零连接；以下 `applied` 相关项在步骤 6 执行 `complete` 后验收：已采用新版（`applied`）的新建、重启、重建后描述符的 ID 与接口返回一致；旧沙箱热恢复后仍 pending，描述符确认采用后才解除；按目标与现有升级策略判定：节点型已安排新版 Runtime 时，重启且描述符匹配后解除；沙箱 `on_rebuild` 时普通重启仍 pending、重建且匹配后解除；`auto_rebuild` 时按实际返回的操作类型与描述符判定；pending 期间第二期客户端零连接；节点型目标与主动隧道沙箱各一例；集成测试 | 9.1（已定：D-118） |
+| 二 | 5 实例目录 | t3code | （**自己的项目与实例目录已合并：#483 / `ea19d48e65`，工作树子模块已补齐 `loadSeq` 丢弃 `resync` 前旧列表响应与轮询就绪边沿通知；共享实例、W1 与 Gateway origins 仍归步骤 6**）`InstanceDirectory`；侧边栏、详情、提示改为读它 | 行为不变；事件流断开时退回轮询与 `resync` 乱序防覆盖的单元测试 | 无 |
 | 二 | 6 实例连接源 | t3code、server、sdk、admin-web | 接入 `PlatformConnectionSource`；`getInstanceContentAccess` 及其支持头（路由标记、错误路径恢复、Gateway 暴露头、SDK `raw` 调用，6.13 W1）；注册表保留 `enabled`；流程编排去掉配对；删除映射表与等待重试 | ENV-2 至 ENV-9；PRD §11.4.4 的断线恢复用例全部通过；6.13 W1 | 4、5、9.2、9.13、9.19 |
 | 二 | 7 界面合并与用词 | t3code | 实例行与环境行合并；连接状态函数；模式过滤改读目录 | ENV-1、ENV-7、ENV-10、UI-1、UI-2 | 6、9.4 |
 | 三 | 8 项目可用的 Agent | server、sdk | `listProjectAgents`；入口改用它 | PRV-6；成功、无权限、跨租户三类用例 | 无 |
@@ -671,7 +671,7 @@ sequenceDiagram
 | 三 | 12 组织模型展示合并 | t3code | 本机与实例内共用判断函数与组件 | PRV-8 | 9.9 |
 | 四 | 13 托管策略 | server、runtime | 见 6.10 | UI-3 | 评估后决定 |
 | 四 | 14 移动端复用 | t3code | `apps/mobile` 接入实例目录与连接源；移动端平台登录随 M5 另行设计：6.4 的登录代号、`(sub, sid)` 核对与禁止重放、登录 / 登出提交串行与持久化失败上报适用；若复用原生 PKCE，系统浏览器内登录遵循 Web 的两段提交与 fragment 完成码；`sessionStorage`、BroadcastChannel、Web Locks 只在移动端复用系统浏览器 Web 登录流程时适用，原生登录使用自己的串行化与持久化；fragment 完成页如何把结果交给 App 在 M5 方案中确定；移动端第一版不保存实例历史缓存，W1 只属于 Web 与桌面端 | 随 M5 验收 | 6 |
-| 二 | 15 唤醒耗时样本与估计 | server、sdk | 6.13 W2 服务端：迁移、写入点、批量查询、`wake_estimate_seconds` | 中位数 / 样本不足 / 冷热分组 / 未注册驱动单测；真实 PostgreSQL 回归“等待容量 → 切阶段 → 成功后仍排除”；成功、无权限、跨租户 | 无 |
+| 二 | 15 唤醒耗时样本与估计 | server、sdk | （**服务端与主仓 SDK 已合并：#480 及单实例写响应补齐；客户端消费与 `t3code` SDK 副本同步在步骤 16**）6.13 W2 服务端：迁移、写入点、批量查询、`wake_estimate_seconds` | 中位数 / 样本不足 / 冷热分组 / 未注册驱动单测；真实 PostgreSQL 回归“等待容量 → 切阶段 → 成功后仍排除”；成功、无权限、跨租户 | 无 |
 | 二 | 16 唤醒进度与继续入口 | t3code | 6.13 W2 客户端、W3；同步主仓 SDK 副本 | W3 验收；中英文案；`make t3code-sdk CHECK=1` | 15、6 |
 | 二 | 17 休眠 `@` 已见路径 | t3code | 6.13 W4 | 休眠时零实例请求；共享用户路径缓存始终为空；实例转移后原所有者路径缓存清除 | 6、9.15 |
 

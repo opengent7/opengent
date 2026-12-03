@@ -36,6 +36,8 @@ const (
 	LabelProject = "opengent.io/project-id"
 	// LabelComponent 区分实例、镜像构建与集群组件。
 	LabelComponent = "app.kubernetes.io/component"
+	// AnnotationBootstrapAttempt 记录最近一次写入引导 Secret 的命令序号（<操作 ID>.<发送次数>），防止迟到的旧尝试覆盖新令牌。
+	AnnotationBootstrapAttempt = "opengent.io/attempt-id"
 
 	// SystemNamespace 是集群级组件（Operator、隧道、出站代理）所在的命名空间。
 	SystemNamespace = "opengent-system"
@@ -194,6 +196,11 @@ func bootstrapSecretRef(s v1alpha1.AgentInstanceSpec) (string, error) {
 // RenderBootstrapSecret 渲染实例的引导 Secret：启动引导变量（平台 CA、实例 ID、实例证书的一次性引导令牌等），Pod 以
 // envFrom 注入。它只出现在 Secret 中，不写进 AgentInstance（待确认第 199 项）。
 func RenderBootstrapSecret(tenantID, projectID, instanceID string, env map[string]string) (*corev1.Secret, error) {
+	return RenderBootstrapSecretForAttempt(tenantID, projectID, instanceID, "", env)
+}
+
+// RenderBootstrapSecretForAttempt 渲染带命令序号注解的实例引导 Secret（序号只写入 metadata.annotations，不写入 Data）。
+func RenderBootstrapSecretForAttempt(tenantID, projectID, instanceID, attemptID string, env map[string]string) (*corev1.Secret, error) {
 	name, err := BootstrapSecretName(instanceID)
 	if err != nil {
 		return nil, err
@@ -206,11 +213,18 @@ func RenderBootstrapSecret(tenantID, projectID, instanceID string, env map[strin
 	for k, v := range env {
 		data[k] = []byte(v)
 	}
+	var annotations map[string]string
+	if attemptID != "" {
+		annotations = map[string]string{AnnotationBootstrapAttempt: attemptID}
+	}
 	return &corev1.Secret{
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: instanceLabels(v1alpha1.AgentInstanceSpec{
-			InstanceID: instanceID, TenantID: tenantID, ProjectID: projectID,
-		})},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: ns, Annotations: annotations,
+			Labels: instanceLabels(v1alpha1.AgentInstanceSpec{
+				InstanceID: instanceID, TenantID: tenantID, ProjectID: projectID,
+			}),
+		},
 		Type: corev1.SecretTypeOpaque,
 		Data: data,
 	}, nil

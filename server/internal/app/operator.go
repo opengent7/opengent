@@ -78,7 +78,7 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		return fmt.Errorf("create manager: %w", err)
 	}
 	if !opts.TunnelOnly {
-		if err := (&k8s.Reconciler{Client: mgr.GetClient(), ScheduleTimeout: opts.ScheduleTimeout}).SetupWithManager(mgr); err != nil {
+		if err := (&k8s.Reconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), ScheduleTimeout: opts.ScheduleTimeout}).SetupWithManager(mgr); err != nil {
 			return err
 		}
 		// 自定义镜像构建（CI7a）：Chart 默认 builds.enabled=false，没有构建命名空间与其中的权限，即使集群装有 ImageBuild CRD
@@ -160,7 +160,8 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 		return err
 	}
 	logger := t.logger.With("node_id", id.NodeID)
-	agent := operator.New(k8s.NewCluster(t.mgr.GetClient()).WithLogger(logger), t.info.NodeInfo, logger)
+	agent := operator.New(k8s.NewCluster(t.mgr.GetClient()).WithAPIReader(t.mgr.GetAPIReader()).WithLogger(logger), t.info.NodeInfo, logger)
+	agent.SetScheduleTimeout(t.opts.ScheduleTimeout)
 	proxyIP := func(ctx context.Context) string { return t.egress.ProxyIP(ctx, t.mgr.GetAPIReader()) }
 	agent.SetEgress(t.egress.SetPolicy, proxyIP)
 	// 自定义镜像构建（CI7a）：两种模式下都由隧道组件受理；构建 Pod 由调和器（Operator 或模式 B 的控制面）创建。Chart

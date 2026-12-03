@@ -17,7 +17,6 @@ export const projectQuery = (tenant: string, project: string) =>
     queryFn: () => api.projects.get({ path: { project } }),
   });
 
-/** 项目成员的一页（成员页签按游标翻页）。 */
 export const projectMembersQuery = (tenant: string, project: string, cursor?: string) =>
   queryOptions({
     queryKey: [...projectKeys.members(tenant, project), "page", cursor ?? ""] as const,
@@ -42,7 +41,6 @@ export const projectMemberSearchQuery = (tenant: string, project: string, q: str
     staleTime: 30_000,
   });
 
-/** 添加项目成员时按邮箱或姓名在服务端搜索租户成员（前 20 个）。 */
 export const tenantMemberSearchQuery = (tenant: string, q: string) =>
   queryOptions({
     queryKey: [...tenantKeys.all(tenant), "members", "search", q] as const,
@@ -53,6 +51,25 @@ export const tenantMemberSearchQuery = (tenant: string, q: string) =>
       }),
     staleTime: 30_000,
   });
+
+/** 按候选成员 ID 批量检查哪些用户已是该项目成员，避免分页成员列表漏排除其他页已有成员。 */
+export const projectMembersByIdsQuery = (
+  tenant: string,
+  project: string,
+  ids: readonly string[],
+) => {
+  const unique = [...new Set(ids.filter(Boolean))].sort();
+  return queryOptions({
+    queryKey: [...projectKeys.members(tenant, project), "byId", unique] as const,
+    queryFn: () =>
+      api.projects.listMembers({
+        path: { project },
+        query: { user_id: unique, page_size: Math.max(unique.length, 1) },
+      }),
+    enabled: Boolean(tenant) && Boolean(project) && unique.length > 0,
+    staleTime: 30_000,
+  });
+};
 
 /** 单次按 ID 查询的成员数上限（与接口的 user_id maxItems、page_size 上限一致）。 */
 const MEMBERS_BY_ID_BATCH = 200;

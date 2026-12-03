@@ -117,6 +117,23 @@ delete_pending>stopped delete_pending>deleting deleting>purged`
 	}
 }
 
+func TestCanTransitionOnCancel(t *testing.T) {
+	want := map[[2]InstanceState]bool{
+		{StatePending, StateFailed}:      true,
+		{StateProvisioning, StateFailed}: true,
+		{StateStarting, StateStopped}:    true,
+		{StateWaking, StateHibernated}:   true,
+		{StateWaking, StateStopped}:      true,
+	}
+	for _, from := range AllInstanceStates {
+		for _, to := range AllInstanceStates {
+			if got := CanTransitionOnCancel(from, to); got != want[[2]InstanceState{from, to}] {
+				t.Errorf("CanTransitionOnCancel(%s, %s) = %v, want %v", from, to, got, want[[2]InstanceState{from, to}])
+			}
+		}
+	}
+}
+
 func TestStateCounting(t *testing.T) {
 	for _, s := range AllInstanceStates {
 		if s.CountsAsRunning() && !s.CountsAsInstance() {

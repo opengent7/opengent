@@ -7,6 +7,7 @@ RETURNING *;
 SELECT * FROM memberships WHERE tenant_id = $1 AND user_id = $2;
 
 -- name: ListMembershipsForUser :many
+-- scope: user 登录用户列出自己所属的全部租户成员关系。
 SELECT m.*, t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_status
 FROM memberships m JOIN tenants t ON t.id = m.tenant_id
 WHERE m.user_id = $1

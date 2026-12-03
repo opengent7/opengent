@@ -2,7 +2,7 @@ module github.com/opengent7/opengent/sdk/go
 
 go 1.26.9
 
-toolchain go1.27.2
+toolchain go1.27.4
 
 require github.com/oapi-codegen/runtime v1.7.0
 

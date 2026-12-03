@@ -58,8 +58,9 @@ class Node:
             created_at (datetime.datetime):
             external (Union[Unset, NodeResources]):
             last_heartbeat_at (Union[Unset, datetime.datetime]):
-            cluster (Union[Unset, ClusterInfo]): K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。节点只用于展示与
-                nodeSelector，容量以集群为单位。
+            cluster (Union[Unset, ClusterInfo]): K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker
+                节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable −
+                requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
      """
 
     id: str

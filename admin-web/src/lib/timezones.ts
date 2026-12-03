@@ -18,7 +18,6 @@ export function isValidTimeZone(value?: string): value is string {
   }
 }
 
-/** 浏览器报告的 IANA 时区；异常或不受支持的结果回退到 UTC。 */
 export function getBrowserTimeZone(): string {
   try {
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -28,7 +27,6 @@ export function getBrowserTimeZone(): string {
   }
 }
 
-/** 按顺序选择首个合法时区，最终回退到浏览器或 UTC。 */
 export function resolveTimeZone(...candidates: (string | undefined)[]): string {
   return candidates.find(isValidTimeZone) ?? getBrowserTimeZone();
 }
@@ -64,7 +62,6 @@ export function describeTimeZone(zone: string, locale: string): TimeZoneDescript
 let currentTimeZone = getBrowserTimeZone();
 const listeners = new Set<() => void>();
 
-/** 当前界面时区：合法账号设置 → 合法租户默认值 → 浏览器 → UTC。 */
 export function setCurrentTimeZone(user?: string, tenant?: string): void {
   const next = resolveTimeZone(user, tenant);
   if (next === currentTimeZone) return;

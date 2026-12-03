@@ -1,8 +1,8 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-12-01（基线更新到上游 main `2bc37d9718`（0.1.13 之后的 v0.1.14 nightly），D-117）。此前 2026-11-30（基线更新到上游 main `571203911c`（v0.1.13），D-116）。此前 2026-11-26（基线更新到上游 main `b972842270`（v0.1.12），D-113；合并后增加"对比上一轮上游增量"的检查，补回 t3code#90 丢失的上游修复）。此前 2026-11-25（基线更新到上游 main `c5918e5d24`，D-111；直连 `github.com:443` 不通时同步脚本经代理访问上游）。此前 2026-11-23（基线更新到上游 main `83119ae8bd`，D-110）。此前 2026-11-21（基线更新到上游 main `e7b1b88bef`，D-109；同步脚本经代理访问上游）。此前 2026-11-20（基线更新到上游 main `c7157d376d`，补记 squash 合并丢失的上游祖先，D-107）。此前 2026-11-19（基线更新到上游 main `6fd14f46d6`，D-104）。此前 2026-11-18（合并上游后同步 TypeScript SDK 副本成为固定步骤；t3code#78 同步了 SDK）。此前 2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
-> 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、t3code/、.gitmodules、runtime/Dockerfile
+> 最后核对：2026-12-02（基线提交 13de2009；主仓 gitlink 更新至 `ea19d48e65`，同步源码归档版本命名规则）。此前 2026-12-01（基线更新到上游 main `2bc37d9718`（0.1.13 之后的 v0.1.14 nightly），D-117）。此前 2026-11-30（基线更新到上游 main `571203911c`（v0.1.13），D-116）。此前 2026-11-26（基线更新到上游 main `b972842270`（v0.1.12），D-113；合并后增加"对比上一轮上游增量"的检查，补回 t3code#90 丢失的上游修复）。此前 2026-11-25（基线更新到上游 main `c5918e5d24`，D-111；直连 `github.com:443` 不通时同步脚本经代理访问上游）。此前 2026-11-23（基线更新到上游 main `83119ae8bd`，D-110）。此前 2026-11-21（基线更新到上游 main `e7b1b88bef`，D-109；同步脚本经代理访问上游）。此前 2026-11-20（基线更新到上游 main `c7157d376d`，补记 squash 合并丢失的上游祖先，D-107）。此前 2026-11-19（基线更新到上游 main `6fd14f46d6`，D-104）。此前 2026-11-18（合并上游后同步 TypeScript SDK 副本成为固定步骤；t3code#78 同步了 SDK）。此前 2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
+> 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/t3-version.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、t3code/、.gitmodules、runtime/Dockerfile
 
 ## 仓库布局
 
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前基线为上游 `main` 的 `2bc37d97185f461d66de1aaf002cedab522cbdf8`（2026-12-01，版本 `0.1.13`，nightly 标签 `v0.1.14-nightly.20261201.5530` 附近），经 t3code#99（`944f3ec0b9`）合并进镜像 `main`，主仓库锁定 `944f3ec0b9`（D-117）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.13`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
+当前上游基线为上游 `main` 的 `2bc37d97185f461d66de1aaf002cedab522cbdf8`（2026-12-01，版本 `0.1.13`，nightly 标签 `v0.1.14-nightly.20261201.5530` 附近），经 t3code#99（`944f3ec0b9`）合并进镜像 `main`（D-117），随后合入实例目录改动后主仓库 gitlink 当前锁定 `ea19d48e65`（opengent#483）。`runtime/Dockerfile` 的 npm 回退版本为 `t3@0.1.13`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
@@ -72,9 +72,9 @@ Runtime 镜像安装从私有镜像源码构建的 `t3`（含平台模式等改�
    DOCKER_HOST=ssh://<amd64 主机> make t3-runtime T3_PLATFORM=linux/amd64  # 或任意 amd64 Docker
    ```
    构建镜像的 Node 版本跟随上游 `package.json` 的 `engines.node`（当前 26.13.1，单可执行文件构建要求完全一致）；升级上游时同步修改 `runtime/t3/build.Dockerfile` 的基础镜像与 `VP_NODE_VERSION`。本机构建 amd64 可以直接用 OrbStack / Docker Desktop 的 x86 模拟，较慢但不需要另一台主机。
-   归档写到 `runtime/.build/t3-archive/t3-<上游标签>.og-<提交>-linux-{x64,arm64}.tar.gz`；同时生成用户 Web（`OPENGENT_REMOTE=1` 构建的 Web 客户端，带 OpenGent 图标、不含 source map）`t3-web-opengent-<版本>.tar.gz`，与架构无关。构建容器需要访问 npm、Debian、crates.io 与 raw.githubusercontent.com；本机网络需要代理时设置 `T3_BUILD_PROXY`（构建容器能访问的地址，只用于许可证数据与 crates.io 的下载）。
+   归档写到 `runtime/.build/t3-archive/t3-<版本>-linux-{x64,arm64}.tar.gz`（版本由 `scripts/t3-version.sh` 推导：精确匹配标签 `v<base>` 时为 `<base>`，普通未打标签提交为 `<base>-og-<10位提交>`，`base` 已含预发布段时为 `<base>.og-<10位提交>`）；同时生成用户 Web（`OPENGENT_REMOTE=1` 构建的 Web 客户端，带 OpenGent 图标、不含 source map）`t3-web-opengent-<版本>.tar.gz`，与架构无关。构建容器需要访问 npm、Debian、crates.io 与 raw.githubusercontent.com；本机网络需要代理时设置 `T3_BUILD_PROXY`（构建容器能访问的地址，只用于许可证数据与 crates.io 的下载）。
    CLI 归档的运行时外部依赖（node-pty 等）在归档阶段按 `apps/server/package.json` 的版本范围重新安装，不使用锁文件。node-pty 发布新的预发布版本后，`^1.2.0-beta.15` 会解析到新版本，pnpm 因 `node-pty@1.2.0-beta.15` 补丁未被使用而失败（`ERR_PNPM_UNUSED_PATCH`，2026-10-24 遇到）。t3code#55（2026-10-24 合并，提交 `cd43ca2ea`）已在 `apps/server/package.json` 中把 node-pty 固定为锁文件与补丁使用的 `1.2.0-beta.15`，此后的提交（e94b3e9e4 起）按已提交的构建 Dockerfile 直接构建即可。只有构建早于该修复的提交（例如 92e397cef）时，才需要在临时的构建 Dockerfile 副本中、归档步骤之前把版本范围改为精确版本（不修改已提交的 Dockerfile）。以后升级 node-pty 时，补丁（`patches/node-pty@*.patch` 与 `pnpm-workspace.yaml` 的 `patchedDependencies`）、锁文件与 `apps/server/package.json` 的精确版本要一起改。
 
 镜像源：`scripts/build-t3-runtime.sh` 传入的 `NPM_CONFIG_REGISTRY` 同时写入 `pnpm_config_registry` 与构建阶段的 `/root/.npmrc`，因为 pnpm 11 不读 `NPM_CONFIG_REGISTRY`；国内网络下用 `NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/` 即可让 pnpm 也走镜像（2026-10-24 前需要临时 Dockerfile 副本）。
-2. `docker login registry.cn-hangzhou.aliyuncs.com` 后执行 `make t3-publish`，发布 `registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交前 10 位>`（只含归档文件的 scratch 镜像：两种架构的 CLI 归档与用户 Web）。Gateway 镜像以 `--build-arg T3_ARTIFACT=<该制品镜像>` 取出用户 Web（`make dev` 按子模块提交自动设置）。
-3. CI 与其他环境不需要私有源码仓库的权限：`make t3-fetch` 按主仓库记录的子模块提交（`git ls-tree`）拉取制品并放到 `runtime/.build/t3-archive`，随后 `make runtime-image` 安装它。镜像中 `/opt/t3/SOURCE` 记录 t3 的来源。
+2. `docker login registry.cn-hangzhou.aliyuncs.com` 后执行 `make t3-publish`，在共享文件锁保护下校验修订元数据并复制归档到私有目录，发布 `registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交前 10 位>`（只含归档文件的 scratch 镜像：两种架构的 CLI 归档与用户 Web，附 `org.opengent.t3code.commit` 标签）。Gateway 镜像以 `--build-arg T3_ARTIFACT=<该制品镜像>` 取出用户 Web（`make dev` 按子模块提交自动设置）。
+3. CI 与其他环境不需要私有源码仓库的权限：`make t3-fetch` 与 `make t3-runtime` 共用 `runtime/.build/.t3-archive.lock` 排他锁，在暂存目录完成镜像 ID 固定、`org.opengent.t3code.commit` 标签校验（旧无标签镜像校验归档名中的 `og-<rev>`）与归档内容完整性校验后，以内核级目录交换无空窗发布到 `runtime/.build/t3-archive`；`make runtime-image-multiarch`（`scripts/build-runtime-multiarch.sh`）在共享锁内一次性校验修订并组装绑定修订的私有不可变构建上下文 `$work/context` 后交给 buildx。镜像中 `/opt/t3/SOURCE` 记录 t3 的来源。

@@ -316,8 +316,6 @@ func putArtifactObject(ctx context.Context, st Store, now time.Time, objects Art
 	return nil
 }
 
-// ---------- 拉取任务 ----------
-
 // AgentArtifactFetcher 执行等待中的拉取（lifecycle.AgentArtifactSweeper）：领取一个制品（30 分钟租约）、从 npm 源组装、
 // 写入对象存储并登记为就绪；失败时重试，次数用完后置为 failed。每次结束写一条系统审计。
 type AgentArtifactFetcher struct {

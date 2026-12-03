@@ -13,5 +13,6 @@ SELECT * FROM brand_assets WHERE id = $1;
 SELECT id FROM brand_assets WHERE tenant_id = $1 AND id = $2;
 
 -- name: GetPlatformBrandAssetMeta :one
+-- scope: platform 校验平台级品牌素材（tenant_id IS NULL）。
 -- 设置平台品牌时校验 Logo 是平台素材。
 SELECT id FROM brand_assets WHERE tenant_id IS NULL AND id = $1;

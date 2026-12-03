@@ -102,7 +102,13 @@ function MembersTable({ tenant, cursor, setCursor, onInvite }: MembersTableProps
   const { t } = useTranslation(["users", "common"]);
   const me = useMe();
   const query = useQuery(membersPageQuery(tenant, cursor));
-  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "tenant_members", tenant },
+  );
   const [disabling, setDisabling] = useState<Member | null>(null);
   const update = useApiMutation({
     mutationFn: (v: { user: string; role?: Role; status?: Member["status"] }) =>
