@@ -55,7 +55,9 @@ type InstanceView struct {
 // OperationView 是 InstanceService 返回给 HTTP 层的生命周期操作。可空字段以空字符串或 nil 表示没有。
 type OperationView struct {
 	ID                string
+	ProjectID         string
 	InstanceID        string
+	InstanceName      string
 	Type              string
 	Status            string
 	ErrorCode         string
@@ -129,7 +131,7 @@ func newOperationViews(rows []sqlc.Operation) []OperationView {
 
 func newOperationView(o sqlc.Operation) OperationView {
 	return OperationView{
-		ID: o.ID, InstanceID: o.InstanceID, Type: o.Type, Status: o.Status,
+		ID: o.ID, ProjectID: o.ProjectID, InstanceID: o.InstanceID, Type: o.Type, Status: o.Status,
 		ErrorCode: o.ErrorCode, ErrorMessage: o.ErrorMessage,
 		SnapshotID: o.SnapshotID.String, RestoreSnapshotID: o.RestoreSnapshotID.String,
 		ActorType: o.ActorType, RequestedBy: o.RequestedBy.String,
@@ -137,6 +139,28 @@ func newOperationView(o sqlc.Operation) OperationView {
 		CancelRequestedAt: utcTimePtr(o.CancelRequestedAt), Cancellable: !o.CancelRequestedAt.Valid && lifecycle.Cancellable(o),
 		CreatedAt: o.CreatedAt.Time.UTC(), StartedAt: utcTimePtr(o.StartedAt), FinishedAt: utcTimePtr(o.FinishedAt),
 	}
+}
+
+func newTenantOperationViews(rows []sqlc.ListTenantOperationsPageRow) []OperationView {
+	out := make([]OperationView, 0, len(rows))
+	for _, r := range rows {
+		v := newOperationView(sqlc.Operation{
+			ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID, InstanceID: r.InstanceID,
+			Type: r.Type, Status: r.Status, Phase: r.Phase, PhaseStartedAt: r.PhaseStartedAt,
+			ActorType: r.ActorType, RequestedBy: r.RequestedBy, IdempotencyKey: r.IdempotencyKey,
+			Attempts: r.Attempts, NodeResult: r.NodeResult, NodeError: r.NodeError,
+			ErrorCode: r.ErrorCode, ErrorMessage: r.ErrorMessage,
+			CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, UpdatedAt: r.UpdatedAt,
+			StopGraceSeconds: r.StopGraceSeconds, IdempotencyFingerprint: r.IdempotencyFingerprint,
+			SnapshotID: r.SnapshotID, RestoreSnapshotID: r.RestoreSnapshotID, ResumeState: r.ResumeState,
+			RebuildTargetID: r.RebuildTargetID, RebuildFallbackAllowed: r.RebuildFallbackAllowed,
+			WaitingReason: r.WaitingReason, WaitingMessage: r.WaitingMessage, WaitingSince: r.WaitingSince,
+			CancelRequestedAt: r.CancelRequestedAt,
+		})
+		v.InstanceName = r.InstanceName
+		out = append(out, v)
+	}
+	return out
 }
 
 // utcTimePtr 把可空时间转为 UTC 指针；没有时为 nil。

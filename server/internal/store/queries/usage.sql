@@ -173,10 +173,11 @@ DELETE FROM usage_records WHERE period_start < $1;
 
 -- name: DailyWakeDuration :many
 SELECT (finished_at AT TIME ZONE sqlc.arg('tz')::text)::date AS day,
-       sum(greatest(0, extract(epoch FROM (finished_at - created_at))) * 1000)::float8 AS duration_ms,
-       count(*)::bigint AS sample_count
+       coalesce(sum(greatest(0, extract(epoch FROM (finished_at - created_at))) * 1000) FILTER (WHERE status = 'succeeded'), 0)::float8 AS duration_ms,
+       count(*) FILTER (WHERE status = 'succeeded')::bigint AS sample_count,
+       count(*) FILTER (WHERE status = 'failed' AND error_code <> 'CANCELLED')::bigint AS failed_count
 FROM operations
-WHERE tenant_id = sqlc.arg('tenant_id') AND type = 'wake' AND status = 'succeeded'
+WHERE tenant_id = sqlc.arg('tenant_id') AND type = 'wake' AND status IN ('succeeded', 'failed')
   AND finished_at >= sqlc.arg('since')::timestamptz
   AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
 GROUP BY day ORDER BY day;

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -426,13 +427,52 @@ func (q *Queue) SchedulePurge(ctx context.Context, tx pgx.Tx, tenantID, instance
 	return nil
 }
 
+// QueueHeartbeatStaleThreshold 是判定 River 队列心跳陈旧的阈值：River v0.49 的 producer 默认每 10 分钟刷新一次
+// river_queue.updated_at（queueReportIntervalDefault = 10m），取 2.5 倍（25 分钟）避免正常周期内误判为 degraded。
+const QueueHeartbeatStaleThreshold = 25 * time.Minute
+
 // Runner 是运行中的 River 客户端。
 type Runner struct {
-	client *river.Client[pgx.Tx]
+	client     *river.Client[pgx.Tx]
+	hasWorkers bool
+	started    atomic.Bool
 }
 
 // Stop 等待进行中的任务结束后停止（受 ctx 约束）。
-func (r *Runner) Stop(ctx context.Context) error { return r.client.Stop(ctx) }
+func (r *Runner) Stop(ctx context.Context) error {
+	r.started.Store(false)
+	return r.client.Stop(ctx)
+}
+
+// QueueStatus 返回默认任务队列的状态（ok / degraded / unknown），供系统状态接口汇总。
+func (r *Runner) QueueStatus(ctx context.Context, now time.Time) string {
+	if r == nil || r.client == nil {
+		return "unknown"
+	}
+	qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	q, err := r.client.QueueGet(qctx, river.QueueDefault)
+	return evalQueueStatus(q, err, r.hasWorkers && r.started.Load(), now)
+}
+
+func evalQueueStatus(q *rivertype.Queue, err error, activeLocalWorker bool, now time.Time) string {
+	if errors.Is(err, rivertype.ErrNotFound) {
+		if activeLocalWorker {
+			return "ok"
+		}
+		return "unknown"
+	}
+	if err != nil || q == nil || q.PausedAt != nil {
+		return "degraded"
+	}
+	if !q.UpdatedAt.IsZero() && now.Sub(q.UpdatedAt) > QueueHeartbeatStaleThreshold {
+		if !activeLocalWorker {
+			return "unknown"
+		}
+		return "degraded"
+	}
+	return "ok"
+}
 
 // NewQueue 创建队列并注册控制器的 worker。workers 为 0 时只用于写入任务，不要调用 Runner.Start。
 func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logger) (*Queue, *Runner, error) {
@@ -561,11 +601,17 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	}
 	q := &Queue{client: client}
 	c.queue = q
-	return q, &Runner{client: client}, nil
+	return q, &Runner{client: client, hasWorkers: workers > 0}, nil
 }
 
 // Start 开始执行任务。
-func (r *Runner) Start(ctx context.Context) error { return r.client.Start(ctx) }
+func (r *Runner) Start(ctx context.Context) error {
+	if err := r.client.Start(ctx); err != nil {
+		return err
+	}
+	r.started.Store(true)
+	return nil
+}
 
 type operationWorker struct {
 	river.WorkerDefaults[OperationArgs]

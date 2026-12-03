@@ -16,18 +16,90 @@
   "overview": {
     "tenants": "Tenants",
     "tenantsHint": "{active} active, {suspended} suspended",
-    "defaultRuntime": "Default Runtime",
-    "runtimesHint": "{count, plural, one {# version} other {# versions}}, {blocked} blocked",
+    "projectsAndUsers": "Projects & users",
+    "projectsAndUsersHint": "{activeProjects} active projects · {activeUsers} / {totalUsers} users",
+    "instances": "All-tenant instances",
+    "instancesBreakdown": "{running} running · {hibernated} hibernated · {stopped} stopped",
+    "resources": "Running compute",
+    "resourcesHint": "Memory {memory} · {readyTargets}/{totalTargets} targets ready",
+    "defaultRuntime": "Runtime & agents",
+    "runtimesHint": "{count, plural, one {# version} other {# versions}} · {agents} agents",
+    "runtimesBlockedHint": "{count} versions ({blocked} blocked) · {agents} agents",
     "noDefaultRuntime": "No default Runtime version is set, so new instances cannot be created",
+    "blockedRuntimes": "{count, plural, one {# Runtime version is} other {# Runtime versions are}} blocked",
     "agents": "Agents",
     "agentsHint": "Agents in the platform catalog",
     "alertsCount": "Open issues",
-    "alerts": "Needs attention",
-    "alertsDescription": "Platform issues that block new instances or affect tenants",
+    "alerts": "Platform alerts",
+    "alertsDescription": "Cross-tenant governance, infrastructure and release issues",
     "allGood": "All good",
     "needsAttention": "Needs action",
     "suspended": "Tenant {name} is suspended",
-    "moreSuspended": "{count, plural, one {# more tenant is} other {# more tenants are}} suspended; see the tenant list"
+    "moreSuspended": "{count, plural, one {# more tenant is} other {# more tenants are}} suspended; see the tenant list",
+    "pendingSignups": "{count, plural, one {# tenant signup request is} other {# tenant signup requests are}} waiting for approval",
+    "degradedComponents": "One or more platform infrastructure components are degraded",
+    "abnormalTargets": "{count, plural, one {# execution target across the platform is} other {# execution targets across the platform are}} not ready",
+    "failedInstances": "{count, plural, one {# instance across tenants has} other {# instances across tenants have}} failed or become unavailable",
+    "failedImageBuilds": "{count, plural, one {# custom image build} other {# custom image builds}} failed or were rejected in the last 24h",
+    "trend": {
+      "title": "All-tenant running time, last {days} days",
+      "description": "Daily hours run by instances across all tenants.",
+      "rangeLabel": "Platform trend range",
+      "ranges": {
+        "7": "7d",
+        "30": "30d"
+      },
+      "today": "{wakes} wake-ups today across tenants · {average}s avg wake ({days}d) · {rate} wake success",
+      "hours": "Hours"
+    },
+    "stateBreakdown": {
+      "title": "All-tenant instances by state",
+      "description": "Share of instances across all tenants.",
+      "empty": "No instances across tenants yet.",
+      "running": "Running",
+      "hibernated": "Hibernated",
+      "stopped": "Stopped",
+      "failed": "Failed / unavailable",
+      "other": "Other"
+    },
+    "topTenants": {
+      "title": "Tenants by instances & compute",
+      "description": "Tenants ranked by running and total instances.",
+      "empty": "No tenants yet.",
+      "summary": "{projects} projects · {running} running / {total} total",
+      "compute": "{cpu} vCPU · {memory}",
+      "viewAll": "Manage tenants"
+    },
+    "systemStatus": {
+      "title": "Platform component status",
+      "description": "Control plane, tunnel hub, storage, build service and resource pool.",
+      "readyCount": "{ready} / {total} ready",
+      "items": {
+        "platform": "Platform services",
+        "database": "Control-plane database",
+        "queue": "Lifecycle task queue",
+        "tunnel": "Tunnel gateway",
+        "targets": "Execution targets",
+        "model_gateway": "Model gateway",
+        "egress": "Outbound protection",
+        "object_store": "Object storage",
+        "registry": "Built-in registry",
+        "image_build": "Image build service",
+        "pool_targets": "Resource pool"
+      }
+    },
+    "feeds": {
+      "signupsAndTenants": "Signup requests & tenants",
+      "pendingSignupsBanner": "{count, plural, one {# new tenant request awaiting review} other {# new tenant requests awaiting review}}",
+      "reviewSignups": "Review",
+      "runtimes": "Runtime versions",
+      "defaultBadge": "Default",
+      "agentsAndBuilds": "Agent catalog & build queue",
+      "imageBuildSummary": "{active} active builds · {failed} failed (24h)",
+      "openBuildQueue": "Build queue",
+      "viewAll": "View all",
+      "empty": "Nothing yet."
+    }
   },
   "tenants": {
     "create": "Create tenant",

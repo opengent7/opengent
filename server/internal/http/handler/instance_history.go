@@ -45,6 +45,32 @@ func (a *API) ListInstanceEvents(ctx context.Context, req gen.ListInstanceEvents
 	return resp, nil
 }
 
+// ListOperations 返回当前租户内的操作记录列表。
+func (a *API) ListOperations(ctx context.Context, req gen.ListOperationsRequestObject) (gen.ListOperationsResponseObject, error) {
+	var f service.OperationFilter
+	if req.Params.Status != nil {
+		f.Status = string(*req.Params.Status)
+	}
+	if req.Params.ProjectId != nil {
+		f.ProjectID = *req.Params.ProjectId
+	}
+	if req.Params.ActorType != nil {
+		f.ActorType = string(*req.Params.ActorType)
+	}
+	page, err := a.Instances.ListTenantOperations(ctx, f, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.ListOperations200JSONResponse{Items: make([]gen.Operation, 0, len(page.Items))}
+	for _, o := range page.Items {
+		resp.Items = append(resp.Items, operationDTO(o))
+	}
+	if page.NextPageToken != "" {
+		resp.NextPageToken = &page.NextPageToken
+	}
+	return resp, nil
+}
+
 // ListInstanceOperations 返回实例的操作记录。
 func (a *API) ListInstanceOperations(ctx context.Context, req gen.ListInstanceOperationsRequestObject) (gen.ListInstanceOperationsResponseObject, error) {
 	page, err := a.Instances.ListOperations(ctx, req.Instance, deref(req.Params.PageSize), deref(req.Params.PageToken))

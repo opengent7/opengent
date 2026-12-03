@@ -2480,6 +2480,149 @@ func (q *Queries) ListTargetNodesArchAndCluster(ctx context.Context, arg ListTar
 	return items, nil
 }
 
+const listTenantOperationsPage = `-- name: ListTenantOperationsPage :many
+SELECT o.id, o.tenant_id, o.project_id, o.instance_id, o.type, o.status, o.phase, o.phase_started_at, o.actor_type, o.requested_by, o.idempotency_key, o.attempts, o.node_result, o.node_error, o.error_code, o.error_message, o.created_at, o.started_at, o.finished_at, o.updated_at, o.stop_grace_seconds, o.idempotency_fingerprint, o.snapshot_id, o.restore_snapshot_id, o.resume_state, o.rebuild_target_id, o.rebuild_fallback_allowed, o.waiting_reason, o.waiting_message, o.waiting_since, o.cancel_requested_at, o.target_id, o.wake_kind, o.capacity_waited, o.phase_attempts, o.max_dispatched_attempt, o.ensure_dispatched, o.worker_version, o.withdraw_reason, o.withdraw_message, i.name AS instance_name
+FROM operations o
+JOIN agent_instances i ON i.tenant_id = o.tenant_id AND i.id = o.instance_id
+WHERE o.tenant_id = $1
+  AND ($2::text IS NULL OR o.status = $2)
+  AND ($3::text IS NULL OR o.project_id = $3)
+  AND ($4::text[] IS NULL OR o.project_id = ANY($4::text[]))
+  AND ($5::text IS NULL OR o.actor_type = $5)
+  AND ($6::timestamptz IS NULL
+       OR (o.created_at, o.id) < ($6::timestamptz, $7::text))
+ORDER BY o.created_at DESC, o.id DESC
+LIMIT $8
+`
+
+type ListTenantOperationsPageParams struct {
+	TenantID        string
+	Status          pgtype.Text
+	ProjectID       pgtype.Text
+	ProjectIds      []string
+	ActorType       pgtype.Text
+	BeforeCreatedAt pgtype.Timestamptz
+	BeforeID        pgtype.Text
+	PageLimit       int32
+}
+
+type ListTenantOperationsPageRow struct {
+	ID                     string
+	TenantID               string
+	ProjectID              string
+	InstanceID             string
+	Type                   string
+	Status                 string
+	Phase                  string
+	PhaseStartedAt         pgtype.Timestamptz
+	ActorType              string
+	RequestedBy            pgtype.Text
+	IdempotencyKey         pgtype.Text
+	Attempts               int32
+	NodeResult             string
+	NodeError              string
+	ErrorCode              string
+	ErrorMessage           string
+	CreatedAt              pgtype.Timestamptz
+	StartedAt              pgtype.Timestamptz
+	FinishedAt             pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	StopGraceSeconds       pgtype.Int4
+	IdempotencyFingerprint string
+	SnapshotID             pgtype.Text
+	RestoreSnapshotID      pgtype.Text
+	ResumeState            string
+	RebuildTargetID        pgtype.Text
+	RebuildFallbackAllowed bool
+	WaitingReason          string
+	WaitingMessage         string
+	WaitingSince           pgtype.Timestamptz
+	CancelRequestedAt      pgtype.Timestamptz
+	TargetID               pgtype.Text
+	WakeKind               pgtype.Text
+	CapacityWaited         bool
+	PhaseAttempts          int32
+	MaxDispatchedAttempt   int32
+	EnsureDispatched       bool
+	WorkerVersion          int16
+	WithdrawReason         string
+	WithdrawMessage        string
+	InstanceName           string
+}
+
+// 租户的操作记录列表（GET /operations），最新的在前，按 (created_at, id) 倒序游标分页；附带实例名称。
+// project_ids 非空时限制在指定项目集合内（项目管理员）。
+func (q *Queries) ListTenantOperationsPage(ctx context.Context, arg ListTenantOperationsPageParams) ([]ListTenantOperationsPageRow, error) {
+	rows, err := q.db.Query(ctx, listTenantOperationsPage,
+		arg.TenantID,
+		arg.Status,
+		arg.ProjectID,
+		arg.ProjectIds,
+		arg.ActorType,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTenantOperationsPageRow{}
+	for rows.Next() {
+		var i ListTenantOperationsPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.InstanceID,
+			&i.Type,
+			&i.Status,
+			&i.Phase,
+			&i.PhaseStartedAt,
+			&i.ActorType,
+			&i.RequestedBy,
+			&i.IdempotencyKey,
+			&i.Attempts,
+			&i.NodeResult,
+			&i.NodeError,
+			&i.ErrorCode,
+			&i.ErrorMessage,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.UpdatedAt,
+			&i.StopGraceSeconds,
+			&i.IdempotencyFingerprint,
+			&i.SnapshotID,
+			&i.RestoreSnapshotID,
+			&i.ResumeState,
+			&i.RebuildTargetID,
+			&i.RebuildFallbackAllowed,
+			&i.WaitingReason,
+			&i.WaitingMessage,
+			&i.WaitingSince,
+			&i.CancelRequestedAt,
+			&i.TargetID,
+			&i.WakeKind,
+			&i.CapacityWaited,
+			&i.PhaseAttempts,
+			&i.MaxDispatchedAttempt,
+			&i.EnsureDispatched,
+			&i.WorkerVersion,
+			&i.WithdrawReason,
+			&i.WithdrawMessage,
+			&i.InstanceName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTenantSnapshotIDs = `-- name: ListTenantSnapshotIDs :many
 SELECT id FROM snapshots WHERE tenant_id = $1 ORDER BY id
 `

@@ -912,6 +912,9 @@ export const operations = {
       operationId: "rotateMyModelKey",
     },
   },
+  operations: {
+    list: { method: "get", path: "/operations", operationId: "listOperations" },
+  },
   plans: {
     list: { method: "get", path: "/plans", operationId: "listPlans" },
   },
@@ -956,6 +959,7 @@ export const operations = {
       path: "/platform/model-gateway-settings",
       operationId: "getModelGatewaySettings",
     },
+    getOverview: { method: "get", path: "/platform/overview", operationId: "getPlatformOverview" },
     getRelaySettings: {
       method: "get",
       path: "/platform/relay-settings",
@@ -1271,6 +1275,7 @@ export const operations = {
   },
   system: {
     getHealth: { method: "get", path: "/healthz", operationId: "getHealth" },
+    getStatus: { method: "get", path: "/system-status", operationId: "getSystemStatus" },
   },
   targets: {
     cordonNode: {

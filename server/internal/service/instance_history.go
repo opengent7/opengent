@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -12,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -136,6 +139,96 @@ func (s *InstanceService) ListEvents(ctx context.Context, instanceID string, typ
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list events of %s: %w", instanceID, err)
+	}
+	return page, nil
+}
+
+// OperationFilter 是租户操作列表（`GET /operations`）的筛选条件。
+type OperationFilter struct {
+	Status    string
+	ProjectID string
+	ActorType string
+}
+
+// Validate 校验枚举筛选值（生成的服务端不校验查询参数的枚举）。
+func (f OperationFilter) Validate() error {
+	switch f.Status {
+	case "", lifecycle.OpStatusPending, lifecycle.OpStatusRunning, lifecycle.OpStatusSucceeded, lifecycle.OpStatusFailed:
+	default:
+		return invalidArgument("status", errors.New("status must be pending, running, succeeded or failed"))
+	}
+	switch f.ActorType {
+	case "", audit.ActorUser, audit.ActorSystem:
+	default:
+		return invalidArgument("actor_type", errors.New("actor_type must be user or system"))
+	}
+	return nil
+}
+
+// ListTenantOperations 返回当前租户内的操作记录（`GET /operations`），按创建时间倒序：租户管理员看全部项目，
+// 项目管理员只看所管理的项目，其他角色 PERMISSION_DENIED。
+func (s *InstanceService) ListTenantOperations(ctx context.Context, f OperationFilter, pageSize int, pageToken string) (*OperationPage, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
+		return nil, err
+	}
+	if err := f.Validate(); err != nil {
+		return nil, err
+	}
+	cur, err := pagination.Decode(pageToken)
+	if err != nil {
+		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+	}
+	beforeAt, beforeID, err := cursorArgs(cur)
+	if err != nil {
+		return nil, err
+	}
+	size := pagination.PageSize(pageSize)
+	page := &OperationPage{Items: []OperationView{}}
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var projects []string // nil 表示租户管理员，不限项目
+		if authz.CanTenant(p, authz.InstanceListAll) != nil {
+			if projects, err = managedProjects(ctx, q, sc.TenantID, p); err != nil {
+				return err
+			}
+			if len(projects) == 0 {
+				return authz.CanTenant(p, authz.InstanceListAll)
+			}
+		}
+		if f.ProjectID != "" {
+			if err := projectVisible(ctx, q, sc.TenantID, f.ProjectID, p); err != nil {
+				return err
+			}
+			if projects != nil && !slices.Contains(projects, f.ProjectID) {
+				return errs.New(errs.CodePermissionDenied, "project admin role required")
+			}
+		}
+		rows, err := q.ListTenantOperationsPage(ctx, sqlc.ListTenantOperationsPageParams{
+			TenantID:        sc.TenantID,
+			Status:          optText(f.Status),
+			ProjectID:       optText(f.ProjectID),
+			ProjectIds:      projects,
+			ActorType:       optText(f.ActorType),
+			BeforeCreatedAt: beforeAt,
+			BeforeID:        beforeID,
+			PageLimit:       int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+		})
+		if err != nil {
+			return err
+		}
+		if len(rows) > size {
+			last := rows[size-1]
+			rows = rows[:size]
+			page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
+		}
+		page.Items = newTenantOperationViews(rows)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list operations in %s: %w", sc.TenantID, err)
 	}
 	return page, nil
 }

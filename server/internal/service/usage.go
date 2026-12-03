@@ -161,6 +161,7 @@ type DailyUsage struct {
 	WakeCount              float64
 	WakeDurationMS         float64
 	WakeDurationCount      int64
+	WakeFailedCount        int64
 }
 
 // MaxUsageDays 是每日用量一次最多返回的天数。
@@ -236,6 +237,7 @@ func (s *UsageService) Daily(ctx context.Context, days int, tz, projectID string
 			if i, ok := index[d.Day.Time.Format(time.DateOnly)]; ok {
 				out[i].WakeDurationMS = d.DurationMs
 				out[i].WakeDurationCount = d.SampleCount
+				out[i].WakeFailedCount = d.FailedCount
 			}
 		}
 		return nil

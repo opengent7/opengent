@@ -21,6 +21,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/system-status": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 租户概览的系统状态
+     * @description 租户管理员（含进入租户视图的超级管理员），带 `X-OpenGent-Tenant`。严格按当前租户边界汇总平台服务与本租户相关组件状态，供租户概览页展示（PRD §10.2.1）。
+     *     始终只返回隔离后的平台服务汇总项 `platform`（汇总数据库连通性与任务队列心跳，不在租户区暴露平台底层组件明细）及本租户相关的 `targets`（按节点心跳与目标校验计算）、
+     *     `model_gateway`（按部署开关与插件目录启动完整性检查）、`egress`（按本租户自有节点上报的防火墙健康状态）；平台底层基础设施组件明细由超级管理员专属的
+     *     `GET /platform/overview` 返回。不返回内部错误文本或地址。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户不存在或无权访问）。
+     */
+    get: operations["getSystemStatus"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/auth/sso-route": {
     parameters: {
       query?: never;
@@ -4150,6 +4174,31 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/operations": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 租户内的操作记录列表
+     * @description 列出当前租户内的生命周期操作，按创建时间倒序（游标分页），每条记录附带实例名称与项目 ID（需求文档 §10.2.1 "最近任务"）。
+     *     租户管理员查看全部项目，项目管理员只返回所管理的项目，其他角色 `PERMISSION_DENIED`。可按操作状态、项目与发起方类型筛选。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户或指定的 `project_id` 不存在 / 无权访问）、`INVALID_ARGUMENT`。
+     */
+    get: operations["listOperations"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/operations/{operation}": {
     parameters: {
       query?: never;
@@ -6480,6 +6529,30 @@ export interface paths {
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
      */
     post: operations["enterTenantView"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/overview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 平台概览统计与组件状态
+     * @description 超级管理员跨租户只读聚合统计（PRD §10.2.14）：返回全平台租户、项目、用户、实例状态与运行计算占用、执行目标与资源池就绪数、
+     *     近 `days` 天跨租户运行趋势与唤醒统计、实例与资源占用靠前的租户排行，以及平台底层组件状态明细（数据库、任务队列、隧道网关、
+     *     模型网关、对象存储、内置镜像仓库、镜像构建服务与平台资源池）。
+     *     只返回聚合统计与租户级概览数字，不含用户邮箱、会话或实例内容，不写跨租户列表查询审计。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    get: operations["getPlatformOverview"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -10597,6 +10670,12 @@ export interface components {
        * @description 当日有耗时数据的成功唤醒次数；为零时平均耗时未知
        */
       wake_duration_count: number;
+      /**
+       * Format: int64
+       * @description 当日结束且非用户取消（`status=failed` 且 `error_code<>CANCELLED`）的唤醒失败次数；缺省为 0
+       * @default 0
+       */
+      wake_failed_count: number;
     };
     DailyUsageList: {
       items: components["schemas"]["DailyUsage"][];
@@ -10687,9 +10766,108 @@ export interface components {
       secret_ids?: string[];
       agent_versions?: components["schemas"]["InstanceAgentVersions"];
     };
+    /**
+     * @description 组件或检查项状态：正常、降级、未启用（或未接入）、未知
+     * @enum {string}
+     */
+    SystemComponentStatus: "ok" | "degraded" | "disabled" | "unknown";
+    SystemStatusItem: {
+      /**
+       * @description 检查项标识：租户区 `GET /system-status` 始终返回 `platform`（平台服务汇总）及租户相关的 `targets`、`model_gateway`、`egress`；
+       *     平台区 `GET /platform/overview` 返回底层组件明细 `database`、`queue`、`tunnel`、`model_gateway`、`object_store`、`registry`、`image_build` 与 `pool_targets`。
+       * @enum {string}
+       */
+      key:
+        | "platform"
+        | "database"
+        | "queue"
+        | "tunnel"
+        | "model_gateway"
+        | "egress"
+        | "targets"
+        | "object_store"
+        | "registry"
+        | "image_build"
+        | "pool_targets";
+      status: components["schemas"]["SystemComponentStatus"];
+      /** @description 就绪数量（如 `targets` 或 `pool_targets` 的就绪执行目标数） */
+      ready_count?: number;
+      /** @description 总数量（如 `targets` 或 `pool_targets` 的执行目标总数） */
+      total_count?: number;
+    };
+    SystemStatus: {
+      /** @description 整体状态：任一已启用项为 `degraded` 时为 `degraded`，否则为 `ok` */
+      status: components["schemas"]["SystemComponentStatus"];
+      items: components["schemas"]["SystemStatusItem"][];
+      /** Format: date-time */
+      checked_at: string;
+    };
+    PlatformOverviewCounts: {
+      tenants_total: number;
+      tenants_active: number;
+      tenants_suspended: number;
+      tenants_deleting: number;
+      signup_requests_pending: number;
+      projects_total: number;
+      projects_active: number;
+      users_total: number;
+      users_active: number;
+    };
+    PlatformOverviewInstances: {
+      total: number;
+      by_state: {
+        [key: string]: number;
+      };
+      /** Format: int64 */
+      running_cpu_millis: number;
+      /** Format: int64 */
+      running_memory_bytes: number;
+    };
+    PlatformOverviewTargets: {
+      tenant_targets_total: number;
+      tenant_targets_ready: number;
+      tenant_nodes_total: number;
+      tenant_nodes_ready: number;
+      pool_targets_total: number;
+      pool_targets_ready: number;
+      pool_nodes_total: number;
+      pool_nodes_ready: number;
+    };
+    PlatformOverviewImageBuilds: {
+      active: number;
+      failed_24h: number;
+    };
+    PlatformTenantUsageSummary: {
+      id: string;
+      slug: string;
+      name: string;
+      /** @enum {string} */
+      status: "active" | "suspended" | "deleting";
+      projects_count: number;
+      instances_total: number;
+      running_instances: number;
+      /** Format: int64 */
+      running_cpu_millis: number;
+      /** Format: int64 */
+      running_memory_bytes: number;
+      /** Format: date-time */
+      created_at: string;
+    };
+    PlatformOverview: {
+      counts: components["schemas"]["PlatformOverviewCounts"];
+      instances: components["schemas"]["PlatformOverviewInstances"];
+      targets: components["schemas"]["PlatformOverviewTargets"];
+      image_builds: components["schemas"]["PlatformOverviewImageBuilds"];
+      daily: components["schemas"]["DailyUsage"][];
+      top_tenants: components["schemas"]["PlatformTenantUsageSummary"][];
+      system_status: components["schemas"]["SystemStatus"];
+    };
     Operation: {
       id: string;
+      project_id?: string;
       instance_id: string;
+      /** @description 实例名称（`listOperations` 列表返回） */
+      instance_name?: string;
       /** @enum {string} */
       type:
         | "create"
@@ -14822,6 +15000,58 @@ export interface operations {
         };
       };
       503: components["responses"]["Error"];
+    };
+  };
+  getSystemStatus: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 系统状态 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "status": "ok",
+           *       "checked_at": "2026-12-02T08:00:00Z",
+           *       "items": [
+           *         {
+           *           "key": "platform",
+           *           "status": "ok"
+           *         },
+           *         {
+           *           "key": "targets",
+           *           "status": "ok",
+           *           "ready_count": 2,
+           *           "total_count": 2
+           *         },
+           *         {
+           *           "key": "model_gateway",
+           *           "status": "ok"
+           *         },
+           *         {
+           *           "key": "egress",
+           *           "status": "ok"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["SystemStatus"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   getSSORoute: {
@@ -23500,6 +23730,62 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  listOperations: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+        status?: "pending" | "running" | "succeeded" | "failed";
+        project_id?: string;
+        /** @description 发起方筛选：`user` 人工发起（含服务账号），`system` 系统自动发起（空闲休眠、回收等） */
+        actor_type?: "user" | "system";
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 操作列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "op_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "instance_name": "my-backend-dev",
+           *           "type": "wake",
+           *           "status": "succeeded",
+           *           "actor_type": "user",
+           *           "requested_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "error_code": "",
+           *           "error_message": "",
+           *           "created_at": "2026-10-12T08:00:00Z",
+           *           "started_at": "2026-10-12T08:00:01Z",
+           *           "finished_at": "2026-10-12T08:00:12Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["OperationList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
   getOperation: {
     parameters: {
       query?: never;
@@ -29512,7 +29798,8 @@ export interface operations {
            *           "storage_gib_hours": 480,
            *           "wake_count": 3,
            *           "wake_duration_ms": 18900,
-           *           "wake_duration_count": 3
+           *           "wake_duration_count": 3,
+           *           "wake_failed_count": 0
            *         }
            *       ]
            *     }
@@ -29681,6 +29968,146 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  getPlatformOverview: {
+    parameters: {
+      query?: {
+        /**
+         * @description 每日运行趋势统计的最近自然日数（含今天，按 `tz` 划分）
+         * @example 7
+         */
+        days?: number;
+        /**
+         * @description IANA 时区名，决定每日汇总的日期边界
+         * @example Asia/Shanghai
+         */
+        tz?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 平台概览 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "counts": {
+           *         "tenants_total": 2,
+           *         "tenants_active": 1,
+           *         "tenants_suspended": 1,
+           *         "tenants_deleting": 0,
+           *         "signup_requests_pending": 1,
+           *         "projects_total": 3,
+           *         "projects_active": 3,
+           *         "users_total": 8,
+           *         "users_active": 7
+           *       },
+           *       "instances": {
+           *         "total": 5,
+           *         "by_state": {
+           *           "running": 2,
+           *           "hibernated": 2,
+           *           "stopped": 1
+           *         },
+           *         "running_cpu_millis": 4000,
+           *         "running_memory_bytes": 8589934592
+           *       },
+           *       "targets": {
+           *         "tenant_targets_total": 2,
+           *         "tenant_targets_ready": 2,
+           *         "tenant_nodes_total": 3,
+           *         "tenant_nodes_ready": 3,
+           *         "pool_targets_total": 1,
+           *         "pool_targets_ready": 1,
+           *         "pool_nodes_total": 2,
+           *         "pool_nodes_ready": 2
+           *       },
+           *       "image_builds": {
+           *         "active": 0,
+           *         "failed_24h": 0
+           *       },
+           *       "daily": [
+           *         {
+           *           "date": "2026-12-02",
+           *           "instance_running_seconds": 14400,
+           *           "vcpu_seconds": 28800,
+           *           "memory_gib_seconds": 57600,
+           *           "storage_gib_hours": 120,
+           *           "wake_count": 4,
+           *           "wake_duration_ms": 6200,
+           *           "wake_duration_count": 4,
+           *           "wake_failed_count": 0
+           *         }
+           *       ],
+           *       "top_tenants": [
+           *         {
+           *           "id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "slug": "acme",
+           *           "name": "Acme",
+           *           "status": "active",
+           *           "projects_count": 2,
+           *           "instances_total": 4,
+           *           "running_instances": 2,
+           *           "running_cpu_millis": 4000,
+           *           "running_memory_bytes": 8589934592,
+           *           "created_at": "2026-10-10T08:00:00Z"
+           *         }
+           *       ],
+           *       "system_status": {
+           *         "status": "ok",
+           *         "checked_at": "2026-12-02T08:00:00Z",
+           *         "items": [
+           *           {
+           *             "key": "database",
+           *             "status": "ok"
+           *           },
+           *           {
+           *             "key": "queue",
+           *             "status": "ok"
+           *           },
+           *           {
+           *             "key": "tunnel",
+           *             "status": "ok"
+           *           },
+           *           {
+           *             "key": "model_gateway",
+           *             "status": "ok"
+           *           },
+           *           {
+           *             "key": "object_store",
+           *             "status": "ok"
+           *           },
+           *           {
+           *             "key": "registry",
+           *             "status": "ok"
+           *           },
+           *           {
+           *             "key": "image_build",
+           *             "status": "ok"
+           *           },
+           *           {
+           *             "key": "pool_targets",
+           *             "status": "ok",
+           *             "ready_count": 1,
+           *             "total_count": 1
+           *           }
+           *         ]
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["PlatformOverview"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
     };
   };
   listPlatformProjects: {

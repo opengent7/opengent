@@ -852,9 +852,13 @@ type Querier interface {
 	// scope: platform 超级管理员查看平台模型网关插件目录与跨租户连接计数。
 	// 超级管理员的平台目录（平台作用域）：每个插件的平台状态、租户默认值，以及有该插件连接的租户数（禁止前评估影响）。
 	ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPlatformModelGatewayPluginsRow, error)
+	// scope: platform 平台概览：跨租户与资源池的节点心跳与封锁状态。
+	ListPlatformNodeHealthRows(ctx context.Context) ([]ListPlatformNodeHealthRowsRow, error)
 	// scope: platform 超级管理员分页查看跨租户项目列表。
 	// 跨租户项目列表（平台作用域）；tenant_id / q 为空表示不过滤；q 已转义 LIKE 通配符。
 	ListPlatformProjects(ctx context.Context, arg ListPlatformProjectsParams) ([]ListPlatformProjectsRow, error)
+	// scope: platform 平台概览：跨租户与资源池的执行目标状态输入（配合 domain 层计算就绪状态）。
+	ListPlatformTargetHealthRows(ctx context.Context) ([]ListPlatformTargetHealthRowsRow, error)
 	// scope: platform 超级管理员跨租户列出平台用户及其所属租户。
 	// 跨租户用户列表（平台作用域），附带所属租户；q 已转义 LIKE 通配符。
 	ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error)
@@ -961,6 +965,9 @@ type Querier interface {
 	ListTenantModelGatewayPlugins(ctx context.Context, tenantID string) ([]ListTenantModelGatewayPluginsRow, error)
 	// 租户已配置的模型供应商类型（启用 ACP Agent 时提示缺少所需供应商）。
 	ListTenantModelProviderTypes(ctx context.Context, tenantID string) ([]string, error)
+	// 租户的操作记录列表（GET /operations），最新的在前，按 (created_at, id) 倒序游标分页；附带实例名称。
+	// project_ids 非空时限制在指定项目集合内（项目管理员）。
+	ListTenantOperationsPage(ctx context.Context, arg ListTenantOperationsPageParams) ([]ListTenantOperationsPageRow, error)
 	// 租户内全部租户级与项目级密钥，以及调用者本人的成员级密钥（租户管理员视图；可见性过滤在 service 层）。
 	// 模型网关用途的密钥（purpose <> 'general'）只经模型网关接口维护，不出现在这里。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
@@ -1134,6 +1141,20 @@ type Querier interface {
 	PinInstanceRecovery(ctx context.Context, arg PinInstanceRecoveryParams) (int64, error)
 	// 首次发送停止指令时固定宽限时间，重试与等待共用同一值。
 	PinOperationStopGrace(ctx context.Context, arg PinOperationStopGraceParams) (pgtype.Int4, error)
+	// scope: platform 平台概览：跨租户（不含系统租户）按状态统计实例数，不含已清除实例。
+	PlatformCountInstancesByState(ctx context.Context) ([]PlatformCountInstancesByStateRow, error)
+	// scope: platform 平台概览：跨租户（不含系统租户）按时区汇总每日用量。
+	PlatformDailyUsage(ctx context.Context, arg PlatformDailyUsageParams) ([]PlatformDailyUsageRow, error)
+	// scope: platform 平台概览：跨租户（不含系统租户）按时区汇总每日唤醒耗时与非取消失败数。
+	PlatformDailyWakeDuration(ctx context.Context, arg PlatformDailyWakeDurationParams) ([]PlatformDailyWakeDurationRow, error)
+	// scope: platform 平台概览统计进行中与近 24 小时失败的自定义镜像构建数。
+	PlatformImageBuildSummary(ctx context.Context, failedSince pgtype.Timestamptz) (PlatformImageBuildSummaryRow, error)
+	// scope: platform 平台概览基础计数：租户（不含系统租户）、待审批注册申请、项目与人类用户。
+	PlatformOverviewCounts(ctx context.Context) (PlatformOverviewCountsRow, error)
+	// scope: platform 平台概览：跨租户（不含系统租户）运行中实例的 CPU 与内存占用合计。
+	PlatformRunningInstanceResources(ctx context.Context, runningStates []string) (PlatformRunningInstanceResourcesRow, error)
+	// scope: platform 平台概览：按运行中实例数、实例总数与创建时间排序的前 N 个租户及其资源占用。
+	PlatformTopTenants(ctx context.Context, arg PlatformTopTenantsParams) ([]PlatformTopTenantsRow, error)
 	// 各插件已发布版本的版本号。
 	PluginVersionNumbers(ctx context.Context, tenantID string) ([]PluginVersionNumbersRow, error)
 	// scope: platform 定期清理过期的出站拦截记录。

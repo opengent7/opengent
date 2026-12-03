@@ -8,13 +8,30 @@
     "instances": "实例",
     "instancesBreakdown": "运行 {running} · 休眠 {hibernated} · 停止 {stopped}",
     "resources": "运行中占用",
-    "memory": "内存 {memory}"
+    "memory": "内存 {memory}",
+    "capabilities": "能力与工具",
+    "capabilitiesActive": "已启用 {active}"
   },
   "trend": {
-    "title": "近 7 天运行时长",
+    "title": "近 {days} 天运行时长",
     "description": "每天全部实例的运行小时数。",
-    "today": "今天已唤醒 {wakes} 次 · 近 7 天平均唤醒 {average} 秒",
+    "rangeLabel": "趋势时间范围",
+    "ranges": {
+      "7": "7 天",
+      "30": "30 天"
+    },
+    "today": "今天已唤醒 {wakes} 次 · 近 {days} 天平均唤醒 {average} 秒 · 唤醒成功率 {rate}",
     "hours": "运行小时"
+  },
+  "stateBreakdown": {
+    "title": "实例状态分布",
+    "description": "当前租户全部实例的状态占比。",
+    "empty": "还没有实例。",
+    "running": "运行中",
+    "hibernated": "已休眠",
+    "stopped": "已停止",
+    "failed": "失败 / 不可用",
+    "other": "其他"
   },
   "capacity": {
     "title": "各机器容量",
@@ -22,6 +39,24 @@
     "cpu": "CPU %",
     "memory": "内存 %",
     "empty": "还没有节点。"
+  },
+  "systemStatus": {
+    "title": "系统状态",
+    "description": "平台服务与本租户组件的运行状态。",
+    "readyCount": "{ready} / {total} 就绪",
+    "items": {
+      "platform": "平台服务",
+      "database": "数据库",
+      "queue": "任务队列",
+      "tunnel": "隧道接入",
+      "targets": "执行目标",
+      "model_gateway": "模型网关",
+      "egress": "出站网络防护",
+      "object_store": "对象存储",
+      "registry": "镜像仓库",
+      "image_build": "镜像构建服务",
+      "pool_targets": "平台资源池"
+    }
   },
   "alerts": {
     "title": "告警",
@@ -32,5 +67,22 @@
     "failedInstances": "{count} 个实例失败或不可用",
     "pendingDeletion": "{count} 个实例待删除",
     "pendingEgress": "{count} 个出站申请待审批"
+  },
+  "feeds": {
+    "tasks": "最近任务",
+    "taskScope": {
+      "label": "任务范围",
+      "user": "人工",
+      "all": "全部"
+    },
+    "capabilities": "最近更新的 Skill / MCP / 插件",
+    "activity": "最新动态",
+    "viewAll": "查看全部",
+    "empty": "暂无记录。",
+    "kind": {
+      "skill": "Skill",
+      "mcp": "MCP 服务",
+      "plugin": "Agent 插件"
+    }
   }
 }

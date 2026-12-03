@@ -96,6 +96,8 @@ tags:
     description: 平台资源池分配（超级管理员）
   - name: llm-usage
     description: LLM 用量与估算费用（模型请求账本，M6 L 阶段 3）
+  - name: operations
+    description: 租户内的生命周期操作列表
 paths:
   /healthz:
     get:
@@ -118,6 +120,47 @@ paths:
                     type: string
                     example: ok
         "503":
+          $ref: "#/components/responses/Error"
+
+  /system-status:
+    get:
+      operationId: getSystemStatus
+      tags: [system]
+      summary: 租户概览的系统状态
+      description: |
+        租户管理员（含进入租户视图的超级管理员），带 `X-OpenGent-Tenant`。严格按当前租户边界汇总平台服务与本租户相关组件状态，供租户概览页展示（PRD §10.2.1）。
+        始终只返回隔离后的平台服务汇总项 `platform`（汇总数据库连通性与任务队列心跳，不在租户区暴露平台底层组件明细）及本租户相关的 `targets`（按节点心跳与目标校验计算）、
+        `model_gateway`（按部署开关与插件目录启动完整性检查）、`egress`（按本租户自有节点上报的防火墙健康状态）；平台底层基础设施组件明细由超级管理员专属的
+        `GET /platform/overview` 返回。不返回内部错误文本或地址。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户不存在或无权访问）。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+      responses:
+        "200":
+          description: 系统状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemStatus"
+              example:
+                status: ok
+                checked_at: "2026-12-02T08:00:00Z"
+                items:
+                  - key: platform
+                    status: ok
+                  - key: targets
+                    status: ok
+                    ready_count: 2
+                    total_count: 2
+                  - key: model_gateway
+                    status: ok
+                  - key: egress
+                    status: ok
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
 
   /auth/sso-route:
@@ -8106,6 +8149,70 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /operations:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listOperations
+      tags: [operations]
+      summary: 租户内的操作记录列表
+      description: |
+        列出当前租户内的生命周期操作，按创建时间倒序（游标分页），每条记录附带实例名称与项目 ID（需求文档 §10.2.1 "最近任务"）。
+        租户管理员查看全部项目，项目管理员只返回所管理的项目，其他角色 `PERMISSION_DENIED`。可按操作状态、项目与发起方类型筛选。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户或指定的 `project_id` 不存在 / 无权访问）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, running, succeeded, failed]
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+        - name: actor_type
+          in: query
+          required: false
+          description: 发起方筛选：`user` 人工发起（含服务账号），`system` 系统自动发起（空闲休眠、回收等）
+          schema:
+            type: string
+            enum: [user, system]
+      responses:
+        "200":
+          description: 操作列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationList"
+              example:
+                items:
+                  - id: op_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    instance_name: my-backend-dev
+                    type: wake
+                    status: succeeded
+                    actor_type: user
+                    requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    error_code: ""
+                    error_message: ""
+                    created_at: "2026-10-12T08:00:00Z"
+                    started_at: "2026-10-12T08:00:01Z"
+                    finished_at: "2026-10-12T08:00:12Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /operations/{operation}:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -13155,6 +13262,7 @@ paths:
                     wake_count: 3
                     wake_duration_ms: 18900
                     wake_duration_count: 3
+                    wake_failed_count: 0
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -13291,6 +13399,125 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+
+  /platform/overview:
+    get:
+      operationId: getPlatformOverview
+      tags: [platform]
+      summary: 平台概览统计与组件状态
+      description: |
+        超级管理员跨租户只读聚合统计（PRD §10.2.14）：返回全平台租户、项目、用户、实例状态与运行计算占用、执行目标与资源池就绪数、
+        近 `days` 天跨租户运行趋势与唤醒统计、实例与资源占用靠前的租户排行，以及平台底层组件状态明细（数据库、任务队列、隧道网关、
+        模型网关、对象存储、内置镜像仓库、镜像构建服务与平台资源池）。
+        只返回聚合统计与租户级概览数字，不含用户邮箱、会话或实例内容，不写跨租户列表查询审计。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: days
+          in: query
+          required: false
+          description: 每日运行趋势统计的最近自然日数（含今天，按 `tz` 划分）
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 90
+            default: 7
+          example: 7
+        - name: tz
+          in: query
+          required: false
+          description: IANA 时区名，决定每日汇总的日期边界
+          schema:
+            type: string
+            maxLength: 64
+            default: UTC
+          example: Asia/Shanghai
+      responses:
+        "200":
+          description: 平台概览
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformOverview"
+              example:
+                counts:
+                  tenants_total: 2
+                  tenants_active: 1
+                  tenants_suspended: 1
+                  tenants_deleting: 0
+                  signup_requests_pending: 1
+                  projects_total: 3
+                  projects_active: 3
+                  users_total: 8
+                  users_active: 7
+                instances:
+                  total: 5
+                  by_state:
+                    running: 2
+                    hibernated: 2
+                    stopped: 1
+                  running_cpu_millis: 4000
+                  running_memory_bytes: 8589934592
+                targets:
+                  tenant_targets_total: 2
+                  tenant_targets_ready: 2
+                  tenant_nodes_total: 3
+                  tenant_nodes_ready: 3
+                  pool_targets_total: 1
+                  pool_targets_ready: 1
+                  pool_nodes_total: 2
+                  pool_nodes_ready: 2
+                image_builds:
+                  active: 0
+                  failed_24h: 0
+                daily:
+                  - date: "2026-12-02"
+                    instance_running_seconds: 14400
+                    vcpu_seconds: 28800
+                    memory_gib_seconds: 57600
+                    storage_gib_hours: 120
+                    wake_count: 4
+                    wake_duration_ms: 6200
+                    wake_duration_count: 4
+                    wake_failed_count: 0
+                top_tenants:
+                  - id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    slug: acme
+                    name: Acme
+                    status: active
+                    projects_count: 2
+                    instances_total: 4
+                    running_instances: 2
+                    running_cpu_millis: 4000
+                    running_memory_bytes: 8589934592
+                    created_at: "2026-10-10T08:00:00Z"
+                system_status:
+                  status: ok
+                  checked_at: "2026-12-02T08:00:00Z"
+                  items:
+                    - key: database
+                      status: ok
+                    - key: queue
+                      status: ok
+                    - key: tunnel
+                      status: ok
+                    - key: model_gateway
+                      status: ok
+                    - key: object_store
+                      status: ok
+                    - key: registry
+                      status: ok
+                    - key: image_build
+                      status: ok
+                    - key: pool_targets
+                      status: ok
+                      ready_count: 1
+                      total_count: 1
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
           $ref: "#/components/responses/Error"
 
   /platform/projects:
@@ -20862,6 +21089,12 @@ components:
           format: int64
           minimum: 0
           description: 当日有耗时数据的成功唤醒次数；为零时平均耗时未知
+        wake_failed_count:
+          type: integer
+          format: int64
+          minimum: 0
+          default: 0
+          description: 当日结束且非用户取消（`status=failed` 且 `error_code<>CANCELLED`）的唤醒失败次数；缺省为 0
     DailyUsageList:
       type: object
       required: [items]
@@ -21005,14 +21238,200 @@ components:
             type: string
         agent_versions:
           $ref: "#/components/schemas/InstanceAgentVersions"
+    SystemComponentStatus:
+      type: string
+      enum: [ok, degraded, disabled, unknown]
+      description: 组件或检查项状态：正常、降级、未启用（或未接入）、未知
+    SystemStatusItem:
+      type: object
+      required: [key, status]
+      properties:
+        key:
+          type: string
+          enum: [platform, database, queue, tunnel, model_gateway, egress, targets, object_store, registry, image_build, pool_targets]
+          description: |
+            检查项标识：租户区 `GET /system-status` 始终返回 `platform`（平台服务汇总）及租户相关的 `targets`、`model_gateway`、`egress`；
+            平台区 `GET /platform/overview` 返回底层组件明细 `database`、`queue`、`tunnel`、`model_gateway`、`object_store`、`registry`、`image_build` 与 `pool_targets`。
+        status:
+          $ref: "#/components/schemas/SystemComponentStatus"
+        ready_count:
+          type: integer
+          minimum: 0
+          description: 就绪数量（如 `targets` 或 `pool_targets` 的就绪执行目标数）
+        total_count:
+          type: integer
+          minimum: 0
+          description: 总数量（如 `targets` 或 `pool_targets` 的执行目标总数）
+    SystemStatus:
+      type: object
+      required: [status, items, checked_at]
+      properties:
+        status:
+          $ref: "#/components/schemas/SystemComponentStatus"
+          description: 整体状态：任一已启用项为 `degraded` 时为 `degraded`，否则为 `ok`
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SystemStatusItem"
+        checked_at:
+          type: string
+          format: date-time
+    PlatformOverviewCounts:
+      type: object
+      required: [tenants_total, tenants_active, tenants_suspended, tenants_deleting, signup_requests_pending, projects_total, projects_active, users_total, users_active]
+      properties:
+        tenants_total:
+          type: integer
+          minimum: 0
+        tenants_active:
+          type: integer
+          minimum: 0
+        tenants_suspended:
+          type: integer
+          minimum: 0
+        tenants_deleting:
+          type: integer
+          minimum: 0
+        signup_requests_pending:
+          type: integer
+          minimum: 0
+        projects_total:
+          type: integer
+          minimum: 0
+        projects_active:
+          type: integer
+          minimum: 0
+        users_total:
+          type: integer
+          minimum: 0
+        users_active:
+          type: integer
+          minimum: 0
+    PlatformOverviewInstances:
+      type: object
+      required: [total, by_state, running_cpu_millis, running_memory_bytes]
+      properties:
+        total:
+          type: integer
+          minimum: 0
+        by_state:
+          type: object
+          additionalProperties:
+            type: integer
+        running_cpu_millis:
+          type: integer
+          format: int64
+          minimum: 0
+        running_memory_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+    PlatformOverviewTargets:
+      type: object
+      required: [tenant_targets_total, tenant_targets_ready, tenant_nodes_total, tenant_nodes_ready, pool_targets_total, pool_targets_ready, pool_nodes_total, pool_nodes_ready]
+      properties:
+        tenant_targets_total:
+          type: integer
+          minimum: 0
+        tenant_targets_ready:
+          type: integer
+          minimum: 0
+        tenant_nodes_total:
+          type: integer
+          minimum: 0
+        tenant_nodes_ready:
+          type: integer
+          minimum: 0
+        pool_targets_total:
+          type: integer
+          minimum: 0
+        pool_targets_ready:
+          type: integer
+          minimum: 0
+        pool_nodes_total:
+          type: integer
+          minimum: 0
+        pool_nodes_ready:
+          type: integer
+          minimum: 0
+    PlatformOverviewImageBuilds:
+      type: object
+      required: [active, failed_24h]
+      properties:
+        active:
+          type: integer
+          minimum: 0
+        failed_24h:
+          type: integer
+          minimum: 0
+    PlatformTenantUsageSummary:
+      type: object
+      required: [id, slug, name, status, projects_count, instances_total, running_instances, running_cpu_millis, running_memory_bytes, created_at]
+      properties:
+        id:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [active, suspended, deleting]
+        projects_count:
+          type: integer
+          minimum: 0
+        instances_total:
+          type: integer
+          minimum: 0
+        running_instances:
+          type: integer
+          minimum: 0
+        running_cpu_millis:
+          type: integer
+          format: int64
+          minimum: 0
+        running_memory_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+    PlatformOverview:
+      type: object
+      required: [counts, instances, targets, image_builds, daily, top_tenants, system_status]
+      properties:
+        counts:
+          $ref: "#/components/schemas/PlatformOverviewCounts"
+        instances:
+          $ref: "#/components/schemas/PlatformOverviewInstances"
+        targets:
+          $ref: "#/components/schemas/PlatformOverviewTargets"
+        image_builds:
+          $ref: "#/components/schemas/PlatformOverviewImageBuilds"
+        daily:
+          type: array
+          items:
+            $ref: "#/components/schemas/DailyUsage"
+        top_tenants:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformTenantUsageSummary"
+        system_status:
+          $ref: "#/components/schemas/SystemStatus"
     Operation:
       type: object
       required: [id, instance_id, type, status, error_code, error_message, created_at]
       properties:
         id:
           type: string
+        project_id:
+          type: string
         instance_id:
           type: string
+        instance_name:
+          type: string
+          description: 实例名称（`listOperations` 列表返回）
         type:
           type: string
           enum: [create, start, stop, delete, purge, undelete, retry, hibernate, wake, restart, keep_awake, snapshot, rebuild, reclaim, restore]

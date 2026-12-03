@@ -6,12 +6,18 @@ import { tenantKeys } from "~/features/tenants/api";
 import { meKeys } from "~/features/auth/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
+/** 平台概览趋势范围。 */
+export type PlatformTrendDays = 7 | 30;
+
 /** 平台区（超级管理员）的 query key：不属于任何租户，以 platform 开头。 */
 export const platformKeys = {
   all: ["platform"] as const,
+  overview: (tz: string, days: PlatformTrendDays) =>
+    [...platformKeys.all, "overview", { tz, days }] as const,
   tenants: () => [...platformKeys.all, "tenants"] as const,
   tenantPage: (cursor?: string) => [...platformKeys.tenants(), "page", cursor ?? ""] as const,
   tenantOverview: () => [...platformKeys.tenants(), "overview"] as const,
+  suspendedTenants: () => [...platformKeys.tenants(), "suspended"] as const,
   plans: () => [...platformKeys.all, "plans"] as const,
   poolGrants: () => [...platformKeys.all, "pool-grants"] as const,
   projects: (f: object) => [...platformKeys.all, "projects", f] as const,
@@ -37,6 +43,24 @@ export const tenantPageQuery = (cursor?: string) =>
     queryKey: platformKeys.tenantPage(cursor),
     queryFn: () => api.tenants.list({ query: { page_size: 50, page_token: cursor } }),
     placeholderData: keepPreviousData,
+  });
+
+/** 超级管理员平台概览：跨租户聚合统计、每日趋势、租户排行与底层组件状态（只读聚合，不写跨租户列表审计）。 */
+export const platformOverviewQuery = (tz: string, days: PlatformTrendDays = 7) =>
+  queryOptions({
+    queryKey: platformKeys.overview(tz, days),
+    queryFn: () => api.platform.getOverview({ query: { days, tz } }),
+    refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
+  });
+
+/** 已暂停租户列表（前 20 个），用于在平台概览告警中列出具体暂停租户名称。 */
+export const suspendedTenantsQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.suspendedTenants(),
+    queryFn: () =>
+      api.tenants.list({ query: { page_size: 20, status: "suspended", include_total: true } }),
+    staleTime: 30_000,
   });
 
 /** 平台概览的租户统计：总数、启用数与停用中的租户（前 20 个），不拉取全部租户。 */

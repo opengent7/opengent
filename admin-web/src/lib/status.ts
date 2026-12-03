@@ -251,6 +251,18 @@ export const STATUS_STYLES = {
     succeeded: { tone: "success", icon: CircleCheckIcon },
     failed: { tone: "error", icon: CircleXIcon },
   },
+  systemComponent: {
+    ok: { tone: "success", icon: CircleCheckIcon },
+    degraded: { tone: "warning", icon: CircleAlertIcon },
+    disabled: { tone: "neutral", icon: CircleMinusIcon },
+    unknown: { tone: "neutral", icon: CircleDashedIcon },
+  },
+  runtime: {
+    testing: { tone: "info", icon: CircleDashedIcon },
+    published: { tone: "success", icon: CircleCheckIcon },
+    deprecated: { tone: "warning", icon: CircleMinusIcon },
+    blocked: { tone: "error", icon: CircleXIcon },
+  },
 } as const satisfies Record<string, Record<string, StatusStyle>>;
 
 export type StatusKind = keyof typeof STATUS_STYLES;

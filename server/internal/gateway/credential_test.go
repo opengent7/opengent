@@ -445,13 +445,7 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 			want:   want{code: 502, status: "failed", errorClass: "upstream_unreachable", provider: "mdp_1", path: "responses", protocol: "responses"},
 		},
 		{
-			name: "client abort",
-			upstream: func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = io.WriteString(w, "data: first\n\n")
-				w.(http.Flusher).Flush()
-				<-r.Context().Done()
-			},
+			name:  "client abort",
 			abort: true,
 			path:  "/p/mdp_1/v1/messages",
 			want:  want{code: 200, status: "aborted", errorClass: "client_aborted", provider: "mdp_1", path: "messages", bytesIn: int64(len(prompt)), minBytesOut: 1, aborted: true, protocol: "anthropic", firstByte: true},
@@ -479,13 +473,26 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			// 流式中断用例保持上游流不返回，直到网关写完账本事件：若上游在收到 TLS close_notify 后立即正常返回，
+			// httptest.NewTLSServer 会在客户端连接关闭前写出 0\r\n\r\n 结束块，使 ReverseProxy 误判为完整响应。
+			hold := make(chan struct{})
+			var closeHold sync.Once
+			releaseUpstream := func() { closeHold.Do(func() { close(hold) }) }
 			handler := tc.upstream
-			if handler == nil {
+			if tc.abort {
+				handler = func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "data: first\n\n")
+					w.(http.Flusher).Flush()
+					<-hold
+				}
+			} else if handler == nil {
 				handler = func(http.ResponseWriter, *http.Request) { t.Error("upstream must not be called") }
 			}
 			upstream := httptest.NewTLSServer(http.HandlerFunc(handler))
-			defer upstream.Close()
+			t.Cleanup(upstream.Close)
 			e := newCredEnv(t, upstream, true)
+			t.Cleanup(releaseUpstream)
 			if tc.closed {
 				upstream.Close()
 			}
@@ -523,6 +530,7 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("no model request event")
 			}
+			releaseUpstream()
 			w := tc.want
 			if ev.StatusCode != w.code || ev.Status != w.status || ev.ErrorClass != w.errorClass || ev.ProviderID != w.provider ||
 				ev.ProtocolPath != w.path || ev.Method != http.MethodPost || ev.ClientAborted != w.aborted ||

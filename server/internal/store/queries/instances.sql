@@ -702,6 +702,22 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id'
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg('page_limit');
 
+-- name: ListTenantOperationsPage :many
+-- 租户的操作记录列表（GET /operations），最新的在前，按 (created_at, id) 倒序游标分页；附带实例名称。
+-- project_ids 非空时限制在指定项目集合内（项目管理员）。
+SELECT o.*, i.name AS instance_name
+FROM operations o
+JOIN agent_instances i ON i.tenant_id = o.tenant_id AND i.id = o.instance_id
+WHERE o.tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.narg('status')::text IS NULL OR o.status = sqlc.narg('status'))
+  AND (sqlc.narg('project_id')::text IS NULL OR o.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('project_ids')::text[] IS NULL OR o.project_id = ANY(sqlc.narg('project_ids')::text[]))
+  AND (sqlc.narg('actor_type')::text IS NULL OR o.actor_type = sqlc.narg('actor_type'))
+  AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+       OR (o.created_at, o.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+ORDER BY o.created_at DESC, o.id DESC
+LIMIT sqlc.arg('page_limit');
+
 -- name: SetInstanceAgentVersions :one
 -- 成员为自己的实例选择的 Agent 版本（第 249 项，{"claude-code": "2.1.300"}）。
 UPDATE agent_instances SET agent_versions = sqlc.arg('agent_versions'), updated_at = now()

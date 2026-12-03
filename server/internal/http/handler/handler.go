@@ -85,6 +85,7 @@ type TenantService interface {
 
 // PlatformService 是平台管理接口依赖的用例（超级管理员）。
 type PlatformService interface {
+	Overview(ctx context.Context, days int, tz string, now time.Time) (*service.PlatformOverviewView, error)
 	Settings(ctx context.Context) (*service.SystemSettings, error)
 	UpdateSettings(ctx context.Context, in service.SystemSettingsUpdate) (*service.SystemSettings, error)
 	GetImageBuildSettings(ctx context.Context) (domain.ImageBuildSettings, error)
@@ -282,6 +283,8 @@ type API struct {
 	Registry         RegistryService
 	Usage            UsageService
 	LLMUsage         LLMUsageService
+	// SystemStatus 是租户概览的系统状态汇总。
+	SystemStatus SystemStatusService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。
 	PublicURL string
 	// Clock 用于计算令牌剩余有效期。

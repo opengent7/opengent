@@ -452,7 +452,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 	}
 	logPluginIntegrityFailures(logger, pluginCatalog)
-	modelGateway.WithPluginIntegrityFailures(catalog.IntegrityFailures(pluginCatalog)).WithPluginCatalog(pluginCatalog).
+	pluginIntegrityFailures := catalog.IntegrityFailures(pluginCatalog)
+	modelGateway.WithPluginIntegrityFailures(pluginIntegrityFailures).WithPluginCatalog(pluginCatalog).
 		WithBundledBackends(cfg.ModelGateway.BundledSub2APIURLs)
 	lc, err := buildLifecycle(cfg, db, ca, rec, instanceConfig, instanceTunnels.BootstrapEnv, logger)
 	if err != nil {
@@ -640,6 +641,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Translator:    tr,
 		Targets:       targets,
 		Instances:     instances,
+		SystemStatus:  service.NewSystemStatusService(db, lc.Runner, targets, service.SystemStatusConfig{ModelGatewayEnabled: cfg.ModelGateway.Enabled, ModelGatewayDegraded: len(pluginIntegrityFailures) > 0}),
 
 		ModelProviders:    providers,
 		ModelGateway:      modelGateway,
@@ -661,6 +663,15 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
 			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain, RelayAvailable: install.RelayAvailable(),
 			SandboxDrivers: slices.Sorted(maps.Keys(lc.Sandboxes.Drivers)),
+		}).SetComponentStatus(service.PlatformComponentConfig{
+			DB:                   db,
+			Queue:                lc.Runner,
+			TunnelConfigured:     ca != nil && install.HubAddr != "",
+			ModelGatewayEnabled:  cfg.ModelGateway.Enabled,
+			ModelGatewayDegraded: len(pluginIntegrityFailures) > 0,
+			ObjectStoreEnabled:   cfg.ObjectStore.Enabled(),
+			RegistryEnabled:      registrySvc.Enabled(),
+			ImageBuildEnabled:    buildOn,
 		}),
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
