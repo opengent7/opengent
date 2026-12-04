@@ -1,14 +1,8 @@
 import { useTranslation } from "react-i18next";
 
+import { HelpTip } from "~/components/HelpTip";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
@@ -46,7 +40,10 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
         <CardContent>
           <FieldGroup>
             <Field>
-              <FieldLabel>{t("platform:imageBuild.verificationMinMode")}</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel>{t("platform:imageBuild.verificationMinMode")}</FieldLabel>
+                <HelpTip content={t("platform:imageBuild.verificationMinModeHelp")} />
+              </div>
               <ToggleGroup
                 variant="outline"
                 size="sm"
@@ -63,9 +60,6 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
-              <FieldDescription>
-                {t("platform:imageBuild.verificationMinModeHelp")}
-              </FieldDescription>
             </Field>
             <Field orientation="horizontal">
               <Switch
@@ -73,17 +67,20 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
                 checked={v.allow_blocked_runtime_stay}
                 onCheckedChange={(c) => onChange({ ...v, allow_blocked_runtime_stay: c })}
               />
-              <FieldContent>
+              <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="ibs-allow-stay">
                   {t("platform:imageBuild.allowBlockedStay")}
                 </FieldLabel>
-                <FieldDescription>{t("platform:imageBuild.allowBlockedStayHelp")}</FieldDescription>
-              </FieldContent>
+                <HelpTip content={t("platform:imageBuild.allowBlockedStayHelp")} />
+              </div>
             </Field>
             <Field data-invalid={Boolean(graceError)}>
-              <FieldLabel htmlFor="ibs-max-grace">
-                {t("platform:imageBuild.maxGraceHours")}
-              </FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="ibs-max-grace">
+                  {t("platform:imageBuild.maxGraceHours")}
+                </FieldLabel>
+                <HelpTip content={t("platform:imageBuild.maxGraceHoursHelp")} />
+              </div>
               <NumberInput
                 id="ibs-max-grace"
                 value={v.blocked_runtime_max_grace_hours}
@@ -97,9 +94,7 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
                     max: graceError[1],
                   })}
                 </FieldError>
-              ) : (
-                <FieldDescription>{t("platform:imageBuild.maxGraceHoursHelp")}</FieldDescription>
-              )}
+              ) : null}
             </Field>
           </FieldGroup>
         </CardContent>
@@ -112,7 +107,10 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
         <CardContent>
           <FieldGroup>
             <Field>
-              <FieldLabel>{t("platform:imageBuild.superAdminAccess")}</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel>{t("platform:imageBuild.superAdminAccess")}</FieldLabel>
+                <HelpTip content={t("platform:imageBuild.superAdminAccessHelp")} />
+              </div>
               <ToggleGroup
                 variant="outline"
                 size="sm"
@@ -132,7 +130,6 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
-              <FieldDescription>{t("platform:imageBuild.superAdminAccessHelp")}</FieldDescription>
             </Field>
             <Field orientation="horizontal">
               <Switch
@@ -140,14 +137,12 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
                 checked={v.audit_registry_tokens}
                 onCheckedChange={(c) => onChange({ ...v, audit_registry_tokens: c })}
               />
-              <FieldContent>
+              <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="ibs-audit-tokens">
                   {t("platform:imageBuild.auditRegistryTokens")}
                 </FieldLabel>
-                <FieldDescription>
-                  {t("platform:imageBuild.auditRegistryTokensHelp")}
-                </FieldDescription>
-              </FieldContent>
+                <HelpTip content={t("platform:imageBuild.auditRegistryTokensHelp")} />
+              </div>
             </Field>
             <Field orientation="horizontal">
               <Switch
@@ -155,14 +150,12 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
                 checked={v.notify_existing_k8s_warnings}
                 onCheckedChange={(c) => onChange({ ...v, notify_existing_k8s_warnings: c })}
               />
-              <FieldContent>
+              <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="ibs-notify-k8s">
                   {t("platform:imageBuild.notifyK8sWarnings")}
                 </FieldLabel>
-                <FieldDescription>
-                  {t("platform:imageBuild.notifyK8sWarningsHelp")}
-                </FieldDescription>
-              </FieldContent>
+                <HelpTip content={t("platform:imageBuild.notifyK8sWarningsHelp")} />
+              </div>
             </Field>
           </FieldGroup>
         </CardContent>

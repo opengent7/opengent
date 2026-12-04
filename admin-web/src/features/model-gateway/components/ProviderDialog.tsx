@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
@@ -369,7 +370,16 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                 <ErrorAlert error={error} message={gatewayErrorMessage(error, "providerSave")} />
               ) : null}
               <Field>
-                <FieldLabel>{t("modelGateway:providers.fields.plugin")}</FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel>{t("modelGateway:providers.fields.plugin")}</FieldLabel>
+                  <HelpTip
+                    content={t(
+                      native
+                        ? "modelGateway:pluginHelp.native"
+                        : "modelGateway:pluginHelp.external",
+                    )}
+                  />
+                </div>
                 <Controller
                   control={form.control}
                   name="plugin_key"
@@ -386,11 +396,6 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                     />
                   )}
                 />
-                <FieldDescription>
-                  {t(
-                    native ? "modelGateway:pluginHelp.native" : "modelGateway:pluginHelp.external",
-                  )}
-                </FieldDescription>
               </Field>
               <ConnectorCompatNotice tenant={tenant} pluginKey={pluginKey} />
               <Field data-invalid={Boolean(errors.name)}>
@@ -427,27 +432,34 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                     <FieldError errors={[errors.upstream_provider]} />
                   </Field>
                   <Field data-invalid={Boolean(errors.upstream_base_url)}>
-                    <FieldLabel htmlFor="mgw-upstream-url">
-                      {t("modelGateway:providers.fields.upstreamUrl")}
-                    </FieldLabel>
+                    <div className="flex items-center gap-1.5">
+                      <FieldLabel htmlFor="mgw-upstream-url">
+                        {t("modelGateway:providers.fields.upstreamUrl")}
+                      </FieldLabel>
+                      <HelpTip
+                        content={
+                          upstream === "openai_compatible"
+                            ? t("modelGateway:providers.compatibleUrlHelp")
+                            : t("modelGateway:providers.upstreamUrlHelp")
+                        }
+                      />
+                    </div>
                     <Input
                       id="mgw-upstream-url"
                       className="font-mono"
                       aria-invalid={Boolean(errors.upstream_base_url)}
                       {...form.register("upstream_base_url")}
                     />
-                    <FieldDescription>
-                      {upstream === "openai_compatible"
-                        ? t("modelGateway:providers.compatibleUrlHelp")
-                        : t("modelGateway:providers.upstreamUrlHelp")}
-                    </FieldDescription>
                     <FieldError errors={[errors.upstream_base_url]} />
                   </Field>
                 </>
               ) : (
                 <>
                   <Field>
-                    <FieldLabel>{t("modelGateway:providers.fields.conversion")}</FieldLabel>
+                    <div className="flex items-center gap-1.5">
+                      <FieldLabel>{t("modelGateway:providers.fields.conversion")}</FieldLabel>
+                      <HelpTip content={t("modelGateway:conversion.help")} />
+                    </div>
                     <Controller
                       control={form.control}
                       name="conversion"
@@ -463,7 +475,6 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                         />
                       )}
                     />
-                    <FieldDescription>{t("modelGateway:conversion.help")}</FieldDescription>
                   </Field>
                   <Field data-invalid={Boolean(errors.inference_base_url)}>
                     <FieldLabel htmlFor="mgw-inference-url">
@@ -479,9 +490,12 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                     <FieldError errors={[errors.inference_base_url]} />
                   </Field>
                   <Field data-invalid={Boolean(errors.inference_api_key)}>
-                    <FieldLabel htmlFor="mgw-inference-key">
-                      {t("modelGateway:providers.fields.inferenceKey")}
-                    </FieldLabel>
+                    <div className="flex items-center gap-1.5">
+                      <FieldLabel htmlFor="mgw-inference-key">
+                        {t("modelGateway:providers.fields.inferenceKey")}
+                      </FieldLabel>
+                      <HelpTip content={t("modelGateway:writeOnlyHelp")} />
+                    </div>
                     <Input
                       id="mgw-inference-key"
                       type="password"
@@ -490,7 +504,6 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                       aria-invalid={Boolean(errors.inference_api_key)}
                       {...form.register("inference_api_key")}
                     />
-                    <FieldDescription>{t("modelGateway:writeOnlyHelp")}</FieldDescription>
                     <FieldError errors={[errors.inference_api_key]} />
                   </Field>
                   <FieldSeparator />
@@ -534,9 +547,20 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                     </Field>
                     {selfTier || dedicatedTier ? (
                       <Field>
-                        <FieldLabel>
-                          {t("modelGateway:providers.fields.managementScope")}
-                        </FieldLabel>
+                        <div className="flex items-center gap-1.5">
+                          <FieldLabel>
+                            {t("modelGateway:providers.fields.managementScope")}
+                          </FieldLabel>
+                          <HelpTip
+                            content={
+                              managementScope === "self"
+                                ? t("modelGateway:managementScope.selfHelp")
+                                : managementScope === "dedicated"
+                                  ? t("modelGateway:managementScope.dedicatedHelp")
+                                  : t("modelGateway:managementScope.help")
+                            }
+                          />
+                        </div>
                         <Controller
                           control={form.control}
                           name="management_scope"
@@ -559,13 +583,6 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                             />
                           )}
                         />
-                        <FieldDescription>
-                          {managementScope === "self"
-                            ? t("modelGateway:managementScope.selfHelp")
-                            : managementScope === "dedicated"
-                              ? t("modelGateway:managementScope.dedicatedHelp")
-                              : t("modelGateway:managementScope.help")}
-                        </FieldDescription>
                         {dedicatedTier && !canDedicate ? (
                           <FieldDescription data-testid="dedicated-not-allowed">
                             {t("modelGateway:managementScope.dedicatedNotAllowed")}
@@ -610,20 +627,24 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                     ) : null}
                   </FieldSet>
                   <Field data-invalid={Boolean(errors.external_scope_ref)}>
-                    <FieldLabel htmlFor="mgw-scope">
-                      {t("modelGateway:providers.fields.scopeRef")}
-                    </FieldLabel>
+                    <div className="flex items-center gap-1.5">
+                      <FieldLabel htmlFor="mgw-scope">
+                        {t("modelGateway:providers.fields.scopeRef")}
+                      </FieldLabel>
+                      <HelpTip
+                        content={
+                          dedicated && pluginKey === "sub2api"
+                            ? t("modelGateway:providers.scopeRefGroupHelp")
+                            : t("modelGateway:providers.scopeRefHelp")
+                        }
+                      />
+                    </div>
                     <Input
                       id="mgw-scope"
                       className="font-mono"
                       aria-invalid={Boolean(errors.external_scope_ref)}
                       {...form.register("external_scope_ref")}
                     />
-                    <FieldDescription>
-                      {dedicated && pluginKey === "sub2api"
-                        ? t("modelGateway:providers.scopeRefGroupHelp")
-                        : t("modelGateway:providers.scopeRefHelp")}
-                    </FieldDescription>
                     <FieldError errors={[errors.external_scope_ref]} />
                   </Field>
                   <Field data-invalid={Boolean(errors.backend_version)}>
@@ -707,11 +728,13 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                       />
                     )}
                   />
-                  <FieldLabel htmlFor="mgw-auto-disable">
-                    {t("modelGateway:modelSync.autoDisable")}
-                  </FieldLabel>
+                  <div className="flex items-center gap-1.5">
+                    <FieldLabel htmlFor="mgw-auto-disable">
+                      {t("modelGateway:modelSync.autoDisable")}
+                    </FieldLabel>
+                    <HelpTip content={t("modelGateway:modelSync.autoDisableHelp")} />
+                  </div>
                 </Field>
-                <FieldDescription>{t("modelGateway:modelSync.autoDisableHelp")}</FieldDescription>
                 {autoDisable ? (
                   <>
                     <Field orientation="horizontal">
@@ -726,13 +749,13 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                           />
                         )}
                       />
-                      <FieldLabel htmlFor="mgw-disable-on-empty">
-                        {t("modelGateway:modelSync.disableOnEmpty")}
-                      </FieldLabel>
+                      <div className="flex items-center gap-1.5">
+                        <FieldLabel htmlFor="mgw-disable-on-empty">
+                          {t("modelGateway:modelSync.disableOnEmpty")}
+                        </FieldLabel>
+                        <HelpTip content={t("modelGateway:modelSync.disableOnEmptyHelp")} />
+                      </div>
                     </Field>
-                    <FieldDescription>
-                      {t("modelGateway:modelSync.disableOnEmptyHelp")}
-                    </FieldDescription>
                     <Field orientation="horizontal">
                       <Controller
                         control={form.control}
@@ -745,13 +768,13 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                           />
                         )}
                       />
-                      <FieldLabel htmlFor="mgw-notify-email">
-                        {t("modelGateway:modelSync.notifyEmail")}
-                      </FieldLabel>
+                      <div className="flex items-center gap-1.5">
+                        <FieldLabel htmlFor="mgw-notify-email">
+                          {t("modelGateway:modelSync.notifyEmail")}
+                        </FieldLabel>
+                        <HelpTip content={t("modelGateway:modelSync.notifyEmailHelp")} />
+                      </div>
                     </Field>
-                    <FieldDescription>
-                      {t("modelGateway:modelSync.notifyEmailHelp")}
-                    </FieldDescription>
                   </>
                 ) : null}
               </FieldSet>

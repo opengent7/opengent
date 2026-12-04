@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
@@ -136,17 +137,18 @@ function PolicyForm({ tenant, view }: PolicyFormProps) {
               disabled={readOnly}
               onCheckedChange={(c) => setP({ ...p, require_project_approval: c })}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="image-policy-approval">
                 {t("customImages:imagePolicy.requireApproval")}
               </FieldLabel>
-              <FieldDescription>
-                {t("customImages:imagePolicy.requireApprovalHelp")}
-              </FieldDescription>
-            </FieldContent>
+              <HelpTip content={t("customImages:imagePolicy.requireApprovalHelp")} />
+            </div>
           </Field>
           <Field>
-            <FieldLabel>{t("customImages:imagePolicy.threshold")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("customImages:imagePolicy.threshold")}</FieldLabel>
+              <HelpTip content={t("customImages:imagePolicy.thresholdHelp")} />
+            </div>
             <ToggleGroup
               variant="outline"
               size="sm"
@@ -171,7 +173,6 @@ function PolicyForm({ tenant, view }: PolicyFormProps) {
                 );
               })}
             </ToggleGroup>
-            <FieldDescription>{t("customImages:imagePolicy.thresholdHelp")}</FieldDescription>
           </Field>
           <FloorSwitch
             id="image-policy-unfixed"
@@ -232,13 +233,20 @@ function FloorSwitch({ id, label, help, checked, locked, disabled, onChange }: F
   return (
     <Field orientation="horizontal" data-disabled={locked || disabled || undefined}>
       <Switch id={id} checked={checked} disabled={locked || disabled} onCheckedChange={onChange} />
-      <FieldContent>
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
-        <FieldDescription>
-          {help}
-          {locked ? ` ${t("imagePolicy.lockedByFloor")}` : null}
-        </FieldDescription>
-      </FieldContent>
+      {locked ? (
+        <FieldContent>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel htmlFor={id}>{label}</FieldLabel>
+            <HelpTip content={help} />
+          </div>
+          <FieldDescription>{t("imagePolicy.lockedByFloor")}</FieldDescription>
+        </FieldContent>
+      ) : (
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor={id}>{label}</FieldLabel>
+          <HelpTip content={help} />
+        </div>
+      )}
     </Field>
   );
 }

@@ -337,7 +337,12 @@ it("offers the single-user management level for New API only and requires the ba
     await screen.findByRole("option", { name: "单用户凭据（New API 普通用户 PAT）" }),
   );
   expect(dialog.queryByRole("option", { name: "专属后端" })).toBeNull();
-  expect(dialog.getByText(/个人访问令牌/)).toBeVisible();
+  const scopeField = dialog
+    .getByRole("combobox", { name: "管理级别" })
+    .closest('[data-slot="field"]') as HTMLElement;
+  await user.click(within(scopeField).getByRole("button", { name: "查看说明" }));
+  expect(await screen.findByText(/个人访问令牌/)).toBeVisible();
+  await user.click(within(scopeField).getByRole("button", { name: "查看说明" }));
   await user.type(dialog.getByLabelText("名称"), "New API 研发");
   await user.type(dialog.getByLabelText("推理地址"), "https://napi.example.com");
   await user.type(dialog.getByLabelText("推理凭据"), "sk-napi");
@@ -446,7 +451,10 @@ it("needs the numeric group of a dedicated Sub2API connection", async () => {
   await user.type(dialog.getByLabelText("管理凭据"), "admin-key");
   await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
   await user.click(await screen.findByRole("option", { name: "专属后端" }));
-  expect(dialog.getByText(/推理 Key 所属分组的数字 ID/)).toBeVisible();
+  const refField = dialog.getByLabelText("隔离范围").closest('[data-slot="field"]') as HTMLElement;
+  await user.click(within(refField).getByRole("button", { name: "查看说明" }));
+  expect(await screen.findByText(/推理 Key 所属分组的数字 ID/)).toBeVisible();
+  await user.click(within(refField).getByRole("button", { name: "查看说明" }));
   await user.type(dialog.getByLabelText("隔离范围"), "acme");
   await user.type(dialog.getByLabelText("输入连接名确认"), "s2a");
   await user.click(dialog.getByRole("button", { name: "保存" }));

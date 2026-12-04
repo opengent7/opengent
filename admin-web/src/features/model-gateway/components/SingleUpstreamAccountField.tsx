@@ -1,8 +1,9 @@
 import { TriangleAlertIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
-import { Field, FieldContent, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { Switch } from "~/components/ui/switch";
 
 /**
@@ -26,10 +27,10 @@ export function SingleUpstreamAccountField({ checked, onChange }: SingleUpstream
     <>
       <Field orientation="horizontal">
         <Switch id="mgw-single-account" checked={checked} onCheckedChange={onChange} />
-        <FieldContent>
+        <div className="flex items-center gap-1.5">
           <FieldLabel htmlFor="mgw-single-account">{t("connection.singleAccount")}</FieldLabel>
-          <FieldDescription>{t("connection.singleAccountHelp")}</FieldDescription>
-        </FieldContent>
+          <HelpTip content={t("connection.singleAccountHelp")} />
+        </div>
       </Field>
       {checked ? (
         <Alert variant="destructive" data-testid="single-account-warning">

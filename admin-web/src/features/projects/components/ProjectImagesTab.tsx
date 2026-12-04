@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -177,7 +178,10 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
             </Alert>
           ) : null}
           <Field>
-            <FieldLabel>{t("customImages:projectImages.default")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("customImages:projectImages.default")}</FieldLabel>
+              <HelpTip content={t("customImages:projectImages.defaultHelp")} />
+            </div>
             <OptionSelect
               label={t("customImages:projectImages.default")}
               value={defaultId}
@@ -185,7 +189,6 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
               disabled={!canEdit}
               onChange={setDefaultId}
             />
-            <FieldDescription>{t("customImages:projectImages.defaultHelp")}</FieldDescription>
           </Field>
           <Field orientation="horizontal">
             <Switch
@@ -194,14 +197,12 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
               disabled={!canEdit}
               onCheckedChange={setChoice}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="project-member-image-choice">
                 {t("customImages:projectImages.memberChoice")}
               </FieldLabel>
-              <FieldDescription>
-                {t("customImages:projectImages.memberChoiceHelp")}
-              </FieldDescription>
-            </FieldContent>
+              <HelpTip content={t("customImages:projectImages.memberChoiceHelp")} />
+            </div>
           </Field>
           <Field orientation="horizontal">
             <Switch
@@ -210,15 +211,26 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
               disabled={!canEdit}
               onCheckedChange={setStandard}
             />
-            <FieldContent>
-              <FieldLabel htmlFor="project-standard-image-choice">
-                {t("customImages:projectImages.standardChoice")}
-              </FieldLabel>
-              <FieldDescription>
-                {t("customImages:projectImages.standardChoiceHelp")}
-                {choice ? null : ` ${t("customImages:projectImages.standardChoiceNeedsMember")}`}
-              </FieldDescription>
-            </FieldContent>
+            {choice ? (
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="project-standard-image-choice">
+                  {t("customImages:projectImages.standardChoice")}
+                </FieldLabel>
+                <HelpTip content={t("customImages:projectImages.standardChoiceHelp")} />
+              </div>
+            ) : (
+              <FieldContent>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="project-standard-image-choice">
+                    {t("customImages:projectImages.standardChoice")}
+                  </FieldLabel>
+                  <HelpTip content={t("customImages:projectImages.standardChoiceHelp")} />
+                </div>
+                <FieldDescription>
+                  {t("customImages:projectImages.standardChoiceNeedsMember")}
+                </FieldDescription>
+              </FieldContent>
+            )}
           </Field>
         </FieldGroup>
       </CardContent>

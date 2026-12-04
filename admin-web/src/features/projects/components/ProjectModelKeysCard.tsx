@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -13,7 +14,7 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -56,7 +57,10 @@ export function ProjectModelKeysCard({ tenant, project }: { tenant: string; proj
       </CardHeader>
       <CardContent>
         <Field>
-          <FieldLabel>{label}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{label}</FieldLabel>
+            <HelpTip content={t("gatewaySwitches:project.help")} />
+          </div>
           <OptionSelect
             label={label}
             value={value}
@@ -77,7 +81,6 @@ export function ProjectModelKeysCard({ tenant, project }: { tenant: string; proj
               if (next) setValue(next);
             }}
           />
-          <FieldDescription>{t("gatewaySwitches:project.help")}</FieldDescription>
         </Field>
       </CardContent>
       {canEdit ? (

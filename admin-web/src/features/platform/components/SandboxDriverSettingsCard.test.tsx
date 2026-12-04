@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -31,7 +31,11 @@ it("offers every registered driver by default and saves the hidden ones", async 
     screen.getByRole("switch", { name: i18n.t("machines:sandbox.drivers.e2b") }),
   ).toBeChecked();
   expect(screen.getAllByRole("switch")).toHaveLength(2);
-  expect(screen.getByText(i18n.t("platform:sandboxDrivers.unverifiedHelp"))).toBeVisible();
+  const daytonaField = daytona.closest('[data-slot="field"]') as HTMLElement;
+  await user.click(
+    within(daytonaField).getByRole("button", { name: i18n.t("common:actions.helpTip") }),
+  );
+  expect(await screen.findByText(i18n.t("platform:sandboxDrivers.unverifiedHelp"))).toBeVisible();
   expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();
   await user.click(daytona);
   await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));

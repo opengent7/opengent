@@ -5,6 +5,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import type { z } from "zod";
 
+import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -16,7 +17,6 @@ import {
 } from "~/components/ui/card";
 import {
   Field,
-  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -102,9 +102,12 @@ export function MaintenanceWindowCard({ tenant }: MaintenanceWindowCardProps) {
                 ) : null}
               </Field>
               <Field data-invalid={Boolean(form.formState.errors.duration_minutes)}>
-                <FieldLabel htmlFor="maintenance-duration">
-                  {t("settings:maintenance.duration")}
-                </FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="maintenance-duration">
+                    {t("settings:maintenance.duration")}
+                  </FieldLabel>
+                  <HelpTip content={t("settings:maintenance.durationHelp")} />
+                </div>
                 <Input
                   id="maintenance-duration"
                   type="number"
@@ -114,7 +117,6 @@ export function MaintenanceWindowCard({ tenant }: MaintenanceWindowCardProps) {
                   aria-invalid={Boolean(form.formState.errors.duration_minutes)}
                   {...form.register("duration_minutes", { valueAsNumber: true })}
                 />
-                <FieldDescription>{t("settings:maintenance.durationHelp")}</FieldDescription>
                 {form.formState.errors.duration_minutes ? (
                   <FieldError>{t("settings:maintenance.invalidDuration")}</FieldError>
                 ) : null}

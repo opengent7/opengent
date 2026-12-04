@@ -53,7 +53,8 @@ it("switches to platform egress after showing the losses and requiring acknowled
       pending={0}
     />,
   );
-  expect(screen.getByText(k("help.tunnel"))).toBeVisible();
+  await user.click(screen.getByRole("button", { name: i18n.t("common:actions.helpTip") }));
+  expect(await screen.findByText(k("help.tunnel"))).toBeVisible();
   expect(get).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: k("modes.platform") }));
   expect(await screen.findByText(k("losses.port_unreachable"))).toBeVisible();

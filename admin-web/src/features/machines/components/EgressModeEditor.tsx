@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -64,7 +65,10 @@ export function EgressModeEditor({
   return (
     <div className="flex flex-col gap-2">
       <Field>
-        <FieldLabel>{t("machines:sandbox.egressMode.label")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("machines:sandbox.egressMode.label")}</FieldLabel>
+          <HelpTip content={t(`machines:sandbox.egressMode.help.${mode}`)} />
+        </div>
         <ToggleGroup
           variant="outline"
           size="sm"
@@ -85,7 +89,6 @@ export function EgressModeEditor({
             {t("machines:sandbox.egressMode.modes.platform")}
           </ToggleGroupItem>
         </ToggleGroup>
-        <FieldDescription>{t(`machines:sandbox.egressMode.help.${mode}`)}</FieldDescription>
         {supported ? null : (
           <FieldDescription>{t("machines:sandbox.egressMode.unsupported")}</FieldDescription>
         )}

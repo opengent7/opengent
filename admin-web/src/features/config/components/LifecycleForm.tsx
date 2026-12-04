@@ -1,14 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { HelpTip } from "~/components/HelpTip";
 import { Checkbox } from "~/components/ui/checkbox";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import {
@@ -74,7 +69,7 @@ export function LifecycleForm({
         const id = `${idPrefix}-${f.key}`;
         const err = isSet ? fieldError(f, value[f.key]) : null;
         return (
-          <div key={f.key} className="grid gap-3 py-3 sm:grid-cols-[1fr_16rem] sm:items-start">
+          <div key={f.key} className="grid gap-3 py-3 sm:grid-cols-[1fr_16rem] sm:items-center">
             <Field orientation="horizontal">
               <Checkbox
                 id={`${id}-override`}
@@ -90,13 +85,13 @@ export function LifecycleForm({
                   if (f.kind === "days") setDaysText(Array.isArray(base) ? base.join(", ") : "");
                 }}
               />
-              <FieldContent>
+              <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor={`${id}-override`}>{t(`lifecycle.fields.${f.key}`)}</FieldLabel>
-                <FieldDescription>{t(`lifecycle.help.${f.key}`)}</FieldDescription>
-              </FieldContent>
+                <HelpTip content={t(`lifecycle.help.${f.key}`)} />
+              </div>
             </Field>
             {!isSet ? (
-              <span className="text-xs text-muted-foreground sm:pt-1">{inheritedText(f.key)}</span>
+              <span className="text-xs text-muted-foreground">{inheritedText(f.key)}</span>
             ) : f.kind === "bool" ? (
               <Field orientation="horizontal">
                 <Switch

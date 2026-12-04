@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Button } from "~/components/ui/button";
 import {
@@ -15,7 +16,7 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -121,7 +122,10 @@ export function RuntimeVerificationSettingsCard({
             />
           </Field>
           <Field>
-            <FieldLabel>{t("platform:verification.owner")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("platform:verification.owner")}</FieldLabel>
+              <HelpTip content={t("platform:verification.ownerHelp")} />
+            </div>
             <SearchPicker
               label={t("platform:verification.owner")}
               placeholder={t("platform:verification.ownerPick")}
@@ -142,7 +146,6 @@ export function RuntimeVerificationSettingsCard({
               emptyText={t("platform:verification.ownerEmpty")}
               disabled={!value.tenant_id}
             />
-            <FieldDescription>{t("platform:verification.ownerHelp")}</FieldDescription>
           </Field>
           <Field data-invalid={!classValid}>
             <FieldLabel htmlFor="verification-class">

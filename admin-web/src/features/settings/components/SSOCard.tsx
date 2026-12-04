@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { isApiError } from "~/api/errors";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
@@ -17,14 +18,7 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "~/components/ui/field";
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -189,7 +183,10 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
           </Field>
           {oidc ? (
             <Field data-invalid={issuer !== "" && !issuerValid}>
-              <FieldLabel htmlFor="sso-issuer">{t("settings:sso.issuer")}</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="sso-issuer">{t("settings:sso.issuer")}</FieldLabel>
+                <HelpTip content={t("settings:sso.issuerHelp")} />
+              </div>
               <Input
                 id="sso-issuer"
                 maxLength={512}
@@ -198,7 +195,6 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
                 value={issuer}
                 onChange={(e) => setV({ ...v, issuer: e.target.value.trim() })}
               />
-              <FieldDescription>{t("settings:sso.issuerHelp")}</FieldDescription>
             </Field>
           ) : (
             <Alert>
@@ -239,7 +235,10 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
           </div>
           {v.protocol === "feishu" || v.protocol === "dingtalk" ? (
             <Field>
-              <FieldLabel htmlFor="sso-org">{t("settings:sso.orgId")}</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="sso-org">{t("settings:sso.orgId")}</FieldLabel>
+                <HelpTip content={t("settings:sso.orgIdHelp")} />
+              </div>
               <Input
                 id="sso-org"
                 maxLength={128}
@@ -247,7 +246,6 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
                 value={v.org_id ?? ""}
                 onChange={(e) => setV({ ...v, org_id: e.target.value.trim() })}
               />
-              <FieldDescription>{t("settings:sso.orgIdHelp")}</FieldDescription>
             </Field>
           ) : null}
           {v.protocol === "wecom" ? (
@@ -255,7 +253,10 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
               className="w-56"
               data-invalid={(v.agent_id ?? "") !== "" && !/^\d+$/.test(v.agent_id ?? "")}
             >
-              <FieldLabel htmlFor="sso-agent">{t("settings:sso.agentId")}</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="sso-agent">{t("settings:sso.agentId")}</FieldLabel>
+                <HelpTip content={t("settings:sso.agentIdHelp")} />
+              </div>
               <Input
                 id="sso-agent"
                 maxLength={32}
@@ -264,13 +265,16 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
                 value={v.agent_id ?? ""}
                 onChange={(e) => setV({ ...v, agent_id: e.target.value.trim() })}
               />
-              <FieldDescription>{t("settings:sso.agentIdHelp")}</FieldDescription>
             </Field>
           ) : null}
           {oidc ? (
             <FieldSet>
-              <FieldLegend variant="label">{t("settings:sso.mappings")}</FieldLegend>
-              <FieldDescription>{t("settings:sso.mappingsHelp")}</FieldDescription>
+              <div className="flex items-center gap-1.5">
+                <FieldLegend variant="label" className="mb-0">
+                  {t("settings:sso.mappings")}
+                </FieldLegend>
+                <HelpTip content={t("settings:sso.mappingsHelp")} />
+              </div>
               <div className="flex flex-col gap-2">
                 <Field className="w-56">
                   <FieldLabel htmlFor="sso-claim">{t("settings:sso.groupsClaim")}</FieldLabel>
@@ -328,7 +332,10 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
             </FieldSet>
           ) : null}
           <Field className="w-56">
-            <FieldLabel>{t("settings:sso.defaultRole")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("settings:sso.defaultRole")}</FieldLabel>
+              {oidc ? null : <HelpTip content={t("settings:sso.domesticRoleHelp")} />}
+            </div>
             <OptionSelect
               label={t("settings:sso.defaultRole")}
               value={v.default_role || NONE}
@@ -341,9 +348,6 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
                 setV({ ...v, default_role: (r === NONE ? "" : r) as Input_["default_role"] })
               }
             />
-            {oidc ? null : (
-              <FieldDescription>{t("settings:sso.domesticRoleHelp")}</FieldDescription>
-            )}
           </Field>
           {test ? (
             <Alert variant={test.ok ? "default" : "destructive"}>

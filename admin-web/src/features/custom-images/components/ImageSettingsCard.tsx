@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -15,14 +16,7 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -132,12 +126,12 @@ export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
                   />
                 )}
               />
-              <FieldContent>
+              <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="cim-edit-auto-rebuild">
                   {t("customImages:fields.autoRebuild")}
                 </FieldLabel>
-                <FieldDescription>{t("customImages:autoRebuildHelp")}</FieldDescription>
-              </FieldContent>
+                <HelpTip content={t("customImages:autoRebuildHelp")} />
+              </div>
             </Field>
             {image.scope === "tenant" ? (
               <Field>

@@ -4,15 +4,10 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -114,14 +109,16 @@ export function SandboxTargetSettingsEditor({
               disabled={save.isPending}
               onCheckedChange={setStrict}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="sandbox-strict-checks">
                 {t("machines:targetSettings.strictAccountChecks")}
               </FieldLabel>
-              <FieldDescription>
-                {t(`machines:targetSettings.strictAccountChecksHelp.${strict ? "on" : "off"}`)}
-              </FieldDescription>
-            </FieldContent>
+              <HelpTip
+                content={t(
+                  `machines:targetSettings.strictAccountChecksHelp.${strict ? "on" : "off"}`,
+                )}
+              />
+            </div>
           </Field>
         ) : null}
         {driverCustomImage ? (
@@ -132,22 +129,27 @@ export function SandboxTargetSettingsEditor({
               disabled={save.isPending}
               onCheckedChange={setCustomImages}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="sandbox-custom-images">
                 {t("machines:targetSettings.customImages")}
               </FieldLabel>
-              <FieldDescription>
-                {t(`machines:targetSettings.customImagesHelp.${customImages ? "on" : "off"}`)}
-              </FieldDescription>
-            </FieldContent>
+              <HelpTip
+                content={t(
+                  `machines:targetSettings.customImagesHelp.${customImages ? "on" : "off"}`,
+                )}
+              />
+            </div>
           </Field>
         ) : null}
         {vercel ? (
           <>
             <Field data-invalid={!retentionValid || undefined}>
-              <FieldLabel htmlFor="sandbox-snapshot-retention">
-                {t("machines:targetSettings.snapshotRetention")}
-              </FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="sandbox-snapshot-retention">
+                  {t("machines:targetSettings.snapshotRetention")}
+                </FieldLabel>
+                <HelpTip content={t("machines:targetSettings.snapshotRetentionHelp")} />
+              </div>
               <Input
                 id="sandbox-snapshot-retention"
                 className="w-32 tabular-nums"
@@ -157,14 +159,14 @@ export function SandboxTargetSettingsEditor({
                 disabled={save.isPending}
                 onChange={(e) => setRetention(e.target.value.trim())}
               />
-              <FieldDescription>
-                {t("machines:targetSettings.snapshotRetentionHelp")}
-              </FieldDescription>
             </Field>
             <Field data-invalid={!expirationValid || undefined}>
-              <FieldLabel htmlFor="sandbox-snapshot-expiration">
-                {t("machines:targetSettings.snapshotExpirationDays")}
-              </FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="sandbox-snapshot-expiration">
+                  {t("machines:targetSettings.snapshotExpirationDays")}
+                </FieldLabel>
+                <HelpTip content={t("machines:targetSettings.snapshotExpirationDaysHelp")} />
+              </div>
               <Input
                 id="sandbox-snapshot-expiration"
                 className="w-32 tabular-nums"
@@ -174,9 +176,6 @@ export function SandboxTargetSettingsEditor({
                 disabled={save.isPending}
                 onChange={(e) => setExpiration(e.target.value.trim())}
               />
-              <FieldDescription>
-                {t("machines:targetSettings.snapshotExpirationDaysHelp")}
-              </FieldDescription>
             </Field>
             {expirationValid && Number(expiration) > 0 ? (
               <Alert className="*:[svg]:text-warning">
@@ -188,7 +187,10 @@ export function SandboxTargetSettingsEditor({
               </Alert>
             ) : null}
             <Field>
-              <FieldLabel>{t("machines:targetSettings.resourceShape")}</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel>{t("machines:targetSettings.resourceShape")}</FieldLabel>
+                <HelpTip content={t(`machines:targetSettings.resourceShapeHelp.${shape}`)} />
+              </div>
               <OptionSelect
                 label={t("machines:targetSettings.resourceShape")}
                 value={shape}
@@ -200,9 +202,6 @@ export function SandboxTargetSettingsEditor({
                 }))}
                 onChange={(v) => setShape(v as ResourceShape)}
               />
-              <FieldDescription>
-                {t(`machines:targetSettings.resourceShapeHelp.${shape}`)}
-              </FieldDescription>
             </Field>
           </>
         ) : null}
