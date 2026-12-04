@@ -1,5 +1,6 @@
-// 来源：yetone/magpie internal/gateway/sse.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：导出名称；sseWriter 的 time.Now 改为注入的 pkg/clock；写入错误显式忽略（客户端断开由调用方的 ctx 处理）。
+// 来源：yetone/magpie internal/gateway/sse.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
+// OpenGent 改动：导出名称；sseWriter 的 time.Now 改为注入的 pkg/clock；写入错误显式忽略（客户端断开由调用方的 ctx 处理）；
+// 合入 8c733bb36 的流内裸 JSON 错误行识别。
 
 package wire
 
@@ -21,6 +22,8 @@ const (
 	maxSSELine = 32 << 20
 	// maxSSEEvent 限制合并后的 data（含行间换行），不缩小现有单行的可接受范围。
 	maxSSEEvent = 32 << 20
+	// maxBareError 限制流内裸 JSON 错误对象（无 data: 前缀）的累积上限。
+	maxBareError = 1 << 20
 )
 
 // ErrSSEEventTooLarge 表示多行事件超过上限；固定文案不包含上游正文。
@@ -42,6 +45,8 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 	var event string
 	var data strings.Builder
 	var hasData bool
+	var bare strings.Builder
+	var inBare bool
 	flush := func() error {
 		if !hasData {
 			event = ""
@@ -55,8 +60,45 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 		}
 		return err
 	}
+	flushBare := func() error {
+		if !inBare {
+			return nil
+		}
+		raw := strings.TrimSpace(bare.String())
+		inBare = false
+		bare.Reset()
+		if strings.Contains(raw, `"error"`) && json.Valid([]byte(raw)) {
+			err := fn("error", raw)
+			if err == nil && alive != nil {
+				alive()
+			}
+			return err
+		}
+		return nil
+	}
 	for sc.Scan() {
 		line := sc.Text()
+		if inBare {
+			if line == "" || strings.HasPrefix(line, "data:") || strings.HasPrefix(line, "event:") || strings.HasPrefix(line, ":") {
+				if err := flushBare(); err != nil {
+					return err
+				}
+			} else {
+				if bare.Len()+len(line)+1 > maxBareError {
+					inBare = false
+					bare.Reset()
+				} else {
+					bare.WriteByte('\n')
+					bare.WriteString(line)
+					if json.Valid([]byte(bare.String())) {
+						if err := flushBare(); err != nil {
+							return err
+						}
+					}
+					continue
+				}
+			}
+		}
 		switch {
 		case line == "":
 			if err := flush(); err != nil {
@@ -82,7 +124,23 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 			}
 			data.WriteString(part)
 			hasData = true
+		default:
+			if !hasData {
+				trimmed := strings.TrimSpace(line)
+				if strings.HasPrefix(trimmed, "{") && len(trimmed) <= maxBareError {
+					bare.WriteString(trimmed)
+					inBare = true
+					if json.Valid([]byte(trimmed)) {
+						if err := flushBare(); err != nil {
+							return err
+						}
+					}
+				}
+			}
 		}
+	}
+	if err := flushBare(); err != nil {
+		return err
 	}
 	if err := flush(); err != nil {
 		return err

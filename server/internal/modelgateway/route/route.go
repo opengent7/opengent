@@ -8,7 +8,7 @@
 // 租户，也不在请求之外持有任何凭据或正文。会话粘连只保存会话键的哈希（D-078），带过期时间，不落盘、不进日志。失败分类只看
 // 插件给出的错误类别、HTTP 状态码与 Retry-After，不读错误正文。
 //
-// 来源：yetone/magpie@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）的 internal/gateway/routing.go、
+// 来源：yetone/magpie@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）的 internal/gateway/routing.go、
 // weighted.go、sink.go、rpm.go、concurrency.go、fallback.go（首字节之前的切换）、affinity.go 与 internal/provider/
 // concurrency.go、group.go；逐文件的改动见各文件头。
 package route
@@ -81,6 +81,9 @@ type Options struct {
 	StickyTTL time.Duration
 	// MaxSticky 是每个租户最多保存的会话粘连数；0 时为 10000。超出时先丢弃过期的，再丢弃最早的。
 	MaxSticky int
+	// MaxRests 是每个租户最多保存的冷却条目数（含按模型 / 按协议的细粒度冷却，D-122）；0 时为 4096。
+	// 超出时先清理已过期条目，再淘汰截止时间最早的条目。
+	MaxRests int
 	// QueueLimit 是每个账户最多排队的请求数（同时请求数已满时）；0 时为 64。
 	QueueLimit int
 	// QueueWait 是排队的最长等待；0 时为 30 秒。
@@ -98,6 +101,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.MaxSticky <= 0 {
 		o.MaxSticky = 10000
+	}
+	if o.MaxRests <= 0 {
+		o.MaxRests = 4096
 	}
 	if o.QueueLimit <= 0 {
 		o.QueueLimit = 64

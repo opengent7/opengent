@@ -6,7 +6,7 @@
 // 错误事件内容不读取，客户端只收到 OpenGent 的固定文案。用于账本的 D-076 元数据由 modelgateway/meter 从上游原始字节
 // 提取，不来自本包。
 //
-// 来源：yetone/magpie internal/gateway@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）；本文件新写，
+// 来源：yetone/magpie internal/gateway@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）；本文件新写，
 // 流式驱动参考上游 continuation.go 的 streamTranslated 与 gateway.go 的非流式翻译路径（不含续写、空回复重试、
 // 循环检测与文本工具调用）。
 package translate

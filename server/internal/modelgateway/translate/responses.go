@@ -1,16 +1,18 @@
-// 来源：yetone/magpie internal/gateway/responses.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），
+// 来源：yetone/magpie internal/gateway/responses.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），
 // 以及 codex_backend.go 的 openaiItemPrefix。
 // OpenGent 改动（D-078）：只保留跨协议编解码——parseResponses、buildResponses、responsesDecoder、responsesEncoder、
 // renderResponses 与 Codex 的命名空间 / custom / tool_search 工具映射；去掉 Responses Lite 的 additional_tools、
 // 密封推理（encrypted_content，只在同协议直通时原样转发）、无 call_id 的独立通知、网页搜索、按主机的 service_tier
 // 与 DeepSeek 推理回放；时间改为注入的 pkg/clock；解析错误改为固定哨兵错误；错误事件不读取、不回显上游的
-// error 内容（status / incomplete_details 只在内存中映射为停止原因）。
+// error 内容（status / incomplete_details 只在内存中映射为停止原因）；合入 9698622e0（joinToolRuns）、
+// a0ff869ba（searchCallArgs 整数归一化）与 fee33668d / 7a9c40413（PDF input_file 转换）。
 
 package translate
 
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 
@@ -35,6 +37,10 @@ type rItem struct {
 	Status    string          `json:"status,omitempty"`
 	// tool_search_output: the tools Codex's search found
 	Tools []rTool `json:"tools,omitempty"`
+	// input_file as a standalone item (fee33668d)
+	FileData string `json:"file_data,omitempty"`
+	FileID   string `json:"file_id,omitempty"`
+	Filename string `json:"filename,omitempty"`
 	// reasoning
 	Summary []rText `json:"summary,omitempty"`
 }
@@ -274,6 +280,10 @@ func parseResponses(body []byte) (*Request, error) {
 				if parts := responsesParts(it.Content); len(parts) > 0 {
 					r.Messages = append(r.Messages, Message{Role: "user", Parts: parts})
 				}
+			case it.Type == "input_file":
+				if p, ok := chatFile(it.FileData, it.FileID, it.Filename); ok {
+					r.Messages = append(r.Messages, Message{Role: "user", Parts: []Part{p}})
+				}
 			case it.Type == "function_call":
 				name := it.Name
 				if it.Namespace != "" {
@@ -436,6 +446,14 @@ func responsesParts(raw json.RawMessage) []Part {
 		Type     string `json:"type"`
 		Text     string `json:"text"`
 		ImageURL string `json:"image_url"`
+		FileData string `json:"file_data"`
+		FileID   string `json:"file_id"`
+		Filename string `json:"filename"`
+		File     struct {
+			FileData string `json:"file_data"`
+			FileID   string `json:"file_id"`
+			Filename string `json:"filename"`
+		} `json:"file"`
 	}
 	_ = json.Unmarshal(raw, &items)
 	var out []Part
@@ -446,6 +464,14 @@ func responsesParts(raw json.RawMessage) []Part {
 		case "input_image":
 			if it.ImageURL != "" {
 				out = append(out, imagePart(it.ImageURL))
+			}
+		case "input_file":
+			data, id, name := it.FileData, it.FileID, it.Filename
+			if data == "" && id == "" {
+				data, id, name = it.File.FileData, it.File.FileID, it.File.Filename
+			}
+			if p, ok := chatFile(data, id, name); ok {
+				out = append(out, p)
 			}
 		}
 	}
@@ -474,11 +500,16 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 				}
 				content = append(content, map[string]any{"type": t, "text": p.Text})
 			case File:
-				t := "input_text"
-				if m.Role == "assistant" {
-					t = "output_text"
+				if m.Role != "assistant" && p.MediaType == "application/pdf" && p.Data != "" {
+					// Responses input_file takes a filename and PDF data URI (7a9c40413).
+					content = append(content, map[string]any{"type": "input_file", "filename": "document.pdf", "file_data": "data:" + p.MediaType + ";base64," + p.Data})
+				} else {
+					t := "input_text"
+					if m.Role == "assistant" {
+						t = "output_text"
+					}
+					content = append(content, map[string]any{"type": t, "text": attachmentText(p)})
 				}
-				content = append(content, map[string]any{"type": t, "text": attachmentText(p)})
 			case Image:
 				if m.Role != "assistant" {
 					content = append(content, map[string]any{"type": "input_image", "image_url": dataURL(p)})
@@ -512,6 +543,10 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 	}
 	if input == nil {
 		input = []any{}
+	} else {
+		// Move steer/notice items placed inside a tool call/output run to after
+		// the run so strict Responses upstreams do not reject the call's output (9698622e0).
+		input = joinResponsesToolRuns(input)
 	}
 	out := map[string]any{"model": model, "input": input, "stream": r.Stream, "store": false}
 	if len(r.ClientMetadata) > 0 {
@@ -894,7 +929,7 @@ func callTo(item map[string]any, name string, named map[string]nsTool) map[strin
 		// Codex runs its tool search itself, from the item it knows it by
 		args, _ := item["arguments"].(string)
 		delete(item, "name")
-		item["type"], item["execution"], item["arguments"] = "tool_search_call", "client", parseArgs(args)
+		item["type"], item["execution"], item["arguments"] = "tool_search_call", "client", searchCallArgs(args)
 	} else if q.Custom {
 		// a custom tool's call carries its free-form input, not arguments
 		args, _ := item["arguments"].(string)
@@ -1163,4 +1198,156 @@ func renderResponses(res Result, model string, named map[string]nsTool, clk cloc
 		"model": model, "output": output, "usage": res.Usage.responses(), "incomplete_details": incomplete,
 		"parallel_tool_calls": true, "tool_choice": "auto", "tools": []any{}, "error": nil,
 	})
+}
+
+// joinResponsesToolRuns moves items that a steer or notice placed inside a run
+// of function_call / function_call_output items to after the run so strict
+// Responses upstreams do not reject the call's output (9698622e0).
+func joinResponsesToolRuns(input []any) []any {
+	type kind struct {
+		typ, role, callID string
+	}
+	items := make([]kind, len(input))
+	hasCall := false
+	for i, raw := range input {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		typ, _ := m["type"].(string)
+		role, _ := m["role"].(string)
+		callID, _ := m["call_id"].(string)
+		items[i] = kind{typ: typ, role: role, callID: callID}
+		if strings.HasSuffix(typ, "_call") {
+			hasCall = true
+		}
+	}
+	if !hasCall {
+		return input
+	}
+	isResult := func(it kind) bool { return it.callID != "" && strings.HasSuffix(it.typ, "_output") }
+	answeredLater := make([]bool, len(input))
+	ahead := map[string]bool{}
+	for i := len(items) - 1; i >= 0; i-- {
+		switch it := items[i]; {
+		case isResult(it):
+			ahead[it.callID] = true
+		case it.callID != "":
+			answeredLater[i] = ahead[it.callID]
+		}
+	}
+	modelsOwn := func(it kind) bool {
+		return it.typ == "reasoning" || (it.typ == "message" && it.role == "assistant") || strings.HasSuffix(it.typ, "_call")
+	}
+	out := make([]any, 0, len(input))
+	kinds := make([]kind, 0, len(input))
+	var held []any
+	moved := false
+	open := map[string]bool{}
+	answering := false
+	first := 0
+	for i, raw := range input {
+		it := items[i]
+		switch {
+		case isResult(it):
+			if open[it.callID] {
+				delete(open, it.callID)
+				answering = true
+			}
+		case it.callID != "":
+			if answeredLater[i] {
+				if len(open) == 0 {
+					first = len(out)
+				}
+				open[it.callID] = true
+			}
+		case len(open) > 0 && (answering || !modelsOwn(it)):
+			held, moved = append(held, raw), true
+			continue
+		case len(open) > 0 && it.typ == "message":
+			from := len(out)
+			for from > first && kinds[from-1].typ == "reasoning" {
+				from--
+			}
+			seg := append(append([]any(nil), out[from:]...), raw)
+			segKinds := append(append([]kind(nil), kinds[from:]...), it)
+			out = slices.Insert(out[:from], first, seg...)
+			kinds = slices.Insert(kinds[:from], first, segKinds...)
+			first += len(seg)
+			moved = true
+			continue
+		}
+		out = append(out, raw)
+		kinds = append(kinds, it)
+		if len(open) == 0 && len(held) > 0 {
+			out = append(out, held...)
+			kinds = append(kinds, make([]kind, len(held))...)
+			held, answering = nil, false
+		}
+	}
+	out = append(out, held...)
+	if !moved {
+		return input
+	}
+	return out
+}
+
+// searchCallArgs parses a tool_search_call's JSON arguments and normalizes
+// whole-number floats such as 8.0 to integers such as 8 so Codex accepts
+// usize fields like limit (a0ff869ba). Strings and non-integers stay as sent.
+func searchCallArgs(args string) json.RawMessage {
+	raw := parseArgs(args)
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return raw
+	}
+	var changed bool
+	v, changed = normalizeWholeNumbers(v)
+	if !changed {
+		return raw
+	}
+	return marshal(v)
+}
+
+func normalizeWholeNumbers(v any) (any, bool) {
+	switch x := v.(type) {
+	case map[string]any:
+		changed := false
+		for k, val := range x {
+			nv, ch := normalizeWholeNumbers(val)
+			if ch {
+				x[k] = nv
+				changed = true
+			}
+		}
+		return x, changed
+	case []any:
+		changed := false
+		for i, val := range x {
+			nv, ch := normalizeWholeNumbers(val)
+			if ch {
+				x[i] = nv
+				changed = true
+			}
+		}
+		return x, changed
+	case json.Number:
+		s := x.String()
+		if !strings.ContainsAny(s, ".eE") {
+			return x, false
+		}
+		f, err := x.Float64()
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) != f {
+			return x, false
+		}
+		const maxExactInt = 1 << 53
+		if f < -maxExactInt || f > maxExactInt {
+			return x, false
+		}
+		return int64(f), true
+	default:
+		return v, false
+	}
 }

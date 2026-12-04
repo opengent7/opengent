@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/sink.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/sink.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：包级 sunk 改为租户 State；时间来自注入的时钟；沉底只在同一成员的账户之间进行（上游在整个路由组的候选
 // 之间），保持 order 策略中 priority 表达的成员优先级；只在 order 策略中生效（weighted 本身已经轮转）。
 

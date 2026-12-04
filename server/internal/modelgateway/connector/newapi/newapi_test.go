@@ -296,9 +296,8 @@ func TestCallErrors(t *testing.T) {
 func ptr[T any](v T) *T { return &v }
 
 // TestCallStreamCut 覆盖首字节之后后端失败。连接断开：已写出、用量不完整、类别 upstream_stream（Host 不再切换）。New API
-// 在已开始的流后追加错误 JSON 后正常结束（没有 SSE 帧，也没有终止事件）：Anthropic 与 Responses 的流缺终止事件，按流中断
-// 记为 upstream_stream；Chat 只能以 [DONE] 判断（已知限制），仍是没有完整结束的成功回复（Complete=false，账本 usage
-// partial）。错误 JSON 只到达客户端。
+// 在已开始的流后追加错误 JSON 后正常结束（没有 SSE 帧，也没有终止事件）：三种协议均识别裸 JSON 错误行（8c733bb36），按流中断
+// 记为 upstream_stream（Complete=false，StreamFailed=true，账本 usage partial）。错误 JSON 只到达客户端。
 func TestCallStreamCut(t *testing.T) {
 	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses} {
 		e := newEnv(t)
@@ -312,11 +311,7 @@ func TestCallStreamCut(t *testing.T) {
 		e = newEnv(t)
 		e.fake.Fail(backendModel, newapitest.Failure{CutAfterFirstEvent: true})
 		w, res, err := e.call(context.Background(), t, proto, proto, true, inferenceKey)
-		want := modelgateway.ErrorClass("")
-		if proto != wire.Chat {
-			want = modelgateway.ErrorUpstreamStream
-		}
-		if modelgateway.Classify(err) != want || !res.Wrote || res.Complete || !strings.Contains(w.Body.String(), "SECRET_UPSTREAM_ERROR") {
+		if modelgateway.Classify(err) != modelgateway.ErrorUpstreamStream || !res.Wrote || res.Complete || !res.StreamFailed || !strings.Contains(w.Body.String(), "SECRET_UPSTREAM_ERROR") {
 			t.Fatalf("%s cut: %+v %v", proto, res, err)
 		}
 		e.assertNoLeak(t, res, err)

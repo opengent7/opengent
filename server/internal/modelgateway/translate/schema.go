@@ -1,5 +1,5 @@
 // 来源：yetone/magpie internal/provider/grok.go 的 ObjectRoot / objectRootIn / nestedUnion / appendDistinct / grokRef /
-// FlatName 与 internal/gateway/anthropic.go 的 objectSchema、newID@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
+// FlatName 与 internal/gateway/anthropic.go 的 objectSchema、newID@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：grokRef 改名 schemaRef；newID 不再用包级计数器与时钟（禁止全局可变状态），改为 crypto/rand 的随机 ID。
 
 package translate

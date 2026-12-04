@@ -1,8 +1,9 @@
-// 来源：yetone/magpie internal/gateway/anthropic.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
+// 来源：yetone/magpie internal/gateway/anthropic.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
 // OpenGent 改动（D-078）：只保留跨协议编解码——parseAnthropic、buildAnthropic（anthropicBody）、anthropicDecoder /
 // decodeAnthropic、anthropicEncoder、renderAnthropic 与工具调用 ID 编码；去掉直通路径上的正文改写（thinking 关闭、
 // 自适应 thinking、采样参数、按上游错误正文学习等）、redacted_thinking、网页搜索、auto mode 安全审查与 fast 模式；
-// 解析错误改为固定哨兵错误（不带 JSON 解码器的错误文本）；错误事件不读取、不回显上游的 error.message / error.type。
+// 解析错误改为固定哨兵错误（不带 JSON 解码器的错误文本）；错误事件不读取、不回显上游的 error.message / error.type；
+// 合入 91e814672（blocksCallsLast）与 fee33668d / 7a9c40413（PDF document 转换）。
 
 package translate
 
@@ -141,6 +142,17 @@ func parseAnthropic(body []byte) (*Request, error) {
 					if b.Source != nil {
 						msg.Parts = append(msg.Parts, Part{Kind: Image, MediaType: b.Source.MediaType, Data: b.Source.Data, URL: b.Source.URL})
 					}
+				case "document":
+					// PDF 或文本 document 保留到中间表示（fee33668d / 7a9c40413）
+					switch {
+					case b.Source == nil:
+					case b.Source.Type == "text":
+						msg.Parts = append(msg.Parts, Part{Kind: Text, Text: b.Source.Data})
+					case b.Source.Type == "base64" && b.Source.Data != "":
+						msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: b.Source.MediaType, Data: b.Source.Data})
+					case b.Source.URL != "":
+						msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: b.Source.MediaType, URL: b.Source.URL})
+					}
 				case "tool_use":
 					msg.Parts = append(msg.Parts, Part{Kind: ToolCall, ID: anthropicInID(b.ID), Name: b.Name, Args: b.Input})
 				case "tool_result":
@@ -265,7 +277,12 @@ func buildAnthropic(r *Request, model string) []byte {
 					rest = append(rest, aBlock{Type: "text", Text: p.Text})
 				}
 			case File:
-				rest = append(rest, aBlock{Type: "text", Text: attachmentText(p)})
+				if p.MediaType == "application/pdf" && p.Data != "" {
+					// Anthropic base64 document 仅支持 PDF（7a9c40413）
+					rest = append(rest, aBlock{Type: "document", Source: &aSource{Type: "base64", MediaType: p.MediaType, Data: p.Data}})
+				} else {
+					rest = append(rest, aBlock{Type: "text", Text: attachmentText(p)})
+				}
 			case Image:
 				rest = append(rest, imageBlock(p))
 			case ToolCall:
@@ -846,6 +863,9 @@ func pairToolBlocks(msgs []aMessage) []aMessage {
 					open[b.ID] = true
 				}
 			}
+			// words written after a call go before it (91e814672): strict upstreams
+			// (DeepSeek Anthropic API) refuse text blocks after tool_use.
+			m.Content = blocksCallsLast(m.Content)
 			out = append(out, m)
 			continue
 		}
@@ -891,6 +911,35 @@ func toolResultText(b aBlock) string {
 		return text
 	}
 	return "Tool result received."
+}
+
+// blocksCallsLast moves non-thinking blocks that appeared after an assistant
+// message's first tool_use to before that call, dropping whitespace-only text
+// blocks (91e814672). Messages without such trailing blocks are returned as is.
+func blocksCallsLast(blocks []aBlock) []aBlock {
+	var head, calls []aBlock
+	called, moved := false, false
+	for _, b := range blocks {
+		switch {
+		case b.Type == "tool_use":
+			called = true
+			calls = append(calls, b)
+		case !called:
+			head = append(head, b)
+		case b.Type == "thinking" || b.Type == "redacted_thinking":
+			calls = append(calls, b)
+		default:
+			moved = true
+			if b.Type == "text" && strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			head = append(head, b)
+		}
+	}
+	if !moved {
+		return blocks
+	}
+	return append(head, calls...)
 }
 
 // renderAnthropic is the non-streaming reply.

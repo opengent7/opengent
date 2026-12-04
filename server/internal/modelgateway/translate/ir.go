@@ -1,8 +1,8 @@
-// 来源：yetone/magpie internal/gateway/ir.go 与 format.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
+// 来源：yetone/magpie internal/gateway/ir.go 与 format.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
 // OpenGent 改动（D-078）：去掉 Gemini、网页搜索、图片输出、密封推理（redacted_thinking / encrypted_content，只在同协议
 // 直通时有意义，由 native 原样转发）、auto mode 安全审查、Grok、续写（Resume）与客户端仿冒相关字段；Usage 只保留
 // Token 计数与 Served（不含 Upstream / RequestID / ErrType）；错误事件不携带上游错误文本与错误码；decodeJSON 换回
-// encoding/json；Format 去掉按上游错误正文学习的部分（formatRefused / refusesFormat）。
+// encoding/json；Format 去掉按上游错误正文学习的部分（formatRefused / refusesFormat）；合入 df26923a1 的 promptCount。
 
 package translate
 
@@ -211,6 +211,26 @@ type Usage struct {
 // Anthropic's leaves out what was read from its cache and what was written to it.
 func (u Usage) prompt() int {
 	return u.Input + u.CacheRead + u.CacheWrite
+}
+
+// promptCount is a stream's prompt as one count, for a wire whose prompt
+// count takes in what was read from the cache and written to it (Chat's
+// prompt_tokens), when its chunks count it more than once (df26923a1).
+type promptCount struct{ prompt, read, write int }
+
+func (p *promptCount) fit(u Usage, prompt int) Usage {
+	if prompt > 0 {
+		p.prompt = prompt
+	}
+	if u.CacheRead > 0 {
+		p.read = u.CacheRead
+	}
+	if u.CacheWrite > 0 {
+		p.write = u.CacheWrite
+	}
+	u.Input = max(p.prompt-p.read-p.write, 0)
+	u.CacheRead, u.CacheWrite = p.read, p.write
+	return u
 }
 
 func (u *Usage) add(v Usage) {

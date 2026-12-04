@@ -10,8 +10,8 @@
 // 分类，不回显给客户端（由 Host 用 WriteError 写 OpenGent 的固定文案）。
 //
 // 来源：同协议直通重写自 yetone/magpie internal/gateway/gateway.go 的 passthrough / forwardOnce / forward
-// @f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），只保留设认证头、anthropic-version / anthropic-beta
-// 透传、按路由改写 model 与流式复制；认证头选择来自上游 f8214ec9（auth.go）。
+// @588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），只保留设认证头、anthropic-version / anthropic-beta
+// 透传、按路由改写 model、首字节前伪 200 判定、单请求自适应 thinking 兼容重试（be55c4542）与流式复制；认证头选择来自上游 f8214ec9（auth.go）。
 package native
 
 import (
@@ -39,7 +39,7 @@ import (
 const PluginKey = "opengent"
 
 // Version 是自有内核的派生版本（契约 og-model-gateway-plugin-v1）。
-const Version = "1.0.0-magpie.f0b99745ed05"
+const Version = "1.0.0-magpie.588ad98b8aa4"
 
 // defaultAnthropicVersion 是客户端没有给出 anthropic-version 时发给 Anthropic 上游的版本。
 const defaultAnthropicVersion = "2023-06-01"
@@ -242,13 +242,64 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 	if err != nil {
 		return modelgateway.CallResult{}, err
 	}
+	if res.StatusCode >= http.StatusBadRequest {
+		errBody, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+		retryHdr := res.Header.Get("Retry-After")
+		status := res.StatusCode
+		p.traceInto(&result, res.Header)
+		_ = res.Body.Close()
+		if up.Protocol == wire.Anthropic && isAdaptiveThinkingRefusal(status, errBody) {
+			if adapted, ok := rewriteThinkingAdaptive(body); ok {
+				clear(errBody)
+				res, err = p.send(ctx, method, up, req.Path, req.Query, req.Header, p.extra(req), adapted, req.Meta.Stream)
+				if err != nil {
+					return modelgateway.CallResult{}, err
+				}
+				if res.StatusCode >= http.StatusBadRequest {
+					defer func() { _ = res.Body.Close() }()
+					p.traceInto(&result, res.Header)
+					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID}, upstreamError(res, p.clock)
+				}
+				goto handleOK
+			}
+		}
+		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID}, classifyBodyError(status, errBody, retryHdr, p.clock)
+	}
+handleOK:
 	defer func() { _ = res.Body.Close() }()
 	defer p.traceInto(&result, res.Header)
-	if res.StatusCode >= http.StatusBadRequest {
-		return modelgateway.CallResult{StatusCode: res.StatusCode}, upstreamError(res, p.clock)
-	}
 	ct := res.Header.Get("Content-Type")
 	sse := strings.HasPrefix(ct, "text/event-stream")
+	var bodyReader io.Reader = res.Body
+	if sse {
+		buffered, errPayload, perr := peekSSEFirstEvent(res.Body)
+		if perr != nil {
+			clear(buffered)
+			if ctx.Err() != nil {
+				return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, ctx.Err())
+			}
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
+		}
+		if errPayload != nil {
+			clear(buffered)
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyError(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock)
+		}
+		bodyReader = io.MultiReader(bytes.NewReader(buffered), res.Body)
+	} else {
+		peeked, perr := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+		if perr != nil {
+			clear(peeked)
+			if ctx.Err() != nil {
+				return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, ctx.Err())
+			}
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
+		}
+		if pe := pseudo200JSONError(peeked, res.Header.Get("Retry-After"), p.clock); pe != nil {
+			clear(peeked)
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, pe
+		}
+		bodyReader = io.MultiReader(bytes.NewReader(peeked), res.Body)
+	}
 	h := w.Header()
 	if ct != "" {
 		h.Set("Content-Type", ct)
@@ -264,7 +315,7 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 	if sse {
 		settled = sniff.Settled
 	}
-	delivered, cerr := copyFlush(ctx, w, io.TeeReader(res.Body, sniff), settled)
+	delivered, cerr := copyFlush(ctx, w, io.TeeReader(bodyReader, sniff), settled)
 	out.Usage = sniff.Usage()
 	out.StreamFailed = sniff.Failed()
 	if cerr != nil && delivered && !out.StreamFailed {
@@ -274,7 +325,7 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 		cerr = nil
 		out.Complete = true
 	} else {
-		out.Complete = cerr == nil && (!sse || sniff.Whole())
+		out.Complete = cerr == nil && !out.StreamFailed && (!sse || sniff.Whole())
 	}
 	switch {
 	case cerr != nil && ctx.Err() != nil:
@@ -328,18 +379,57 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 	if err != nil {
 		return modelgateway.CallResult{}, err
 	}
+	if res.StatusCode >= http.StatusBadRequest {
+		errBody, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+		retryHdr := res.Header.Get("Retry-After")
+		status := res.StatusCode
+		p.traceInto(&result, res.Header)
+		_ = res.Body.Close()
+		if up.Protocol == wire.Anthropic && isAdaptiveThinkingRefusal(status, errBody) {
+			if adapted, ok := rewriteThinkingAdaptive(body); ok {
+				clear(errBody)
+				res, err = p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, p.extra(req), adapted, true)
+				if err != nil {
+					return modelgateway.CallResult{}, err
+				}
+				if res.StatusCode >= http.StatusBadRequest {
+					defer func() { _ = res.Body.Close() }()
+					p.traceInto(&result, res.Header)
+					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID}, upstreamError(res, p.clock)
+				}
+				goto handleTranslatedOK
+			}
+		}
+		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID}, classifyBodyError(status, errBody, retryHdr, p.clock)
+	}
+handleTranslatedOK:
 	defer func() { _ = res.Body.Close() }()
 	defer p.traceInto(&result, res.Header)
-	if res.StatusCode >= http.StatusBadRequest {
-		return modelgateway.CallResult{StatusCode: res.StatusCode}, upstreamError(res, p.clock)
-	}
 	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
-		// the upstream ignored stream:true; nothing has been written, so the Host may try another
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxErrorBody))
+		// Upstream ignored stream:true: check for a pseudo-200 JSON error body so
+		// route.Dispatch can fail over on rate-limit/auth/overload errors (D-122).
+		peeked, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+		if pe := pseudo200JSONError(peeked, res.Header.Get("Retry-After"), p.clock); pe != nil {
+			clear(peeked)
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, pe
+		}
+		clear(peeked)
 		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
 	}
+	buffered, errPayload, perr := peekSSEFirstEvent(res.Body)
+	if perr != nil {
+		clear(buffered)
+		if ctx.Err() != nil {
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, ctx.Err())
+		}
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
+	}
+	if errPayload != nil {
+		clear(buffered)
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyError(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock)
+	}
 	sniff := meter.NewSniffer(up.Protocol, "text/event-stream")
-	rd := io.TeeReader(res.Body, sniff)
+	rd := io.TeeReader(io.MultiReader(bytes.NewReader(buffered), res.Body), sniff)
 	opt := translate.Options{Clock: p.clock}
 	out := modelgateway.CallResult{}
 	finish := func() {

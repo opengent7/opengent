@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/request_bounds_test.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/request_bounds_test.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：上游经 Server 的各协议处理函数调用，这里直接调用 ReadRequestBody（handler 包一层 WriteError）；
 // 只保留与本包有关的用例（大小、时限、解压上限、未知长度、读取失败、拒绝后不排空），去掉 9 × 30 MiB 与 160 条并发流两个
 // 只针对上游内存预算的用例。
