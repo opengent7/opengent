@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -296,6 +299,11 @@ func (s *TargetService) SetSessionRestartWindow(d time.Duration) { s.sessionWind
 
 // validateSandboxInput 校验沙箱目标配置并确认驱动可用。
 func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
+	return s.validateSandboxConfig(in, true)
+}
+
+// validateSandboxConfig 校验沙箱目标配置；requireDriver 为 true 时要求驱动已在当前部署注册。
+func (s *TargetService) validateSandboxConfig(in *domain.SandboxTarget, requireDriver bool) error {
 	if in == nil {
 		return invalidArgument("sandbox", errors.New("sandbox configuration is required for sandbox targets"))
 	}
@@ -329,10 +337,243 @@ func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
 				domain.ErrInvalidSandboxOptions, domain.SandboxOptionSessionCap, s.sessionWindow))
 		}
 	}
-	if _, ok := s.sandboxDrivers[in.Driver]; !ok {
-		return invalidArgument("sandbox.driver", fmt.Errorf("driver %s is not available on this platform", in.Driver))
+	if requireDriver {
+		if _, ok := s.sandboxDrivers[in.Driver]; !ok {
+			return invalidArgument("sandbox.driver", fmt.Errorf("driver %s is not available on this platform", in.Driver))
+		}
 	}
 	return nil
+}
+
+// SandboxTargetUpdate 是沙箱目标配置的部分修改；nil 字段表示保持不变。
+type SandboxTargetUpdate struct {
+	Driver                    *string
+	Hosting                   *string
+	Endpoint                  *string
+	SandboxURL                *string
+	EgressPolicy              *string
+	Region                    *string
+	DataProcessor             *string
+	MaxConcurrency            *int32
+	AcknowledgeDataProcessing bool
+	// Options 非 nil 时替换驱动选项（空 map 表示清空）；nil 表示保持不变（切换驱动时若省略则重置为空）。
+	Options map[string]string
+}
+
+func addressingOptionsChanged(prev, next map[string]string) bool {
+	for _, k := range []string{"team_id", "project_id", "region"} {
+		if prev[k] != next[k] {
+			return true
+		}
+	}
+	return false
+}
+
+// updateSandboxConfig 在修改目标的事务中更新沙箱目标配置（租户管理员）。修改驱动、托管方式或寻址选项要求目标上没有未清除的
+// 实例；修改连接相关字段且已保存 API Key 时用已保存的 Key 重新校验并更新目标健康状态。
+func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries, sc tenantScope, t sqlc.ExecutionTarget,
+	in SandboxTargetUpdate, changed map[string]any,
+) (bool, error) {
+	if t.Type != "sandbox" {
+		return false, errs.New(errs.CodeInvalidArgument, "sandbox is only for sandbox platform targets").
+			WithDetails(map[string]any{"field": "sandbox", "type": t.Type})
+	}
+	cfg, err := q.GetTargetSandboxConfigForUpdate(ctx, sqlc.GetTargetSandboxConfigForUpdateParams{TenantID: t.TenantID, TargetID: t.ID})
+	if err != nil {
+		return false, err
+	}
+
+	nextDriver := cfg.Driver
+	if in.Driver != nil {
+		nextDriver = *in.Driver
+	}
+	driverChanged := nextDriver != cfg.Driver
+	if driverChanged {
+		if err := checkDriverOffered(ctx, q, nextDriver); err != nil {
+			return false, err
+		}
+	}
+
+	nextHosting := cfg.Hosting
+	if in.Hosting != nil {
+		nextHosting = *in.Hosting
+	}
+	hostingChanged := nextHosting != cfg.Hosting
+
+	nextEndpoint := cfg.Endpoint
+	if in.Endpoint != nil {
+		nextEndpoint = strings.TrimSpace(*in.Endpoint)
+	}
+
+	nextSandboxURL := cfg.SandboxUrl
+	if in.SandboxURL != nil {
+		nextSandboxURL = strings.TrimSpace(*in.SandboxURL)
+	} else if driverChanged && nextDriver != domain.SandboxDriverE2B {
+		nextSandboxURL = ""
+	}
+
+	nextEgressPolicy := cfg.EgressPolicy
+	if in.EgressPolicy != nil {
+		nextEgressPolicy = *in.EgressPolicy
+	} else if driverChanged && nextDriver != domain.SandboxDriverOpenSandbox {
+		nextEgressPolicy = domain.SandboxEgressSandbox
+	}
+
+	nextRegion := cfg.Region
+	if in.Region != nil {
+		nextRegion = strings.TrimSpace(*in.Region)
+	} else if hostingChanged && nextHosting == domain.SandboxSelfHosted {
+		nextRegion = ""
+	}
+
+	nextDataProcessor := cfg.DataProcessor
+	if in.DataProcessor != nil {
+		nextDataProcessor = strings.TrimSpace(*in.DataProcessor)
+	} else if hostingChanged && nextHosting == domain.SandboxSelfHosted {
+		nextDataProcessor = ""
+	}
+
+	nextMaxConcurrency := cfg.MaxConcurrency
+	if in.MaxConcurrency != nil {
+		nextMaxConcurrency = *in.MaxConcurrency
+	}
+
+	prevOpts := sandboxOptions(cfg.Options)
+	nextOpts := prevOpts
+	if in.Options != nil {
+		nextOpts = in.Options
+	} else if driverChanged {
+		nextOpts = map[string]string{}
+	}
+
+	acknowledged := cfg.Hosting == domain.SandboxSaaS || in.AcknowledgeDataProcessing
+	if nextHosting == domain.SandboxSaaS && cfg.Hosting != domain.SandboxSaaS {
+		allowed, err := q.TenantAllowsSaaSSandbox(ctx, sc.tenantID)
+		if err != nil {
+			return false, err
+		}
+		if !allowed {
+			return false, errs.New(errs.CodeInvalidState, "the tenant's plan does not allow SaaS-hosted sandbox platforms").
+				WithDetails(map[string]any{"reason": "saas_not_allowed"})
+		}
+	}
+
+	if driverChanged || hostingChanged || addressingOptionsChanged(prevOpts, nextOpts) {
+		n, err := q.CountTargetLiveInstances(ctx, sqlc.CountTargetLiveInstancesParams{TenantID: t.TenantID, TargetID: text(t.ID)})
+		if err != nil {
+			return false, err
+		}
+		if n > 0 {
+			return false, errs.New(errs.CodeInvalidState, "cannot change sandbox driver, hosting, or addressing options while the target still has instances").
+				WithDetails(map[string]any{"reason": "target_has_instances", "instances": n})
+		}
+	}
+
+	candidate := domain.SandboxTarget{
+		Driver:                 nextDriver,
+		Hosting:                nextHosting,
+		Endpoint:               nextEndpoint,
+		Region:                 nextRegion,
+		DataProcessor:          nextDataProcessor,
+		MaxConcurrency:         nextMaxConcurrency,
+		Acknowledged:           acknowledged,
+		SandboxURL:             nextSandboxURL,
+		EgressPolicy:           nextEgressPolicy,
+		PlatformEntry:          cfg.PlatformEntry,
+		PlatformEntryMigration: cfg.PlatformEntryMigration,
+		Options:                nextOpts,
+	}
+	if err := s.validateSandboxConfig(&candidate, driverChanged); err != nil {
+		return false, err
+	}
+
+	nextSettingsBytes := cfg.Settings
+	if driverChanged && cfg.Driver == domain.SandboxDriverVercel && nextDriver != domain.SandboxDriverVercel {
+		st := domain.ParseSandboxTargetSettings(cfg.Settings)
+		st.SnapshotRetention = 0
+		st.SnapshotExpirationDays = 0
+		st.ResourceShape = ""
+		nextSettingsBytes, err = json.Marshal(st)
+		if err != nil {
+			return false, err
+		}
+	}
+	nextEgressMode := cfg.EgressMode
+	if driverChanged && !slices.Contains(s.egressModes(nextDriver), nextEgressMode) {
+		nextEgressMode = domain.SandboxEgressModeTunnel
+	}
+
+	optsJSON, err := json.Marshal(nextOpts)
+	if err != nil {
+		return false, err
+	}
+	updated, err := q.UpdateTargetSandboxConfig(ctx, sqlc.UpdateTargetSandboxConfigParams{
+		TenantID: t.TenantID, TargetID: t.ID, Driver: nextDriver, Hosting: nextHosting, Endpoint: nextEndpoint,
+		SandboxUrl: nextSandboxURL, EgressPolicy: nextEgressPolicy, Region: nextRegion, DataProcessor: nextDataProcessor,
+		MaxConcurrency: nextMaxConcurrency, Options: optsJSON, Settings: nextSettingsBytes, EgressMode: nextEgressMode,
+	})
+	if err != nil {
+		return false, err
+	}
+
+	if driverChanged || nextEndpoint != cfg.Endpoint {
+		if err := q.DeleteTargetSandboxTemplates(ctx, sqlc.DeleteTargetSandboxTemplatesParams{TenantID: t.TenantID, TargetID: t.ID}); err != nil {
+			return false, err
+		}
+	}
+
+	sbAudit := map[string]any{}
+	if driverChanged {
+		sbAudit["driver"], sbAudit["previous_driver"] = nextDriver, cfg.Driver
+	}
+	if hostingChanged {
+		sbAudit["hosting"], sbAudit["previous_hosting"] = nextHosting, cfg.Hosting
+	}
+	if nextEndpoint != cfg.Endpoint {
+		sbAudit["endpoint"], sbAudit["previous_endpoint"] = nextEndpoint, cfg.Endpoint
+	}
+	if nextSandboxURL != cfg.SandboxUrl {
+		sbAudit["sandbox_url"], sbAudit["previous_sandbox_url"] = nextSandboxURL, cfg.SandboxUrl
+	}
+	if nextEgressPolicy != cfg.EgressPolicy {
+		sbAudit["egress_policy"] = nextEgressPolicy
+	}
+	if nextRegion != cfg.Region {
+		sbAudit["region"] = nextRegion
+	}
+	if nextDataProcessor != cfg.DataProcessor {
+		sbAudit["data_processor"] = nextDataProcessor
+	}
+	if nextMaxConcurrency != cfg.MaxConcurrency {
+		sbAudit["max_concurrency"] = nextMaxConcurrency
+	}
+	if !maps.Equal(prevOpts, nextOpts) {
+		sbAudit["options"] = nextOpts
+	}
+
+	prepareTemplate := false
+	connChanged := driverChanged || hostingChanged || nextEndpoint != cfg.Endpoint || nextSandboxURL != cfg.SandboxUrl || !maps.Equal(prevOpts, nextOpts)
+	if connChanged && updated.KeyLast4 != "" && updated.CredentialEnc != nil && s.box != nil && s.box.Configured() {
+		key, err := s.box.Open(updated.CredentialEnc, sandboxCredentialPurpose(sc.tenantID, t.ID))
+		if err != nil {
+			return false, fmt.Errorf("decrypt sandbox credential of %s: %w", t.ID, err)
+		}
+		raw := s.checkSandbox(ctx, updated, string(key))
+		res := s.effectiveCheck(updated, raw)
+		check, _ := json.Marshal(raw)
+		if _, err := q.SetTargetSandboxCheck(ctx, sqlc.SetTargetSandboxCheckParams{
+			TenantID: sc.tenantID, TargetID: t.ID, CheckResult: check, CheckedAt: ts(res.CheckedAt), Healthy: res.OK(),
+		}); err != nil {
+			return false, err
+		}
+		sbAudit["check_ok"] = res.OK()
+		prepareTemplate = res.OK()
+	}
+
+	if len(sbAudit) > 0 {
+		changed["sandbox"] = sbAudit
+	}
+	return prepareTemplate, nil
 }
 
 // fillSandbox 为沙箱目标加载配置、并发占用与状态（没有节点，按凭据健康判断）。

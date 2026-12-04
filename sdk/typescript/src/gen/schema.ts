@@ -2737,7 +2737,7 @@ export interface paths {
     head?: never;
     /**
      * 修改机器
-     * @description 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
+     * @description 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回 `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
      */
     patch: operations["updateTarget"];
     trace?: never;
@@ -10208,6 +10208,44 @@ export interface components {
       /** @description 只有超级管理员可以设置：让这台 Docker 租户机器兼作本租户的构建机（只在部署允许 `image_build.allow_tenant_builders` 时生效）。 */
       build_enabled?: boolean;
       sandbox_settings?: components["schemas"]["SandboxTargetSettings"];
+      sandbox?: components["schemas"]["UpdateSandboxTargetRequest"];
+    };
+    /**
+     * @description 沙箱目标配置的部分修改（只用于 `type=sandbox` 的目标，省略的项保持不变）。
+     *     修改 `driver`、`hosting` 或寻址选项（`options.team_id`、`options.project_id`、`options.region`）要求目标上没有未清除的实例，
+     *     否则返回 `INVALID_STATE`（`details.reason=target_has_instances`）。切换托管方式为 `saas` 需要套餐开放 `allow_saas_sandbox`
+     *     并设置 `acknowledge_data_processing=true`。修改 `driver`、`hosting`、`endpoint`、`sandbox_url` 或 `options` 且已保存 API Key 时，
+     *     服务端会用已保存的 Key 重新校验并更新目标健康状态。
+     */
+    UpdateSandboxTargetRequest: {
+      /**
+       * @description 驱动（目标无未清除实例时可改；须为平台已注册且当前提供的驱动）
+       * @enum {string}
+       */
+      driver?: "opensandbox" | "e2b" | "vercel" | "daytona";
+      /**
+       * @description 托管方式（目标无未清除实例时可改；切换为 `saas` 需套餐开放并确认数据处理）
+       * @enum {string}
+       */
+      hosting?: "self-hosted" | "saas";
+      /** @description 平台 API 地址（http(s) URL） */
+      endpoint?: string;
+      /** @description 只用于 `e2b`：沙箱流量入口；传空字符串表示清空并按平台约定推导 */
+      sandbox_url?: string;
+      /**
+       * @description 实例出站的网络层限制由谁执行（`cluster` 只用于自托管的 `opensandbox`）
+       * @enum {string}
+       */
+      egress_policy?: "sandbox" | "cluster";
+      /** @description 数据驻留地域（`saas` 必填） */
+      region?: string;
+      /** @description 数据处理方（`saas` 必填） */
+      data_processor?: string;
+      /** @description 平台账号的并发限额 */
+      max_concurrency?: number;
+      /** @description 切换托管方式为 `saas` 时必须为 true */
+      acknowledge_data_processing?: boolean;
+      options?: components["schemas"]["SandboxTargetOptions"];
     };
     SetTargetVisibilityRequest: {
       /** @enum {string} */

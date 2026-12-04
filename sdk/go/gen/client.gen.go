@@ -7788,6 +7788,66 @@ func (e UpdateProjectMemberRequestRole) Valid() bool {
 	}
 }
 
+// Defines values for UpdateSandboxTargetRequestDriver.
+const (
+	UpdateSandboxTargetRequestDriverDaytona     UpdateSandboxTargetRequestDriver = "daytona"
+	UpdateSandboxTargetRequestDriverE2b         UpdateSandboxTargetRequestDriver = "e2b"
+	UpdateSandboxTargetRequestDriverOpensandbox UpdateSandboxTargetRequestDriver = "opensandbox"
+	UpdateSandboxTargetRequestDriverVercel      UpdateSandboxTargetRequestDriver = "vercel"
+)
+
+// Valid indicates whether the value is a known member of the UpdateSandboxTargetRequestDriver enum.
+func (e UpdateSandboxTargetRequestDriver) Valid() bool {
+	switch e {
+	case UpdateSandboxTargetRequestDriverDaytona:
+		return true
+	case UpdateSandboxTargetRequestDriverE2b:
+		return true
+	case UpdateSandboxTargetRequestDriverOpensandbox:
+		return true
+	case UpdateSandboxTargetRequestDriverVercel:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateSandboxTargetRequestEgressPolicy.
+const (
+	UpdateSandboxTargetRequestEgressPolicyCluster UpdateSandboxTargetRequestEgressPolicy = "cluster"
+	UpdateSandboxTargetRequestEgressPolicySandbox UpdateSandboxTargetRequestEgressPolicy = "sandbox"
+)
+
+// Valid indicates whether the value is a known member of the UpdateSandboxTargetRequestEgressPolicy enum.
+func (e UpdateSandboxTargetRequestEgressPolicy) Valid() bool {
+	switch e {
+	case UpdateSandboxTargetRequestEgressPolicyCluster:
+		return true
+	case UpdateSandboxTargetRequestEgressPolicySandbox:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateSandboxTargetRequestHosting.
+const (
+	UpdateSandboxTargetRequestHostingSaas       UpdateSandboxTargetRequestHosting = "saas"
+	UpdateSandboxTargetRequestHostingSelfHosted UpdateSandboxTargetRequestHosting = "self-hosted"
+)
+
+// Valid indicates whether the value is a known member of the UpdateSandboxTargetRequestHosting enum.
+func (e UpdateSandboxTargetRequestHosting) Valid() bool {
+	switch e {
+	case UpdateSandboxTargetRequestHostingSaas:
+		return true
+	case UpdateSandboxTargetRequestHostingSelfHosted:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateServiceAccountRequestRole.
 const (
 	UpdateServiceAccountRequestRoleProjectAdmin  UpdateServiceAccountRequestRole = "project_admin"
@@ -16260,6 +16320,57 @@ type UpdateProjectMemberRequest struct {
 // UpdateProjectMemberRequestRole defines model for UpdateProjectMemberRequest.Role.
 type UpdateProjectMemberRequestRole string
 
+// UpdateSandboxTargetRequest 沙箱目标配置的部分修改（只用于 `type=sandbox` 的目标，省略的项保持不变）。
+// 修改 `driver`、`hosting` 或寻址选项（`options.team_id`、`options.project_id`、`options.region`）要求目标上没有未清除的实例，
+// 否则返回 `INVALID_STATE`（`details.reason=target_has_instances`）。切换托管方式为 `saas` 需要套餐开放 `allow_saas_sandbox`
+// 并设置 `acknowledge_data_processing=true`。修改 `driver`、`hosting`、`endpoint`、`sandbox_url` 或 `options` 且已保存 API Key 时，
+// 服务端会用已保存的 Key 重新校验并更新目标健康状态。
+type UpdateSandboxTargetRequest struct {
+	// AcknowledgeDataProcessing 切换托管方式为 `saas` 时必须为 true
+	AcknowledgeDataProcessing *bool `json:"acknowledge_data_processing,omitempty"`
+
+	// DataProcessor 数据处理方（`saas` 必填）
+	DataProcessor *string `json:"data_processor,omitempty"`
+
+	// Driver 驱动（目标无未清除实例时可改；须为平台已注册且当前提供的驱动）
+	Driver *UpdateSandboxTargetRequestDriver `json:"driver,omitempty"`
+
+	// EgressPolicy 实例出站的网络层限制由谁执行（`cluster` 只用于自托管的 `opensandbox`）
+	EgressPolicy *UpdateSandboxTargetRequestEgressPolicy `json:"egress_policy,omitempty"`
+
+	// Endpoint 平台 API 地址（http(s) URL）
+	Endpoint *string `json:"endpoint,omitempty"`
+
+	// Hosting 托管方式（目标无未清除实例时可改；切换为 `saas` 需套餐开放并确认数据处理）
+	Hosting *UpdateSandboxTargetRequestHosting `json:"hosting,omitempty"`
+
+	// MaxConcurrency 平台账号的并发限额
+	MaxConcurrency *int `json:"max_concurrency,omitempty"`
+
+	// Options 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
+	// - `opensandbox`：没有选项（省略或空对象）。
+	// - `e2b`：`session_cap` 可选（单次运行上限，见该字段）。
+	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
+	// - `daytona`：`region` 可选（为空时使用组织默认区域）。
+	// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
+	Options *SandboxTargetOptions `json:"options,omitempty"`
+
+	// Region 数据驻留地域（`saas` 必填）
+	Region *string `json:"region,omitempty"`
+
+	// SandboxUrl 只用于 `e2b`：沙箱流量入口；传空字符串表示清空并按平台约定推导
+	SandboxUrl *string `json:"sandbox_url,omitempty"`
+}
+
+// UpdateSandboxTargetRequestDriver 驱动（目标无未清除实例时可改；须为平台已注册且当前提供的驱动）
+type UpdateSandboxTargetRequestDriver string
+
+// UpdateSandboxTargetRequestEgressPolicy 实例出站的网络层限制由谁执行（`cluster` 只用于自托管的 `opensandbox`）
+type UpdateSandboxTargetRequestEgressPolicy string
+
+// UpdateSandboxTargetRequestHosting 托管方式（目标无未清除实例时可改；切换为 `saas` 需套餐开放并确认数据处理）
+type UpdateSandboxTargetRequestHosting string
+
 // UpdateSecretRequest defines model for UpdateSecretRequest.
 type UpdateSecretRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
@@ -16330,6 +16441,13 @@ type UpdateTargetRequest struct {
 	// Role 只有超级管理员可以设置（自定义镜像构建机，CI3）：`builder` 只用于平台资源池租户中的 Docker 机器，这台机器之后只执行
 	// 构建、不再运行实例。
 	Role *UpdateTargetRequestRole `json:"role,omitempty"`
+
+	// Sandbox 沙箱目标配置的部分修改（只用于 `type=sandbox` 的目标，省略的项保持不变）。
+	// 修改 `driver`、`hosting` 或寻址选项（`options.team_id`、`options.project_id`、`options.region`）要求目标上没有未清除的实例，
+	// 否则返回 `INVALID_STATE`（`details.reason=target_has_instances`）。切换托管方式为 `saas` 需要套餐开放 `allow_saas_sandbox`
+	// 并设置 `acknowledge_data_processing=true`。修改 `driver`、`hosting`、`endpoint`、`sandbox_url` 或 `options` 且已保存 API Key 时，
+	// 服务端会用已保存的 Key 重新校验并更新目标健康状态。
+	Sandbox *UpdateSandboxTargetRequest `json:"sandbox,omitempty"`
 
 	// SandboxSettings 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140 项）。与 `options`（沙箱的寻址，创建后不能修改）
 	// 不同，这些设置可以随时经 `updateTarget` 的 `sandbox_settings` 修改，省略的项保持不变（创建时省略的项为默认值，即确认时的行为）。
@@ -24490,7 +24608,7 @@ type ClientInterface interface {
 
 	// UpdateTargetWithBody 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回 `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -24499,7 +24617,7 @@ type ClientInterface interface {
 
 	// UpdateTarget 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回 `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -34060,7 +34178,7 @@ func (c *Client) GetTarget(ctx context.Context, target string, params *GetTarget
 
 // UpdateTargetWithBody 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回 `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -34079,7 +34197,7 @@ func (c *Client) UpdateTargetWithBody(ctx context.Context, target string, params
 
 // UpdateTarget 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回 `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -64120,7 +64238,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithBodyWithResponse 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回 `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -64129,7 +64247,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithResponse 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回 `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -98192,7 +98310,7 @@ func (c *ClientWithResponses) GetTargetWithResponse(ctx context.Context, target 
 
 // UpdateTargetWithBodyWithResponse 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回 `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -98207,7 +98325,7 @@ func (c *ClientWithResponses) UpdateTargetWithBodyWithResponse(ctx context.Conte
 
 // UpdateTargetWithResponse 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回 `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

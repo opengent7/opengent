@@ -50,6 +50,9 @@ import { TARGET_TABS, type TargetTab } from "~/features/machines/search";
 
 type Target = components["schemas"]["Target"];
 
+/** 租户 Docker / K8s 目标可选的最低沙箱等级（资源池机器为 POOL_SANDBOX_LEVELS，至少 gVisor）。 */
+const SANDBOX_LEVELS: readonly Target["min_sandbox_level"][] = ["standard", "gvisor", "kata"];
+
 /** 资源池租户下没有可见范围（由分配取代），只有节点与设置两个标签页。 */
 const POOL_TARGET_TABS: readonly TargetTab[] = ["nodes", "settings"];
 
@@ -307,6 +310,8 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
   const [labelsText, setLabelsText] = useState(formatLabels(target.labels));
   const [deleting, setDeleting] = useState(false);
   const labels = parseLabels(labelsText);
+  const editableSandboxLevel = pool || target.type === "docker" || target.type === "kubernetes";
+  const sandboxLevelOptions = pool ? POOL_SANDBOX_LEVELS : SANDBOX_LEVELS;
   const update = useApiMutation({
     mutationFn: () =>
       api.targets.update({
@@ -315,7 +320,7 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
         body: {
           name: name.trim(),
           labels: labels.labels,
-          ...(pool ? { min_sandbox_level: level } : {}),
+          ...(editableSandboxLevel ? { min_sandbox_level: level } : {}),
         },
       }),
     invalidate: [machineKeys.targets(tenant)],
@@ -348,18 +353,20 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
                 onChange={(e) => setName(e.target.value)}
               />
             </Field>
-            {pool ? (
+            {editableSandboxLevel ? (
               <Field>
                 <FieldLabel>{t("machines:fields.minSandbox")}</FieldLabel>
                 <OptionSelect
                   label={t("machines:fields.minSandbox")}
                   value={level}
-                  options={POOL_SANDBOX_LEVELS.map((x) => ({ value: x, label: x }))}
+                  options={sandboxLevelOptions.map((x) => ({ value: x, label: x }))}
                   onChange={(v) => {
-                    if (v === "gvisor" || v === "kata") setLevel(v);
+                    if (v === "standard" || v === "gvisor" || v === "kata") setLevel(v);
                   }}
                 />
-                <FieldDescription>{t("machines:pool.sandboxHelp")}</FieldDescription>
+                <FieldDescription>
+                  {pool ? t("machines:pool.sandboxHelp") : t("machines:minSandboxHelp")}
+                </FieldDescription>
               </Field>
             ) : null}
             <Field data-invalid={labels.invalid.length > 0}>

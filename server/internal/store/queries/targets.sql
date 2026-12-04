@@ -243,6 +243,24 @@ UPDATE target_sandbox_configs SET check_result = $3, checked_at = $4, healthy = 
 WHERE tenant_id = $1 AND target_id = $2
 RETURNING *;
 
+-- name: UpdateTargetSandboxConfig :one
+-- 修改沙箱目标配置（驱动、托管方式、API 地址、流量地址、出站网络限制、地域、数据处理方、并发限额、选项、设置与出站方式）。
+UPDATE target_sandbox_configs
+SET driver = $3, hosting = $4, endpoint = $5, sandbox_url = $6, egress_policy = $7,
+    region = $8, data_processor = $9, max_concurrency = $10, options = $11,
+    settings = $12, egress_mode = $13, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING *;
+
+-- name: CountTargetLiveInstances :one
+-- 目标上尚未清除的实例数（修改沙箱驱动、托管方式或寻址选项前检查）。
+SELECT count(*) FROM agent_instances
+WHERE tenant_id = $1 AND target_id = $2 AND state <> 'purged';
+
+-- name: DeleteTargetSandboxTemplates :exec
+-- 沙箱目标切换驱动或平台地址后清理旧的模板记录。
+DELETE FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2;
+
 -- name: CountTargetInstances :one
 -- 沙箱目标上占用计算资源的实例数（并发限额，M2 U5）。
 SELECT count(*) FROM agent_instances

@@ -112,6 +112,24 @@ func (q *Queries) CountTargetInstancesOnOtherEntry(ctx context.Context, arg Coun
 	return count, err
 }
 
+const countTargetLiveInstances = `-- name: CountTargetLiveInstances :one
+SELECT count(*) FROM agent_instances
+WHERE tenant_id = $1 AND target_id = $2 AND state <> 'purged'
+`
+
+type CountTargetLiveInstancesParams struct {
+	TenantID string
+	TargetID pgtype.Text
+}
+
+// 目标上尚未清除的实例数（修改沙箱驱动、托管方式或寻址选项前检查）。
+func (q *Queries) CountTargetLiveInstances(ctx context.Context, arg CountTargetLiveInstancesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTargetLiveInstances, arg.TenantID, arg.TargetID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countTargetNodes = `-- name: CountTargetNodes :one
 SELECT count(*) FROM target_nodes WHERE tenant_id = $1 AND target_id = $2
 `
@@ -385,6 +403,21 @@ func (q *Queries) DeleteTargetNode(ctx context.Context, arg DeleteTargetNodePara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteTargetSandboxTemplates = `-- name: DeleteTargetSandboxTemplates :exec
+DELETE FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2
+`
+
+type DeleteTargetSandboxTemplatesParams struct {
+	TenantID string
+	TargetID string
+}
+
+// 沙箱目标切换驱动或平台地址后清理旧的模板记录。
+func (q *Queries) DeleteTargetSandboxTemplates(ctx context.Context, arg DeleteTargetSandboxTemplatesParams) error {
+	_, err := q.db.Exec(ctx, deleteTargetSandboxTemplates, arg.TenantID, arg.TargetID)
+	return err
 }
 
 const getInstanceNode = `-- name: GetInstanceNode :one
@@ -2361,6 +2394,77 @@ func (q *Queries) UpdateTarget(ctx context.Context, arg UpdateTargetParams) (Exe
 		&i.Role,
 		&i.BuildEnabled,
 		&i.OwnerID,
+	)
+	return i, err
+}
+
+const updateTargetSandboxConfig = `-- name: UpdateTargetSandboxConfig :one
+UPDATE target_sandbox_configs
+SET driver = $3, hosting = $4, endpoint = $5, sandbox_url = $6, egress_policy = $7,
+    region = $8, data_processor = $9, max_concurrency = $10, options = $11,
+    settings = $12, egress_mode = $13, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+`
+
+type UpdateTargetSandboxConfigParams struct {
+	TenantID       string
+	TargetID       string
+	Driver         string
+	Hosting        string
+	Endpoint       string
+	SandboxUrl     string
+	EgressPolicy   string
+	Region         string
+	DataProcessor  string
+	MaxConcurrency int32
+	Options        []byte
+	Settings       []byte
+	EgressMode     string
+}
+
+// 修改沙箱目标配置（驱动、托管方式、API 地址、流量地址、出站网络限制、地域、数据处理方、并发限额、选项、设置与出站方式）。
+func (q *Queries) UpdateTargetSandboxConfig(ctx context.Context, arg UpdateTargetSandboxConfigParams) (TargetSandboxConfig, error) {
+	row := q.db.QueryRow(ctx, updateTargetSandboxConfig,
+		arg.TenantID,
+		arg.TargetID,
+		arg.Driver,
+		arg.Hosting,
+		arg.Endpoint,
+		arg.SandboxUrl,
+		arg.EgressPolicy,
+		arg.Region,
+		arg.DataProcessor,
+		arg.MaxConcurrency,
+		arg.Options,
+		arg.Settings,
+		arg.EgressMode,
+	)
+	var i TargetSandboxConfig
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Driver,
+		&i.Hosting,
+		&i.Endpoint,
+		&i.Region,
+		&i.DataProcessor,
+		&i.MaxConcurrency,
+		&i.CredentialEnc,
+		&i.KeyLast4,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.Healthy,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxUrl,
+		&i.EgressPolicy,
+		&i.PlatformEntry,
+		&i.Options,
+		&i.EgressMode,
+		&i.PlatformEntryMigration,
+		&i.Settings,
 	)
 	return i, err
 }

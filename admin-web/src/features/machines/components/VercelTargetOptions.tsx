@@ -38,10 +38,11 @@ export function vercelOptions(v: VercelOptionsInput): Record<string, string> {
 type VercelTargetOptionsProps = {
   value: VercelOptionsInput;
   onChange: (patch: Partial<VercelOptionsInput>) => void;
+  disabled?: boolean;
 };
 
 /** 接入向导中 Vercel Sandbox 目标的选项：team、project、区域，以及接入要求（Pro / Enterprise、独立 team 与 project）。 */
-export function VercelTargetOptions({ value, onChange }: VercelTargetOptionsProps) {
+export function VercelTargetOptions({ value, onChange, disabled }: VercelTargetOptionsProps) {
   const { t } = useTranslation("machines");
   return (
     <>
@@ -54,6 +55,7 @@ export function VercelTargetOptions({ value, onChange }: VercelTargetOptionsProp
           id="sandbox-team"
           className="font-mono"
           placeholder="team_…"
+          disabled={disabled}
           value={value.teamId}
           onChange={(e) => onChange({ teamId: e.target.value.trim() })}
         />
@@ -67,6 +69,7 @@ export function VercelTargetOptions({ value, onChange }: VercelTargetOptionsProp
           id="sandbox-project"
           className="font-mono"
           placeholder="prj_…"
+          disabled={disabled}
           value={value.projectId}
           onChange={(e) => onChange({ projectId: e.target.value.trim() })}
         />
@@ -80,6 +83,7 @@ export function VercelTargetOptions({ value, onChange }: VercelTargetOptionsProp
           id="sandbox-platform-region"
           className="font-mono"
           placeholder="iad1"
+          disabled={disabled}
           value={value.platformRegion}
           onChange={(e) => onChange({ platformRegion: e.target.value.trim() })}
         />

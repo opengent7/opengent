@@ -120,6 +120,35 @@ func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObjec
 		p := sandboxSettingsIn(req.Body.SandboxSettings)
 		in.SandboxSettings = &p
 	}
+	if sb := req.Body.Sandbox; sb != nil {
+		u := &service.SandboxTargetUpdate{
+			Endpoint:                  sb.Endpoint,
+			SandboxURL:                sb.SandboxUrl,
+			Region:                    sb.Region,
+			DataProcessor:             sb.DataProcessor,
+			AcknowledgeDataProcessing: deref(sb.AcknowledgeDataProcessing),
+		}
+		if sb.Driver != nil {
+			d := string(*sb.Driver)
+			u.Driver = &d
+		}
+		if sb.Hosting != nil {
+			h := string(*sb.Hosting)
+			u.Hosting = &h
+		}
+		if sb.EgressPolicy != nil {
+			ep := string(*sb.EgressPolicy)
+			u.EgressPolicy = &ep
+		}
+		if sb.MaxConcurrency != nil {
+			mc := int32(min(max(*sb.MaxConcurrency, 0), 1<<20)) //nolint:gosec // 已截断
+			u.MaxConcurrency = &mc
+		}
+		if sb.Options != nil {
+			u.Options = sandboxOptionsIn(sb.Options)
+		}
+		in.Sandbox = u
+	}
 	v, err := a.Targets.Update(ctx, req.Target, in)
 	if err != nil {
 		return nil, err

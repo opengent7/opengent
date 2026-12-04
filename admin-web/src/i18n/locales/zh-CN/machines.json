@@ -43,7 +43,11 @@
     "description": "实例以 systemd 服务运行，共享宿主机内核，隔离弱于 Docker（L1）。请仅使用可信主机；主机有 Docker 时建议使用 Docker 模式。"
   },
   "labelsHelp": "用逗号分隔的 key=value，例如 env=prod, zone=sh-a；最多 50 个，键最长 63 个字符且不含空格，值最长 255 个字符。",
+  "minSandboxHelp": "调度到这台机器的实例必须满足的最低沙箱隔离等级。",
   "settingsDescription": "最低沙箱等级：{level}。",
+  "actions": {
+    "view": "查看"
+  },
   "validation": {
     "name": "请输入名称",
     "labels": "格式不正确：{items}"
@@ -259,6 +263,14 @@
     "verify": "重新校验",
     "verified": "已重新校验",
     "replace": "更换 API Key",
+    "editConfig": "编辑配置",
+    "configSaved": "沙箱平台配置已保存",
+    "configRecheckHint": "修改驱动、托管方式、地址或驱动选项后，如已配置 API Key 将自动重新校验。",
+    "driverLockedWithInstances": "目标上仍有未清除的实例时，不能修改驱动、托管方式或寻址选项（Team / Project / 区域）。",
+    "errors": {
+      "targetHasInstances": "目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项。",
+      "saasNotAllowed": "当前套餐未开放 SaaS 托管的沙箱平台。"
+    },
     "noDriver": "暂无可用驱动",
     "saasPlanDisabled": "当前套餐未开放 SaaS 托管沙箱（仅支持自托管）。如需接入 E2B 云，请联系超级管理员在「平台管理 → 套餐定义」中开启「允许接入 SaaS 托管沙箱平台」。",
     "templates": "模板",
@@ -318,8 +330,8 @@
       "daytonaRequirements": "Daytona 组织须为 Tier 3 及以上（Tier 1 / 2 的网络限制让沙箱连不上平台）；API Key 需要 write / delete:sandboxes 与 write / delete:snapshots 权限，使用自定义镜像另需 write:registries。单个实例最多 4 vCPU / 8 GiB / 10 GiB 磁盘，磁盘更大的规格（例如默认的 standard-2c4g，20 GiB）不会调度到这里。Runtime 镜像须能被 Daytona 公开拉取（linux/amd64）。",
       "session_cap": "单次运行上限",
       "sessionCapHelp": {
-        "saas": "可选。E2B 云按账号套餐限制一次运行的时长（留空为部署默认值，通常 24 小时，即 Pro；Base 账号填 1h）。到上限前平台在实例空闲时计划内重启。0 表示不限。创建后不能修改。",
-        "selfHosted": "可选。自托管的 E2B Embed、CubeSandbox 默认不限时长，不做计划内重启；平台实际限制了时长时填写（例如 6h）。创建后不能修改。"
+        "saas": "可选。E2B 云按账号套餐限制一次运行的时长（留空为部署默认值，通常 24 小时，即 Pro；Base 账号填 1h）。到上限前平台在实例空闲时计划内重启。0 表示不限。",
+        "selfHosted": "可选。自托管的 E2B Embed、CubeSandbox 默认不限时长，不做计划内重启；平台实际限制了时长时填写（例如 6h）。"
       },
       "sessionCapInvalid": "填写 0，或小时 / 分钟，例如 24h、90m、1h30m。"
     },
@@ -416,7 +428,7 @@
     },
     "vercel": {
       "requirements": "只支持 Pro / Enterprise team（每次会话最长 24 小时，到达上限时平台停止沙箱，下一次进入时冷启动）。Runtime 镜像会用这个 Token 同步到该 project 的 Vercel Container Registry；休眠为停止，唤醒是冷启动，数据随 Vercel 快照保留（永不过期，只保留最近 1 份）。",
-      "regionHelp": "Vercel 区域（例如 iad1、fra1、sin1）；留空时使用 project 的默认区域。快照只在所在区域，创建后不能修改。"
+      "regionHelp": "Vercel 区域（例如 iad1、fra1、sin1）；留空时使用 project 的默认区域。快照只在所在区域，目标上有实例后不能修改。"
     },
     "imageSync": "镜像同步到 Vercel Container Registry",
     "platformEntryLocked": "只有超级管理员可以修改沙箱目标的平台入口（平台的中继设置）。",

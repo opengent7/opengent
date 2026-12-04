@@ -361,3 +361,99 @@ it("explains Daytona check failures and warnings by their codes (M7-3)", () => {
     screen.getByText(i18n.t("machines:sandbox.checkWarnings.daytona_registry_permission.title")),
   ).toBeVisible();
 });
+
+it("allows editing sandbox platform endpoint, sandbox URL, session cap and concurrency", async () => {
+  const target = {
+    id: "tgt_e2b_edit",
+    name: "e2b",
+    type: "sandbox",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "not_ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-12-04T00:00:00Z",
+    sandbox: {
+      driver: "e2b",
+      hosting: "self-hosted",
+      endpoint: "https://app.daytona.io/api",
+      region: "",
+      data_processor: "",
+      max_concurrency: 5,
+      running_instances: 0,
+      key_last4: "347b",
+      egress_policy: "sandbox",
+      platform_entry: "direct",
+      relay_available: false,
+      instances_on_other_entry: 0,
+      platform_entry_migration: "keep_until_rebuild",
+      settings: { strict_account_checks: false, custom_images: true },
+      driver_offered: true,
+      platform_entry_editable: true,
+      relay_selectable: false,
+      options: {},
+      egress_mode: "tunnel",
+      egress_modes: ["tunnel"],
+      egress_pending: 0,
+      capabilities: {
+        persistence: "pause",
+        hibernate: "pause",
+        egress: "tunnel",
+        hosting: "self-hosted",
+        user_isolation: true,
+        custom_image: true,
+        max_run_seconds: 0,
+      },
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+    },
+  } as Target;
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [
+      {
+        driver: "e2b",
+        hosting: ["self-hosted", "saas"],
+        capabilities: target.sandbox!.capabilities,
+        limits: target.sandbox!.limits,
+        egress_modes: ["tunnel"],
+      },
+    ],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  const update = vi.spyOn(api.targets, "update").mockResolvedValue(target);
+  const user = userEvent.setup();
+  wrap(<SandboxTargetCard tenant="acme" target={target} />);
+
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.editConfig") }));
+  const endpointInput = screen.getByLabelText(i18n.t("machines:sandbox.endpoint"));
+  await user.clear(endpointInput);
+  await user.type(endpointInput, "http://10.0.0.5:3000");
+  const sandboxUrlInput = screen.getByLabelText(i18n.t("machines:sandbox.sandboxUrl"));
+  await user.type(sandboxUrlInput, "http://10.0.0.5:3002");
+  const concurrencyInput = screen.getByLabelText(i18n.t("machines:sandbox.concurrency"));
+  await user.clear(concurrencyInput);
+  await user.type(concurrencyInput, "12");
+  await user.click(screen.getByRole("button", { name: saveLabel() }));
+
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      path: { target: "tgt_e2b_edit" },
+      headers: { "X-OpenGent-Tenant": "acme" },
+      body: {
+        sandbox: {
+          driver: "e2b",
+          hosting: "self-hosted",
+          endpoint: "http://10.0.0.5:3000",
+          sandbox_url: "http://10.0.0.5:3002",
+          egress_policy: "sandbox",
+          max_concurrency: 12,
+          options: {},
+        },
+      },
+    }),
+  );
+});

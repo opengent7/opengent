@@ -43,7 +43,11 @@
     "description": "Instances run as systemd services and share the host kernel, with weaker isolation than Docker (L1). Only use trusted hosts. Prefer Docker mode when Docker is available."
   },
   "labelsHelp": "Comma-separated key=value pairs, for example env=prod, zone=sh-a. Up to 50 labels; keys up to 63 characters without spaces, values up to 255 characters.",
+  "minSandboxHelp": "Minimum sandbox isolation level required for instances scheduled on this machine.",
   "settingsDescription": "Minimum sandbox level: {level}.",
+  "actions": {
+    "view": "View"
+  },
   "validation": {
     "name": "Enter a name",
     "labels": "Invalid labels: {items}"
@@ -259,6 +263,14 @@
     "verify": "Check again",
     "verified": "Checked again",
     "replace": "Replace API key",
+    "editConfig": "Edit configuration",
+    "configSaved": "Sandbox platform configuration saved",
+    "configRecheckHint": "If an API key is already saved, changing the driver, hosting, URL, or options automatically re-verifies the connection.",
+    "driverLockedWithInstances": "Driver, hosting, and addressing options (team, project, region) cannot be changed while instances still exist on this target.",
+    "errors": {
+      "targetHasInstances": "Cannot change driver, hosting, or addressing options while instances still exist on this target.",
+      "saasNotAllowed": "The current plan does not allow SaaS-hosted sandbox platforms."
+    },
     "noDriver": "No driver available",
     "saasPlanDisabled": "SaaS-hosted sandboxes are disabled on this tenant's plan (self-hosted only). To connect E2B Cloud, ask a super admin to enable \"Allow SaaS sandbox platforms\" under Platform → Plans.",
     "templates": "Templates",
@@ -318,8 +330,8 @@
       "daytonaRequirements": "The Daytona organization must be Tier 3 or above (Tier 1 / 2 network restrictions keep sandboxes from reaching the platform); the API key needs write / delete:sandboxes and write / delete:snapshots, plus write:registries for custom images. Each instance can use at most 4 vCPU / 8 GiB / 10 GiB disk; classes with larger disks (such as the default standard-2c4g, 20 GiB) are not scheduled here. Daytona must be able to pull the Runtime image publicly (linux/amd64).",
       "session_cap": "Session limit",
       "sessionCapHelp": {
-        "saas": "Optional. E2B Cloud limits how long a sandbox runs depending on the plan (leave empty for the deployment default, usually 24h for Pro; enter 1h for Base). Instances are restarted while idle before the limit. 0 means no limit. Cannot be changed after creation.",
-        "selfHosted": "Optional. Self-hosted E2B Embed and CubeSandbox have no run limit by default, so no planned restarts happen; set one (for example 6h) only if your platform enforces it. Cannot be changed after creation."
+        "saas": "Optional. E2B Cloud limits how long a sandbox runs depending on the plan (leave empty for the deployment default, usually 24h for Pro; enter 1h for Base). Instances are restarted while idle before the limit. 0 means no limit.",
+        "selfHosted": "Optional. Self-hosted E2B Embed and CubeSandbox have no run limit by default, so no planned restarts happen; set one (for example 6h) only if your platform enforces it."
       },
       "sessionCapInvalid": "Enter 0, or hours / minutes such as 24h, 90m or 1h30m."
     },
@@ -416,7 +428,7 @@
     },
     "vercel": {
       "requirements": "Only Pro / Enterprise teams are supported (sessions last at most 24 hours; at the limit the platform stops the sandbox and the next visit cold-starts it). The Runtime image is copied with this token to the project's Vercel Container Registry. Hibernation stops the sandbox and waking is a cold start; data is kept in Vercel snapshots (never expire, only the latest one is kept).",
-      "regionHelp": "Vercel region (for example iad1, fra1, sin1); leave empty to use the project's default region. Snapshots stay in their region, so it cannot be changed later."
+      "regionHelp": "Vercel region (for example iad1, fra1, sin1); leave empty to use the project's default region. Snapshots stay in their region and cannot be changed once instances exist."
     },
     "imageSync": "Image synced to the Vercel Container Registry",
     "platformEntryLocked": "Only super administrators can change the platform entry of sandbox targets (platform relay setting).",

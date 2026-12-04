@@ -124,8 +124,11 @@ def sync_detailed(
     同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
     ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-
     083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计
-    `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALL
-    OWED`、`INVALID_STATE`、`CONFLICT`。
+    `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处
+    理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回
+    `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码
+    ：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`
+    。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -176,8 +179,11 @@ def sync(
     同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
     ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-
     083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计
-    `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALL
-    OWED`、`INVALID_STATE`、`CONFLICT`。
+    `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处
+    理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回
+    `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码
+    ：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`
+    。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -223,8 +229,11 @@ async def asyncio_detailed(
     同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
     ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-
     083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计
-    `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALL
-    OWED`、`INVALID_STATE`、`CONFLICT`。
+    `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处
+    理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回
+    `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码
+    ：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`
+    。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -275,8 +284,11 @@ async def asyncio(
     同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
     ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-
     083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计
-    `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALL
-    OWED`、`INVALID_STATE`、`CONFLICT`。
+    `updateTarget` 的参数中（修改前后的设置）。`sandbox` 只用于沙箱平台目标，用于修改驱动、托管方式、平台 API 地址、沙箱流量地址、出站网络限制、并发限额、数据驻留地域、数据处
+    理方与驱动选项（省略的项不变）；若目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项（`team_id`、`project_id`、`region`，返回
+    `INVALID_STATE`，`details.reason=target_has_instances`）；修改连接相关字段且已配置 API Key 时立即用已保存的 Key 重新校验连通性。错误码
+    ：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`CONFLICT`
+    。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.

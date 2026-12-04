@@ -25,6 +25,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
   from ..models.sandbox_target_settings import SandboxTargetSettings
+  from ..models.update_sandbox_target_request import UpdateSandboxTargetRequest
   from ..models.update_target_request_labels import UpdateTargetRequestLabels
 
 
@@ -73,6 +74,12 @@ class UpdateTargetRequest:
                 `INVALID_ARGUMENT`。
                  Example: {'strict_account_checks': False, 'custom_images': True, 'snapshot_retention': 1,
                 'snapshot_expiration_days': 0, 'resource_shape': 'round_up'}.
+            sandbox (Union[Unset, UpdateSandboxTargetRequest]): 沙箱目标配置的部分修改（只用于 `type=sandbox` 的目标，省略的项保持不变）。
+                修改 `driver`、`hosting` 或寻址选项（`options.team_id`、`options.project_id`、`options.region`）要求目标上没有未清除的实例，
+                否则返回 `INVALID_STATE`（`details.reason=target_has_instances`）。切换托管方式为 `saas` 需要套餐开放 `allow_saas_sandbox`
+                并设置 `acknowledge_data_processing=true`。修改 `driver`、`hosting`、`endpoint`、`sandbox_url` 或 `options` 且已保存 API Key
+                时，
+                服务端会用已保存的 Key 重新校验并更新目标健康状态。
      """
 
     name: Union[Unset, str] = UNSET
@@ -85,6 +92,7 @@ class UpdateTargetRequest:
     role: Union[Unset, UpdateTargetRequestRole] = UNSET
     build_enabled: Union[Unset, bool] = UNSET
     sandbox_settings: Union[Unset, 'SandboxTargetSettings'] = UNSET
+    sandbox: Union[Unset, 'UpdateSandboxTargetRequest'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -93,6 +101,7 @@ class UpdateTargetRequest:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.sandbox_target_settings import SandboxTargetSettings
+        from ..models.update_sandbox_target_request import UpdateSandboxTargetRequest
         from ..models.update_target_request_labels import UpdateTargetRequestLabels
         name = self.name
 
@@ -133,6 +142,10 @@ class UpdateTargetRequest:
         if not isinstance(self.sandbox_settings, Unset):
             sandbox_settings = self.sandbox_settings.to_dict()
 
+        sandbox: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.sandbox, Unset):
+            sandbox = self.sandbox.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -158,6 +171,8 @@ class UpdateTargetRequest:
             field_dict["build_enabled"] = build_enabled
         if sandbox_settings is not UNSET:
             field_dict["sandbox_settings"] = sandbox_settings
+        if sandbox is not UNSET:
+            field_dict["sandbox"] = sandbox
 
         return field_dict
 
@@ -166,6 +181,7 @@ class UpdateTargetRequest:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.sandbox_target_settings import SandboxTargetSettings
+        from ..models.update_sandbox_target_request import UpdateSandboxTargetRequest
         from ..models.update_target_request_labels import UpdateTargetRequestLabels
         d = dict(src_dict)
         name = d.pop("name", UNSET)
@@ -244,6 +260,16 @@ class UpdateTargetRequest:
 
 
 
+        _sandbox = d.pop("sandbox", UNSET)
+        sandbox: Union[Unset, UpdateSandboxTargetRequest]
+        if isinstance(_sandbox,  Unset):
+            sandbox = UNSET
+        else:
+            sandbox = UpdateSandboxTargetRequest.from_dict(_sandbox)
+
+
+
+
         update_target_request = cls(
             name=name,
             min_sandbox_level=min_sandbox_level,
@@ -255,6 +281,7 @@ class UpdateTargetRequest:
             role=role,
             build_enabled=build_enabled,
             sandbox_settings=sandbox_settings,
+            sandbox=sandbox,
         )
 
 

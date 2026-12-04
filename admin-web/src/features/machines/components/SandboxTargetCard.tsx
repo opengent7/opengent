@@ -1,15 +1,17 @@
 import type { components } from "@opengent/sdk";
+import { PencilIcon } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Spinner } from "~/components/ui/spinner";
 import { machineKeys, tenantHeaders } from "~/features/machines/api";
 import { EgressModeEditor } from "~/features/machines/components/EgressModeEditor";
 import { PlatformEntryMigrationEditor } from "~/features/machines/components/PlatformEntryMigrationEditor";
+import { SandboxConfigEditor } from "~/features/machines/components/SandboxConfigEditor";
 import {
   DriverNotOfferedAlert,
   SandboxTargetSettingsEditor,
@@ -37,6 +39,7 @@ type SandboxTargetCardProps = { tenant: string; target: Target };
 export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
   const { t } = useTranslation(["machines", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
+  const [editing, setEditing] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const sb = target.sandbox;
   const verify = useApiMutation({
@@ -50,110 +53,122 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("machines:sandbox.title")}</CardTitle>
+        {editing ? null : (
+          <CardAction>
+            <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+              <PencilIcon data-icon="inline-start" />
+              {t("machines:sandbox.editConfig")}
+            </Button>
+          </CardAction>
+        )}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-xs">
-          <dt className="text-muted-foreground">{t("machines:sandbox.driver")}</dt>
-          <dd>{t(`machines:sandbox.drivers.${sb.driver}`)}</dd>
-          <dt className="text-muted-foreground">{t("machines:sandbox.hosting")}</dt>
-          <dd>{t(`machines:sandbox.hostings.${sb.hosting}`)}</dd>
-          <dt className="text-muted-foreground">{t("machines:sandbox.endpoint")}</dt>
-          <dd className="font-mono break-all">{sb.endpoint}</dd>
-          {sb.sandbox_url ? (
-            <>
-              <dt className="text-muted-foreground">{t("machines:sandbox.sandboxUrl")}</dt>
-              <dd className="font-mono break-all">{sb.sandbox_url}</dd>
-            </>
-          ) : null}
-          <dt className="text-muted-foreground">{t("machines:sandbox.platformEntry")}</dt>
-          <dd>{t(`machines:sandbox.platformEntries.${sb.platform_entry}`)}</dd>
-          {sb.driver === "opensandbox" ? (
-            <>
-              <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
-              <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
-            </>
-          ) : (
-            <>
-              <dt className="text-muted-foreground">{t("machines:sandbox.egressMode.label")}</dt>
-              <dd>{t(`machines:sandbox.egressMode.modes.${sb.egress_mode}`)}</dd>
-            </>
-          )}
-          {(["team_id", "project_id", "region"] as const).map((k) =>
-            sb.options[k] ? (
-              <Fragment key={k}>
-                <dt className="text-muted-foreground">{t(`machines:sandbox.options.${k}`)}</dt>
-                <dd className="font-mono break-all">{sb.options[k]}</dd>
-              </Fragment>
-            ) : null,
-          )}
-          <dt className="text-muted-foreground">{t("machines:sandbox.hibernate")}</dt>
-          <dd className="flex flex-col gap-1">
-            <span>{t(`machines:sandbox.hibernates.${sb.capabilities.hibernate}`)}</span>
-            {sb.capabilities.hibernate === "stop" ? (
-              <span className="text-muted-foreground">
-                {t("machines:sandbox.hibernateStopHelp")}
-              </span>
+        {editing ? (
+          <SandboxConfigEditor tenant={tenant} target={target} onDone={() => setEditing(false)} />
+        ) : (
+          <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-xs">
+            <dt className="text-muted-foreground">{t("machines:sandbox.driver")}</dt>
+            <dd>{t(`machines:sandbox.drivers.${sb.driver}`)}</dd>
+            <dt className="text-muted-foreground">{t("machines:sandbox.hosting")}</dt>
+            <dd>{t(`machines:sandbox.hostings.${sb.hosting}`)}</dd>
+            <dt className="text-muted-foreground">{t("machines:sandbox.endpoint")}</dt>
+            <dd className="font-mono break-all">{sb.endpoint}</dd>
+            {sb.sandbox_url ? (
+              <>
+                <dt className="text-muted-foreground">{t("machines:sandbox.sandboxUrl")}</dt>
+                <dd className="font-mono break-all">{sb.sandbox_url}</dd>
+              </>
             ) : null}
-          </dd>
-          <dt className="text-muted-foreground">{t("machines:sandbox.persistence")}</dt>
-          <dd>{t(`machines:sandbox.persistences.${sb.capabilities.persistence}`)}</dd>
-          {sb.capabilities.max_run_seconds > 0 || sb.driver === "e2b" ? (
-            <>
-              <dt className="text-muted-foreground">{t("machines:sandbox.maxRun")}</dt>
-              <dd className="tabular-nums">
-                {sb.capabilities.max_run_seconds > 0
-                  ? t("machines:sandbox.maxRunValue", {
-                      hours: Math.round((sb.capabilities.max_run_seconds / 3600) * 10) / 10,
-                    })
-                  : t("machines:sandbox.maxRunNone")}
-              </dd>
-            </>
-          ) : null}
-          <dt className="text-muted-foreground">{t("machines:sandbox.limits")}</dt>
-          <dd className="tabular-nums">
-            {hasLimits(sb.limits) ? formatLimits(sb.limits) : t("machines:sandbox.noLimits")}
-          </dd>
-          <dt className="text-muted-foreground">{t("machines:sandbox.customImage")}</dt>
-          <dd className="flex flex-col gap-1">
-            <span>
-              {t(
-                `machines:sandbox.customImages.${sb.capabilities.custom_image ? "supported" : "unsupported"}`,
-              )}
-            </span>
-            <span className="text-muted-foreground">
-              {sb.settings.custom_images === false
-                ? t("machines:targetSettings.customImagesDisabled")
-                : t(customImageHelpKey(sb.driver, sb.capabilities.custom_image))}
-            </span>
-          </dd>
-          {sb.hosting === "saas" ? (
-            <>
-              <dt className="text-muted-foreground">{t("machines:sandbox.region")}</dt>
-              <dd>{sb.region}</dd>
-              <dt className="text-muted-foreground">{t("machines:sandbox.dataProcessor")}</dt>
-              <dd>{sb.data_processor}</dd>
-            </>
-          ) : null}
-          <dt className="text-muted-foreground">{t("machines:sandbox.concurrency")}</dt>
-          <dd className="tabular-nums">
-            {t("machines:sandbox.concurrencyValue", {
-              running: sb.running_instances,
-              max: sb.max_concurrency,
-            })}
-          </dd>
-          {missing ? null : (
-            <>
-              <dt className="text-muted-foreground">{t("machines:sandbox.apiKey")}</dt>
-              <dd className="font-mono text-muted-foreground">••••{sb.key_last4}</dd>
-            </>
-          )}
-          {sb.check ? (
-            <>
-              <dt className="text-muted-foreground">{t("machines:k8sApi.checkedAt")}</dt>
-              <dd className="tabular-nums">{formatDateTime(sb.check.checked_at)}</dd>
-            </>
-          ) : null}
-        </dl>
+            <dt className="text-muted-foreground">{t("machines:sandbox.platformEntry")}</dt>
+            <dd>{t(`machines:sandbox.platformEntries.${sb.platform_entry}`)}</dd>
+            {sb.driver === "opensandbox" ? (
+              <>
+                <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
+                <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
+              </>
+            ) : (
+              <>
+                <dt className="text-muted-foreground">{t("machines:sandbox.egressMode.label")}</dt>
+                <dd>{t(`machines:sandbox.egressMode.modes.${sb.egress_mode}`)}</dd>
+              </>
+            )}
+            {(["team_id", "project_id", "region"] as const).map((k) =>
+              sb.options[k] ? (
+                <Fragment key={k}>
+                  <dt className="text-muted-foreground">{t(`machines:sandbox.options.${k}`)}</dt>
+                  <dd className="font-mono break-all">{sb.options[k]}</dd>
+                </Fragment>
+              ) : null,
+            )}
+            <dt className="text-muted-foreground">{t("machines:sandbox.hibernate")}</dt>
+            <dd className="flex flex-col gap-1">
+              <span>{t(`machines:sandbox.hibernates.${sb.capabilities.hibernate}`)}</span>
+              {sb.capabilities.hibernate === "stop" ? (
+                <span className="text-muted-foreground">
+                  {t("machines:sandbox.hibernateStopHelp")}
+                </span>
+              ) : null}
+            </dd>
+            <dt className="text-muted-foreground">{t("machines:sandbox.persistence")}</dt>
+            <dd>{t(`machines:sandbox.persistences.${sb.capabilities.persistence}`)}</dd>
+            {sb.capabilities.max_run_seconds > 0 || sb.driver === "e2b" ? (
+              <>
+                <dt className="text-muted-foreground">{t("machines:sandbox.maxRun")}</dt>
+                <dd className="tabular-nums">
+                  {sb.capabilities.max_run_seconds > 0
+                    ? t("machines:sandbox.maxRunValue", {
+                        hours: Math.round((sb.capabilities.max_run_seconds / 3600) * 10) / 10,
+                      })
+                    : t("machines:sandbox.maxRunNone")}
+                </dd>
+              </>
+            ) : null}
+            <dt className="text-muted-foreground">{t("machines:sandbox.limits")}</dt>
+            <dd className="tabular-nums">
+              {hasLimits(sb.limits) ? formatLimits(sb.limits) : t("machines:sandbox.noLimits")}
+            </dd>
+            <dt className="text-muted-foreground">{t("machines:sandbox.customImage")}</dt>
+            <dd className="flex flex-col gap-1">
+              <span>
+                {t(
+                  `machines:sandbox.customImages.${sb.capabilities.custom_image ? "supported" : "unsupported"}`,
+                )}
+              </span>
+              <span className="text-muted-foreground">
+                {sb.settings.custom_images === false
+                  ? t("machines:targetSettings.customImagesDisabled")
+                  : t(customImageHelpKey(sb.driver, sb.capabilities.custom_image))}
+              </span>
+            </dd>
+            {sb.hosting === "saas" ? (
+              <>
+                <dt className="text-muted-foreground">{t("machines:sandbox.region")}</dt>
+                <dd>{sb.region}</dd>
+                <dt className="text-muted-foreground">{t("machines:sandbox.dataProcessor")}</dt>
+                <dd>{sb.data_processor}</dd>
+              </>
+            ) : null}
+            <dt className="text-muted-foreground">{t("machines:sandbox.concurrency")}</dt>
+            <dd className="tabular-nums">
+              {t("machines:sandbox.concurrencyValue", {
+                running: sb.running_instances,
+                max: sb.max_concurrency,
+              })}
+            </dd>
+            {missing ? null : (
+              <>
+                <dt className="text-muted-foreground">{t("machines:sandbox.apiKey")}</dt>
+                <dd className="font-mono text-muted-foreground">••••{sb.key_last4}</dd>
+              </>
+            )}
+            {sb.check ? (
+              <>
+                <dt className="text-muted-foreground">{t("machines:k8sApi.checkedAt")}</dt>
+                <dd className="tabular-nums">{formatDateTime(sb.check.checked_at)}</dd>
+              </>
+            ) : null}
+          </dl>
+        )}
         {sb.driver_offered ? null : (
           <DriverNotOfferedAlert driver={t(`machines:sandbox.drivers.${sb.driver}`)} />
         )}
