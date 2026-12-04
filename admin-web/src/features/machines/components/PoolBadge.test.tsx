@@ -81,6 +81,17 @@ describe("resource pool machines in the tenant area", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(i18n.t("machines:pool.badgeHelp"));
     expect(within(poolRow).getByText(i18n.t("machines:pool.visibility"))).toBeVisible();
     expect(within(ownRow).queryByText(i18n.t("machines:pool.badge"))).toBeNull();
+    // 列表页提供明确的操作列：自有机器显示编辑与删除，只读资源池机器只显示查看。
+    expect(within(ownRow).getByRole("link", { name: i18n.t("common:actions.edit") })).toBeVisible();
+    expect(
+      within(ownRow).getByRole("button", { name: i18n.t("common:actions.delete") }),
+    ).toBeDisabled();
+    expect(
+      within(poolRow).getByRole("link", { name: i18n.t("machines:actions.view") }),
+    ).toBeVisible();
+    expect(
+      within(poolRow).queryByRole("button", { name: i18n.t("common:actions.delete") }),
+    ).toBeNull();
   });
 
   it("shows a read-only pool target detail without nodes, settings or add-node actions", async () => {

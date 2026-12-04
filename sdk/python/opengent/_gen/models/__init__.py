@@ -1027,6 +1027,12 @@ from .update_model_route_group_request_strategy import (
 )
 from .update_project_member_request import UpdateProjectMemberRequest
 from .update_project_member_request_role import UpdateProjectMemberRequestRole
+from .update_sandbox_target_request import UpdateSandboxTargetRequest
+from .update_sandbox_target_request_driver import UpdateSandboxTargetRequestDriver
+from .update_sandbox_target_request_egress_policy import (
+    UpdateSandboxTargetRequestEgressPolicy,
+)
+from .update_sandbox_target_request_hosting import UpdateSandboxTargetRequestHosting
 from .update_secret_request import UpdateSecretRequest
 from .update_service_account_request import UpdateServiceAccountRequest
 from .update_service_account_request_role import UpdateServiceAccountRequestRole
@@ -1910,6 +1916,10 @@ __all__ = (
     "UpdateModelRouteGroupRequestStrategy",
     "UpdateProjectMemberRequest",
     "UpdateProjectMemberRequestRole",
+    "UpdateSandboxTargetRequest",
+    "UpdateSandboxTargetRequestDriver",
+    "UpdateSandboxTargetRequestEgressPolicy",
+    "UpdateSandboxTargetRequestHosting",
     "UpdateSecretRequest",
     "UpdateServiceAccountRequest",
     "UpdateServiceAccountRequestRole",

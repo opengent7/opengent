@@ -2,10 +2,12 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { PlusIcon, ServerIcon, TriangleAlertIcon } from "lucide-react";
+import { PencilIcon, PlusIcon, ServerIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -14,12 +16,13 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { useCan } from "~/features/access/useCan";
 import { instanceClassesQuery } from "~/features/config/api";
-import { targetsQuery } from "~/features/machines/api";
+import { machineKeys, targetsQuery, tenantHeaders } from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { PoolBadge } from "~/features/machines/components/PoolBadge";
 import { TrustedHostBadge } from "~/features/machines/components/TrustedHostBadge";
-import { isReadOnlyPool } from "~/features/machines/pool";
+import { isPoolTenant, isReadOnlyPool } from "~/features/machines/pool";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Target = components["schemas"]["Target"];
@@ -27,12 +30,61 @@ type TargetsPageProps = { tenant: string };
 
 /** 执行目标列表（需求文档 §10.2.2）。 */
 export function TargetsPage({ tenant }: TargetsPageProps) {
-  const { t } = useTranslation(["machines", "nav"]);
+  const { t } = useTranslation(["machines", "nav", "common"]);
   const canConfig = useCan("config.view");
   const query = useQuery(targetsQuery(tenant));
   const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: canConfig });
   const [wizard, setWizard] = useState(false);
-  const columns = useTargetColumns(tenant);
+  const [deleting, setDeleting] = useState<Target | null>(null);
+  const remove = useApiMutation({
+    mutationFn: (target: Target) =>
+      api.targets.delete({ path: { target: target.id }, headers: tenantHeaders(tenant) }),
+    invalidate: [machineKeys.targets(tenant)],
+    success: t("machines:deleted"),
+    onSuccess: () => setDeleting(null),
+  });
+  const baseColumns = useTargetColumns(tenant);
+  const managePool = isPoolTenant(tenant);
+  const columns: ColumnDef<Target>[] = [
+    ...baseColumns,
+    {
+      id: "actions",
+      header: t("common:table.actions"),
+      meta: { className: "w-44 text-right" },
+      cell: ({ row }) => {
+        const target = row.original;
+        const readOnly = isReadOnlyPool(target, tenant);
+        const detailLink = managePool ? (
+          <Link to="/platform/pool/$targetId" params={{ targetId: target.id }} />
+        ) : (
+          <Link
+            to="/t/$tenantSlug/targets/$targetId"
+            params={{ tenantSlug: tenant, targetId: target.id }}
+          />
+        );
+        return (
+          <div className="flex justify-end gap-1">
+            <Button variant="outline" size="sm" nativeButton={false} render={detailLink}>
+              {readOnly ? null : <PencilIcon data-icon="inline-start" />}
+              {readOnly ? t("machines:actions.view") : t("common:actions.edit")}
+            </Button>
+            {readOnly ? null : (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={target.nodes_total > 0}
+                title={target.nodes_total > 0 ? t("machines:delete.hasNodes") : undefined}
+                onClick={() => setDeleting(target)}
+              >
+                <Trash2Icon data-icon="inline-start" />
+                {t("common:actions.delete")}
+              </Button>
+            )}
+          </div>
+        );
+      },
+    },
+  ];
   const uncoveredTypes =
     query.data && classes.data
       ? Array.from(
@@ -93,6 +145,18 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
         }}
       />
       <ConnectTargetWizard tenant={tenant} open={wizard} onOpenChange={setWizard} />
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null);
+        }}
+        title={t("machines:delete.confirmTitle")}
+        description={t("machines:delete.confirmDescription", { name: deleting?.name ?? "" })}
+        confirmLabel={t("machines:delete.action")}
+        destructive
+        typeToConfirm={deleting?.name}
+        onConfirm={() => (deleting ? remove.mutateAsync(deleting) : Promise.resolve())}
+      />
     </div>
   );
 }

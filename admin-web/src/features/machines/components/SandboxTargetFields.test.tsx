@@ -244,3 +244,62 @@ it("fills the Daytona endpoint and data processor and lists its requirements (M7
   ).toBeVisible();
   expect(sandboxInputValid({ ...value, region: "us", acknowledged: true })).toBe(true);
 });
+
+it("clears the Daytona default endpoint when switching to another driver, while keeping custom URLs", async () => {
+  const user = userEvent.setup();
+  const drivers: Driver[] = [
+    {
+      driver: "daytona",
+      hosting: ["saas"],
+      egress_modes: ["tunnel"],
+      capabilities: { ...caps("stop"), persistence: "disk" },
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+    },
+    {
+      driver: "e2b",
+      hosting: ["self-hosted", "saas"],
+      egress_modes: ["tunnel"],
+      capabilities: caps("pause"),
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+    },
+  ];
+  let value = emptySandboxInput;
+  const { rerender } = render(
+    <SandboxTargetFields
+      drivers={drivers}
+      relayAvailable={false}
+      value={value}
+      onChange={(v) => (value = v)}
+    />,
+  );
+  await user.click(
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.drivers.daytona") }),
+  );
+  expect(value.endpoint).toBe("https://app.daytona.io/api");
+  rerender(
+    <SandboxTargetFields
+      drivers={drivers}
+      relayAvailable={false}
+      value={value}
+      onChange={(v) => (value = v)}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.drivers.e2b") }));
+  expect(value.driver).toBe("e2b");
+  expect(value.endpoint).toBe("");
+  expect(value.dataProcessor).toBe("");
+
+  const custom = { ...value, endpoint: "http://10.0.0.5:3000" };
+  rerender(
+    <SandboxTargetFields
+      drivers={drivers}
+      relayAvailable={false}
+      value={custom}
+      onChange={(v) => (value = v)}
+    />,
+  );
+  await user.click(
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.drivers.daytona") }),
+  );
+  expect(value.endpoint).toBe("http://10.0.0.5:3000");
+});

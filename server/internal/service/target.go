@@ -408,6 +408,8 @@ type TargetUpdate struct {
 	AcknowledgeEgressLosses bool
 	// SandboxSettings 是沙箱目标创建后可以修改的设置（D-083）；只用于沙箱平台目标，省略的项不变。
 	SandboxSettings *domain.SandboxTargetSettingsPatch
+	// Sandbox 是沙箱目标配置（驱动、托管方式、API 地址、流量地址、并发限额、选项等）的部分修改；只用于沙箱平台目标。
+	Sandbox *SandboxTargetUpdate
 	// Role 与 BuildEnabled 是自定义镜像构建机的设置（CI3 / CI7a），只有超级管理员可以修改：role = builder 只用于平台资源池
 	// 租户中的 Docker 机器与 K8s / K3s 集群；build_enabled 让租户的这类机器兼作本租户的构建机（部署允许时生效）。
 	Role         *string
@@ -467,6 +469,7 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		}
 	}
 	var out *TargetView
+	var prepareTemplate bool
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		arg.TenantID = sc.tenantID
 		t, err := q.UpdateTarget(ctx, arg)
@@ -478,6 +481,13 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		}
 		if err != nil {
 			return err
+		}
+		if in.Sandbox != nil {
+			prep, err := s.updateSandboxConfig(ctx, q, sc, t, *in.Sandbox, changed)
+			if err != nil {
+				return err
+			}
+			prepareTemplate = prep
 		}
 		if in.PlatformEntry != nil {
 			if err := s.setSandboxPlatformEntry(ctx, q, t, *in.PlatformEntry); err != nil {
@@ -510,6 +520,9 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		out, err = s.view(ctx, q, t)
 		return err
 	})
+	if err == nil && prepareTemplate {
+		s.prepareSandboxTemplate(ctx, targetID)
+	}
 	if err == nil && in.EgressMode != nil && s.queue != nil {
 		// 运行中实例的原生策略立即下发或收回（失败时由每 30 秒的周期同步补上）。
 		if qerr := s.queue.EnqueueEgressSyncNow(ctx); qerr != nil {

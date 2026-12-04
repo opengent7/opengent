@@ -57,19 +57,63 @@ export const emptySandboxInput: SandboxInput = {
 };
 
 /** 驱动选项值允许的字符（与服务端一致：1–100 个字母、数字、_ . -）。 */
-const optionPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+export const optionPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 
 /** E2B 单次运行上限的写法：0，或小时 / 分钟（24h、90m、1h30m）。范围与"长于重启窗口"由服务端校验。 */
-const sessionCapPattern = /^(0|\d+h(\d+m)?|\d+m)$/;
+export const sessionCapPattern = /^(0|\d+h(\d+m)?|\d+m)$/;
 
-/** SaaS 驱动的平台 API 默认地址与数据处理方（选择驱动或切换到 SaaS 时只填入空字段，管理员可以修改）。 */
-const saasDefaults: Partial<
+/** SaaS 驱动的平台 API 默认地址与数据处理方（选择驱动或切换到 SaaS 时自动填入或替换上一个驱动的默认值，管理员可以修改）。 */
+export const saasDefaults: Partial<
   Record<Driver["driver"], { endpoint: string; dataProcessor: string; region?: string }>
 > = {
   e2b: { endpoint: "https://api.e2b.app", dataProcessor: "E2B", region: "us-east" },
   daytona: { endpoint: "https://app.daytona.io/api", dataProcessor: "Daytona Platforms Inc." },
   vercel: { endpoint: vercelDefaultEndpoint, dataProcessor: "Vercel Inc." },
 };
+
+const defaultEndpoints = new Set(
+  Object.values(saasDefaults)
+    .map((d) => d?.endpoint)
+    .filter((x): x is string => Boolean(x)),
+);
+
+const defaultProcessors = new Set(
+  Object.values(saasDefaults)
+    .map((d) => d?.dataProcessor)
+    .filter((x): x is string => Boolean(x)),
+);
+
+const defaultRegions = new Set(
+  Object.values(saasDefaults)
+    .map((d) => d?.region)
+    .filter((x): x is string => Boolean(x)),
+);
+
+/** 切换驱动时把仍处于空白或旧驱动默认值的字段更新为新驱动默认值，避免例如 Daytona 的默认地址残留到 E2B。 */
+export function applyDriverSwitch(
+  value: SandboxInput,
+  next: Pick<Driver, "driver" | "hosting">,
+): Partial<SandboxInput> {
+  const nextHosting =
+    next.driver === value.driver && next.hosting.includes(value.hosting)
+      ? value.hosting
+      : (next.hosting[0] ?? "self-hosted");
+  const defaults = nextHosting === "saas" ? saasDefaults[next.driver] : undefined;
+  return {
+    driver: next.driver,
+    hosting: nextHosting,
+    ...(nextHosting === "saas" ? { sandboxUrl: "" } : {}),
+    ...(value.endpoint === "" || defaultEndpoints.has(value.endpoint)
+      ? { endpoint: defaults?.endpoint ?? "" }
+      : {}),
+    ...(value.dataProcessor === "" || defaultProcessors.has(value.dataProcessor)
+      ? { dataProcessor: defaults?.dataProcessor ?? "" }
+      : {}),
+    ...(value.region === "" || defaultRegions.has(value.region)
+      ? { region: defaults?.region ?? "" }
+      : {}),
+  };
+}
 
 /** 只能 SaaS 托管、且只接受 https 的驱动。 */
 function saasOnly(driver: SandboxInput["driver"]): boolean {
@@ -193,24 +237,7 @@ export function SandboxTargetFields({
           value={value.driver ? [value.driver] : []}
           onValueChange={(v) => {
             const next = drivers.find((d) => d.driver === v[0]);
-            if (next) {
-              const nextHosting = next.hosting.includes(value.hosting)
-                ? value.hosting
-                : (next.hosting[0] ?? "self-hosted");
-              const defaults = nextHosting === "saas" ? saasDefaults[next.driver] : undefined;
-              set({
-                driver: next.driver,
-                hosting: nextHosting,
-                ...(nextHosting === "saas" ? { sandboxUrl: "" } : {}),
-                ...(defaults
-                  ? {
-                      endpoint: value.endpoint || defaults.endpoint,
-                      dataProcessor: value.dataProcessor || defaults.dataProcessor,
-                      region: value.region || defaults.region || "",
-                    }
-                  : {}),
-              });
-            }
+            if (next) set(applyDriverSwitch(value, next));
           }}
         >
           {drivers.map((d) => (

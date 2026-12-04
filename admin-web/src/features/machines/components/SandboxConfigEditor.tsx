@@ -1,0 +1,380 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { isApiError } from "~/api/errors";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Spinner } from "~/components/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { machineKeys, sandboxDriversQuery, tenantHeaders } from "~/features/machines/api";
+import {
+  applyDriverSwitch,
+  saasDefaults,
+  sandboxInputValid,
+  secureOrPrivate,
+  sessionCapPattern,
+  type SandboxInput,
+} from "~/features/machines/components/SandboxTargetFields";
+import {
+  VercelTargetOptions,
+  vercelOptions,
+} from "~/features/machines/components/VercelTargetOptions";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type Target = components["schemas"]["Target"];
+type Driver = components["schemas"]["SandboxDriver"];
+type SandboxConfig = NonNullable<Target["sandbox"]>;
+type UpdateSandboxBody = components["schemas"]["UpdateSandboxTargetRequest"];
+
+type SandboxConfigEditorProps = {
+  tenant: string;
+  target: Target;
+  onDone: () => void;
+};
+
+function initialSandboxInput(sb: SandboxConfig): SandboxInput {
+  return {
+    driver: sb.driver,
+    hosting: sb.hosting,
+    endpoint: sb.endpoint,
+    sandboxUrl: sb.sandbox_url ?? "",
+    egressPolicy: sb.egress_policy,
+    platformEntry: sb.platform_entry,
+    maxConcurrency: String(sb.max_concurrency),
+    region: sb.region,
+    dataProcessor: sb.data_processor,
+    acknowledged: sb.hosting === "saas",
+    teamId: sb.options.team_id ?? "",
+    projectId: sb.options.project_id ?? "",
+    platformRegion: sb.options.region ?? "",
+    sessionCap: sb.options.session_cap ?? "",
+  };
+}
+
+function buildUpdateBody(value: SandboxInput, current: SandboxConfig): UpdateSandboxBody {
+  const options: components["schemas"]["SandboxTargetOptions"] =
+    value.driver === "vercel"
+      ? vercelOptions(value)
+      : value.driver === "daytona"
+        ? value.platformRegion !== ""
+          ? { region: value.platformRegion }
+          : {}
+        : value.driver === "e2b"
+          ? value.sessionCap !== ""
+            ? { session_cap: value.sessionCap }
+            : {}
+          : {};
+  return {
+    driver: value.driver as NonNullable<UpdateSandboxBody["driver"]>,
+    hosting: value.hosting,
+    endpoint: value.endpoint.trim(),
+    ...(value.driver === "e2b" ? { sandbox_url: value.sandboxUrl.trim() } : {}),
+    egress_policy: value.driver === "opensandbox" ? value.egressPolicy : "sandbox",
+    max_concurrency: Number(value.maxConcurrency),
+    options,
+    ...(value.hosting === "saas"
+      ? {
+          region: value.region.trim(),
+          data_processor: value.dataProcessor.trim(),
+          ...(current.hosting !== "saas"
+            ? { acknowledge_data_processing: value.acknowledged }
+            : {}),
+        }
+      : {}),
+  };
+}
+
+/** 沙箱平台目标配置的编辑表单：修改驱动、托管方式、API 地址、流量地址、并发限额、SaaS 信息与驱动选项。 */
+export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEditorProps) {
+  const { t } = useTranslation(["machines", "common"]);
+  const sb = target.sandbox!;
+  const [value, setValue] = useState<SandboxInput>(() => initialSandboxInput(sb));
+  const [error, setError] = useState<unknown>(null);
+  const driversQuery = useQuery(sandboxDriversQuery(tenant));
+  const fetched = driversQuery.data?.items ?? [];
+  const drivers: Driver[] = fetched.some((d) => d.driver === sb.driver)
+    ? fetched
+    : [
+        {
+          driver: sb.driver,
+          hosting: [sb.hosting],
+          capabilities: sb.capabilities,
+          limits: sb.limits,
+          egress_modes: sb.egress_modes,
+        },
+        ...fetched,
+      ];
+  const driver = drivers.find((d) => d.driver === value.driver);
+  const addressingLocked = sb.running_instances > 0;
+  const set = (patch: Partial<SandboxInput>) => setValue((prev) => ({ ...prev, ...patch }));
+  const plainHttp =
+    value.driver === "e2b" &&
+    /^https?:\/\/\S+$/.test(value.endpoint) &&
+    (!secureOrPrivate(value.endpoint) || !secureOrPrivate(value.sandboxUrl));
+  const needsAck = value.hosting === "saas" && sb.hosting !== "saas";
+  const valid = sandboxInputValid(needsAck ? value : { ...value, acknowledged: true });
+
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.targets.update({
+        path: { target: target.id },
+        headers: tenantHeaders(tenant),
+        body: { sandbox: buildUpdateBody(value, sb) },
+      }),
+    invalidate: [machineKeys.targets(tenant)],
+    success: t("machines:sandbox.configSaved"),
+    onSuccess: onDone,
+  });
+
+  const errorMessageOverride = (() => {
+    if (!isApiError(error, "INVALID_STATE")) return undefined;
+    const reason = error.details?.reason;
+    if (reason === "target_has_instances") return t("machines:sandbox.errors.targetHasInstances");
+    if (reason === "saas_not_allowed") return t("machines:sandbox.errors.saasNotAllowed");
+    return undefined;
+  })();
+
+  return (
+    <div className="flex flex-col gap-4 rounded-lg border bg-muted/20 p-4">
+      {error ? <ErrorAlert error={error} message={errorMessageOverride} /> : null}
+      <FieldGroup>
+        <Field>
+          <FieldLabel>{t("machines:sandbox.driver")}</FieldLabel>
+          <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-label={t("machines:sandbox.driver")}
+            disabled={save.isPending || addressingLocked}
+            value={value.driver ? [value.driver] : []}
+            onValueChange={(v) => {
+              const next = drivers.find((d) => d.driver === v[0]);
+              if (next) {
+                const patch = applyDriverSwitch(value, next);
+                const nextHosting = patch.hosting ?? value.hosting;
+                set({
+                  ...patch,
+                  acknowledged: nextHosting === "saas" ? sb.hosting === "saas" : false,
+                });
+              }
+            }}
+          >
+            {drivers.map((d) => (
+              <ToggleGroupItem key={d.driver} value={d.driver}>
+                {t(`machines:sandbox.drivers.${d.driver}`)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          {addressingLocked ? (
+            <FieldDescription>{t("machines:sandbox.driverLockedWithInstances")}</FieldDescription>
+          ) : null}
+        </Field>
+        {driver && driver.hosting.length > 1 ? (
+          <Field>
+            <FieldLabel>{t("machines:sandbox.hosting")}</FieldLabel>
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              aria-label={t("machines:sandbox.hosting")}
+              disabled={save.isPending || addressingLocked}
+              value={[value.hosting]}
+              onValueChange={(v) => {
+                if (v[0] === "self-hosted" || v[0] === "saas") {
+                  set({
+                    hosting: v[0],
+                    acknowledged: v[0] === "saas" ? sb.hosting === "saas" : false,
+                  });
+                }
+              }}
+            >
+              {driver.hosting.map((h) => (
+                <ToggleGroupItem key={h} value={h}>
+                  {t(`machines:sandbox.hostings.${h}`)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </Field>
+        ) : null}
+        <Field>
+          <FieldLabel htmlFor="sandbox-edit-endpoint">{t("machines:sandbox.endpoint")}</FieldLabel>
+          <Input
+            id="sandbox-edit-endpoint"
+            className="font-mono"
+            maxLength={500}
+            disabled={save.isPending}
+            placeholder={
+              saasDefaults[value.driver as Driver["driver"]]?.endpoint ?? "http://10.0.0.5:8090"
+            }
+            value={value.endpoint}
+            onChange={(e) => set({ endpoint: e.target.value.trim() })}
+          />
+          {plainHttp ? <FieldError>{t("machines:sandbox.plainHttp")}</FieldError> : null}
+        </Field>
+        {value.driver === "e2b" ? (
+          <Field>
+            <FieldLabel htmlFor="sandbox-edit-url">{t("machines:sandbox.sandboxUrl")}</FieldLabel>
+            <Input
+              id="sandbox-edit-url"
+              className="font-mono"
+              maxLength={500}
+              disabled={save.isPending}
+              placeholder="http://10.0.0.5:3002"
+              value={value.sandboxUrl}
+              onChange={(e) => set({ sandboxUrl: e.target.value.trim() })}
+            />
+            <FieldDescription>{t("machines:sandbox.sandboxUrlHelp")}</FieldDescription>
+          </Field>
+        ) : null}
+        {value.driver === "e2b" ? (
+          <Field>
+            <FieldLabel htmlFor="sandbox-edit-session-cap">
+              {t("machines:sandbox.options.session_cap")}
+            </FieldLabel>
+            <Input
+              id="sandbox-edit-session-cap"
+              className="w-32 font-mono"
+              disabled={save.isPending}
+              placeholder={value.hosting === "saas" ? "24h" : "0"}
+              value={value.sessionCap}
+              onChange={(e) => set({ sessionCap: e.target.value.trim() })}
+            />
+            <FieldDescription>
+              {t(
+                value.hosting === "saas"
+                  ? "machines:sandbox.options.sessionCapHelp.saas"
+                  : "machines:sandbox.options.sessionCapHelp.selfHosted",
+              )}
+            </FieldDescription>
+            {value.sessionCap !== "" && !sessionCapPattern.test(value.sessionCap) ? (
+              <FieldError>{t("machines:sandbox.options.sessionCapInvalid")}</FieldError>
+            ) : null}
+          </Field>
+        ) : null}
+        {value.driver === "vercel" ? (
+          <VercelTargetOptions
+            value={value}
+            disabled={save.isPending || addressingLocked}
+            onChange={set}
+          />
+        ) : null}
+        {value.driver === "daytona" ? (
+          <Field>
+            <FieldLabel htmlFor="sandbox-edit-platform-region">
+              {t("machines:sandbox.options.region")}
+            </FieldLabel>
+            <Input
+              id="sandbox-edit-platform-region"
+              className="font-mono"
+              disabled={save.isPending || addressingLocked}
+              placeholder="us"
+              value={value.platformRegion}
+              onChange={(e) => set({ platformRegion: e.target.value.trim() })}
+            />
+            <FieldDescription>{t("machines:sandbox.options.daytonaHelp")}</FieldDescription>
+          </Field>
+        ) : null}
+        {value.driver === "opensandbox" ? (
+          <Field>
+            <FieldLabel>{t("machines:sandbox.egressPolicy")}</FieldLabel>
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              aria-label={t("machines:sandbox.egressPolicy")}
+              disabled={save.isPending}
+              value={[value.egressPolicy]}
+              onValueChange={(v) => {
+                if (v[0] === "sandbox" || v[0] === "cluster") set({ egressPolicy: v[0] });
+              }}
+            >
+              {(["sandbox", "cluster"] as const).map((p) => (
+                <ToggleGroupItem key={p} value={p}>
+                  {t(`machines:sandbox.egressPolicies.${p}`)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <FieldDescription>
+              {t(`machines:sandbox.egressPolicyHelp.${value.egressPolicy}`)}
+            </FieldDescription>
+          </Field>
+        ) : null}
+        <Field>
+          <FieldLabel htmlFor="sandbox-edit-concurrency">
+            {t("machines:sandbox.concurrency")}
+          </FieldLabel>
+          <Input
+            id="sandbox-edit-concurrency"
+            type="number"
+            min={1}
+            max={10000}
+            disabled={save.isPending}
+            className="w-32 tabular-nums"
+            value={value.maxConcurrency}
+            onChange={(e) => set({ maxConcurrency: e.target.value })}
+          />
+          <FieldDescription>{t("machines:sandbox.concurrencyHelp")}</FieldDescription>
+        </Field>
+        {value.hosting === "saas" ? (
+          <>
+            <Field>
+              <FieldLabel htmlFor="sandbox-edit-region">{t("machines:sandbox.region")}</FieldLabel>
+              <Input
+                id="sandbox-edit-region"
+                maxLength={100}
+                disabled={save.isPending}
+                value={value.region}
+                onChange={(e) => set({ region: e.target.value })}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sandbox-edit-processor">
+                {t("machines:sandbox.dataProcessor")}
+              </FieldLabel>
+              <Input
+                id="sandbox-edit-processor"
+                maxLength={200}
+                disabled={save.isPending}
+                value={value.dataProcessor}
+                onChange={(e) => set({ dataProcessor: e.target.value })}
+              />
+            </Field>
+            {needsAck ? (
+              <Field orientation="horizontal">
+                <Checkbox
+                  id="sandbox-edit-ack"
+                  checked={value.acknowledged}
+                  disabled={save.isPending}
+                  onCheckedChange={(c) => set({ acknowledged: c === true })}
+                />
+                <FieldLabel htmlFor="sandbox-edit-ack" className="font-normal">
+                  {t("machines:sandbox.acknowledge")}
+                </FieldLabel>
+              </Field>
+            ) : null}
+          </>
+        ) : null}
+      </FieldGroup>
+      <p className="text-xs text-muted-foreground">{t("machines:sandbox.configRecheckHint")}</p>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          disabled={!valid || save.isPending}
+          onClick={() => {
+            setError(null);
+            save.mutate(undefined, { onError: setError });
+          }}
+        >
+          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("common:actions.save")}
+        </Button>
+        <Button variant="outline" size="sm" disabled={save.isPending} onClick={onDone}>
+          {t("common:actions.cancel")}
+        </Button>
+      </div>
+    </div>
+  );
+}

@@ -147,6 +147,43 @@ func TestSandboxTargets(t *testing.T) {
 		t.Fatalf("target detail: %v", r.body)
 	}
 
+	// 修改沙箱配置：无实例时可修改地址、并发限额、出站策略、驱动与驱动选项，已配置 API Key 时自动重新校验。
+	r = c.do(http.MethodPatch, "/targets/"+target, map[string]any{
+		"sandbox": map[string]any{
+			"endpoint":        "http://10.0.0.9:8090",
+			"egress_policy":   "cluster",
+			"max_concurrency": 8,
+		},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if sb := r.body["sandbox"].(map[string]any); sb["endpoint"] != "http://10.0.0.9:8090" || sb["egress_policy"] != "cluster" || sb["max_concurrency"] != float64(8) || sb["check"].(map[string]any)["ok"] != true {
+		t.Fatalf("updated sandbox config: %v", r.body)
+	}
+	r = c.do(http.MethodPatch, "/targets/"+target, map[string]any{
+		"sandbox": map[string]any{
+			"driver":          "e2b",
+			"hosting":         "self-hosted",
+			"endpoint":        "http://10.0.0.9:3000",
+			"sandbox_url":     "http://10.0.0.9:3002",
+			"max_concurrency": 6,
+			"options":         map[string]any{"session_cap": "6h"},
+		},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if sb := r.body["sandbox"].(map[string]any); sb["driver"] != "e2b" || sb["endpoint"] != "http://10.0.0.9:3000" || sb["sandbox_url"] != "http://10.0.0.9:3002" || sb["egress_policy"] != "sandbox" || sb["options"].(map[string]any)["session_cap"] != "6h" {
+		t.Fatalf("switched sandbox driver: %v", r.body)
+	}
+	// 红线地址拒绝；成员 403；跨租户 404。
+	expect(t, c.do(http.MethodPatch, "/targets/"+target, map[string]any{
+		"sandbox": map[string]any{"endpoint": "http://169.254.169.254:3000"},
+	}, bearer(w.adminA), h), http.StatusBadRequest, "ADDRESS_NOT_ALLOWED")
+	expect(t, c.do(http.MethodPatch, "/targets/"+target, map[string]any{
+		"sandbox": map[string]any{"max_concurrency": 9},
+	}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodPatch, "/targets/"+target, map[string]any{
+		"sandbox": map[string]any{"max_concurrency": 9},
+	}, bearer(w.super), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+
 	// RLS：其他租户与无作用域读不到沙箱配置，也不能为其他租户写入。
 	count := func(scope store.Scope) int {
 		var n int
