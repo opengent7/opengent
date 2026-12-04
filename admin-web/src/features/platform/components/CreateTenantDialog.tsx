@@ -12,7 +12,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -87,7 +86,6 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("platform:tenants.create")}</DialogTitle>
-          <DialogDescription>{t("platform:tenants.createDescription")}</DialogDescription>
         </DialogHeader>
         {result ? (
           <div className="flex flex-col gap-3">

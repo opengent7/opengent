@@ -6,14 +6,7 @@ import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { instanceClassesQuery } from "~/features/config/api";
@@ -88,11 +81,6 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
     <Card>
       <CardHeader>
         <CardTitle>{t("customImages:verification.settingsTitle")}</CardTitle>
-        <CardDescription>
-          {image.scope === "project"
-            ? t("customImages:verification.settingsHelpProject")
-            : t("customImages:verification.settingsHelpTenant")}
-        </CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>

@@ -12,7 +12,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -198,14 +197,6 @@ export function ConnectTargetWizard({
                 ? t("machines:pool.wizardTitle")
                 : t("machines:wizard.title")}
           </DialogTitle>
-          <DialogDescription>
-            {step === "install" && kind === "ssh"
-              ? t("machines:sshInstall.description")
-              : step === "install" &&
-                  (kind === "sandbox" || (kind === "kubernetes" && accessMode === "api"))
-                ? t("machines:wizard.steps.credentials.description")
-                : t(`machines:wizard.steps.${step}.description`)}
-          </DialogDescription>
         </DialogHeader>
         {existing ? null : (
           <ol

@@ -10,7 +10,7 @@ import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -63,7 +63,7 @@ export function EgressPage({ tenant, search }: EgressPageProps) {
   const pendingCount = pending.data ?? 0;
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.egress")} description={t("nav:descriptions.egress")} />
+      <PageHeader title={t("nav:items.egress")} />
       <Tabs
         value={search.tab}
         onValueChange={(v) => set({ tab: v as EgressTab, cursor: undefined })}
@@ -115,15 +115,8 @@ function Presets({ tenant }: PresetsProps) {
     <div className="grid gap-4 md:grid-cols-2">
       {(query.data.items as Preset[]).map((p) => (
         <Card key={p.key}>
-          <CardHeader className="flex flex-row items-start justify-between gap-4">
-            <div className="flex flex-col gap-1">
-              <CardTitle>
-                {t(`egress.presets.${p.key}` as never, { defaultValue: p.key })}
-              </CardTitle>
-              <CardDescription>
-                {t(`egress.presetHelp.${p.key}` as never, { defaultValue: "" })}
-              </CardDescription>
-            </div>
+          <CardHeader className="flex flex-row items-center justify-between gap-4">
+            <CardTitle>{t(`egress.presets.${p.key}` as never, { defaultValue: p.key })}</CardTitle>
             <Switch
               checked={p.enabled}
               aria-label={t(`egress.presets.${p.key}` as never, { defaultValue: p.key })}

@@ -55,7 +55,6 @@ export function ImageSwitchesFields({
   return (
     <FieldSet>
       <FieldLegend>{t("imageSwitches.title")}</FieldLegend>
-      <FieldDescription>{t("imageSwitches.description")}</FieldDescription>
       <Alert>
         <AlertTitle>{t("imageSwitches.floorTitle")}</AlertTitle>
         <AlertDescription>

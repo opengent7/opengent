@@ -96,10 +96,7 @@ export function SandboxTargetSettingsEditor({
   });
   return (
     <div className="flex flex-col gap-3">
-      <div>
-        <p className="text-xs font-medium">{t("machines:targetSettings.title")}</p>
-        <p className="text-xs text-muted-foreground">{t("machines:targetSettings.description")}</p>
-      </div>
+      <p className="text-xs font-medium">{t("machines:targetSettings.title")}</p>
       <FieldGroup>
         {STRICT_DRIVERS.has(driver) ? (
           <Field orientation="horizontal">

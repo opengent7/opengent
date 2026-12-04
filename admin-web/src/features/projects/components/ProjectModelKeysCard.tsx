@@ -6,14 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
@@ -53,7 +46,6 @@ export function ProjectModelKeysCard({ tenant, project }: { tenant: string; proj
     <Card data-testid="project-model-keys">
       <CardHeader>
         <CardTitle>{t("gatewaySwitches:project.title")}</CardTitle>
-        <CardDescription>{t("gatewaySwitches:project.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <Field>

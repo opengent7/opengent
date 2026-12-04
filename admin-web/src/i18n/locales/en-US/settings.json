@@ -125,7 +125,7 @@
   "plan": {
     "title": "Plan & usage",
     "defaultName": "Default plan",
-    "description": "Current plan: {plan}. Limits are set by the platform and read-only."
+    "description": "Current plan: {plan}"
   },
   "maintenance": {
     "title": "Maintenance window",

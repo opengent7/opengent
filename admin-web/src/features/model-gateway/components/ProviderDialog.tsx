@@ -14,7 +14,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -355,7 +354,6 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
               ? t("modelGateway:providers.edit", { name: initial.name })
               : t("modelGateway:providers.create")}
           </DialogTitle>
-          <DialogDescription>{t("modelGateway:providers.dialogDescription")}</DialogDescription>
         </DialogHeader>
         <form
           noValidate

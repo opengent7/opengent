@@ -245,7 +245,6 @@ function PoolTargetCard({ target }: PoolTargetCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("pool.detailTitle")}</CardTitle>
-        <CardDescription>{t("pool.detailDescription")}</CardDescription>
       </CardHeader>
       <CardContent>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
@@ -281,7 +280,6 @@ function AccessCard({ tenant, target }: AccessCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("machines:visibility.label")}</CardTitle>
-        <CardDescription>{t("machines:visibility.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <VisibilityEditor tenant={tenant} value={value} onChange={setValue} />
@@ -397,9 +395,7 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
       <Card className="ring-destructive/40">
         <CardHeader>
           <CardTitle>{t("machines:delete.title")}</CardTitle>
-          <CardDescription>
-            {hasNodes ? t("machines:delete.hasNodes") : t("machines:delete.description")}
-          </CardDescription>
+          {hasNodes ? <CardDescription>{t("machines:delete.hasNodes")}</CardDescription> : null}
         </CardHeader>
         <CardFooter className="justify-end border-destructive/30 bg-destructive/5">
           <Button variant="destructive" disabled={hasNodes} onClick={() => setDeleting(true)}>

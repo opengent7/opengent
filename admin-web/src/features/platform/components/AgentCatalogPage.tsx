@@ -16,7 +16,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -78,10 +77,7 @@ export function AgentCatalogPage() {
   const agents = useQuery(agentsQuery());
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.agentCatalog")}
-        description={t("nav:descriptions.agentCatalog")}
-      />
+      <PageHeader title={t("nav:items.agentCatalog")} />
       <AgentPackageSettingsCard />
       {agents.isPending ? (
         <Skeleton className="h-48" />
@@ -428,11 +424,6 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
           <DialogTitle>
             {t("platform:agents.addVersionTitle", { name: agent.display_name })}
           </DialogTitle>
-          <DialogDescription>
-            {acp
-              ? t("platform:agents.addAcpVersionDescription")
-              : t("platform:agents.addVersionDescription")}
-          </DialogDescription>
         </DialogHeader>
         <FieldGroup>
           <Field data-invalid={version !== "" && !validVersion}>

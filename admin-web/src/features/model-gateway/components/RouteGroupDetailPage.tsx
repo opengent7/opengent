@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -375,7 +376,7 @@ function MembersEditor({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <OptionSelect
             label={t("modelGateway:routeGroups.fields.strategy")}
             value={strategy}
@@ -386,9 +387,11 @@ function MembersEditor({
             }))}
             onChange={(s) => onChange({ members, strategy: s as RouteStrategy })}
           />
-          <p className="text-sm text-muted-foreground">
-            {weighted ? t("modelGateway:members.helpWeighted") : t("modelGateway:members.help")}
-          </p>
+          <HelpTip
+            content={
+              weighted ? t("modelGateway:members.helpWeighted") : t("modelGateway:members.help")
+            }
+          />
         </div>
         <div className="flex gap-2">
           {dirty ? (

@@ -10,14 +10,7 @@ import { HelpTip } from "~/components/HelpTip";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -42,7 +35,7 @@ export function PlansPage() {
   const query = useQuery(plansQuery());
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.plans")} description={t("nav:descriptions.plans")} />
+      <PageHeader title={t("nav:items.plans")} />
       {query.isPending ? (
         <Skeleton className="h-64" />
       ) : query.isError ? (
@@ -110,7 +103,6 @@ function PlanCard({ plan }: PlanCardProps) {
           <span className="font-mono text-xs font-normal text-muted-foreground">{plan.key}</span>
           {plan.is_default ? <Badge>{t("platform:plans.default")}</Badge> : null}
         </CardTitle>
-        <CardDescription>{t("platform:plans.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>

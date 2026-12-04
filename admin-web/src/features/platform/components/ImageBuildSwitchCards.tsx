@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { HelpTip } from "~/components/HelpTip";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
@@ -35,7 +35,6 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.switchFloor")}</CardTitle>
-          <CardDescription>{t("platform:imageBuild.switchFloorHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -102,7 +101,6 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.accessAudit")}</CardTitle>
-          <CardDescription>{t("platform:imageBuild.accessAuditHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -163,7 +161,6 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.nodeGC")}</CardTitle>
-          <CardDescription>{t("platform:imageBuild.nodeGCHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="grid gap-4 sm:grid-cols-2">

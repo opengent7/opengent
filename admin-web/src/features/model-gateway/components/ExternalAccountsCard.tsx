@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -48,11 +48,8 @@ export function ExternalAccountsCard({ tenant, provider }: ExternalAccountsCardP
 
   return (
     <Card data-testid="external-accounts-card">
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1.5">
-          <CardTitle>{t("external.accounts.title")}</CardTitle>
-          <CardDescription>{t("external.accounts.description")}</CardDescription>
-        </div>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+        <CardTitle>{t("external.accounts.title")}</CardTitle>
         {supported ? (
           <Button
             variant="outline"

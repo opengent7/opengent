@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
@@ -35,7 +35,6 @@ export function AgentPackagePolicyCard({ tenant }: AgentPackagePolicyCardProps) 
     <Card>
       <CardHeader>
         <CardTitle>{t("policy.title")}</CardTitle>
-        <CardDescription>{t("policy.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         {query.isPending ? (

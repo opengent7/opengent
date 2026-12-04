@@ -9,8 +9,8 @@ import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
-  CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
@@ -49,9 +49,9 @@ export function MaintenanceWindowCard({ tenant }: MaintenanceWindowCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:maintenance.title")}</CardTitle>
-        <CardDescription>
-          {t("settings:maintenance.description", { timezone: tenant.default_timezone })}
-        </CardDescription>
+        <CardAction className="font-mono text-xs text-muted-foreground">
+          {tenant.default_timezone}
+        </CardAction>
       </CardHeader>
       <CardContent>
         <FieldGroup>

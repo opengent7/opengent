@@ -4,14 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
@@ -33,7 +26,6 @@ export function TenantExportCard({ tenant }: TenantExportCardProps) {
           <CardTitle>{t("export.title")}</CardTitle>
           <HelpTip content={t("export.rangeHelp")} />
         </div>
-        <CardDescription>{t("export.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>

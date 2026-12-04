@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { HelpTip } from "~/components/HelpTip";
 import {
   Field,
-  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -84,7 +83,6 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
   return (
     <FieldSet>
       <FieldLegend>{t("runtimeSwitches.title")}</FieldLegend>
-      <FieldDescription>{t("runtimeSwitches.description")}</FieldDescription>
       <FieldGroup>
         <Field>
           <div className="flex items-center gap-1.5">

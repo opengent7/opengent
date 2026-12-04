@@ -4,14 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
@@ -56,7 +49,6 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:general.title")}</CardTitle>
-        <CardDescription>{t("settings:general.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>

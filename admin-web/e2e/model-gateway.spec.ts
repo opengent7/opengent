@@ -341,7 +341,7 @@ test.describe("model gateway administration", () => {
     await page.getByRole("tab", { name: "对账" }).click();
     await expect(page).toHaveURL(/tab=reconciliation/);
     const card = page.getByTestId("reconciliation-card");
-    await expect(card).toContainText("从不更正 OpenGent 账本");
+    await expect(card).toContainText("对账报告");
     await expect(card.getByTestId("reconciliation-hint")).toBeVisible();
     expect(gw.externalReads.filter((r) => r.includes("reconciliation"))).toEqual([]);
 

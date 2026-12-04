@@ -1,7 +1,7 @@
 {
   "setup": {
     "title": "Tenant setup checklist",
-    "description": "{done} of {total} completed. Finish these steps so members can launch instances and chat.",
+    "description": "{done} of {total} completed",
     "targetTitle": "Connect at least one ready target",
     "targetDescription": "Connect a Docker, Kubernetes, SSH host, or sandbox platform such as E2B and verify it is ready.",
     "targetAction": "Go to machines",

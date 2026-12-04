@@ -14,14 +14,7 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Field,
   FieldContent,
@@ -66,7 +59,6 @@ export function ProjectImagesTab({ tenant, project }: ProjectImagesTabProps) {
       <Card>
         <CardHeader>
           <CardTitle>{t("customImages:projectImages.defaultTitle")}</CardTitle>
-          <CardDescription>{t("customImages:projectImages.defaultDescription")}</CardDescription>
         </CardHeader>
         {query.isPending ? (
           <CardContent>
@@ -305,10 +297,7 @@ function AvailableImages({ tenant, query }: AvailableImagesProps) {
   ];
   return (
     <section className="flex flex-col gap-3" aria-label={t("projectImages.availableTitle")}>
-      <div className="flex flex-col gap-1">
-        <h2 className="text-base font-semibold">{t("projectImages.availableTitle")}</h2>
-        <p className="text-xs text-muted-foreground">{t("projectImages.availableDescription")}</p>
-      </div>
+      <h2 className="text-base font-semibold">{t("projectImages.availableTitle")}</h2>
       <DataTable
         columns={columns}
         data={list?.items}
@@ -382,11 +371,8 @@ function ProjectOwnImages({ tenant, project }: ProjectOwnImagesProps) {
   ];
   return (
     <section className="flex flex-col gap-3" aria-label={t("projectImages.ownTitle")}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-base font-semibold">{t("projectImages.ownTitle")}</h2>
-          <p className="text-xs text-muted-foreground">{t("projectImages.ownDescription")}</p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-base font-semibold">{t("projectImages.ownTitle")}</h2>
         {canManage && !readOnly ? (
           <Button
             size="sm"

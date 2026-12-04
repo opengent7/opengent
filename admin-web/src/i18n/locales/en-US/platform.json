@@ -54,7 +54,7 @@
     },
     "setup": {
       "title": "Platform setup checklist",
-      "description": "{done} of {total} completed. Finish these steps so members can create and open instances.",
+      "description": "{done} of {total} completed",
       "runtimeTitle": "Set a default Runtime version",
       "runtimeDescription": "Register, publish, and set a default Runtime image before members can create instances.",
       "runtimeAction": "Go to Runtime versions",

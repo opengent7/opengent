@@ -192,10 +192,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   );
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={platform ? t("platform:audit.title") : t("nav:items.audit")}
-        description={platform ? t("platform:audit.description") : t("nav:descriptions.audit")}
-      />
+      <PageHeader title={platform ? t("platform:audit.title") : t("nav:items.audit")} />
       <DataTable
         columns={columns}
         data={query.data?.items}

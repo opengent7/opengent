@@ -86,7 +86,6 @@ export function APITokensPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("apiTokens:title")}
-        description={t("apiTokens:description")}
         actions={
           <Button onClick={() => setCreating(true)}>
             <PlusIcon data-icon="inline-start" />

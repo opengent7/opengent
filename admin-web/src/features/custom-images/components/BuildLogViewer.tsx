@@ -5,14 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Label } from "~/components/ui/label";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -80,7 +73,6 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
             {t(`logs.phase.${log.phase}`)}
           </Badge>
         </CardTitle>
-        <CardDescription>{t("logs.description")}</CardDescription>
         <CardAction className="flex items-center gap-3">
           <div className="flex items-center gap-2">
             <Switch

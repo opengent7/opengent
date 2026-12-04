@@ -78,7 +78,6 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("modelKeys:title")}
-        description={t("modelKeys:description")}
         actions={
           <Button disabled={!canIssue} onClick={() => setCreating(true)}>
             <PlusIcon data-icon="inline-start" />

@@ -9,14 +9,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -49,7 +42,6 @@ export function TenantDefaultImageCard({ tenant }: TenantDefaultImageCardProps) 
     <Card role="region" aria-label={t("tenantDefault.title")}>
       <CardHeader>
         <CardTitle>{t("tenantDefault.title")}</CardTitle>
-        <CardDescription>{t("tenantDefault.description")}</CardDescription>
       </CardHeader>
       {query.isPending ? (
         <CardContent>

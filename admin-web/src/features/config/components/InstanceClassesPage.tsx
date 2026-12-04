@@ -173,7 +173,6 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.instanceClasses")}
-        description={t("nav:descriptions.instanceClasses")}
         actions={
           <Button onClick={() => setEditing("new")}>
             <PlusIcon data-icon="inline-start" />

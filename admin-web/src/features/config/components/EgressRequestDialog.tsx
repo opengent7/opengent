@@ -7,7 +7,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -58,7 +57,6 @@ export function EgressRequestDialog({ tenant, projectId, onClose }: EgressReques
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("config:egress.request")}</DialogTitle>
-          <DialogDescription>{t("config:egress.requestHelp")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}

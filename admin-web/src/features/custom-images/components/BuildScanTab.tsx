@@ -155,7 +155,7 @@ function ScanSummaryCard({ tenant, build: b, report, canManage }: ScanSummaryCar
   const waiver = report.waiver ?? b.scan_waiver;
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <CardTitle>{t("customImages:scan.title")}</CardTitle>
           <StatusBadge kind="imageScan" status={report.scan_status} />

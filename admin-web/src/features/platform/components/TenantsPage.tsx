@@ -184,7 +184,6 @@ export function TenantsPage({ cursor }: TenantsPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.tenants")}
-        description={t("nav:descriptions.tenants")}
         actions={
           <Button onClick={() => setCreating(true)}>
             <PlusIcon data-icon="inline-start" />

@@ -9,7 +9,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -51,7 +50,6 @@ export function TenantPlanDialog({ tenant, onClose }: TenantPlanDialogProps) {
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t("platform:tenants.planTitle", { name: tenant.name })}</DialogTitle>
-          <DialogDescription>{t("platform:tenants.planDescription")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}

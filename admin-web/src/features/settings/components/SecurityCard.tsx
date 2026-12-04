@@ -8,14 +8,7 @@ import { HelpTip } from "~/components/HelpTip";
 import { isApiError } from "~/api/errors";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
@@ -136,7 +129,6 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:security.title")}</CardTitle>
-        <CardDescription>{t("settings:security.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>

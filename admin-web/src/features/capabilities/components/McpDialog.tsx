@@ -9,7 +9,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -133,7 +132,6 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
               ? t("capabilities:mcp.edit", { name: initial.name })
               : t("capabilities:mcp.create")}
           </DialogTitle>
-          <DialogDescription>{t("capabilities:mcp.description")}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[65vh] overflow-y-auto">
           <FieldGroup>

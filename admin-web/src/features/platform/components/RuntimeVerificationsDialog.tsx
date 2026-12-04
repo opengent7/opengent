@@ -4,13 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { runtimeVerificationsQuery } from "~/features/platform/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
@@ -26,7 +20,6 @@ export function RuntimeVerificationsDialog({ version, onClose }: RuntimeVerifica
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("platform:verification.reportsTitle", { version })}</DialogTitle>
-          <DialogDescription>{t("platform:verification.reportsHelp")}</DialogDescription>
         </DialogHeader>
         <DataTable
           columns={[

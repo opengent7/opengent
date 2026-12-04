@@ -9,7 +9,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
@@ -77,7 +77,6 @@ function SettingsForm({ settings }: { settings: Settings }) {
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.limits")}</CardTitle>
-          <CardDescription>{t("platform:imageBuild.limitsHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -105,7 +104,6 @@ function SettingsForm({ settings }: { settings: Settings }) {
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.platforms")}</CardTitle>
-          <CardDescription>{t("platform:imageBuild.platformsHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -137,7 +135,6 @@ function SettingsForm({ settings }: { settings: Settings }) {
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.floor")}</CardTitle>
-          <CardDescription>{t("platform:imageBuild.floorHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>

@@ -27,7 +27,7 @@ export function ProvidersPage({ tenant, cursor }: ProvidersPageProps) {
   const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("items.modelGateway")} description={t("descriptions.modelGateway")} />
+      <PageHeader title={t("items.modelGateway")} />
       <ModelGatewayGate>
         <GatewayDisabledNotice tenant={tenant} />
         <ProvidersTable tenant={tenant} cursor={cursor} />

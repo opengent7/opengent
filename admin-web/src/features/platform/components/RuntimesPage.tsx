@@ -15,7 +15,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -297,7 +296,6 @@ export function RuntimesPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.runtimes")}
-        description={t("nav:descriptions.runtimes")}
         actions={
           <Button onClick={() => setAdding(true)}>
             <PlusIcon data-icon="inline-start" />
@@ -407,7 +405,6 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("platform:runtimes.add")}</DialogTitle>
-          <DialogDescription>{t("platform:runtimes.addDescription")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           <div className="grid grid-cols-2 gap-3">

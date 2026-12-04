@@ -10,7 +10,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -78,7 +77,6 @@ export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialo
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("config:egress.addRule")}</DialogTitle>
-          <DialogDescription>{t("config:egress.ruleHelp")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}

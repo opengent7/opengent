@@ -50,7 +50,6 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.targets")}
-        description={t("nav:descriptions.targets")}
         actions={
           <Button onClick={() => setWizard(true)}>
             <PlusIcon data-icon="inline-start" />

@@ -54,7 +54,7 @@
     },
     "setup": {
       "title": "平台初始化检查",
-      "description": "已完成 {done} / {total} 项，补齐后成员即可在客户端正常创建并进入实例。",
+      "description": "已完成 {done} / {total} 项",
       "runtimeTitle": "设置默认 Runtime 版本",
       "runtimeDescription": "登记并发布一个 Runtime 镜像并设为默认，成员才能创建实例。",
       "runtimeAction": "前往 Runtime 版本",

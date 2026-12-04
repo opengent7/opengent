@@ -10,7 +10,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -151,11 +150,6 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {mode === "rotate"
-              ? t("modelGateway:accounts.rotateDescription")
-              : t("modelGateway:accounts.dialogDescription")}
-          </DialogDescription>
         </DialogHeader>
         <form
           noValidate

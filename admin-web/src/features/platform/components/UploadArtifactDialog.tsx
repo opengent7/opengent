@@ -7,7 +7,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -58,7 +57,6 @@ export function UploadArtifactDialog({
           <DialogTitle>
             {t("platform:agents.artifacts.uploadTitle", { name: agentName, version })}
           </DialogTitle>
-          <DialogDescription>{t("platform:agents.artifacts.uploadDescription")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           <Field>

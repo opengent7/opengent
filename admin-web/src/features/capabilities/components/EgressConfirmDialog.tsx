@@ -10,7 +10,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -63,7 +62,6 @@ export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressC
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("capabilities:egress.title", { name })}</DialogTitle>
-          <DialogDescription>{t("capabilities:egress.description")}</DialogDescription>
         </DialogHeader>
         {error ? <ErrorAlert error={error} /> : null}
         {query.isPending ? (

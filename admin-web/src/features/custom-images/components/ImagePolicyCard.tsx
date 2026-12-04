@@ -7,14 +7,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Field,
   FieldContent,
@@ -65,7 +58,6 @@ export function ImagePolicyCard({ tenant }: ImagePolicyCardProps) {
     <Card role="region" aria-label={t("imagePolicy.title")}>
       <CardHeader>
         <CardTitle>{t("imagePolicy.title")}</CardTitle>
-        <CardDescription>{t("imagePolicy.description")}</CardDescription>
       </CardHeader>
       {query.isPending ? (
         <CardContent>

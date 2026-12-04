@@ -179,7 +179,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title={t("nav:items.dashboard")} description={t("nav:descriptions.dashboard")} />
+      <PageHeader title={t("nav:items.dashboard")} />
       {error ? <ErrorAlert error={error} /> : null}
       <TenantSetupChecklist tenant={tenant} targets={targets.data?.items} />
       <div
@@ -281,16 +281,16 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                 ))}
               </ToggleGroup>
             </CardAction>
-            <CardDescription>
-              {today
-                ? t("dashboard:trend.today", {
-                    wakes: formatNumber(today.wake_count),
-                    days,
-                    average: avgWakeSeconds,
-                    rate: wakeRate,
-                  })
-                : t("dashboard:trend.description")}
-            </CardDescription>
+            {today ? (
+              <CardDescription>
+                {t("dashboard:trend.today", {
+                  wakes: formatNumber(today.wake_count),
+                  days,
+                  average: avgWakeSeconds,
+                  rate: wakeRate,
+                })}
+              </CardDescription>
+            ) : null}
           </CardHeader>
           <CardContent>
             {usage.isPending ? (
@@ -323,7 +323,6 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
         <Card>
           <CardHeader className="border-b">
             <CardTitle>{t("dashboard:alerts.title")}</CardTitle>
-            <CardDescription>{t("dashboard:alerts.description")}</CardDescription>
           </CardHeader>
           <CardContent>
             {alerts === null ? (
@@ -353,7 +352,6 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
           <Card>
             <CardHeader className="border-b">
               <CardTitle>{t("dashboard:stateBreakdown.title")}</CardTitle>
-              <CardDescription>{t("dashboard:stateBreakdown.description")}</CardDescription>
             </CardHeader>
             <CardContent>
               {instances.isPending ? (
@@ -413,7 +411,6 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
         <Card className={cn(!canInstances && "lg:col-span-2")}>
           <CardHeader className="border-b">
             <CardTitle>{t("dashboard:capacity.title")}</CardTitle>
-            <CardDescription>{t("dashboard:capacity.description")}</CardDescription>
           </CardHeader>
           <CardContent>
             {nodes.isPending ? (
@@ -455,7 +452,6 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
         <Card>
           <CardHeader className="border-b">
             <CardTitle>{t("dashboard:systemStatus.title")}</CardTitle>
-            <CardDescription>{t("dashboard:systemStatus.description")}</CardDescription>
           </CardHeader>
           <CardContent>
             {systemStatus.isPending ? (

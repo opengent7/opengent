@@ -9,14 +9,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -110,7 +103,6 @@ export function AgentPackageSettingsCard() {
     <Card>
       <CardHeader>
         <CardTitle>{t("agentPackages.title")}</CardTitle>
-        <CardDescription>{t("agentPackages.description")}</CardDescription>
       </CardHeader>
       {query.isPending ? (
         <CardContent>

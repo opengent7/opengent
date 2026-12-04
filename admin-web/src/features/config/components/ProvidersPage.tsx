@@ -37,10 +37,7 @@ export function ProvidersPage({ tenant, tab }: ProvidersPageProps) {
   const navigate = useNavigate({ from: "/t/$tenantSlug/config/model-providers" });
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.modelProviders")}
-        description={t("nav:descriptions.modelProviders")}
-      />
+      <PageHeader title={t("nav:items.modelProviders")} />
       <Tabs
         value={tab}
         onValueChange={(v) => void navigate({ search: { tab: v as ProvidersTab }, replace: true })}

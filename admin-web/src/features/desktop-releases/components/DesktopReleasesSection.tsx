@@ -12,14 +12,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -82,7 +75,6 @@ export function DesktopReleasesSection() {
       <Card>
         <CardHeader>
           <CardTitle id="desktop-releases-title">{t("platform:desktop.title")}</CardTitle>
-          <CardDescription>{t("platform:desktop.description")}</CardDescription>
         </CardHeader>
         <CardContent>
           <DataTable
@@ -151,7 +143,6 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
               channel: t(`platform:desktop.channels.${policy.channel}`),
             })}
           </CardTitle>
-          <CardDescription>{t("platform:desktop.policyDescription")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>

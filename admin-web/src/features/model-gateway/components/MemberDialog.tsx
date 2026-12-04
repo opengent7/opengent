@@ -9,7 +9,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -89,7 +88,6 @@ export function MemberDialog({ tenant, existing, onAdd, onClose }: MemberDialogP
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("modelGateway:members.add")}</DialogTitle>
-          <DialogDescription>{t("modelGateway:members.addDescription")}</DialogDescription>
         </DialogHeader>
         <form noValidate onSubmit={(e) => void submit(e)}>
           <FieldGroup>

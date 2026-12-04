@@ -13,7 +13,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -205,7 +204,6 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
               ? t("modelGateway:models.edit", { name: initial.model_slug })
               : t("modelGateway:models.create")}
           </DialogTitle>
-          <DialogDescription>{t("modelGateway:models.dialogDescription")}</DialogDescription>
         </DialogHeader>
         <form
           noValidate

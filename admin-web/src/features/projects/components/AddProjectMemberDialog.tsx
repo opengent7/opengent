@@ -9,7 +9,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -119,7 +118,6 @@ export function AddProjectMemberDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("projects:members.add")}</DialogTitle>
-          <DialogDescription>{t("projects:members.addDescription")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           <Field>

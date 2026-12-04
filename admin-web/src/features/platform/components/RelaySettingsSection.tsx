@@ -72,11 +72,9 @@ export function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("platform:relay.title")}</CardTitle>
-        <CardDescription>
-          {settings.relay_available
-            ? t("platform:relay.description")
-            : t("platform:relay.notConfigured")}
-        </CardDescription>
+        {!settings.relay_available ? (
+          <CardDescription>{t("platform:relay.notConfigured")}</CardDescription>
+        ) : null}
       </CardHeader>
       <CardContent>
         <FieldGroup>
@@ -212,7 +210,6 @@ export function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("platform:relay.renewalsTitle")}</CardTitle>
-        <CardDescription>{t("platform:relay.renewalsDescription")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {urgent ? (

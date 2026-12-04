@@ -386,7 +386,9 @@ test.describe("instances", () => {
   }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/instances/ins_bob-old");
-    const card = page.locator("[data-slot=card]").filter({ hasText: "实例持久卷的加密快照" });
+    const card = page
+      .locator("[data-slot=card]")
+      .filter({ has: page.getByText("快照", { exact: true }) });
     await expect(card.getByRole("row")).toHaveCount(3);
     await expect(card.getByText("pack volumes: disk read error")).toBeVisible();
     await expect(card.getByText("3 GiB")).toBeVisible();

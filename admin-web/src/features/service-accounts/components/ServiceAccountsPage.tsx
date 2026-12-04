@@ -158,7 +158,6 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("serviceAccounts:title")}
-        description={t("serviceAccounts:description")}
         actions={
           <Button onClick={() => setEditing("new")}>
             <PlusIcon data-icon="inline-start" />

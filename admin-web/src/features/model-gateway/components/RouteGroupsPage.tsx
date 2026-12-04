@@ -23,7 +23,7 @@ export function RouteGroupsPage({ tenant, cursor }: RouteGroupsPageProps) {
   const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("items.routeGroups")} description={t("descriptions.routeGroups")} />
+      <PageHeader title={t("items.routeGroups")} />
       <ModelGatewayGate>
         <GatewayDisabledNotice tenant={tenant} />
         <RouteGroupsTable tenant={tenant} cursor={cursor} />

@@ -11,7 +11,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -97,7 +96,6 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
               ? t("config:providers.edit", { name: initial.name })
               : t("config:providers.create")}
           </DialogTitle>
-          <DialogDescription>{t("config:providers.description")}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[65vh] overflow-y-auto">
           <FieldGroup>

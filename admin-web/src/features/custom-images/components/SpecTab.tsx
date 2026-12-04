@@ -10,7 +10,7 @@ import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { type CustomImage, customImageKeys, revisionsQuery } from "~/features/custom-images/api";
@@ -56,14 +56,11 @@ export function SpecTab({ tenant, image, canManage }: SpecTabProps) {
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,32rem)]">
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <CardTitle className="flex items-center gap-2">
-              {latest ? t("revisionTitle", { n: latest.revision }) : t("specTitle")}
-              {latest ? <StatusBadge kind="imageRevision" status={latest.approval_status} /> : null}
-            </CardTitle>
-            <CardDescription>{t("specViewHelp")}</CardDescription>
-          </div>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+          <CardTitle className="flex items-center gap-2">
+            {latest ? t("revisionTitle", { n: latest.revision }) : t("specTitle")}
+            {latest ? <StatusBadge kind="imageRevision" status={latest.approval_status} /> : null}
+          </CardTitle>
           {canManage ? (
             <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
               <PencilIcon data-icon="inline-start" />
@@ -76,7 +73,6 @@ export function SpecTab({ tenant, image, canManage }: SpecTabProps) {
       <Card>
         <CardHeader>
           <CardTitle>{t("preview.dockerfile")}</CardTitle>
-          <CardDescription>{t("dockerfileReadOnly")}</CardDescription>
         </CardHeader>
         <CardContent>
           <pre
@@ -139,11 +135,6 @@ function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps)
           <Card>
             <CardHeader>
               <CardTitle>{t("customImages:newRevision")}</CardTitle>
-              <CardDescription>
-                {image.scope === "project"
-                  ? t("customImages:newRevisionHelpProject")
-                  : t("customImages:newRevisionHelp")}
-              </CardDescription>
             </CardHeader>
             <CardContent>
               <SpecFields />

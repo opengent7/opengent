@@ -8,14 +8,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
@@ -93,7 +86,6 @@ export function RuntimeVerificationSettingsCard({
     <Card>
       <CardHeader>
         <CardTitle>{t("platform:verification.settingsTitle")}</CardTitle>
-        <CardDescription>{t("platform:verification.settingsHelp")}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>

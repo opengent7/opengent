@@ -88,19 +88,16 @@ export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
     },
   ];
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-xs text-muted-foreground">{t("customImages:instances.description")}</p>
-      <DataTable
-        columns={columns}
-        data={query.data?.items}
-        isPending={query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        getRowId={(i) => i.id}
-        pagination={pagination}
-        empty={{ icon: BoxIcon, title: t("customImages:instances.empty") }}
-      />
-    </div>
+    <DataTable
+      columns={columns}
+      data={query.data?.items}
+      isPending={query.isPending}
+      error={query.error}
+      onRetry={() => void query.refetch()}
+      getRowId={(i) => i.id}
+      pagination={pagination}
+      empty={{ icon: BoxIcon, title: t("customImages:instances.empty") }}
+    />
   );
 }
 

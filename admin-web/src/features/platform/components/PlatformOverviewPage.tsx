@@ -200,7 +200,7 @@ export function PlatformOverviewPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title={t("nav:items.overview")} description={t("nav:descriptions.overview")} />
+      <PageHeader title={t("nav:items.overview")} />
       {error ? <ErrorAlert error={error} /> : null}
       <PlatformSetupChecklist runtimes={runtimes.data?.items} settings={systemSettings.data} />
 
@@ -298,16 +298,16 @@ export function PlatformOverviewPage() {
                 ))}
               </ToggleGroup>
             </CardAction>
-            <CardDescription>
-              {today
-                ? t("platform:overview.trend.today", {
-                    wakes: formatNumber(today.wake_count),
-                    days,
-                    average: avgWakeSeconds,
-                    rate: wakeRate,
-                  })
-                : t("platform:overview.trend.description")}
-            </CardDescription>
+            {today ? (
+              <CardDescription>
+                {t("platform:overview.trend.today", {
+                  wakes: formatNumber(today.wake_count),
+                  days,
+                  average: avgWakeSeconds,
+                  rate: wakeRate,
+                })}
+              </CardDescription>
+            ) : null}
           </CardHeader>
           <CardContent>
             {overview.isPending ? (
@@ -341,7 +341,6 @@ export function PlatformOverviewPage() {
         <Card>
           <CardHeader className="border-b">
             <CardTitle>{t("platform:overview.alerts")}</CardTitle>
-            <CardDescription>{t("platform:overview.alertsDescription")}</CardDescription>
           </CardHeader>
           <CardContent>
             {!alertsReady ? (
@@ -369,7 +368,6 @@ export function PlatformOverviewPage() {
         <Card>
           <CardHeader className="border-b">
             <CardTitle>{t("platform:overview.stateBreakdown.title")}</CardTitle>
-            <CardDescription>{t("platform:overview.stateBreakdown.description")}</CardDescription>
           </CardHeader>
           <CardContent>
             {overview.isPending ? (
@@ -437,7 +435,6 @@ export function PlatformOverviewPage() {
                 <ArrowRightIcon className="size-3.5" />
               </Link>
             </CardAction>
-            <CardDescription>{t("platform:overview.topTenants.description")}</CardDescription>
           </CardHeader>
           <CardContent>
             {overview.isPending ? (
@@ -498,7 +495,6 @@ export function PlatformOverviewPage() {
                 <StatusBadge kind="systemComponent" status={systemStatus.status} />
               </CardAction>
             ) : null}
-            <CardDescription>{t("platform:overview.systemStatus.description")}</CardDescription>
           </CardHeader>
           <CardContent>
             {overview.isPending ? (

@@ -10,14 +10,7 @@ import { HelpTip } from "~/components/HelpTip";
 import { isApiError } from "~/api/errors";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -135,7 +128,6 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:sso.title")}</CardTitle>
-        <CardDescription>{t("settings:sso.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>

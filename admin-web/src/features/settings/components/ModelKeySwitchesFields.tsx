@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { HelpTip } from "~/components/HelpTip";
 import {
   Field,
-  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -74,7 +73,6 @@ export function ModelKeySwitchesFields({
   return (
     <FieldSet>
       <FieldLegend>{t("modelKeys.legend")}</FieldLegend>
-      <FieldDescription>{t("modelKeys.description")}</FieldDescription>
       <FieldGroup>
         <Field>
           <div className="flex items-center gap-1.5">

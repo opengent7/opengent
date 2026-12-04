@@ -113,10 +113,7 @@ export function SignupRequestsPage({ search }: SignupRequestsPageProps) {
   ];
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.signupRequests")}
-        description={t("nav:descriptions.signupRequests")}
-      />
+      <PageHeader title={t("nav:items.signupRequests")} />
       <DataTable
         columns={columns}
         data={query.data?.items}

@@ -35,7 +35,7 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
   const query = useQuery(tenantQuery(tenant));
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.settings")} description={t("nav:descriptions.settings")} />
+      <PageHeader title={t("nav:items.settings")} />
       {query.isPending ? (
         <Skeleton className="h-64" />
       ) : query.isError ? (
