@@ -56,6 +56,7 @@ func (a *API) CreateModelRouteGroup(ctx context.Context, req gen.CreateModelRout
 	g, err := a.ModelRouteGroups.Create(ctx, service.RouteGroupInput{
 		Name: &b.Name, ModelSlug: &b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy),
 		Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds,
+		ContentRoutingSet: b.ContentRouting != nil, ContentRouting: contentRoutingIn(b.ContentRouting),
 	})
 	if err != nil {
 		return nil, err
@@ -81,6 +82,7 @@ func (a *API) UpdateModelRouteGroup(ctx context.Context, req gen.UpdateModelRout
 	g, err := a.ModelRouteGroups.Update(ctx, req.RouteGroup, service.RouteGroupInput{
 		Name: b.Name, ModelSlug: b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy), Status: strPtr(b.Status),
 		Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds, ExpectedVersion: b.ExpectedVersion,
+		ContentRoutingSet: b.ContentRouting != nil, ContentRouting: contentRoutingIn(b.ContentRouting),
 	})
 	if err != nil {
 		return nil, err
@@ -150,7 +152,8 @@ func routeGroupDTO(g *service.RouteGroup) gen.ModelRouteGroup {
 	out := gen.ModelRouteGroup{
 		Id: g.ID, Name: g.Name, ModelSlug: g.ModelSlug, Description: g.Description, Strategy: gen.ModelRouteGroupStrategy(g.Strategy),
 		Status: gen.ModelRouteGroupStatus(g.Status), DraftVersion: g.DraftVersion, Members: routeMembersDTO(g.Members),
-		AllowedProjectIds: nonNil(g.AllowedProjectIDs), CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
+		AllowedProjectIds: nonNil(g.AllowedProjectIDs), ContentRouting: contentRoutingDTO(g.ContentRouting),
+		CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
 	}
 	if g.PublishedRevisionID != "" {
 		out.PublishedRevisionId, out.PublishedAt = optStr(g.PublishedRevisionID), g.PublishedAt
@@ -161,7 +164,85 @@ func routeGroupDTO(g *service.RouteGroup) gen.ModelRouteGroup {
 func routeRevisionDTO(r *service.RouteRevision) gen.ModelRouteRevision {
 	return gen.ModelRouteRevision{
 		Id: r.ID, RouteGroupId: r.RouteGroupID, RevisionNo: r.RevisionNo, Strategy: gen.ModelRouteRevisionStrategy(r.Strategy),
-		Members: routeMembersDTO(r.Members), PublishedBy: r.PublishedBy, PublishedAt: r.PublishedAt,
-		ActiveContinuations: r.ActiveContinuations,
+		Members: routeMembersDTO(r.Members), ContentRouting: contentRoutingDTO(r.ContentRouting),
+		PublishedBy: r.PublishedBy, PublishedAt: r.PublishedAt, ActiveContinuations: r.ActiveContinuations,
 	}
+}
+
+func contentRoutingIn(in *gen.ModelRouteContentRouting) *domain.ContentRoutingPolicy {
+	if in == nil {
+		return nil
+	}
+	out := &domain.ContentRoutingPolicy{}
+	if in.Rules != nil {
+		for _, r := range *in.Rules {
+			var kws []string
+			if r.Keywords != nil {
+				kws = append([]string(nil), *r.Keywords...)
+			}
+			effort := ""
+			if r.ReasoningEffort != nil {
+				effort = string(*r.ReasoningEffort)
+			}
+			out.Rules = append(out.Rules, domain.ContentRoutingRule{
+				Name: r.Name, HasTools: r.HasTools, HasImages: r.HasImages,
+				MinMessageChars: r.MinMessageChars, MaxMessageChars: r.MaxMessageChars,
+				Keywords: kws, TargetMemberIndex: r.TargetMemberIndex, ReasoningEffort: effort,
+			})
+		}
+	}
+	if d := in.DecisionModel; d != nil {
+		var hints []string
+		if d.Hints != nil {
+			hints = append([]string(nil), *d.Hints...)
+		}
+		out.DecisionModel = &domain.DecisionModelConfig{
+			ProviderID: d.ProviderId, BackendModel: d.BackendModel, Protocol: string(d.Protocol),
+			TimeoutMS: deref(d.TimeoutMs), Hints: hints,
+		}
+	}
+	return out
+}
+
+func contentRoutingDTO(in *domain.ContentRoutingPolicy) *gen.ModelRouteContentRouting {
+	if !in.Active() {
+		return nil
+	}
+	out := &gen.ModelRouteContentRouting{}
+	if len(in.Rules) > 0 {
+		rules := make([]gen.ModelRouteContentRule, 0, len(in.Rules))
+		for _, r := range in.Rules {
+			gr := gen.ModelRouteContentRule{
+				Name: r.Name, HasTools: r.HasTools, HasImages: r.HasImages,
+				MinMessageChars: r.MinMessageChars, MaxMessageChars: r.MaxMessageChars,
+				TargetMemberIndex: r.TargetMemberIndex,
+			}
+			if len(r.Keywords) > 0 {
+				kws := append([]string(nil), r.Keywords...)
+				gr.Keywords = &kws
+			}
+			if r.ReasoningEffort != "" {
+				e := gen.ModelRouteContentRuleReasoningEffort(r.ReasoningEffort)
+				gr.ReasoningEffort = &e
+			}
+			rules = append(rules, gr)
+		}
+		out.Rules = &rules
+	}
+	if d := in.DecisionModel; d != nil {
+		gd := &gen.ModelRouteDecisionModel{
+			ProviderId: d.ProviderID, BackendModel: d.BackendModel,
+			Protocol: gen.ModelRouteDecisionModelProtocol(d.Protocol),
+		}
+		if d.TimeoutMS > 0 {
+			ms := d.TimeoutMS
+			gd.TimeoutMs = &ms
+		}
+		if len(d.Hints) > 0 {
+			hints := append([]string(nil), d.Hints...)
+			gd.Hints = &hints
+		}
+		out.DecisionModel = gd
+	}
+	return out
 }

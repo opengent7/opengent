@@ -20,6 +20,7 @@ from ..models.model_route_revision_strategy import ModelRouteRevisionStrategy
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.model_route_content_routing import ModelRouteContentRouting
   from ..models.model_route_member import ModelRouteMember
 
 
@@ -42,6 +43,8 @@ class ModelRouteRevision:
             members (list['ModelRouteMember']):
             published_by (str): 发布者；用户已删除时为空
             published_at (datetime.datetime):
+            content_routing (Union[Unset, ModelRouteContentRouting]): 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing`
+                才生效；生效时与 D-085 有状态 continuation 互斥）。
             active_continuations (Union[Unset, int]): 仍在有效期内、绑定到这个发布版本的 Responses continuation 数（第 189 项）：之后带
                 `previous_response_id` 的请求仍按这个版本
                 路由。只有计数，不含响应 ID、成员或实例。发布版本的列表与详情返回；发布接口的响应中省略。
@@ -54,6 +57,7 @@ class ModelRouteRevision:
     members: list['ModelRouteMember']
     published_by: str
     published_at: datetime.datetime
+    content_routing: Union[Unset, 'ModelRouteContentRouting'] = UNSET
     active_continuations: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -62,6 +66,7 @@ class ModelRouteRevision:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_route_content_routing import ModelRouteContentRouting
         from ..models.model_route_member import ModelRouteMember
         id = self.id
 
@@ -82,6 +87,10 @@ class ModelRouteRevision:
 
         published_at = self.published_at.isoformat()
 
+        content_routing: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.content_routing, Unset):
+            content_routing = self.content_routing.to_dict()
+
         active_continuations = self.active_continuations
 
 
@@ -96,6 +105,8 @@ class ModelRouteRevision:
             "published_by": published_by,
             "published_at": published_at,
         })
+        if content_routing is not UNSET:
+            field_dict["content_routing"] = content_routing
         if active_continuations is not UNSET:
             field_dict["active_continuations"] = active_continuations
 
@@ -105,6 +116,7 @@ class ModelRouteRevision:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_route_content_routing import ModelRouteContentRouting
         from ..models.model_route_member import ModelRouteMember
         d = dict(src_dict)
         id = d.pop("id")
@@ -135,6 +147,16 @@ class ModelRouteRevision:
 
 
 
+        _content_routing = d.pop("content_routing", UNSET)
+        content_routing: Union[Unset, ModelRouteContentRouting]
+        if isinstance(_content_routing,  Unset):
+            content_routing = UNSET
+        else:
+            content_routing = ModelRouteContentRouting.from_dict(_content_routing)
+
+
+
+
         active_continuations = d.pop("active_continuations", UNSET)
 
         model_route_revision = cls(
@@ -145,6 +167,7 @@ class ModelRouteRevision:
             members=members,
             published_by=published_by,
             published_at=published_at,
+            content_routing=content_routing,
             active_continuations=active_continuations,
         )
 

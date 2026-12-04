@@ -14,8 +14,8 @@ SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2;
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
 -- name: CreateModelRouteGroup :one
-INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, allowed_project_ids, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, allowed_project_ids, created_by, content_routing)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
 
 -- name: UpdateModelRouteGroupDraft :one
@@ -27,6 +27,7 @@ SET name = coalesce(sqlc.narg('name'), name),
     strategy = coalesce(sqlc.narg('strategy'), strategy),
     status = coalesce(sqlc.narg('status'), status),
     allowed_project_ids = coalesce(sqlc.narg('allowed_project_ids')::text[], allowed_project_ids),
+    content_routing = coalesce(sqlc.narg('content_routing')::jsonb, content_routing),
     draft_version = draft_version + 1,
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')

@@ -8641,6 +8641,25 @@ export interface components {
        */
       model_gateway_loop_guard?: boolean;
       /**
+       * @description 模型网关受限流中断续写开关（D-122，默认 false）。仅在跨协议转换的流式路径生效：当上游流在正常输出文本中途断开且未涉及工具调用、
+       *     所用模型支持前缀续写、且输入 Token 未超过预算上限时，网关在同一上游账户内自动以已生成文本作前缀发起至多 2 次续写，
+       *     并把所有轮次的 Token 合并计入账本。省略时保持当前值；下一个请求即生效。
+       */
+      model_gateway_stream_continuation?: boolean;
+      /**
+       * @description 模型网关纯内存规则 PII 脱敏回填开关（D-122，默认 false）。开启后，网关仅使用内置确定性规则（不下载模型、不调用外部服务）
+       *     在内存中识别邮箱、中国大陆手机号、18 位身份证号、美国 SSN、信用卡号与常见 API 密钥，使用按租户隔离的纯内存随机密钥 HMAC
+       *     生成稳定占位符（保持缓存前缀、跳过历史 thinking/reasoning 块），并在流式与非流式回复返回客户端时无损回填；
+       *     原文与脱敏计数均不落盘、不进日志与账本。与 D-085 有状态 continuation（`previous_response_id`）互斥。省略时保持当前值；下一个请求即生效。
+       */
+      model_gateway_pii_masking?: boolean;
+      /**
+       * @description 模型网关内容路由与决策模型开关（D-122，默认 false）。开启后，已发布路由组中配置的规则意图路由（按工具/图片/消息长度/关键词选择成员与推理强度）
+       *     与可选的自有连接决策模型（仅允许本租户已授权给该项目的原生连接，排除第三方外部服务，决策调用独立记账，不持久化回合判定）生效。
+       *     启用按回合内容路由的路由组与 D-085 有状态 continuation 互斥。省略时保持当前值；下一个请求即生效。
+       */
+      model_gateway_content_routing?: boolean;
+      /**
        * @description 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
        *     Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
        *     `warn` 另给实例所有者发一次实例警告 `model_restart_required`（每个实例在下一次启动类操作之前只发一次）；`idle_restart` 在实例空闲时
@@ -13599,6 +13618,34 @@ export interface components {
        */
       weight?: number;
     };
+    /** @description 规则意图路由条目（D-122）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。 */
+    ModelRouteContentRule: {
+      name: string;
+      has_tools?: boolean;
+      has_images?: boolean;
+      min_message_chars?: number;
+      max_message_chars?: number;
+      keywords?: string[];
+      target_member_index: number;
+      /** @enum {string} */
+      reasoning_effort?: "" | "none" | "low" | "medium" | "high" | "max";
+    };
+    /** @description 可选的决策模型配置（D-122）：限定本租户已授权给该项目的自有原生连接（排除外部后端），决策调用独立记账、不落盘回合判定。 */
+    ModelRouteDecisionModel: {
+      provider_id: string;
+      backend_model: string;
+      /** @enum {string} */
+      protocol: "anthropic" | "chat" | "responses";
+      /** @description 单次决策调用超时（毫秒，默认 3000）；超时或失败自动回退到默认路由顺序 */
+      timeout_ms?: number;
+      /** @description 与成员顺序对应的简短用途提示，供决策模型区分成员定位 */
+      hints?: string[];
+    };
+    /** @description 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。 */
+    ModelRouteContentRouting: {
+      rules?: components["schemas"]["ModelRouteContentRule"][];
+      decision_model?: components["schemas"]["ModelRouteDecisionModel"];
+    };
     ModelRouteGroup: {
       id: string;
       name: string;
@@ -13621,6 +13668,7 @@ export interface components {
       members: components["schemas"]["ModelRouteMember"][];
       /** @description 可用的项目；空表示全部项目 */
       allowed_project_ids: string[];
+      content_routing?: components["schemas"]["ModelRouteContentRouting"];
       /** @description 当前发布版本；从未发布时省略 */
       published_revision_id?: string;
       /** Format: date-time */
@@ -13645,6 +13693,7 @@ export interface components {
       strategy?: "order" | "weighted";
       members?: components["schemas"]["ModelRouteMemberInput"][];
       allowed_project_ids?: string[];
+      content_routing?: components["schemas"]["ModelRouteContentRouting"];
     };
     UpdateModelRouteGroupRequest: {
       name?: string;
@@ -13659,6 +13708,7 @@ export interface components {
       status?: "draft" | "published" | "disabled";
       members?: components["schemas"]["ModelRouteMemberInput"][];
       allowed_project_ids?: string[];
+      content_routing?: components["schemas"]["ModelRouteContentRouting"];
       /**
        * Format: int64
        * @description 提供时要求等于当前 `draft_version`
@@ -13688,6 +13738,7 @@ export interface components {
        */
       strategy: "order" | "weighted";
       members: components["schemas"]["ModelRouteMember"][];
+      content_routing?: components["schemas"]["ModelRouteContentRouting"];
       /** @description 发布者；用户已删除时为空 */
       published_by: string;
       /** Format: date-time */

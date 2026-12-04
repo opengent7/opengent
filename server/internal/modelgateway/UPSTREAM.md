@@ -1,7 +1,7 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-12-04（Phase 1 + Phase 2 上游同步与 D-122 边界；此前 2026-11-04 上游同步）
+> 最后核对：2026-12-04（Phase 1 + Phase 2 + Phase 3 上游同步与 D-122 边界；此前 2026-11-04 上游同步）
 > 关联代码：server/internal/modelgateway/
 
 `server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/archive/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单与迭代边界见 D-076、D-078、D-122。
@@ -46,6 +46,12 @@
 新写（不含上游代码）：根包 `plugin.go` / `errors.go`（`og-model-gateway-plugin-v1` 契约）、`meter/request.go`（`ReadRequestMeta`）、`native/errors.go`（上游错误分类与 `WriteError`）、`wire/wire_test.go`、`meter/meter_test.go`、`translate/translate_test.go`、`native/native_test.go`、`route/route_test.go`、`translate/session_test.go`、`translate/effort.go` / `translate/effort_test.go`（按模型家族限定推理强度，`buildAnthropic` / `buildChat` / `buildResponses` 经它取值，替换上游的 `noXhigh` 与按模型转发原值）、`testdata/*.sse`（无真实凭据的夹具，白名单之外的内容带 `SECRET_` 标记）。
 
 迁入的每个文件头都注明上游路径与提交号。同步上游时按本表逐文件比对，不整包覆盖。
+
+## 2026-12-04 Phase 3 能力落地（D-122）
+
+- **跨协议流中断有界续写（`model_gateway_stream_continuation`，默认关闭）**：在 `translate/continuation.go` 与 `native/native.go` 实现，仅限跨协议 `translate` 流式路径、同一上游账户、模型能力表支持前缀续写（如 Claude 3.x–4.5、DeepSeek、Qwen、Kimi/Moonshot、GLM、MiniMax，排除 `api.openai.com` 与无 prefill 模型）、未出现工具调用、输入 Token 不超过 128k 且最多续写 2 次；自动去重续接边界重复词，并将所有轮次 Token 汇总入账（`meter.Usage.Accumulate`）。
+- **纯内存规则 PII 脱敏回填（`model_gateway_pii_masking`，默认关闭）**：全新实现 `server/internal/modelgateway/pii/`（不迁入上游 ONNX/外部模型与落盘缓存）：仅用确定性规则与校验和（邮箱、中国大陆手机号、ISO 7064 校验的 18 位身份证、美国 SSN、Luhn 校验银行卡、常见 API 密钥）；按 Host 注入的租户隔离有界内存随机密钥 HMAC 生成稳定占位符（保持缓存前缀），跳过历史 `thinking`/`reasoning` 块，流式 SSE 与非流式 JSON 无损回填，不记录脱敏计数；与 D-085 有状态 continuation 互斥。
+- **规则意图路由与自有原生连接决策模型（`model_gateway_content_routing`，默认关闭）**：新增 `server/internal/modelgateway/contentroute/` 与路由组可选 `content_routing` 策略（迁移 `20261204160000_model_gateway_phase3.sql`，随发布版本快照不可变保存）。支持按工具/图片/消息字符长度/关键词选择成员与推理强度，以及可选决策模型（强制校验本租户项目授权的原生连接，排除外部后端；决策调用独立写入账本、超限/异常自动回退、不持久化回合判定）；与 D-085 有状态 continuation 互斥；同步补充 `docs/design/prd-opengent.md` §13.2 数据处理方说明。
 
 ## 2026-12-04 Phase 2 能力落地（D-122）
 

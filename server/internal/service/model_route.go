@@ -80,6 +80,11 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			providerIDs = append(providerIDs, m.ProviderID)
 		}
 	}
+	if strategy.ContentRouting != nil && strategy.ContentRouting.DecisionModel != nil {
+		if dp := strategy.ContentRouting.DecisionModel.ProviderID; dp != "" && !slices.Contains(providerIDs, dp) {
+			providerIDs = append(providerIDs, dp)
+		}
+	}
 	if len(providerIDs) == 0 {
 		return out, nil
 	}
@@ -105,12 +110,16 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	if err != nil {
 		return out, err
 	}
-	// 租户安全策略（D-122 loop_guard 等）：每次请求读取，修改立即生效
+	// 租户安全策略（D-122 loop_guard / stream_continuation / pii_masking / content_routing）：每次请求读取，修改立即生效
 	policy, err := loadSecurityPolicy(ctx, q, tid)
 	if err != nil {
 		return out, err
 	}
 	out.LoopGuard = policy.ModelGatewayLoopGuard
+	out.StreamContinuation = policy.ModelGatewayStreamContinuation
+	out.PIIMasking = policy.ModelGatewayPIIMasking
+	out.ContentRoutingEnabled = policy.ModelGatewayContentRouting
+	out.ContentRouting = strategy.ContentRouting
 	usable := map[string]sqlc.ListModelRouteProvidersRow{}
 	skipped := map[string]gateway.SkippedMember{}
 	for _, p := range providers {
@@ -158,6 +167,27 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		out.Members = append(out.Members, member)
 		out.MemberIndexes = append(out.MemberIndexes, i)
 		out.Prices = append(out.Prices, entryPrice(entry))
+	}
+	// Resolve optional native-only decision model target (D-122 §1 & §3④: must be tenant-owned,
+	// project-authorized, active native provider with an enabled catalog entry and active account).
+	if out.ContentRoutingEnabled && strategy.ContentRouting != nil && strategy.ContentRouting.DecisionModel != nil {
+		dm := strategy.ContentRouting.DecisionModel
+		if p, ok := usable[dm.ProviderID]; ok && p.ProviderKind == domain.GatewayKindNative && p.PluginKey == domain.GatewayPluginOpenGent {
+			if entry, served := catalogServes(entries, domain.RouteMember{
+				ProviderID: dm.ProviderID, BackendModel: dm.BackendModel, Protocol: dm.Protocol,
+			}); served && len(byProvider[dm.ProviderID]) > 0 && out.BaseURLs[dm.ProviderID] != nil {
+				out.DecisionTarget = &gateway.DecisionTarget{
+					ProviderID:   dm.ProviderID,
+					BaseURL:      out.BaseURLs[dm.ProviderID],
+					Protocol:     wire.Protocol(dm.Protocol),
+					BackendModel: dm.BackendModel,
+					Accounts:     byProvider[dm.ProviderID],
+					TimeoutMS:    dm.TimeoutMS,
+					Hints:        dm.Hints,
+					Price:        entryPrice(entry),
+				}
+			}
+		}
 	}
 	return out, nil
 }

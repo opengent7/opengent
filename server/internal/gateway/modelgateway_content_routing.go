@@ -1,0 +1,201 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/contentroute"
+	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native"
+	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
+	"github.com/opengent7/opengent/server/internal/modelgateway/route"
+	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+)
+
+// DecisionTarget is a pre-validated, tenant-owned native connection authorized for the
+// caller's project to run the optional per-turn decision model (D-122 §1 & §3④).
+type DecisionTarget struct {
+	ProviderID   string
+	BaseURL      *url.URL
+	Protocol     wire.Protocol
+	BackendModel string
+	Accounts     []string
+	TimeoutMS    int
+	Hints        []string
+	Price        *ModelPriceSnapshot
+}
+
+// piiSession returns a per-request PII session backed by the Host-injected PIIRegistry.
+func (p *CredentialProxy) piiSession(tenantID string) *pii.Session {
+	if p.ModelGateway.PIIRegistry == nil {
+		// Lazily fall back to an ephemeral single-request registry in tests that omit injection.
+		return pii.NewRegistry(1).NewSession(tenantID)
+	}
+	return p.ModelGateway.PIIRegistry.NewSession(tenantID)
+}
+
+// applyContentRouting evaluates rule-based intent routing and, if no rule matches and a
+// native DecisionTarget is authorized, invokes the decision model (independently billed).
+// Returns (reorderedCands, rewrittenBody, matchedDecision). Never writes turn decisions to
+// DB or logs (D-122 §3④).
+func (g *ModelGateway) applyContentRouting(
+	ctx context.Context,
+	p *CredentialProxy,
+	r *http.Request,
+	proto wire.Protocol,
+	mc ModelCaller,
+	rt ModelRoute,
+	ordered []route.Candidate,
+	reqBody []byte,
+) ([]route.Candidate, []byte, bool) {
+	if !rt.ContentRoutingEnabled || !rt.ContentRouting.Active() {
+		return ordered, reqBody, false
+	}
+	features := contentroute.ExtractFeatures(proto, reqBody)
+	dec, ok := contentroute.MatchRule(rt.ContentRouting.Rules, features)
+	if !ok && rt.DecisionTarget != nil {
+		dec, ok = g.runDecisionModel(ctx, p, r, mc, rt, features)
+	}
+	if !ok {
+		return ordered, reqBody, false
+	}
+	nextOrdered := contentroute.PromoteMember(ordered, rt.MemberIndexes, dec.MemberIndex)
+	nextBody := reqBody
+	if dec.ReasoningEffort != "" {
+		nextBody = contentroute.ApplyReasoningEffort(proto, reqBody, dec.ReasoningEffort)
+	}
+	return nextOrdered, nextBody, true
+}
+
+// runDecisionModel invokes the tenant-authorized native decision model with a strict timeout
+// and independently bills its token usage via p.Usage.RecordModelRequest (D-122 §1).
+// Never persists turn decisions or prompt excerpts; on any error falls back to (Decision{}, false).
+func (g *ModelGateway) runDecisionModel(
+	ctx context.Context,
+	p *CredentialProxy,
+	r *http.Request,
+	mc ModelCaller,
+	rt ModelRoute,
+	features contentroute.Features,
+) (contentroute.Decision, bool) {
+	dt := rt.DecisionTarget
+	if dt == nil || dt.BaseURL == nil || len(dt.Accounts) == 0 {
+		return contentroute.Decision{}, false
+	}
+	plugin, ok := g.Plugins[native.PluginKey]
+	if !ok {
+		return contentroute.Decision{}, false
+	}
+	// Total member count in snapshot for bounds checking.
+	memberCount := len(rt.Members)
+	for _, idx := range rt.MemberIndexes {
+		if idx+1 > memberCount {
+			memberCount = idx + 1
+		}
+	}
+	if memberCount <= 0 {
+		return contentroute.Decision{}, false
+	}
+
+	timeout := time.Duration(dt.TimeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = domain.DefaultDecisionTimeoutMS * time.Millisecond
+	}
+	dctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	accountID := dt.Accounts[0]
+	cred, err := g.Routes.ModelCredential(dctx, mc.TenantID, dt.ProviderID, accountID)
+	if err != nil {
+		return contentroute.Decision{}, false
+	}
+
+	promptBody := contentroute.BuildDecisionRequest(dt.Protocol, dt.BackendModel, features, memberCount, dt.Hints)
+	defer clear(promptBody)
+
+	start := time.Now()
+	rec := newBufferResponseWriter()
+	reqID := ids.New(ids.ModelRequest)
+	res, callErr := plugin.Call(dctx, modelgateway.CallRequest{
+		Upstream: modelgateway.Upstream{
+			BaseURL: dt.BaseURL, Protocol: dt.Protocol, Model: dt.BackendModel, Credential: cred,
+		},
+		Protocol: dt.Protocol, Method: http.MethodPost, Path: translate.Path(dt.Protocol),
+		Body: promptBody, Meta: meter.RequestMeta{Model: dt.BackendModel, Stream: false},
+		RequestID: reqID,
+	}, rec)
+
+	// Independent billing for the decision model call (D-122 §1).
+	outcome, errClass := llmOutcome(callErr)
+	statusCode := res.StatusCode
+	if statusCode < 100 || statusCode > 599 {
+		if callErr == nil {
+			statusCode = http.StatusOK
+		} else {
+			statusCode = http.StatusBadGateway
+		}
+	}
+	ev := ModelRequestEvent{
+		RequestID:      reqID,
+		TenantID:       mc.TenantID,
+		ProjectID:      mc.ProjectID,
+		UserID:         mc.UserID,
+		InstanceID:     mc.InstanceID,
+		CallerKind:     mc.callerKind(),
+		VirtualKeyID:   mc.VirtualKeyID,
+		TargetScope:    targetScope(mc.Upstream),
+		ProviderID:     dt.ProviderID,
+		RouteGroupID:   rt.RouteGroupID,
+		RevisionID:     rt.RevisionID,
+		AccountID:      accountID,
+		RequestedModel: dt.BackendModel,
+		Status:         outcome,
+		ErrorClass:     errClass,
+		Method:         http.MethodPost,
+		ProtocolPath:   domain.LLMPathModelGateway,
+		ClientProtocol: string(dt.Protocol),
+		StatusCode:     int32(statusCode), //nolint:gosec // HTTP status code in int32 range
+		LatencyMS:      max(time.Since(start).Milliseconds(), 0),
+		BytesIn:        int64(len(promptBody)),
+		BytesOut:       int64(rec.body.Len()),
+		ClientAborted:  outcome == domain.LLMStatusAborted,
+		OccurredAt:     p.now().UTC(),
+		Price:          dt.Price,
+	}
+	usageOf(&ev, res)
+	if p.Usage != nil {
+		uctx, ucancel := context.WithTimeout(context.WithoutCancel(r.Context()), p.usageTimeout())
+		if err := p.Usage.RecordModelRequest(uctx, ev); err != nil {
+			p.Logger.WarnContext(uctx, "record decision model request", "tenant_id", mc.TenantID, "request_id", reqID, "error", err)
+		}
+		ucancel()
+	}
+
+	replyBytes := rec.body.Bytes()
+	defer clear(replyBytes)
+	if callErr != nil {
+		return contentroute.Decision{}, false
+	}
+	return contentroute.ParseDecisionReply(dt.Protocol, replyBytes, memberCount)
+}
+
+type bufferResponseWriter struct {
+	hdr    http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func newBufferResponseWriter() *bufferResponseWriter {
+	return &bufferResponseWriter{hdr: make(http.Header), status: http.StatusOK}
+}
+
+func (b *bufferResponseWriter) Header() http.Header         { return b.hdr }
+func (b *bufferResponseWriter) WriteHeader(code int)        { b.status = code }
+func (b *bufferResponseWriter) Write(p []byte) (int, error) { return b.body.Write(p) }

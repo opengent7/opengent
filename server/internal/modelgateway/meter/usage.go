@@ -74,6 +74,27 @@ func (u *Usage) add(v Usage) {
 	}
 }
 
+// Accumulate sums token and web-search counts from another upstream call (e.g. a bounded
+// stream-interruption continuation round, D-122) into u while preserving latest metadata.
+func (u *Usage) Accumulate(v Usage) {
+	u.Input += v.Input
+	u.Output += v.Output
+	u.CacheRead += v.CacheRead
+	u.CacheWrite += v.CacheWrite
+	u.CacheWrite1h += v.CacheWrite1h
+	u.Reasoning += v.Reasoning
+	u.WebSearchRequests += v.WebSearchRequests
+	if v.Served != "" {
+		u.Served = v.Served
+	}
+	if v.ResponseID != "" {
+		u.ResponseID = v.ResponseID
+	}
+	if v.Stop != "" {
+		u.Stop = v.Stop
+	}
+}
+
 // aUsage is Anthropic Messages' usage block.
 type aUsage struct {
 	InputTokens              int `json:"input_tokens"`

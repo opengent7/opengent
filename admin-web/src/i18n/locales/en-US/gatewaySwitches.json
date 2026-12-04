@@ -91,5 +91,17 @@
   "loopGuard": {
     "label": "Stop runaway repetition loops (loop guard)",
     "help": "Off by default. When on, the model gateway watches streaming and translated replies in memory using hash fingerprints only (no reply text is ever kept, logged or echoed). If a model falls into a runaway repetition loop, the gateway cancels the upstream call immediately, returns a fixed error event to the client, bills tokens consumed before cutoff normally, and marks the request error class as loop_detected."
+  },
+  "streamContinuation": {
+    "label": "Bounded stream-interruption continuation",
+    "help": "Off by default. Applies only to cross-protocol translated streams on models that support assistant prefill: when an upstream stream drops mid-text without tool calls and input tokens are within the 128k budget, the gateway resumes up to 2 times on the same upstream account and bills all rounds together."
+  },
+  "piiMasking": {
+    "label": "In-memory rules-only PII masking",
+    "help": "Off by default. Masks emails, CN mobile phones, 18-digit CN IDs, US SSNs, Luhn-valid card numbers, and common API secrets in memory with deterministic per-tenant HMAC placeholders (skipping historical thinking blocks) and restores them losslessly in responses. No models or external services are used, and no PII or masking counts are stored or logged. Mutually exclusive with stateful Responses continuations (previous_response_id)."
+  },
+  "contentRouting": {
+    "label": "Content-based routing & decision model",
+    "help": "Off by default. Enables route-group intent rules (tools, images, message size, keywords) and optional native-provider decision models (external backends excluded; decision calls are billed independently and turn decisions are never persisted). Mutually exclusive with stateful Responses continuations on route groups using content routing."
   }
 }

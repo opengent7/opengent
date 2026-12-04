@@ -1,0 +1,193 @@
+package pii
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+)
+
+func TestPIIMaskAndRestoreRules(t *testing.T) {
+	reg := NewRegistry(16)
+	s1 := reg.NewSession("tnt_a")
+	defer s1.Clear()
+
+	// Valid CN ID (checksum valid: 11010519491231002X), valid Luhn Visa (4532015112830366),
+	// valid CN phone (13812345678), valid SSN (123-45-6789), email, API secret.
+	input := "Email alice@corp.example, phone 13812345678, id 11010519491231002X, ssn 123-45-6789, card 4532-0151-1283-0366, key sk-1234567890abcdefghij1234"
+	masked, changed := MaskText(input, s1)
+	if !changed {
+		t.Fatalf("expected PII to be masked")
+	}
+	for _, secret := range []string{"alice@corp.example", "13812345678", "11010519491231002X", "123-45-6789", "4532-0151-1283-0366", "sk-1234567890abcdefghij1234"} {
+		if strings.Contains(masked, secret) {
+			t.Fatalf("masked text still contains %q: %s", secret, masked)
+		}
+	}
+	if got := RestoreText(masked, s1); got != input {
+		t.Fatalf("round-trip mismatch:\n got: %s\nwant: %s", got, input)
+	}
+
+	// Same tenant, second turn gets IDENTICAL placeholders (prompt cache prefix stability).
+	s2 := reg.NewSession("tnt_a")
+	defer s2.Clear()
+	masked2, _ := MaskText(input, s2)
+	if masked2 != masked {
+		t.Fatalf("same tenant must produce stable placeholders:\n turn1: %s\n turn2: %s", masked, masked2)
+	}
+
+	// Different tenant gets DIFFERENT placeholders (tenant isolation).
+	sOther := reg.NewSession("tnt_b")
+	defer sOther.Clear()
+	maskedOther, _ := MaskText(input, sOther)
+	if maskedOther == masked {
+		t.Fatalf("different tenants must not share HMAC placeholders")
+	}
+
+	// Invalid checksums (fake CN ID / fake Luhn / invalid SSN) must NOT false-positive.
+	safe := "timestamp 1700000000123, bad card 4532-0151-1283-0367, bad id 110105194912310021, bad ssn 000-12-3456"
+	if out, c := MaskText(safe, s1); c || out != safe {
+		t.Fatalf("false positive on invalid checksums: %q", out)
+	}
+}
+
+func TestMaskRequestBodySkipsHistoricalThinkingBlocks(t *testing.T) {
+	reg := NewRegistry(8)
+	sess := reg.NewSession("tnt_think")
+	defer sess.Clear()
+
+	req := `{
+		"model":"claude",
+		"messages":[
+			{"role":"assistant","content":[
+				{"type":"thinking","thinking":"My private thought about alice@corp.example","signature":"sig_123"},
+				{"type":"text","text":"Contact alice@corp.example"}
+			]},
+			{"role":"user","content":"Reply to alice@corp.example"}
+		]
+	}`
+	masked, changed := MaskRequestBody(wire.Anthropic, []byte(req), sess)
+	if !changed {
+		t.Fatalf("expected request body to be masked")
+	}
+	var parsed struct {
+		Messages []struct {
+			Content any `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(masked, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	blocks := parsed.Messages[0].Content.([]any)
+	thinking := blocks[0].(map[string]any)["thinking"].(string)
+	text := blocks[1].(map[string]any)["text"].(string)
+	if !strings.Contains(thinking, "alice@corp.example") {
+		t.Fatalf("historical thinking block must NOT be modified: %q", thinking)
+	}
+	if strings.Contains(text, "alice@corp.example") || !strings.Contains(text, placeholderPrefix) {
+		t.Fatalf("assistant text block must be masked: %q", text)
+	}
+	userText := parsed.Messages[1].Content.(string)
+	if strings.Contains(userText, "alice@corp.example") || !strings.Contains(userText, placeholderPrefix) {
+		t.Fatalf("user text must be masked: %q", userText)
+	}
+}
+
+func TestResponseWriterRestoresSplitSSEPlaceholder(t *testing.T) {
+	reg := NewRegistry(8)
+	sess := reg.NewSession("tnt_sse")
+	defer sess.Clear()
+
+	_, _ = MaskText("alice@corp.example", sess)
+	var placeholder string
+	for k := range sess.orig {
+		placeholder = k
+	}
+
+	// Split placeholder across 5 separate Anthropic text_delta SSE events!
+	parts := []string{
+		"Hello ",
+		placeholder[:5],
+		placeholder[5:12],
+		placeholder[12:20],
+		placeholder[20:] + "!",
+	}
+	rec := httptest.NewRecorder()
+	rw := NewResponseWriter(rec, wire.Anthropic, sess)
+	rw.Header().Set("Content-Type", "text/event-stream")
+	rw.WriteHeader(http.StatusOK)
+	for _, p := range parts {
+		ev := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":" + mustJSON(p) + "}}\n\n"
+		if _, err := rw.Write([]byte(ev)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = rw.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
+	if err := rw.Finish(); err != nil {
+		t.Fatal(err)
+	}
+
+	body := rec.Body.String()
+	if strings.Contains(body, placeholderPrefix) {
+		t.Fatalf("placeholder leaked to client: %s", body)
+	}
+	if !strings.Contains(body, "alice@corp.example") {
+		t.Fatalf("expected restored email in client SSE stream: %s", body)
+	}
+}
+
+func TestResponseWriterRestoresNonStreamingJSON(t *testing.T) {
+	reg := NewRegistry(8)
+	sess := reg.NewSession("tnt_json")
+	defer sess.Clear()
+
+	masked, _ := MaskText("Contact alice@corp.example", sess)
+	rec := httptest.NewRecorder()
+	rw := NewResponseWriter(rec, wire.Chat, sess)
+	rw.Header().Set("Content-Type", "application/json")
+	rw.WriteHeader(http.StatusOK)
+	_, _ = rw.Write([]byte(`{"id":"c1","choices":[{"message":{"content":` + mustJSON(masked) + `}}]}`))
+	if err := rw.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.Body.String(), "Contact alice@corp.example") {
+		t.Fatalf("expected restored JSON body, got %s", rec.Body.String())
+	}
+}
+
+func TestRegistryBoundsMaxTenants(t *testing.T) {
+	reg := NewRegistry(4)
+	for i := 0; i < 10; i++ {
+		_ = reg.Key(strings.Repeat("t", i+1))
+	}
+	if len(reg.keys) != 4 {
+		t.Fatalf("expected registry capped at 4 tenants, got %d", len(reg.keys))
+	}
+}
+
+func mustJSON(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func FuzzPIIMaskAndRestore(f *testing.F) {
+	f.Add("email alice@example.com phone 13812345678 id 11010519491231002X")
+	f.Add("__OG_PII_FAKE_000000000000__ and real bob@corp.io")
+	f.Add("")
+	reg := NewRegistry(4)
+	f.Fuzz(func(t *testing.T, in string) {
+		if len(in) > 16<<10 {
+			in = in[:16<<10]
+		}
+		sess := reg.NewSession("tnt_fuzz")
+		defer sess.Clear()
+		masked, _ := MaskText(in, sess)
+		restored := RestoreText(masked, sess)
+		if restored != in {
+			t.Fatalf("lossy round-trip on %q -> %q -> %q", in, masked, restored)
+		}
+	})
+}

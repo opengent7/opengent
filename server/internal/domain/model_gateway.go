@@ -454,7 +454,8 @@ type RouteMember struct {
 
 // RouteStrategySnapshot 是发布版本中的策略快照。
 type RouteStrategySnapshot struct {
-	Strategy string `json:"strategy"`
+	Strategy       string                `json:"strategy"`
+	ContentRouting *ContentRoutingPolicy `json:"content_routing,omitempty"`
 }
 
 // NormalizeRouteMembers 校验有序成员列表：最多 MaxRouteMembers 个，priority 按列表顺序从 0 编号，权重缺省为 1，

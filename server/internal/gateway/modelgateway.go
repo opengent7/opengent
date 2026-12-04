@@ -13,6 +13,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
+	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -135,6 +136,8 @@ type ModelGateway struct {
 	Continuations ContinuationResolver
 	// ContinuationTTL 是绑定的有效期（≤ 0 时为 domain.DefaultContinuationTTL）。
 	ContinuationTTL time.Duration
+	// PIIRegistry 持有按租户隔离、有界容量的纯内存 PII HMAC 密钥（D-122，不落盘，由 Host 注入）。
+	PIIRegistry *pii.Registry
 }
 
 // ModelRouteResolver 为模型网关解析路由（service 层实现）。两个方法都在调用方的租户作用域内查询，每次请求都查库校验，
@@ -168,6 +171,15 @@ type ModelRoute struct {
 	Skipped []SkippedMember
 	// LoopGuard 表示租户开启了模型回复死循环检测（D-122，默认 false）。
 	LoopGuard bool
+	// StreamContinuation 表示租户开启了跨协议流中断有界续写（D-122，默认 false）。
+	StreamContinuation bool
+	// PIIMasking 表示租户开启了纯内存规则 PII 脱敏回填（D-122，默认 false；与 D-085 continuation 互斥）。
+	PIIMasking bool
+	// ContentRoutingEnabled 与 ContentRouting 控制规则意图路由与自有连接决策模型（D-122；与 D-085 continuation 互斥）。
+	ContentRoutingEnabled bool
+	ContentRouting        *domain.ContentRoutingPolicy
+	// DecisionTarget 是已通过租户/项目/原生连接/目录校验的决策模型目标（未配置或不可用时为 nil）。
+	DecisionTarget *DecisionTarget
 }
 
 // SkippedMember 是路由时被跳过的成员：连接、插件与原因（domain.GatewayPluginReason*）。
@@ -459,6 +471,12 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeContinuationRevoked, continuationRevokedMessage)
 		return
 	}
+	contentRoutingActive := rt.ContentRoutingEnabled && rt.ContentRouting.Active()
+	if continuation && (rt.PIIMasking || contentRoutingActive) {
+		// D-122 §3③: PII masking and per-turn content routing are mutually exclusive with D-085 stateful continuation.
+		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported, continuationPhase3ConflictMessage)
+		return
+	}
 	if len(cands) == 0 && len(rt.Skipped) > 0 {
 		// every usable member was skipped because its plugin is disabled for the tenant (or denied by the platform)
 		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorPluginDisabled, errs.CodeModelGatewayPluginDisabled,
@@ -470,18 +488,40 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			"no upstream is available for this model")
 		return
 	}
+	// PII masking (D-122 §3②): purely in memory, skips historical thinking blocks,
+	// runs before content routing / decision model so even decision excerpts are masked.
+	reqBody := body
+	var piiSess *pii.Session
+	if rt.PIIMasking {
+		piiSess = p.piiSession(caller.TenantID)
+		defer piiSess.Clear()
+		if masked, changed := pii.MaskRequestBody(proto, body, piiSess); changed {
+			reqBody = masked
+			defer clear(masked)
+		}
+	}
+
 	state := p.routeState(caller.TenantID)
 	sticky := ""
-	if len(cands) > 1 && !continuation {
-		sticky = route.SessionKey(mc.stickyScope()+"|"+rt.RevisionID, r.Header, translate.PrefixHash(proto, body))
+	if len(cands) > 1 && !continuation && !contentRoutingActive {
+		sticky = route.SessionKey(mc.stickyScope()+"|"+rt.RevisionID, r.Header, translate.PrefixHash(proto, reqBody))
 	}
 	ordered, budget := state.Order(rt.Strategy, rt.RevisionID, cands, sticky), g.attempts()
 	if continuation {
 		// no transparent retry or failover: the bound candidate once (plan §4.4)
 		ordered, budget = cands[:1], 1
+	} else if contentRoutingActive {
+		var routedBody []byte
+		ordered, routedBody, _ = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody)
+		if len(routedBody) > 0 && (len(reqBody) == 0 || &routedBody[0] != &reqBody[0]) {
+			reqBody = routedBody
+			defer clear(routedBody)
+		}
 	}
 	// a stored Responses reply can be continued later: bind it to the connection, account and revision that produced it
-	bindable := g.Continuations != nil && proto == wire.Responses && rs.Stored() && strings.Trim(path, "/") == translate.Path(wire.Responses)
+	// (mutually exclusive with PII masking and per-turn content routing per D-122 §3③)
+	bindable := g.Continuations != nil && proto == wire.Responses && rs.Stored() &&
+		strings.Trim(path, "/") == translate.Path(wire.Responses) && !rt.PIIMasking && !contentRoutingActive
 	bindCaller := mc.continuationCaller()
 
 	var (
@@ -548,14 +588,25 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			bw = &continuationWriter{ResponseWriter: cw, onEnd: func(id string) { g.recordContinuation(ctx, p, bindCaller, rt, c, id) }}
 			dst = bw
 		}
+		var piiRW *pii.ResponseWriter
+		if piiSess != nil && piiSess.HasReplacements() {
+			piiRW = pii.NewResponseWriter(dst, proto, piiSess)
+			dst = piiRW
+		}
 		res, err := plugin.Call(ctx, modelgateway.CallRequest{
 			Upstream: modelgateway.Upstream{
 				BaseURL: rt.BaseURLs[c.ProviderID], Protocol: upstreamProtocol, Model: c.BackendModel, Credential: cred,
 				EffortRoundDown: c.EffortRoundDown,
 			},
-			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: body, Meta: meta,
+			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: reqBody, Meta: meta,
 			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID, LoopGuard: rt.LoopGuard,
+			StreamContinuation: rt.StreamContinuation,
 		}, dst)
+		if piiRW != nil && res.Wrote {
+			if ferr := piiRW.Finish(); ferr != nil && err == nil {
+				err = modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, ferr)
+			}
+		}
 		if bw != nil && !bw.fired && err == nil && res.Complete {
 			// a non-streaming reply (or a stream whose last event was not seen on the way): bind it now
 			g.recordContinuation(ctx, p, bindCaller, rt, c, res.Usage.ResponseID)
@@ -608,6 +659,8 @@ const (
 	continuationRevokedMessage = "the connection or route that served this conversation is no longer available; start a new conversation"
 	// continuationUnsupportedMessage is for a binding whose plugin no longer offers stateful continuation.
 	continuationUnsupportedMessage = "this connection does not support continuing stored responses through the model gateway; send the full input or start a new conversation"
+	// continuationPhase3ConflictMessage is returned when D-085 continuation is used while PII masking or content routing is enabled (D-122 §3③).
+	continuationPhase3ConflictMessage = "stateful continuations (previous_response_id) cannot be used when PII masking or content-based routing is enabled; send the full input"
 )
 
 // writeEndpointNotFound 拒绝不在允许列表中的模型网关端点（wire.AllowedEndpoint）：404，按协议的错误格式，不鉴权、不记账

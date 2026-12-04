@@ -17980,6 +17980,25 @@ components:
             模型网关死循环检测开关（D-122，默认 false）。开启后，模型网关对流式与翻译路径的回复在内存中做无状态指纹检测：当模型反复输出
             高度重复的文本或推理片段（死循环）时，立即中止上游请求并向客户端返回固定错误事件，同时正常保留截断前已消耗的 Token 计量，
             请求错误分类记为 `loop_detected`。检测只保留滑动窗口内的哈希计数，不保存、不回显、不记录任何回复正文。省略时保持当前值；下一个请求即生效。
+        model_gateway_stream_continuation:
+          type: boolean
+          description: |
+            模型网关受限流中断续写开关（D-122，默认 false）。仅在跨协议转换的流式路径生效：当上游流在正常输出文本中途断开且未涉及工具调用、
+            所用模型支持前缀续写、且输入 Token 未超过预算上限时，网关在同一上游账户内自动以已生成文本作前缀发起至多 2 次续写，
+            并把所有轮次的 Token 合并计入账本。省略时保持当前值；下一个请求即生效。
+        model_gateway_pii_masking:
+          type: boolean
+          description: |
+            模型网关纯内存规则 PII 脱敏回填开关（D-122，默认 false）。开启后，网关仅使用内置确定性规则（不下载模型、不调用外部服务）
+            在内存中识别邮箱、中国大陆手机号、18 位身份证号、美国 SSN、信用卡号与常见 API 密钥，使用按租户隔离的纯内存随机密钥 HMAC
+            生成稳定占位符（保持缓存前缀、跳过历史 thinking/reasoning 块），并在流式与非流式回复返回客户端时无损回填；
+            原文与脱敏计数均不落盘、不进日志与账本。与 D-085 有状态 continuation（`previous_response_id`）互斥。省略时保持当前值；下一个请求即生效。
+        model_gateway_content_routing:
+          type: boolean
+          description: |
+            模型网关内容路由与决策模型开关（D-122，默认 false）。开启后，已发布路由组中配置的规则意图路由（按工具/图片/消息长度/关键词选择成员与推理强度）
+            与可选的自有连接决策模型（仅允许本租户已授权给该项目的原生连接，排除第三方外部服务，决策调用独立记账，不持久化回合判定）生效。
+            启用按回合内容路由的路由组与 D-085 有状态 continuation 互斥。省略时保持当前值；下一个请求即生效。
         model_gateway_restart_changes:
           type: string
           enum: [on_next_start, warn, idle_restart]
@@ -25037,6 +25056,75 @@ components:
           minimum: 1
           maximum: 100
           description: 缺省为 1；`weighted` 策略按权重比例分配请求（成员下的每个账户都按成员权重计），`order` 策略下不使用
+    ModelRouteContentRule:
+      type: object
+      description: 规则意图路由条目（D-122）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
+      required: [name, target_member_index]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        has_tools:
+          type: boolean
+        has_images:
+          type: boolean
+        min_message_chars:
+          type: integer
+          minimum: 0
+        max_message_chars:
+          type: integer
+          minimum: 0
+        keywords:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+        target_member_index:
+          type: integer
+          minimum: 0
+        reasoning_effort:
+          type: string
+          enum: ["", none, low, medium, high, max]
+    ModelRouteDecisionModel:
+      type: object
+      description: 可选的决策模型配置（D-122）：限定本租户已授权给该项目的自有原生连接（排除外部后端），决策调用独立记账、不落盘回合判定。
+      required: [provider_id, backend_model, protocol]
+      properties:
+        provider_id:
+          type: string
+        backend_model:
+          type: string
+          minLength: 1
+          maxLength: 256
+        protocol:
+          type: string
+          enum: [anthropic, chat, responses]
+        timeout_ms:
+          type: integer
+          minimum: 500
+          maximum: 10000
+          description: 单次决策调用超时（毫秒，默认 3000）；超时或失败自动回退到默认路由顺序
+        hints:
+          type: array
+          maxItems: 20
+          description: 与成员顺序对应的简短用途提示，供决策模型区分成员定位
+          items:
+            type: string
+            maxLength: 128
+    ModelRouteContentRouting:
+      type: object
+      description: 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
+      properties:
+        rules:
+          type: array
+          maxItems: 32
+          items:
+            $ref: "#/components/schemas/ModelRouteContentRule"
+        decision_model:
+          $ref: "#/components/schemas/ModelRouteDecisionModel"
     ModelRouteGroup:
       type: object
       required: [id, name, model_slug, description, strategy, status, draft_version, members, allowed_project_ids, created_at, updated_at]
@@ -25071,6 +25159,8 @@ components:
           description: 可用的项目；空表示全部项目
           items:
             type: string
+        content_routing:
+          $ref: "#/components/schemas/ModelRouteContentRouting"
         published_revision_id:
           type: string
           description: 当前发布版本；从未发布时省略
@@ -25121,6 +25211,8 @@ components:
           maxItems: 200
           items:
             type: string
+        content_routing:
+          $ref: "#/components/schemas/ModelRouteContentRouting"
     UpdateModelRouteGroupRequest:
       type: object
       properties:
@@ -25151,6 +25243,8 @@ components:
           maxItems: 200
           items:
             type: string
+        content_routing:
+          $ref: "#/components/schemas/ModelRouteContentRouting"
         expected_version:
           type: integer
           format: int64
@@ -25191,6 +25285,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ModelRouteMember"
+        content_routing:
+          $ref: "#/components/schemas/ModelRouteContentRouting"
         published_by:
           type: string
           description: 发布者；用户已删除时为空

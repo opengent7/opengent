@@ -12,9 +12,9 @@ import (
 )
 
 const createModelRouteGroup = `-- name: CreateModelRouteGroup :one
-INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, allowed_project_ids, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at
+INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, allowed_project_ids, created_by, content_routing)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing
 `
 
 type CreateModelRouteGroupParams struct {
@@ -26,6 +26,7 @@ type CreateModelRouteGroupParams struct {
 	Strategy          string
 	AllowedProjectIds []string
 	CreatedBy         pgtype.Text
+	ContentRouting    []byte
 }
 
 func (q *Queries) CreateModelRouteGroup(ctx context.Context, arg CreateModelRouteGroupParams) (ModelRouteGroup, error) {
@@ -38,6 +39,7 @@ func (q *Queries) CreateModelRouteGroup(ctx context.Context, arg CreateModelRout
 		arg.Strategy,
 		arg.AllowedProjectIds,
 		arg.CreatedBy,
+		arg.ContentRouting,
 	)
 	var i ModelRouteGroup
 	err := row.Scan(
@@ -55,6 +57,7 @@ func (q *Queries) CreateModelRouteGroup(ctx context.Context, arg CreateModelRout
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ContentRouting,
 	)
 	return i, err
 }
@@ -291,7 +294,7 @@ func (q *Queries) GetModelGatewayManagementCredential(ctx context.Context, arg G
 }
 
 const getModelRouteGroup = `-- name: GetModelRouteGroup :one
-SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at FROM model_route_groups WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing FROM model_route_groups WHERE tenant_id = $1 AND id = $2
 `
 
 type GetModelRouteGroupParams struct {
@@ -317,12 +320,13 @@ func (q *Queries) GetModelRouteGroup(ctx context.Context, arg GetModelRouteGroup
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ContentRouting,
 	)
 	return i, err
 }
 
 const getModelRouteGroupForUpdate = `-- name: GetModelRouteGroupForUpdate :one
-SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetModelRouteGroupForUpdateParams struct {
@@ -348,6 +352,7 @@ func (q *Queries) GetModelRouteGroupForUpdate(ctx context.Context, arg GetModelR
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ContentRouting,
 	)
 	return i, err
 }
@@ -510,7 +515,7 @@ func (q *Queries) ListModelRouteCatalogEntries(ctx context.Context, arg ListMode
 
 const listModelRouteGroups = `-- name: ListModelRouteGroups :many
 
-SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at FROM model_route_groups
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing FROM model_route_groups
 WHERE tenant_id = $1
   AND ($2::timestamptz IS NULL
        OR (created_at, id) > ($2::timestamptz, $3::text))
@@ -554,6 +559,7 @@ func (q *Queries) ListModelRouteGroups(ctx context.Context, arg ListModelRouteGr
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ContentRouting,
 		); err != nil {
 			return nil, err
 		}
@@ -752,7 +758,7 @@ SET published_revision_id = $1,
     draft_version = draft_version + 1,
     updated_at = now()
 WHERE tenant_id = $3 AND id = $4 AND draft_version = $5
-RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing
 `
 
 type PublishModelRouteGroupParams struct {
@@ -788,6 +794,7 @@ func (q *Queries) PublishModelRouteGroup(ctx context.Context, arg PublishModelRo
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ContentRouting,
 	)
 	return i, err
 }
@@ -800,11 +807,12 @@ SET name = coalesce($1, name),
     strategy = coalesce($4, strategy),
     status = coalesce($5, status),
     allowed_project_ids = coalesce($6::text[], allowed_project_ids),
+    content_routing = coalesce($7::jsonb, content_routing),
     draft_version = draft_version + 1,
     updated_at = now()
-WHERE tenant_id = $7 AND id = $8
-  AND ($9::bigint IS NULL OR draft_version = $9::bigint)
-RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at
+WHERE tenant_id = $8 AND id = $9
+  AND ($10::bigint IS NULL OR draft_version = $10::bigint)
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing
 `
 
 type UpdateModelRouteGroupDraftParams struct {
@@ -814,6 +822,7 @@ type UpdateModelRouteGroupDraftParams struct {
 	Strategy          pgtype.Text
 	Status            pgtype.Text
 	AllowedProjectIds []string
+	ContentRouting    []byte
 	TenantID          string
 	ID                string
 	ExpectedVersion   pgtype.Int8
@@ -828,6 +837,7 @@ func (q *Queries) UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateMode
 		arg.Strategy,
 		arg.Status,
 		arg.AllowedProjectIds,
+		arg.ContentRouting,
 		arg.TenantID,
 		arg.ID,
 		arg.ExpectedVersion,
@@ -848,6 +858,7 @@ func (q *Queries) UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateMode
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ContentRouting,
 	)
 	return i, err
 }

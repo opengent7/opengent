@@ -462,9 +462,59 @@ handleTranslatedOK:
 		out.StreamFailed = sniff.Failed()
 	}
 	if stream {
-		_, terr := translate.Stream(client, up.Protocol, ir, rd, w, opt)
+		var totalUsage meter.Usage
+		curSniff := sniff
+		curBody := res.Body
+		closeCurrent := func() {
+			if curBody != nil {
+				_ = curBody.Close()
+				curBody = nil
+			}
+		}
+		defer closeCurrent()
+		var terr error
+		if req.StreamContinuation && translate.SupportsPrefill(up.Protocol, model, host) {
+			_, terr = translate.StreamContinued(client, up.Protocol, ir, rd, w, opt, func(partialText string) (io.Reader, error) {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				u := totalUsage
+				u.Accumulate(curSniff.Usage())
+				if u.Input+u.CacheRead+u.CacheWrite > translate.MaxContinuationInputTokens {
+					return nil, translate.ErrEndedShort
+				}
+				contBody, berr := translate.BuildRequest(up.Protocol, translate.WithPrefill(ir, partialText), model, host)
+				if berr != nil {
+					return nil, berr
+				}
+				contRes, serr := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, p.extra(req), contBody, true)
+				if serr != nil {
+					return nil, serr
+				}
+				if contRes.StatusCode >= http.StatusBadRequest || !strings.HasPrefix(contRes.Header.Get("Content-Type"), "text/event-stream") {
+					_ = contRes.Body.Close()
+					return nil, translate.ErrEndedShort
+				}
+				cBuf, cErrPayload, cEmpty, cPErr := peekSSEFirstEvent(contRes.Body)
+				if cPErr != nil || cErrPayload != nil || cEmpty {
+					clear(cBuf)
+					_ = contRes.Body.Close()
+					return nil, translate.ErrEndedShort
+				}
+				totalUsage.Accumulate(curSniff.Usage())
+				closeCurrent()
+				curBody = contRes.Body
+				curSniff = meter.NewSniffer(up.Protocol, "text/event-stream")
+				return io.TeeReader(io.MultiReader(bytes.NewReader(cBuf), contRes.Body), curSniff), nil
+			})
+		} else {
+			_, terr = translate.Stream(client, up.Protocol, ir, rd, w, opt)
+		}
 		out.StatusCode, out.Wrote = http.StatusOK, true
-		finish()
+		totalUsage.Accumulate(curSniff.Usage())
+		out.Usage = totalUsage
+		out.Complete = curSniff.Whole() && !curSniff.Failed() && terr == nil
+		out.StreamFailed = curSniff.Failed()
 		if errors.Is(terr, translate.ErrLoopDetected) {
 			cancel()
 			out.Complete = false

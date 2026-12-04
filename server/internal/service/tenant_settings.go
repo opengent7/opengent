@@ -44,6 +44,12 @@ type SecurityPolicyOptions struct {
 	RecordBackendCost *bool
 	// ModelGatewayLoopGuard 开启模型网关回复死循环检测（D-122），nil 保持当前值。
 	ModelGatewayLoopGuard *bool
+	// ModelGatewayStreamContinuation 开启模型网关跨协议流中断有界续写（D-122），nil 保持当前值。
+	ModelGatewayStreamContinuation *bool
+	// ModelGatewayPIIMasking 开启模型网关纯内存规则 PII 脱敏回填（D-122），nil 保持当前值。
+	ModelGatewayPIIMasking *bool
+	// ModelGatewayContentRouting 开启模型网关内容路由与决策模型（D-122），nil 保持当前值。
+	ModelGatewayContentRouting *bool
 }
 
 // applyVisibilitySwitches 把设置了的可见范围开关覆盖到当前值上（第 197、198 项），参数写入审计。
@@ -266,6 +272,21 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			p.ModelGatewayLoopGuard = *opt.ModelGatewayLoopGuard
 		}
 		params["model_gateway_loop_guard"] = p.ModelGatewayLoopGuard
+		p.ModelGatewayStreamContinuation = cur.ModelGatewayStreamContinuation
+		if opt.ModelGatewayStreamContinuation != nil {
+			p.ModelGatewayStreamContinuation = *opt.ModelGatewayStreamContinuation
+		}
+		params["model_gateway_stream_continuation"] = p.ModelGatewayStreamContinuation
+		p.ModelGatewayPIIMasking = cur.ModelGatewayPIIMasking
+		if opt.ModelGatewayPIIMasking != nil {
+			p.ModelGatewayPIIMasking = *opt.ModelGatewayPIIMasking
+		}
+		params["model_gateway_pii_masking"] = p.ModelGatewayPIIMasking
+		p.ModelGatewayContentRouting = cur.ModelGatewayContentRouting
+		if opt.ModelGatewayContentRouting != nil {
+			p.ModelGatewayContentRouting = *opt.ModelGatewayContentRouting
+		}
+		params["model_gateway_content_routing"] = p.ModelGatewayContentRouting
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
 			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",
 				map[string]any{"OwnerApproval": p.BreakGlassApproval == domain.BreakGlassOwnerApproval}); err != nil {

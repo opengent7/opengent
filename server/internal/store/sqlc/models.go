@@ -1015,6 +1015,7 @@ type ModelRouteGroup struct {
 	CreatedBy           pgtype.Text
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	ContentRouting      []byte
 }
 
 type ModelRouteMember struct {

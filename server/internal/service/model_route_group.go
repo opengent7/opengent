@@ -68,7 +68,10 @@ type RouteGroupInput struct {
 	Name, ModelSlug, Description, Strategy, Status *string
 	Members                                        *[]domain.RouteMember
 	AllowedProjectIDs                              *[]string
-	ExpectedVersion                                *int64
+	// ContentRoutingSet 为 true 时用 ContentRouting（nil 表示清除）替换草稿的内容路由策略。
+	ContentRoutingSet bool
+	ContentRouting    *domain.ContentRoutingPolicy
+	ExpectedVersion   *int64
 }
 
 func (s *ModelRouteGroupService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
@@ -127,7 +130,7 @@ func revisionView(r sqlc.ModelRouteRevision) (*RouteRevision, error) {
 	if err := json.Unmarshal(r.MembersSnapshot, &members); err != nil {
 		return nil, fmt.Errorf("decode members of %s: %w", r.ID, err)
 	}
-	return newRouteRevision(r, strategy.Strategy, members), nil
+	return newRouteRevision(r, strategy.Strategy, members, strategy.ContentRouting), nil
 }
 
 // lookupCatalog 查找成员引用的连接与目录条目；不存在的连接视为无效参数（不区分其他租户的连接）。
@@ -187,6 +190,7 @@ func replaceMembers(ctx context.Context, q *sqlc.Queries, tenantID, groupID stri
 type normalizedGroup struct {
 	name, slug, description, strategy string
 	members                           []domain.RouteMember
+	contentRouting                    *domain.ContentRoutingPolicy
 }
 
 func normalizeRouteGroup(in RouteGroupInput) (normalizedGroup, error) {
@@ -216,6 +220,15 @@ func normalizeRouteGroup(in RouteGroupInput) (normalizedGroup, error) {
 	}
 	if in.Members != nil {
 		if out.members, err = domain.NormalizeRouteMembers(*in.Members); err != nil {
+			return out, gatewayFieldErr(err)
+		}
+	}
+	if in.ContentRoutingSet {
+		memberCount := -1
+		if in.Members != nil {
+			memberCount = len(out.members)
+		}
+		if out.contentRouting, err = domain.NormalizeContentRouting(in.ContentRouting, memberCount); err != nil {
 			return out, gatewayFieldErr(err)
 		}
 	}
@@ -296,9 +309,13 @@ func (s *ModelRouteGroupService) Create(ctx context.Context, in RouteGroupInput)
 				return err
 			}
 		}
+		if err := validateDecisionModelDraft(ctx, q, tenantID, n.contentRouting); err != nil {
+			return err
+		}
 		g, err := q.CreateModelRouteGroup(ctx, sqlc.CreateModelRouteGroupParams{
 			ID: ids.New(ids.ModelRouteGroup), TenantID: tenantID, Name: n.name, ModelSlug: n.slug, Description: n.description,
 			Strategy: n.strategy, AllowedProjectIds: allowed, CreatedBy: text(userID),
+			ContentRouting: domain.MarshalContentRouting(n.contentRouting),
 		})
 		if err != nil {
 			return routeGroupConflict(err)
@@ -372,6 +389,13 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 				return err
 			}
 			arg.AllowedProjectIds, changed["allowed_project_ids"] = allowed, allowed
+		}
+		if in.ContentRoutingSet {
+			if err := validateDecisionModelDraft(ctx, q, tenantID, n.contentRouting); err != nil {
+				return err
+			}
+			arg.ContentRouting = domain.MarshalContentRouting(n.contentRouting)
+			changed["content_routing_changed"] = true
 		}
 		g, err := q.UpdateModelRouteGroupDraft(ctx, arg)
 		if err != nil {
@@ -459,7 +483,16 @@ func (s *ModelRouteGroupService) Publish(ctx context.Context, id string, expecte
 			}
 			return errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(details)
 		}
-		strategy, err := json.Marshal(domain.RouteStrategySnapshot{Strategy: cur.Strategy})
+		var normalizedCR *domain.ContentRoutingPolicy
+		if draft.ContentRouting.Active() {
+			if normalizedCR, err = domain.NormalizeContentRouting(draft.ContentRouting, len(draft.Members)); err != nil {
+				return gatewayFieldErr(err)
+			}
+			if err := validateDecisionModelPublish(ctx, q, tenantID, normalizedCR); err != nil {
+				return err
+			}
+		}
+		strategy, err := json.Marshal(domain.RouteStrategySnapshot{Strategy: cur.Strategy, ContentRouting: normalizedCR})
 		if err != nil {
 			return err
 		}
@@ -566,4 +599,52 @@ func (s *ModelRouteGroupService) GetRevision(ctx context.Context, id, revisionID
 		return withActiveContinuations(ctx, q, tenantID, id, s.clock.Now(), []*RouteRevision{out})
 	})
 	return out, err
+}
+
+// validateDecisionModelDraft 校验草稿中的决策模型引用（D-122 §3④：必须为本租户自有原生连接，排除外部后端）。
+func validateDecisionModelDraft(ctx context.Context, q *sqlc.Queries, tenantID string, cr *domain.ContentRoutingPolicy) error {
+	if cr == nil || cr.DecisionModel == nil {
+		return nil
+	}
+	d := cr.DecisionModel
+	p, e, err := lookupCatalog(ctx, q, tenantID, domain.RouteMember{
+		ProviderID: d.ProviderID, BackendModel: d.BackendModel, Protocol: d.Protocol,
+	})
+	if err != nil {
+		return err
+	}
+	if p.ID == "" {
+		return invalidArgument("content_routing.decision_model.provider_id", fmt.Errorf("provider %s does not exist", d.ProviderID))
+	}
+	if p.ProviderKind != domain.GatewayKindNative || p.PluginKey != domain.GatewayPluginOpenGent {
+		return invalidArgument("content_routing.decision_model.provider_id", errors.New("decision model must use a native provider connection, not an external backend"))
+	}
+	if e == nil {
+		return invalidArgument("content_routing.decision_model.backend_model", fmt.Errorf("model %s is not in the catalog of %s", d.BackendModel, d.ProviderID))
+	}
+	if !slices.Contains(e.Protocols, d.Protocol) {
+		return invalidArgument("content_routing.decision_model.protocol", fmt.Errorf("the catalog entry does not support protocol %s", d.Protocol))
+	}
+	return nil
+}
+
+// validateDecisionModelPublish 发布时校验决策模型连接与目录条目当前启用（且非外部后端）。
+func validateDecisionModelPublish(ctx context.Context, q *sqlc.Queries, tenantID string, cr *domain.ContentRoutingPolicy) error {
+	if cr == nil || cr.DecisionModel == nil {
+		return nil
+	}
+	d := cr.DecisionModel
+	p, e, err := lookupCatalog(ctx, q, tenantID, domain.RouteMember{
+		ProviderID: d.ProviderID, BackendModel: d.BackendModel, Protocol: d.Protocol,
+	})
+	if err != nil {
+		return err
+	}
+	if p.ID == "" || p.Status != domain.GatewayStatusActive || p.ProviderKind != domain.GatewayKindNative || p.PluginKey != domain.GatewayPluginOpenGent {
+		return errs.New(errs.CodeInvalidState, "decision model provider must be an active native connection")
+	}
+	if e == nil || !e.Enabled || !slices.Contains(e.Protocols, d.Protocol) {
+		return errs.New(errs.CodeInvalidState, "decision model catalog entry must be enabled and support the configured protocol")
+	}
+	return nil
 }

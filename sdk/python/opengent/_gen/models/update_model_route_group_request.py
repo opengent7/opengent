@@ -23,6 +23,7 @@ from ..models.update_model_route_group_request_strategy import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.model_route_content_routing import ModelRouteContentRouting
   from ..models.model_route_member_input import ModelRouteMemberInput
 
 
@@ -45,6 +46,8 @@ class UpdateModelRouteGroupRequest:
             status (Union[Unset, UpdateModelRouteGroupRequestStatus]):
             members (Union[Unset, list['ModelRouteMemberInput']]):
             allowed_project_ids (Union[Unset, list[str]]):
+            content_routing (Union[Unset, ModelRouteContentRouting]): 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing`
+                才生效；生效时与 D-085 有状态 continuation 互斥）。
             expected_version (Union[Unset, int]): 提供时要求等于当前 `draft_version`
      """
 
@@ -55,6 +58,7 @@ class UpdateModelRouteGroupRequest:
     status: Union[Unset, UpdateModelRouteGroupRequestStatus] = UNSET
     members: Union[Unset, list['ModelRouteMemberInput']] = UNSET
     allowed_project_ids: Union[Unset, list[str]] = UNSET
+    content_routing: Union[Unset, 'ModelRouteContentRouting'] = UNSET
     expected_version: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -63,6 +67,7 @@ class UpdateModelRouteGroupRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_route_content_routing import ModelRouteContentRouting
         from ..models.model_route_member_input import ModelRouteMemberInput
         name = self.name
 
@@ -95,6 +100,10 @@ class UpdateModelRouteGroupRequest:
 
 
 
+        content_routing: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.content_routing, Unset):
+            content_routing = self.content_routing.to_dict()
+
         expected_version = self.expected_version
 
 
@@ -116,6 +125,8 @@ class UpdateModelRouteGroupRequest:
             field_dict["members"] = members
         if allowed_project_ids is not UNSET:
             field_dict["allowed_project_ids"] = allowed_project_ids
+        if content_routing is not UNSET:
+            field_dict["content_routing"] = content_routing
         if expected_version is not UNSET:
             field_dict["expected_version"] = expected_version
 
@@ -125,6 +136,7 @@ class UpdateModelRouteGroupRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_route_content_routing import ModelRouteContentRouting
         from ..models.model_route_member_input import ModelRouteMemberInput
         d = dict(src_dict)
         name = d.pop("name", UNSET)
@@ -166,6 +178,16 @@ class UpdateModelRouteGroupRequest:
         allowed_project_ids = cast(list[str], d.pop("allowed_project_ids", UNSET))
 
 
+        _content_routing = d.pop("content_routing", UNSET)
+        content_routing: Union[Unset, ModelRouteContentRouting]
+        if isinstance(_content_routing,  Unset):
+            content_routing = UNSET
+        else:
+            content_routing = ModelRouteContentRouting.from_dict(_content_routing)
+
+
+
+
         expected_version = d.pop("expected_version", UNSET)
 
         update_model_route_group_request = cls(
@@ -176,6 +198,7 @@ class UpdateModelRouteGroupRequest:
             status=status,
             members=members,
             allowed_project_ids=allowed_project_ids,
+            content_routing=content_routing,
             expected_version=expected_version,
         )
 
