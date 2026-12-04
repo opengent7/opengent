@@ -1,8 +1,48 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
+import { Skeleton } from "~/components/ui/skeleton";
 import { meQuery } from "~/features/auth/api";
 import { restoreSession } from "~/features/auth/session";
 import { AppShell } from "~/features/shell/components/AppShell";
+
+const SIDEBAR_SKELETON_KEYS = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"] as const;
+const CARD_SKELETON_KEYS = ["c1", "c2", "c3", "c4"] as const;
+
+function AppShellPending() {
+  return (
+    <div className="flex min-h-svh w-full bg-background" aria-busy="true">
+      <aside className="hidden w-64 shrink-0 flex-col gap-4 border-r bg-sidebar p-4 md:flex">
+        <Skeleton className="h-8 w-36" />
+        <div className="flex flex-col gap-2 pt-2">
+          {SIDEBAR_SKELETON_KEYS.map((k) => (
+            <Skeleton key={k} className="h-7 w-full" />
+          ))}
+        </div>
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b px-4">
+          <Skeleton className="h-7 w-32" />
+          <div className="flex items-center gap-2">
+            <Skeleton className="h-8 w-8 rounded-md" />
+            <Skeleton className="h-8 w-8 rounded-full" />
+          </div>
+        </header>
+        <div className="flex flex-col gap-6 px-6 py-8 lg:px-10">
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-7 w-40" />
+            <Skeleton className="h-4 w-72" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {CARD_SKELETON_KEYS.map((k) => (
+              <Skeleton key={k} className="h-28 rounded-xl" />
+            ))}
+          </div>
+          <Skeleton className="h-64 rounded-xl" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** 已登录区域：恢复会话、加载当前用户；需要修改初始密码时先去改密码（需求文档 §6.2）。 */
 export const Route = createFileRoute("/_app")({
@@ -16,5 +56,7 @@ export const Route = createFileRoute("/_app")({
     // 把已显示的时间切到浏览器时区再切回租户时区，造成闪烁。
     return { me };
   },
+  pendingMs: 150,
+  pendingComponent: AppShellPending,
   component: AppShell,
 });

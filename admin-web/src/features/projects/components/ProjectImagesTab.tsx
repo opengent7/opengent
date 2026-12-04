@@ -391,6 +391,7 @@ function ProjectOwnImages({ tenant, project }: ProjectOwnImagesProps) {
           <Button
             size="sm"
             variant="outline"
+            nativeButton={false}
             render={
               <Link
                 to="/t/$tenantSlug/config/custom-images/new"

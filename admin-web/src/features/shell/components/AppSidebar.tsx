@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
-import { BotIcon, KeyIcon, ShieldIcon } from "lucide-react";
+import { ArrowLeftIcon, BotIcon, KeyIcon, ShieldIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -74,23 +74,37 @@ function TenantHeader() {
     tenant?.name ||
     branding.data?.branding.display_name ||
     "OpenGent";
-  return (
-    <div className="flex h-10 items-center gap-2.5 px-1.5 text-sm font-semibold">
+  const content = (
+    <>
       <Mark label={name} />
       <span className="truncate group-data-[collapsible=icon]:hidden">{name}</span>
-    </div>
+    </>
+  );
+  const className =
+    "flex h-10 items-center gap-2.5 rounded-md px-1.5 text-sm font-semibold transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none";
+  return tenant ? (
+    <Link to="/t/$tenantSlug" params={{ tenantSlug: tenant.slug }} className={className}>
+      {content}
+    </Link>
+  ) : (
+    <Link to="/" className={className}>
+      {content}
+    </Link>
   );
 }
 
 function PlatformHeader() {
   const { t } = useTranslation("shell");
   return (
-    <div className="flex h-10 items-center gap-2.5 px-1.5 text-sm font-semibold">
+    <Link
+      to="/platform"
+      className="flex h-10 items-center gap-2.5 rounded-md px-1.5 text-sm font-semibold transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+    >
       <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-warning/15 text-warning-foreground ring-1 ring-warning/30">
         <ShieldIcon className="size-3.5" />
       </span>
       <span className="truncate group-data-[collapsible=icon]:hidden">{t("platformBadge")}</span>
-    </div>
+    </Link>
   );
 }
 
@@ -186,32 +200,46 @@ function AccountNav() {
   const { t } = useTranslation("shell");
   const { pathname } = useLocation();
   return (
-    <SidebarGroup>
-      <SidebarGroupLabel>{t("command.account")}</SidebarGroupLabel>
-      <SidebarGroupContent>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              tooltip={t("userMenu.apiTokens")}
-              isActive={pathname === "/account/api-tokens"}
-              render={<Link to="/account/api-tokens" />}
-            >
-              <KeyIcon />
-              <span>{t("userMenu.apiTokens")}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              tooltip={t("userMenu.modelKeys")}
-              isActive={pathname === "/account/model-keys"}
-              render={<Link to="/account/model-keys" />}
-            >
-              <BotIcon />
-              <span>{t("userMenu.modelKeys")}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarGroupContent>
-    </SidebarGroup>
+    <>
+      <SidebarGroup>
+        <SidebarGroupContent>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton tooltip={t("sidebar.backToConsole")} render={<Link to="/" />}>
+                <ArrowLeftIcon />
+                <span>{t("sidebar.backToConsole")}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+      <SidebarGroup>
+        <SidebarGroupLabel>{t("command.account")}</SidebarGroupLabel>
+        <SidebarGroupContent>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip={t("userMenu.apiTokens")}
+                isActive={pathname === "/account/api-tokens"}
+                render={<Link to="/account/api-tokens" />}
+              >
+                <KeyIcon />
+                <span>{t("userMenu.apiTokens")}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip={t("userMenu.modelKeys")}
+                isActive={pathname === "/account/model-keys"}
+                render={<Link to="/account/model-keys" />}
+              >
+                <BotIcon />
+                <span>{t("userMenu.modelKeys")}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+    </>
   );
 }

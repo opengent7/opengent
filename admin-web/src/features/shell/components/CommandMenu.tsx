@@ -81,9 +81,9 @@ export function CommandMenu() {
       title={t("shell:command.title")}
       description={t("shell:command.description")}
     >
-      <Command>
+      <Command label={t("shell:command.title")}>
         <CommandInput placeholder={t("shell:command.placeholder")} />
-        <CommandList>
+        <CommandList aria-label={t("shell:command.title")}>
           <CommandEmpty>{t("shell:command.empty")}</CommandEmpty>
           {pages.length > 0 ? (
             <CommandGroup heading={t("shell:command.pages")}>

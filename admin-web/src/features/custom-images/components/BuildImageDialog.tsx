@@ -95,6 +95,7 @@ export function BuildImageDialog({
                 <Button
                   variant="link"
                   className="w-fit px-0"
+                  nativeButton={false}
                   render={
                     <Link
                       to="/t/$tenantSlug/config/custom-images/builds/$buildId"

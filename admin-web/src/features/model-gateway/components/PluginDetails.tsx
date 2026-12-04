@@ -57,7 +57,7 @@ export function PluginDetails({
   compatibility,
   capabilities,
 }: PluginDetailsProps) {
-  const { t } = useTranslation("modelGateway");
+  const { t, i18n } = useTranslation("modelGateway");
   const sep = t("listSeparator");
   const source = compatibility.source;
   const issueText = useKnownIssueText(pluginKey);
@@ -81,7 +81,15 @@ export function PluginDetails({
         {manifest.supported_protocols.map((p) => t(`protocols.${p}`)).join(sep)}
       </Row>
       <Row label={t("pluginCatalog.fields.credentials")}>
-        <span className="font-mono text-xs">{manifest.credential_purposes.join(", ")}</span>
+        <span>
+          {manifest.credential_purposes
+            .map((p) =>
+              i18n.exists(`modelGateway:pluginCatalog.credentialPurposes.${p}`)
+                ? t(`pluginCatalog.credentialPurposes.${p}` as never)
+                : p,
+            )
+            .join(sep)}
+        </span>
       </Row>
       <Row label={t("pluginCatalog.fields.lockedVersions")}>
         {compatibility.locked_versions.length === 0 ? (

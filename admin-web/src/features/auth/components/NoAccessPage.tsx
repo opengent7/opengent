@@ -76,6 +76,7 @@ export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
                     key={m.id}
                     variant="outline"
                     className="justify-start"
+                    nativeButton={false}
                     render={<Link to="/t/$tenantSlug" params={{ tenantSlug: m.slug }} />}
                   >
                     {m.name}

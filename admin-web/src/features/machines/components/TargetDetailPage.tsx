@@ -99,6 +99,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
         <Button
           variant="link"
           className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
+          nativeButton={false}
           render={
             managePool ? (
               <Link to="/platform/pool" />

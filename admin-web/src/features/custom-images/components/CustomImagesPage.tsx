@@ -158,6 +158,7 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
         actions={
           canCreate ? (
             <Button
+              nativeButton={false}
               render={
                 <Link
                   to="/t/$tenantSlug/config/custom-images/new"

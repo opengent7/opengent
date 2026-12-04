@@ -29,7 +29,7 @@ type InstanceClassesPageProps = { tenant: string };
 
 /** 实例规格（需求文档 §10.2.6）。 */
 export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
-  const { t } = useTranslation(["config", "nav", "common"]);
+  const { t } = useTranslation(["config", "nav", "common", "machines"]);
   const query = useQuery(instanceClassesQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [editing, setEditing] = useState<InstanceClass | "new" | null>(null);
@@ -90,7 +90,13 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
       id: "sandbox",
       header: t("config:classes.fields.sandbox"),
       meta: { label: t("config:classes.fields.sandbox") },
-      cell: ({ row }) => <span className="font-mono">{row.original.sandbox_level}</span>,
+      cell: ({ row }) => (
+        <span>
+          {t(`machines:sandboxLevels.${row.original.sandbox_level}`, {
+            defaultValue: row.original.sandbox_level,
+          })}
+        </span>
+      ),
     },
     {
       id: "targets",

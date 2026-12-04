@@ -132,6 +132,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
         <Button
           variant="link"
           className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
+          nativeButton={false}
           render={<Link to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: tenant }} />}
         >
           <ChevronLeftIcon data-icon="inline-start" />
@@ -287,6 +288,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                 type="button"
                 variant="ghost"
                 disabled={create.isPending}
+                nativeButton={false}
                 render={
                   <Link to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: tenant }} />
                 }

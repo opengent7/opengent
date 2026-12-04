@@ -479,6 +479,11 @@
     "connectionCount": "{count, plural, =0 {No connections} one {# connection} other {# connections}}",
     "tenantCount": "{count, plural, =0 {No tenant uses it} one {# tenant has connections} other {# tenants have connections}}",
     "defaultStatus": "Default",
+    "credentialPurposes": {
+      "upstream_credential": "Upstream provider credential",
+      "backend_inference": "Backend inference credential",
+      "backend_management": "Backend management credential"
+    },
     "capability": {
       "supported": "Supported",
       "unsupported": "Unsupported",

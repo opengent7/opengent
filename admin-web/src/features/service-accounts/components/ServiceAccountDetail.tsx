@@ -122,6 +122,7 @@ export function ServiceAccountDetail({ tenant, id, onClose }: ServiceAccountDeta
               <StatusBadge kind="member" status={account.data.status} />
               <Button
                 variant="outline"
+                nativeButton={false}
                 render={
                   <Link
                     to="/t/$tenantSlug/audit"

@@ -48,7 +48,7 @@ export function PlatformOverviewFeeds({
   const catalogAgents = agents;
 
   return (
-    <div className="grid gap-5 lg:grid-cols-3">
+    <div className="grid gap-5 @3xl:grid-cols-2 @5xl:grid-cols-3">
       <Card>
         <CardHeader className="border-b">
           <CardTitle>{t("platform:overview.feeds.signupsAndTenants")}</CardTitle>

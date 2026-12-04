@@ -86,13 +86,17 @@ export function NativeLoginPage({ request }: { request: NativeLoginRequest }) {
               </p>
             ) : null}
             {authorize.isSuccess ? (
-              <Button variant="outline" render={<a href={authorize.data.redirect_url} />}>
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={<a href={authorize.data.redirect_url} />}
+              >
                 {t("auth:nativeLogin.open")}
               </Button>
             ) : null}
             {authorize.isError && !mustChange ? <ErrorAlert error={authorize.error} /> : null}
             {mustChange ? (
-              <Button render={<a href="/admin/change-password" />}>
+              <Button nativeButton={false} render={<a href="/admin/change-password" />}>
                 {t("auth:nativeLogin.goChangePassword")}
               </Button>
             ) : null}

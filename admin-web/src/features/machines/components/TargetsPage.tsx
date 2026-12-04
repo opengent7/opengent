@@ -85,6 +85,7 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(x) => x.id}
+        defaultHidden={["labels", "created"]}
         empty={{
           icon: ServerIcon,
           title: t("machines:empty.title"),

@@ -92,7 +92,12 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
       header: t("config:providers.fields.baseUrl"),
       meta: { label: t("config:providers.fields.baseUrl") },
       cell: ({ row }) => (
-        <span className="font-mono text-muted-foreground">{row.original.base_url || "—"}</span>
+        <span
+          className="block max-w-44 truncate font-mono text-muted-foreground"
+          title={row.original.base_url || undefined}
+        >
+          {row.original.base_url || "—"}
+        </span>
       ),
     },
     {

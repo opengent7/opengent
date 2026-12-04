@@ -104,7 +104,10 @@ export function InvitePage() {
                     {t("invite.accepted", { email: preview?.email ?? "" })}
                   </AlertDescription>
                 </Alert>
-                <Button render={<Link to="/login" search={{ redirect: `/t/${acceptedTenant}` }} />}>
+                <Button
+                  nativeButton={false}
+                  render={<Link to="/login" search={{ redirect: `/t/${acceptedTenant}` }} />}
+                >
                   {t("invite.goToLogin")}
                 </Button>
               </>
@@ -117,7 +120,7 @@ export function InvitePage() {
                 onAccepted={(tenantSlug) => setAcceptedTenant(tenantSlug)}
               />
             ) : null}
-            <Button variant="link" render={<Link to="/login" />}>
+            <Button variant="link" nativeButton={false} render={<Link to="/login" />}>
               {t("invite.backToLogin")}
             </Button>
           </CardContent>

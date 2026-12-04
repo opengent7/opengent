@@ -56,6 +56,7 @@ export function BuildDetailPage({ tenant, buildId, search, onSearchChange }: Bui
       <Button
         variant="link"
         className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
+        nativeButton={false}
         render={
           query.data ? (
             <Link

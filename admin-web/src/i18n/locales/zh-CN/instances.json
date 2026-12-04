@@ -312,5 +312,15 @@
     "count": "共 {count} 行",
     "truncated": "显示最近 {count} 行，更早的日志未显示",
     "collectedAt": "获取于 {time}"
+  },
+  "statusReasons": {
+    "sandbox_paused": "沙箱已被平台暂停",
+    "sandbox_expired": "沙箱已到期回收",
+    "idle_timeout": "空闲超时自动休眠",
+    "reclaim": "长期未用已回收",
+    "quota_exceeded": "已超出配额上限",
+    "admin_action": "管理员操作",
+    "runtime_blocked": "Runtime 版本已拉黑",
+    "capacity_unavailable": "目标机器容量不足"
   }
 }

@@ -479,6 +479,11 @@
     "connectionCount": "{count, plural, =0 {没有连接} other {# 个连接}}",
     "tenantCount": "{count, plural, =0 {没有租户使用} other {# 个租户有连接}}",
     "defaultStatus": "默认",
+    "credentialPurposes": {
+      "upstream_credential": "上游供应商凭据",
+      "backend_inference": "后端推理凭据",
+      "backend_management": "后端管理凭据"
+    },
     "capability": {
       "supported": "可用",
       "unsupported": "不支持",

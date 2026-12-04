@@ -204,7 +204,7 @@ export function PlatformOverviewPage() {
       {error ? <ErrorAlert error={error} /> : null}
       <PlatformSetupChecklist runtimes={runtimes.data?.items} settings={systemSettings.data} />
 
-      <div className="grid gap-px overflow-hidden rounded-xl bg-border ring-1 ring-border sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-px overflow-hidden rounded-xl bg-border ring-1 ring-border sm:grid-cols-2 @5xl:grid-cols-5">
         <Metric
           icon={Building2Icon}
           label={t("platform:overview.tenants")}
@@ -272,7 +272,7 @@ export function PlatformOverviewPage() {
           }
           bad={!def || blockedRuntimes > 0}
           to="/platform/runtimes"
-          className="sm:max-xl:col-span-2"
+          className="sm:col-span-2 @5xl:col-span-1"
         />
       </div>
 
@@ -365,7 +365,7 @@ export function PlatformOverviewPage() {
         </Card>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-3">
+      <div className="grid gap-5 @3xl:grid-cols-2 @5xl:grid-cols-3">
         <Card>
           <CardHeader className="border-b">
             <CardTitle>{t("platform:overview.stateBreakdown.title")}</CardTitle>
@@ -381,10 +381,10 @@ export function PlatformOverviewPage() {
                 {t("platform:overview.stateBreakdown.empty")}
               </p>
             ) : (
-              <div className="flex items-center gap-4">
+              <div className="flex flex-col items-center gap-4 sm:flex-row">
                 <ChartContainer
                   config={stateConfig}
-                  className="h-44 w-44 shrink-0"
+                  className="h-36 w-36 shrink-0"
                   role="img"
                   aria-label={t("platform:overview.stateBreakdown.title")}
                 >
@@ -394,8 +394,8 @@ export function PlatformOverviewPage() {
                       data={stateSlices}
                       dataKey="count"
                       nameKey="key"
-                      innerRadius={44}
-                      outerRadius={70}
+                      innerRadius={38}
+                      outerRadius={60}
                       strokeWidth={2}
                     >
                       {stateSlices.map((s) => (
@@ -404,7 +404,7 @@ export function PlatformOverviewPage() {
                     </Pie>
                   </PieChart>
                 </ChartContainer>
-                <ul className="flex min-w-0 flex-1 flex-col gap-2 text-xs">
+                <ul className="flex w-full min-w-0 flex-1 flex-col gap-2 text-xs">
                   {stateSlices.map((s) => (
                     <li key={s.key} className="flex items-center justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-2">

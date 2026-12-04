@@ -130,8 +130,7 @@ function PluginCard({ tenant, plugin }: PluginCardProps) {
             {denied ? <StatusBadge kind="gatewayPluginPlatform" status="denied" /> : null}
           </div>
           <CardDescription>
-            {t(`pluginCatalog.kindHelp.${plugin.manifest.plugin_kind}`)}
-            {t("listSeparator")}
+            {t(`pluginCatalog.kindHelp.${plugin.manifest.plugin_kind}`)}{" "}
             {t("pluginCatalog.connectionCount", { count: plugin.connection_count })}
           </CardDescription>
         </div>
