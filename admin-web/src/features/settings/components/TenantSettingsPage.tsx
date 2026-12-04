@@ -21,11 +21,12 @@ import { GeneralCard } from "~/features/settings/components/GeneralCard";
 import { SecurityCard } from "~/features/settings/components/SecurityCard";
 import { SSOCard } from "~/features/settings/components/SSOCard";
 import { tenantQuery } from "~/features/tenants/api";
+import { availablePlansQuery } from "~/features/settings/api";
 import { SelfServicePlansCard } from "~/features/settings/components/SelfServicePlansCard";
 import { SETTINGS_TABS, type SettingsTab } from "~/features/settings/search";
 
 type TenantSettingsPageProps = { tenant: string; tab: SettingsTab };
-type PlanCardProps = { tenant: string; planId: string };
+type PlanCardProps = { tenant: string; tenantId: string; planId: string };
 
 /** 租户设置（需求文档 §10.2.13）。 */
 export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
@@ -76,7 +77,7 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
             <ImagePolicyCard tenant={tenant} />
           </TabsContent>
           <TabsContent value="plan" className="flex flex-col gap-6 pt-4">
-            <PlanCard tenant={tenant} planId={query.data.plan_id} />
+            <PlanCard tenant={tenant} tenantId={query.data.id} planId={query.data.plan_id} />
             <SelfServicePlansCard tenant={query.data} />
           </TabsContent>
         </Tabs>
@@ -85,14 +86,18 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
   );
 }
 
-function PlanCard({ tenant, planId }: PlanCardProps) {
+function PlanCard({ tenant, tenantId, planId }: PlanCardProps) {
   const { t } = useTranslation(["settings", "config"]);
   const query = useQuery(tenantQuotaQuery(tenant));
+  const plans = useQuery(availablePlansQuery(tenantId));
+  const planName =
+    plans.data?.items.find((p) => p.id === planId)?.name ??
+    (planId === "pln_default" ? t("settings:plan.defaultName") : planId);
   return (
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:plan.title")}</CardTitle>
-        <CardDescription>{t("settings:plan.description", { plan: planId })}</CardDescription>
+        <CardDescription>{t("settings:plan.description", { plan: planName })}</CardDescription>
       </CardHeader>
       <CardContent>
         {query.isPending ? (

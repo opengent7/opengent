@@ -176,6 +176,12 @@
     "model_route_group": "模型路由组",
     "service_account": "服务账号",
     "api_token": "API 令牌",
-    "session": "会话"
+    "session": "会话",
+    "tenant_agent": "租户 Agent 策略",
+    "tenant_agent_package_policy": "Agent 制品策略",
+    "plan": "套餐",
+    "runtime_version": "Runtime 版本",
+    "agent_version": "Agent 版本",
+    "model_virtual_key": "模型 API Key"
   }
 }

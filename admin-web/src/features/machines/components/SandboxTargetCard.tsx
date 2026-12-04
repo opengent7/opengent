@@ -68,8 +68,17 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
           ) : null}
           <dt className="text-muted-foreground">{t("machines:sandbox.platformEntry")}</dt>
           <dd>{t(`machines:sandbox.platformEntries.${sb.platform_entry}`)}</dd>
-          <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
-          <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
+          {sb.driver === "opensandbox" ? (
+            <>
+              <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
+              <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-muted-foreground">{t("machines:sandbox.egressMode.label")}</dt>
+              <dd>{t(`machines:sandbox.egressMode.modes.${sb.egress_mode}`)}</dd>
+            </>
+          )}
           {(["team_id", "project_id", "region"] as const).map((k) =>
             sb.options[k] ? (
               <Fragment key={k}>

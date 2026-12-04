@@ -1,4 +1,4 @@
-import { Outlet } from "@tanstack/react-router";
+import { Outlet, useRouterState } from "@tanstack/react-router";
 
 import { SidebarInset, SidebarProvider } from "~/components/ui/sidebar";
 import { AppearanceDialog } from "~/features/shell/components/AppearanceDialog";
@@ -12,11 +12,19 @@ import { usePreferenceSync } from "~/features/shell/usePreferenceSync";
 /** 已登录壳层：左侧可折叠侧边栏 + 顶栏 + 内容区（AGENTS.md §4.3）。 */
 export function AppShell() {
   usePreferenceSync();
+  const isPending = useRouterState({ select: (s) => s.status === "pending" });
   return (
     <SidebarProvider>
       <AppSidebar />
       <SidebarInset>
         <TopBar />
+        {isPending ? (
+          <div
+            role="progressbar"
+            aria-label="loading"
+            className="h-0.5 w-full animate-pulse bg-primary"
+          />
+        ) : null}
         <TenantViewBanner />
         <div className="flex w-full min-w-0 flex-1 flex-col gap-6 px-6 py-8 lg:px-10">
           <SectionTabs />

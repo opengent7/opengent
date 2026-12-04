@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
-import { BotIcon, KeyIcon, SearchIcon, ShieldIcon } from "lucide-react";
+import { BotIcon, KeyIcon, ShieldIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -17,12 +17,9 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
   SidebarRail,
-  useSidebar,
 } from "~/components/ui/sidebar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { publicBrandingQuery } from "~/features/auth/api";
-import { useShellStore } from "~/features/shell/store";
 import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/features/shell/context";
 import {
   isNavActive,
@@ -46,7 +43,6 @@ export function AppSidebar() {
     <Sidebar collapsible="icon">
       <SidebarHeader className="gap-3 px-3 pt-3">
         {platform ? <PlatformHeader /> : <TenantHeader />}
-        <SidebarSearch />
       </SidebarHeader>
       <SidebarContent>
         {platform ? (
@@ -59,33 +55,6 @@ export function AppSidebar() {
       </SidebarContent>
       <SidebarRail />
     </Sidebar>
-  );
-}
-
-function SidebarSearch() {
-  const { t } = useTranslation("shell");
-  const openCommand = useShellStore((s) => s.setCommandOpen);
-  const { state, isMobile } = useSidebar();
-  const label = t("command.open");
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label={label}
-            onClick={() => openCommand(true)}
-            className="flex h-9 w-full items-center gap-2 rounded-md bg-sidebar-accent/60 px-2.5 text-left text-xs text-muted-foreground ring-sidebar-ring transition-colors outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
-          />
-        }
-      >
-        <SearchIcon className="size-4 shrink-0" />
-        <span className="truncate group-data-[collapsible=icon]:hidden">{label}</span>
-      </TooltipTrigger>
-      <TooltipContent side="right" align="center" hidden={state !== "collapsed" || isMobile}>
-        {label}
-      </TooltipContent>
-    </Tooltip>
   );
 }
 

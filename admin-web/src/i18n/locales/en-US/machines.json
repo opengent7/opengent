@@ -3,6 +3,12 @@
   "addNode": "Add node",
   "comingSoon": "Coming soon",
   "nodesReady": "{ready} / {total} ready",
+  "managedNoNodes": "— (Managed)",
+  "sandboxLevels": {
+    "standard": "Standard",
+    "gvisor": "gVisor",
+    "kata": "Kata"
+  },
   "saved": "Machine updated",
   "deleted": "Machine deleted",
   "classMismatch": {
@@ -44,6 +50,7 @@
   },
   "tabs": {
     "nodes": "Nodes",
+    "sandbox": "Sandbox & credentials",
     "access": "Visibility",
     "settings": "Settings"
   },

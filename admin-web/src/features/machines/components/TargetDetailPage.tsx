@@ -135,7 +135,9 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
           <TabsList variant="line">
             {tabs.map((x) => (
               <TabsTrigger key={x} value={x}>
-                {t(`machines:tabs.${x}`)}
+                {x === "nodes" && query.data.type === "sandbox"
+                  ? t("machines:tabs.sandbox")
+                  : t(`machines:tabs.${x}`)}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -148,8 +150,11 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
             {query.data.type === "sandbox" ? (
               <SandboxTargetCard tenant={tenant} target={query.data} />
             ) : null}
-            {/* 对已有沙箱重新下发 tunnel 方式的出站规则（确认事项 106）；platform 方式由同步任务调和。 */}
-            {query.data.type === "sandbox" && query.data.sandbox?.egress_mode !== "platform" ? (
+            {/* 对已有沙箱重新下发 tunnel 方式的出站规则（确认事项 106）；仅 E2B 云（SaaS）支持，platform 方式由同步任务调和。 */}
+            {query.data.type === "sandbox" &&
+            query.data.sandbox?.driver === "e2b" &&
+            query.data.sandbox?.hosting === "saas" &&
+            query.data.sandbox?.egress_mode !== "platform" ? (
               <EgressReapplyCard tenant={tenant} targetId={targetId} />
             ) : null}
             {query.data.type === "sandbox" ? null : (

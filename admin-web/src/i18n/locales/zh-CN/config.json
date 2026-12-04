@@ -24,7 +24,7 @@
     "deleteTitle": "删除规格？",
     "deleteDescription": "{name} 将不能再用于新建实例，已有实例不受影响。",
     "empty": "还没有规格",
-    "sandboxHelp": "本版本 Docker 机器只支持 standard；gvisor / kata 需要 Kubernetes 机器（即将支持）。",
+    "sandboxHelp": "Docker 与沙箱平台默认支持 standard；gvisor / kata 需要支持对应运行时的 Kubernetes 或 Docker 节点。",
     "sshSandboxHelp": "SSH 主机与宿主机共享内核，因此允许 SSH 的规格只能使用 standard；gvisor 和 kata 需要 Kubernetes 机器。",
     "capableTargets": "当前有 {count} 台就绪的机器支持 {level}。",
     "fields": {

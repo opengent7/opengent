@@ -24,7 +24,7 @@
     "deleteTitle": "Delete class?",
     "deleteDescription": "{name} can no longer be used for new instances; existing ones are unaffected.",
     "empty": "No classes yet",
-    "sandboxHelp": "Docker machines only support standard in this release; gvisor / kata need Kubernetes machines (coming soon).",
+    "sandboxHelp": "Docker and sandbox platforms support standard by default; gvisor / kata require Kubernetes or Docker nodes with the matching runtime.",
     "sshSandboxHelp": "SSH hosts share the host kernel, so classes that allow SSH must use standard. gvisor and kata require Kubernetes machines.",
     "capableTargets": "{count, plural, =0 {No ready machines support} one {# ready machine supports} other {# ready machines support}} {level}.",
     "fields": {

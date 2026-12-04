@@ -124,6 +124,7 @@
   },
   "plan": {
     "title": "套餐与用量",
+    "defaultName": "默认套餐",
     "description": "当前套餐：{plan}。上限由平台设置，只读。"
   },
   "maintenance": {

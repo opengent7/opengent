@@ -56,7 +56,7 @@
     "dashboard": "租户的机器、实例与告警概况。",
     "projects": "项目、成员与项目级设置。",
     "users": "租户成员、邀请与角色。",
-    "targets": "接入的 K8s / Docker / SSH 机器。",
+    "targets": "接入的 K8s / Docker / SSH 机器与沙箱平台。",
     "nodes": "执行目标中的节点。",
     "instances": "本租户的全部实例。",
     "agents": "本租户使用的 Agent 版本与通道。",

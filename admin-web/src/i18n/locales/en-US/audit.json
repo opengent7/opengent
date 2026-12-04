@@ -176,6 +176,12 @@
     "model_route_group": "Model route group",
     "service_account": "Service account",
     "api_token": "API token",
-    "session": "Session"
+    "session": "Session",
+    "tenant_agent": "Tenant agent policy",
+    "tenant_agent_package_policy": "Agent package policy",
+    "plan": "Plan",
+    "runtime_version": "Runtime version",
+    "agent_version": "Agent version",
+    "model_virtual_key": "Model API key"
   }
 }

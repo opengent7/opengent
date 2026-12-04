@@ -105,6 +105,8 @@
       "runtimes": "Runtime versions",
       "defaultBadge": "Default",
       "agentsAndBuilds": "Agent catalog & build queue",
+      "agentDefaultEnabled": "Default on",
+      "agentOptIn": "Opt-in",
       "imageBuildSummary": "{active} active builds · {failed} failed (24h)",
       "openBuildQueue": "Build queue",
       "viewAll": "View all",

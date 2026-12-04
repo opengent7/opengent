@@ -3,6 +3,12 @@
   "addNode": "添加节点",
   "comingSoon": "即将支持",
   "nodesReady": "{ready} / {total} 就绪",
+  "managedNoNodes": "—（托管）",
+  "sandboxLevels": {
+    "standard": "标准（standard）",
+    "gvisor": "gVisor",
+    "kata": "Kata"
+  },
   "saved": "机器已更新",
   "deleted": "机器已删除",
   "classMismatch": {
@@ -44,6 +50,7 @@
   },
   "tabs": {
     "nodes": "节点",
+    "sandbox": "沙箱概览与凭据",
     "access": "可见范围",
     "settings": "设置"
   },

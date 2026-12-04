@@ -56,7 +56,7 @@
     "dashboard": "Machines, instances and alerts in this tenant.",
     "projects": "Projects, members and project settings.",
     "users": "Tenant members, invitations and roles.",
-    "targets": "Connected K8s, Docker and SSH machines.",
+    "targets": "Connected K8s, Docker, SSH hosts and sandbox platforms.",
     "nodes": "Nodes of your targets.",
     "instances": "All instances in this tenant.",
     "agents": "Agent versions and channels used by this tenant.",
