@@ -196,6 +196,25 @@ func TestRuntimeSpecPlatformMode(t *testing.T) {
 	}
 }
 
+func TestRuntimeSpecMirrorsProxyEnvToLowercase(t *testing.T) {
+	a := &AgentExec{T3Bin: "/usr/local/bin/t3", Home: "/home/agent", T3Home: "/home/agent/.t3"}
+	spec := a.RuntimeSpec(map[string]string{
+		"HTTP_PROXY":  "http://127.0.0.1:3128",
+		"HTTPS_PROXY": "http://127.0.0.1:3128",
+		"NO_PROXY":    "127.0.0.1,localhost",
+	})
+	for _, want := range []string{
+		"HTTP_PROXY=http://127.0.0.1:3128",
+		"http_proxy=http://127.0.0.1:3128",
+		"HTTPS_PROXY=http://127.0.0.1:3128",
+		"https_proxy=http://127.0.0.1:3128",
+		"NO_PROXY=127.0.0.1,localhost",
+		"no_proxy=127.0.0.1,localhost",
+	} {
+		require.True(t, slices.Contains(spec.Env, want), "expected %q in %v", want, spec.Env)
+	}
+}
+
 func TestProviderReloadFileStaysInT3Home(t *testing.T) {
 	at := time.Date(2026, 10, 16, 8, 0, 0, 0, time.UTC)
 	f, err := providerReloadFile("/home/agent", "/home/agent/.t3", 7, at)

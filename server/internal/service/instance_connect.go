@@ -16,6 +16,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -84,6 +86,17 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string) (*Conn
 	// 需求文档 §5.2.1：对休眠的实例 :connect 触发唤醒并返回 INSTANCE_WAKING。
 	if inst.State == string(domain.StateHibernated) {
 		return nil, s.WakeForAccess(ctx, sc.TenantID, instanceID, p.UserID)
+	}
+	// 沙箱平台可能在后台续期间隔内自动暂停沙箱（例如到达平台单次运行上限）：进入时先核验，已暂停则立即同步为休眠并唤醒。
+	if inst.State == string(domain.StateRunning) && s.conn.SandboxRenew != nil && inst.TargetID.Valid && !inst.NodeID.Valid {
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		perr := s.conn.SandboxRenew(pctx, provider.Instance{ID: inst.ID, TenantID: inst.TenantID, TargetID: inst.TargetID.String})
+		cancel()
+		if errors.Is(perr, sandbox.ErrSandboxPaused) {
+			if changed, curState, herr := markSandboxHibernated(ctx, s.store, sc.TenantID, instanceID); herr == nil && (changed || curState == string(domain.StateHibernated)) {
+				return nil, s.WakeForAccess(ctx, sc.TenantID, instanceID, p.UserID)
+			}
+		}
 	}
 	if s.conn.Pairing == nil {
 		return nil, errs.New(errs.CodeUnavailable, "instance access is not configured")

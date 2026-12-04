@@ -294,9 +294,13 @@ func ImagePrepareError(err error) error {
 }
 
 // Renewer 由单次运行时长有上限的平台实现（E2B）：控制面在到期前定期续期运行中的沙箱。
+// 沙箱已在平台侧暂停或停止（数据仍保留，可由下一次唤醒恢复）时返回 ErrSandboxPaused。
 type Renewer interface {
 	Renew(ctx context.Context, t Target, inst provider.Instance) error
 }
+
+// ErrSandboxPaused 表示平台上的沙箱已不再运行（例如到达平台单次运行上限后自动暂停），数据仍保留，控制面应将其同步为休眠状态。
+var ErrSandboxPaused = errors.New("sandbox is paused on the platform")
 
 // SessionLimiter 由单次运行（会话）有硬上限的平台实现（M7-5：E2B Pro 与 Vercel 的 24 小时）：SessionDeadline 返回实例当前
 // 运行中会话的上限时刻（平台到时暂停或停止沙箱）；没有运行中的会话或平台不报告时 ok 为 false。只能用不唤醒沙箱的读取。

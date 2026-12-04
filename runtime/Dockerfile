@@ -76,6 +76,9 @@ RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-a
 # qwen（M6 A2，D-074）执行 og-init install-acp 安装到持久卷 ~/.opengent/acp/qwen-code 的固定版本；镜像不预装 Qwen Code。
 # 登记 Runtime 版本时声明 features 含 acp:qwen-code，控制面才下发租户启用的 Qwen Code。
 COPY --chmod=0755 bin/ /opt/opengent/bin/
+# 登录 shell（bash -l）与交互式 shell 的 /etc/profile 会把 /usr/local/bin 放到 PATH 前面，遮蔽 /opt/opengent/bin 下的 R8 包装脚本。
+COPY --chmod=0644 etc/profile.d/00-opengent-path.sh /etc/profile.d/00-opengent-path.sh
+RUN chmod 0755 /etc/profile.d && printf '\n[ -r /etc/profile.d/00-opengent-path.sh ] && . /etc/profile.d/00-opengent-path.sh\n' >> /etc/bash.bashrc
 # Qwen Code 的系统级设置（root 所有，成员改不了）：认证方式强制为 openai（API Key，经凭据代换），关闭使用统计与遥测。
 COPY --chmod=0644 etc/qwen-code/settings.json /etc/qwen-code/settings.json
 # COPY --chmod 同样作用于隐式创建的父目录（0644、没有执行位），agent 用户会因 EACCES 读不到目录中的任何文件：系统级设置
