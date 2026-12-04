@@ -13,6 +13,7 @@ import { Button } from "~/components/ui/button";
 import { type GatewayProvider, gatewayProvidersPageQuery } from "~/features/model-gateway/api";
 import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
+import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
@@ -28,6 +29,7 @@ export function ProvidersPage({ tenant, cursor }: ProvidersPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader title={t("items.modelGateway")} description={t("descriptions.modelGateway")} />
       <ModelGatewayGate>
+        <GatewayDisabledNotice tenant={tenant} />
         <ProvidersTable tenant={tenant} cursor={cursor} />
       </ModelGatewayGate>
     </div>

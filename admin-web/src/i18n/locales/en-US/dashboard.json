@@ -13,7 +13,10 @@
     "projectAction": "Go to projects",
     "modelTitle": "Configure a model provider or route group",
     "modelDescription": "Add an Anthropic / OpenAI model provider and key, or publish a model gateway route group.",
-    "modelAction": "Go to models"
+    "modelAction": "Go to models",
+    "modelGatewayTitle": "Add a provider and publish a route group",
+    "modelGatewayDescription": "Configure an upstream provider, account and model catalog in the default model gateway, then publish at least one route group for instances.",
+    "modelGatewayAction": "Go to model gateway"
   },
   "metrics": {
     "targets": "Targets",

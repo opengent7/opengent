@@ -33,7 +33,7 @@
     "effective": "Version in use: {version}",
     "saved": "Saved. Takes effect when instances next start",
     "hints": {
-      "noProvider": "This tenant has no {provider} model provider, so the agent won't appear in instances even when enabled. Add one under Model providers & secrets first.",
+      "noProvider": "This tenant has no published model gateway route group supporting {provider} (or legacy model provider when the gateway is off), so the agent won't appear in instances even when enabled. Configure and publish a route group under Model gateway / Model route groups first.",
       "noVersion": "No version has been published to the stable channel yet, so the agent won't appear in instances for now.",
       "pinnedBlocked": "The pinned version {version} was blocked by the platform. Pick another version."
     },

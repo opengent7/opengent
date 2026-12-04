@@ -8538,11 +8538,12 @@ export interface components {
        */
       allow_mcp_endpoint?: boolean;
       /**
-       * @description 是否让实例内的 Agent 经模型网关使用本租户已发布的路由组（M6 L），默认 false；省略时保持当前值。部署也要开启模型网关
-       *     （`model_gateway.enabled`）才生效。开启后实例启动时按 Agent 的协议（Claude Code 为 Anthropic Messages，Codex 为
+       * @description 是否让实例内的 Agent 经平台内置模型网关（Magpie 内核）使用本租户已发布的路由组（M6 L、D-123），默认 true；省略时保持当前值。
+       *     部署也要开启模型网关（`model_gateway.enabled`）才生效。开启后实例启动时按 Agent 的协议（Claude Code 为 Anthropic Messages，Codex 为
        *     OpenAI Responses，Qwen Code 为 OpenAI Chat）判断：实例所在项目有可用的已发布路由组时，该 Agent 改走模型网关（模型
        *     列表为这些路由组的模型名，实例内只有占位凭据），没有可用路由组时不下发模型并写 `instance.warning`（`code=no_model_route`）。
-       *     部署未开启模型网关或 Runtime 不支持时同样不下发模型；不会回退到模型供应商，也不会解密其 Key。运行中的实例重启后生效。
+       *     部署未开启模型网关或 Runtime 不支持时同样不下发模型；不会回退到单连接模型供应商，也不会解密其 Key。显式设为 false 时退回
+       *     单连接模型供应商（兼容模式）。运行中的实例重启后生效。
        */
       instance_model_gateway?: boolean;
       /**
@@ -9204,7 +9205,7 @@ export interface components {
       effective_version?: string;
       /** @description ACP Agent 所需的模型供应商类型 */
       required_provider_type?: string;
-      /** @description 租户是否已配置所需类型的模型供应商（内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现 */
+      /** @description 租户是否已配置可供该 Agent 使用的模型来源（开启 `instance_model_gateway` 时检查已发布的对应协议模型路由组，关闭时检查单连接模型供应商；内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现 */
       provider_available: boolean;
       /** Format: date-time */
       updated_at?: string;

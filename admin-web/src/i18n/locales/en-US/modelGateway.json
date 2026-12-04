@@ -3,6 +3,11 @@
     "title": "Tenant admins only",
     "description": "Model gateway providers, accounts, the model catalog and route groups are available to tenant admins only."
   },
+  "policyOffNotice": {
+    "title": "\"Instances use the model gateway\" is turned off",
+    "description": "Instances in this tenant still use legacy single-connection providers. After configuring providers and publishing route groups here, enable \"Instances use the model gateway\" in Security policy (takes effect after instance restart).",
+    "action": "Open security policy"
+  },
   "kinds": {
     "native": "Native",
     "external_connector": "External"

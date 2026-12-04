@@ -73,7 +73,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     allow_direct_model_keys: tenant.security_policy.allow_direct_model_keys ?? true,
     break_glass_approval: tenant.security_policy.break_glass_approval ?? "notify",
     allow_mcp_endpoint: tenant.security_policy.allow_mcp_endpoint ?? false,
-    instance_model_gateway: tenant.security_policy.instance_model_gateway ?? false,
+    instance_model_gateway: tenant.security_policy.instance_model_gateway ?? true,
     allow_model_virtual_keys: tenant.security_policy.allow_model_virtual_keys ?? false,
     model_virtual_key_max_ttl_days: tenant.security_policy.model_virtual_key_max_ttl_days ?? 90,
     ...withSwitchDefaults(tenant.security_policy),
@@ -98,7 +98,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true) ||
     p.break_glass_approval !== (tenant.security_policy.break_glass_approval ?? "notify") ||
     p.allow_mcp_endpoint !== (tenant.security_policy.allow_mcp_endpoint ?? false) ||
-    p.instance_model_gateway !== (tenant.security_policy.instance_model_gateway ?? false) ||
+    p.instance_model_gateway !== (tenant.security_policy.instance_model_gateway ?? true) ||
     p.allow_model_virtual_keys !== (tenant.security_policy.allow_model_virtual_keys ?? false) ||
     Number(maxTTL) !== (tenant.security_policy.model_virtual_key_max_ttl_days ?? 90) ||
     switchesDirty(p, tenant.security_policy) ||
@@ -237,7 +237,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
           <Field orientation="horizontal">
             <Switch
               id="instance-model-gateway"
-              checked={p.instance_model_gateway ?? false}
+              checked={p.instance_model_gateway ?? true}
               onCheckedChange={(c) => setP({ ...p, instance_model_gateway: c })}
             />
             <div className="flex items-center gap-1.5">

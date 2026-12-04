@@ -57,6 +57,9 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 	expect(t, c.do(http.MethodPost, base+"/"+ver+":verify", nil, bearer(w.super)), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, base+"/"+ver+":publish", map[string]any{"channel": "stable"}, bearer(w.super)), http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/tenant-agents/qwen-code", map[string]any{"enabled": true, "pinned_version": ver}, bearer(w.adminA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": false,
+	}, bearer(w.adminA)), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/model-providers", map[string]any{
 		"type": "openai", "name": "qwen", "api_key": "sk-qwen-0001", "base_url": "https://dashscope.example.com/compatible-mode/v1",
 		"models": []map[string]any{{"slug": "qwen3-coder-plus"}},

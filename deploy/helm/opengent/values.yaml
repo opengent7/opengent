@@ -124,7 +124,7 @@ tunnel:
     credentialAddr: ""
 
 # 模型网关插件（M6 L，D-077；docs/runtime/arch-model-gateway.md）：挂在 Gateway 的模型凭据代换端点（8446）上，随 Gateway
-# 镜像发布，不新增进程。默认开启（D-095）：只让 `/m/` 可用，实例是否经模型网关由租户策略 instance_model_gateway 决定（默认关闭）；
+# 镜像发布，不新增进程。默认开启（D-095）：让 `/m/` 可用，租户策略 instance_model_gateway 亦默认开启（D-123，存量仅配旧供应商的租户由迁移保留 false）；
 # 设为 false 时 `/m/` 一律 404，实例只用模型供应商。开启时要求 tunnel.credentialPublicAddr（Chart 只在它非空时监听 8446）。
 # enabled 同时下发给控制面（决定实例配置是否带网关条目）与 Gateway，其余只给 Gateway。
 modelGateway:

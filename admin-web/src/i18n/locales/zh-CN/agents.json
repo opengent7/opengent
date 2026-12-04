@@ -33,7 +33,7 @@
     "effective": "当前使用版本：{version}",
     "saved": "已保存，实例下次启动时生效",
     "hints": {
-      "noProvider": "租户还没有 {provider} 类型的模型供应商，启用后实例中也不会出现这个 Agent。请先在“模型供应商与密钥”中添加。",
+      "noProvider": "租户还没有支持 {provider} 协议的可用模型路由组（或在兼容模式下缺少对应模型供应商），启用后实例中也不会出现这个 Agent。请先在“模型网关 / 模型路由组”中配置并发布路由组。",
       "noVersion": "还没有发布到 stable 通道的版本，实例中暂时不会出现这个 Agent。",
       "pinnedBlocked": "固定的版本 {version} 已被平台拉黑，请选择其他版本。"
     },

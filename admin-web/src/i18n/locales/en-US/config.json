@@ -154,7 +154,19 @@
     }
   },
   "providers": {
-    "tab": "Model providers",
+    "tab": "Single-connection providers (legacy)",
+    "gatewayDefaultBanner": {
+      "title": "This tenant uses the built-in model gateway (Magpie) by default",
+      "description": "Agents in instances use published route groups through the model gateway (supporting multiple providers per protocol, multi-account pools, failover and cross-protocol translation). Legacy single-connection providers here only take effect when \"Instances use the model gateway\" is explicitly turned off in Security policy.",
+      "goGateway": "Go to model gateway",
+      "goRouteGroups": "View route groups"
+    },
+    "legacyLimitBanner": {
+      "title": "Legacy single-connection mode allows at most 1 provider per protocol",
+      "description": "To add multiple OpenAI, Anthropic, Gemini or OpenAI-compatible providers with account pools and failover, configure them in Model gateway and enable \"Instances use the model gateway\".",
+      "goGateway": "Go to model gateway"
+    },
+    "singleConnectionLimitHint": "Legacy single-connection mode supports at most 1 provider per protocol; use Model gateway for multiple providers of the same type or account pools.",
     "create": "Add provider",
     "edit": "Edit {name}",
     "description": "Members can only choose models listed here. Instances pick up changes after a restart.",

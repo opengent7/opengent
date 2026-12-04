@@ -102,7 +102,7 @@ CI 工作流 `images` 在 main 与 `v*` 标签上把多架构镜像 `{server,gat
 
 ### 发布检查：模型网关（M6 L）
 
-模型网关默认开启（D-095：首版只支持 API Key 供应商，订阅账户按供应商逐个开放）；实例是否经网关由租户策略 `instance_model_gateway` 决定（默认关闭）。每次发布逐项确认：
+模型网关默认开启（D-095：首版只支持 API Key 供应商，订阅账户按供应商逐个开放）；租户安全策略 `instance_model_gateway` 自 D-123 起默认开启（升级迁移对已有单连接供应商且未发布路由组的存量租户显式保留 `false`）。每次发布逐项确认：
 
 1. **镜像**：自有内核编入 `cmd/gateway`，随 `gateway` 镜像发布，没有单独的镜像，也不部署原版 Magpie。上游同步与本地补丁记录在 `server/internal/modelgateway/UPSTREAM.md`，发布说明列出本次是否同步了上游（upstream / fork SHA 是否变化）。
 2. **配置**：Chart 默认 `modelGateway.enabled=true`（D-095；若已有 release values 或 `--reuse-values` 显式保留了历史 `false`，升级后仍以显式值为准）。开启时确认 `tunnel.credentialPublicAddr` 可从实例访问；其余配置项的默认值为 128 MiB、`60s`、`3`、`0`（不限）、`0`（不限）、`1h`，超出范围时 Gateway 启动失败（`config.Gateway.Validate`）。控制面与 Gateway 必须使用同一个 `enabled` 值。

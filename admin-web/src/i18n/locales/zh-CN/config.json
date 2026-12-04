@@ -154,7 +154,19 @@
     }
   },
   "providers": {
-    "tab": "模型供应商",
+    "tab": "单连接供应商（兼容）",
+    "gatewayDefaultBanner": {
+      "title": "当前租户默认使用内置模型网关（Magpie）",
+      "description": "实例中的 Agent 统一经模型网关使用已发布的路由组（支持同协议添加多个供应商、多账户池、故障切换与跨协议转换）。此处单连接供应商仅在租户安全策略显式关闭“实例经模型网关使用模型”时生效。",
+      "goGateway": "前往模型网关",
+      "goRouteGroups": "查看模型路由组"
+    },
+    "legacyLimitBanner": {
+      "title": "单连接兼容模式每种协议最多配置 1 个供应商",
+      "description": "如需添加多个 OpenAI / Anthropic / Gemini 或 OpenAI 兼容供应商、配置多账户池与故障切换，请在模型网关中配置并开启“实例经模型网关使用模型”。",
+      "goGateway": "前往模型网关"
+    },
+    "singleConnectionLimitHint": "单连接兼容模式每种协议仅支持 1 个供应商；需要同协议多供应商或多账户池请使用模型网关。",
     "create": "添加供应商",
     "edit": "修改 {name}",
     "description": "成员在实例中只能选到这里列出的模型。修改后需要重启实例生效。",

@@ -50,9 +50,10 @@ func TestModelProviderCredentialMode(t *testing.T) {
 	}
 
 	// 关闭"允许直接注入"：存在直接注入的供应商时拒绝，改为代换后可以关闭；之后不能再选直接注入。
+	// 本用例验证单连接模型供应商的代换 / 直接注入下发，因此关闭模型网关开关。
 	policy := func(allowDirect bool) response {
 		return c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
-			"min_sandbox_level": "standard", "allow_member_capabilities": true, "allow_direct_model_keys": allowDirect,
+			"min_sandbox_level": "standard", "allow_member_capabilities": true, "allow_direct_model_keys": allowDirect, "instance_model_gateway": false,
 		}, bearer(w.adminA))
 	}
 	r = policy(false)

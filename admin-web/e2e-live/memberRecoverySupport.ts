@@ -326,6 +326,21 @@ export class RecoveryAPI {
 
   async configureProviders(providers: ModelProvider[]) {
     if (!providers.length) return;
+    // Legacy single-connection model providers only apply when instance_model_gateway is off (D-123).
+    const tenant = await this.call<{ security_policy: Record<string, unknown> }>(
+      `/tenants/${this.state.tenant}`,
+      "GET",
+      undefined,
+      "admin",
+    );
+    if (tenant.security_policy.instance_model_gateway !== false) {
+      await this.call(
+        `/tenants/${this.state.tenant}/security-policy`,
+        "PUT",
+        { ...tenant.security_policy, instance_model_gateway: false },
+        "admin",
+      );
+    }
     const { items } = await this.call<{
       items: { id: string; name: string; type: string; base_url: string }[];
     }>("/model-providers", "GET", undefined, "admin");

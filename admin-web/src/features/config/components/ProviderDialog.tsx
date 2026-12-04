@@ -1,4 +1,5 @@
 import type { components } from "@opengent/sdk";
+import { Link } from "@tanstack/react-router";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,10 +16,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "~/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { useCan } from "~/features/access/useCan";
 import { configKeys } from "~/features/config/api";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -41,6 +50,7 @@ type ProviderDialogProps = {
  */
 export function ProviderDialog({ tenant, initial, usedTypes, onClose }: ProviderDialogProps) {
   const { t } = useTranslation(["config", "common"]);
+  const canGateway = useCan("model_gateway.manage");
   const [type, setType] = useState<(typeof TYPES)[number]>(
     initial?.type ?? TYPES.find((x) => !usedTypes.includes(x)) ?? "anthropic",
   );
@@ -111,6 +121,21 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
+              {!initial && usedTypes.length > 0 ? (
+                <FieldDescription>
+                  {t("config:providers.singleConnectionLimitHint")}{" "}
+                  {canGateway ? (
+                    <Link
+                      to="/t/$tenantSlug/config/model-gateway"
+                      params={{ tenantSlug: tenant }}
+                      className="font-medium text-primary underline underline-offset-3"
+                      onClick={onClose}
+                    >
+                      {t("config:providers.legacyLimitBanner.goGateway")}
+                    </Link>
+                  ) : null}
+                </FieldDescription>
+              ) : null}
             </Field>
             <Field>
               <FieldLabel htmlFor="provider-name">{t("config:providers.fields.name")}</FieldLabel>

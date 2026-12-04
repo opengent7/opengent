@@ -117,15 +117,9 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
       { key: "agents", to: "/t/$tenantSlug/agents", icon: BotIcon, action: "agents.view" },
       {
         key: "models",
-        to: "/t/$tenantSlug/config/model-providers",
+        to: "/t/$tenantSlug/config/model-gateway",
         icon: CableIcon,
         children: [
-          {
-            key: "modelProviders",
-            to: "/t/$tenantSlug/config/model-providers",
-            icon: KeyRoundIcon,
-            action: "config.view",
-          },
           {
             key: "modelGateway",
             to: "/t/$tenantSlug/config/model-gateway",
@@ -149,6 +143,12 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
             to: "/t/$tenantSlug/config/model-virtual-keys",
             icon: KeyIcon,
             action: "model_gateway.manage",
+          },
+          {
+            key: "modelProviders",
+            to: "/t/$tenantSlug/config/model-providers",
+            icon: KeyRoundIcon,
+            action: "config.view",
           },
         ],
       },
