@@ -1110,7 +1110,7 @@ func (e *responsesEncoder) event(ev Event) {
 	case KError:
 		e.closeItem()
 		// OpenGent's own fixed text: the upstream's error is not passed on (D-078)
-		e.send("response.failed", map[string]any{"response": e.response("failed", map[string]any{"error": map[string]any{"code": "server_error", "message": failedText}})})
+		e.send("response.failed", map[string]any{"response": e.response("failed", map[string]any{"error": map[string]any{"code": "server_error", "message": errorEventText(ev)}})})
 	}
 	e.col.add(ev)
 }

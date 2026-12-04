@@ -30,6 +30,7 @@ class LlmFailoverUsage:
             output_tokens (Union[Unset, int]):
             cache_read_tokens (Union[Unset, int]):
             cache_write_tokens (Union[Unset, int]):
+            web_search_requests (Union[Unset, int]): 被替换尝试的上游原生服务端网页搜索请求次数合计；为 0 或未报告时省略
             cost_usd (Union[Unset, str]): 有估算费用的被替换尝试的内部估算费用合计（USD）；没有时省略 Example: 0.0012.
      """
 
@@ -39,6 +40,7 @@ class LlmFailoverUsage:
     output_tokens: Union[Unset, int] = UNSET
     cache_read_tokens: Union[Unset, int] = UNSET
     cache_write_tokens: Union[Unset, int] = UNSET
+    web_search_requests: Union[Unset, int] = UNSET
     cost_usd: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -59,6 +61,8 @@ class LlmFailoverUsage:
 
         cache_write_tokens = self.cache_write_tokens
 
+        web_search_requests = self.web_search_requests
+
         cost_usd = self.cost_usd
 
 
@@ -76,6 +80,8 @@ class LlmFailoverUsage:
             field_dict["cache_read_tokens"] = cache_read_tokens
         if cache_write_tokens is not UNSET:
             field_dict["cache_write_tokens"] = cache_write_tokens
+        if web_search_requests is not UNSET:
+            field_dict["web_search_requests"] = web_search_requests
         if cost_usd is not UNSET:
             field_dict["cost_usd"] = cost_usd
 
@@ -98,6 +104,8 @@ class LlmFailoverUsage:
 
         cache_write_tokens = d.pop("cache_write_tokens", UNSET)
 
+        web_search_requests = d.pop("web_search_requests", UNSET)
+
         cost_usd = d.pop("cost_usd", UNSET)
 
         llm_failover_usage = cls(
@@ -107,6 +115,7 @@ class LlmFailoverUsage:
             output_tokens=output_tokens,
             cache_read_tokens=cache_read_tokens,
             cache_write_tokens=cache_write_tokens,
+            web_search_requests=web_search_requests,
             cost_usd=cost_usd,
         )
 

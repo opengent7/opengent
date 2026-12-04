@@ -27,6 +27,9 @@ type Usage struct {
 	// ephemeral_1h_input_tokens)
 	CacheWrite1h int `json:"cache_write_1h,omitempty"`
 	Reasoning    int `json:"reasoning"`
+	// WebSearchRequests is the count of upstream provider-native server-side web search
+	// requests (usage.server_tool_use.web_search_requests, D-076 / D-122).
+	WebSearchRequests int `json:"web_search_requests,omitempty"`
 	// Served: the model the vendor's reply says answered, when it named
 	// one — which may not be the one it was asked for
 	Served string `json:"served,omitempty"`
@@ -57,6 +60,9 @@ func (u *Usage) add(v Usage) {
 	if v.Reasoning > 0 {
 		u.Reasoning = v.Reasoning
 	}
+	if v.WebSearchRequests > 0 {
+		u.WebSearchRequests = max(u.WebSearchRequests, v.WebSearchRequests)
+	}
 	if v.Served != "" {
 		u.Served = v.Served
 	}
@@ -78,6 +84,11 @@ type aUsage struct {
 	// which Anthropic bills apart: 1.25× input for 5 minutes, 2× for an
 	// hour
 	CacheCreation *aCacheCreation `json:"cache_creation,omitempty"`
+	ServerToolUse *serverToolUse  `json:"server_tool_use,omitempty"`
+}
+
+type serverToolUse struct {
+	WebSearchRequests int `json:"web_search_requests"`
 }
 
 type aCacheCreation struct {
@@ -90,6 +101,9 @@ func (u aUsage) usage() Usage {
 	if c := u.CacheCreation; c != nil {
 		out.CacheWrite = max(out.CacheWrite, c.Ephemeral5m+c.Ephemeral1h)
 		out.CacheWrite1h = c.Ephemeral1h
+	}
+	if u.ServerToolUse != nil && u.ServerToolUse.WebSearchRequests > 0 {
+		out.WebSearchRequests = u.ServerToolUse.WebSearchRequests
 	}
 	return out
 }
@@ -116,7 +130,8 @@ type cUsage struct {
 	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 	// top-level reasoning_tokens sent by some relays/providers (ab60a229c)
-	ReasoningTokens int `json:"reasoning_tokens"`
+	ReasoningTokens int            `json:"reasoning_tokens"`
+	ServerToolUse   *serverToolUse `json:"server_tool_use,omitempty"`
 }
 
 // promptCount is a stream's prompt as one count, for a wire whose prompt
@@ -171,6 +186,9 @@ func (u cUsage) counted() (Usage, bool) {
 	if out.Reasoning == 0 && u.ReasoningTokens > 0 {
 		out.Reasoning = u.ReasoningTokens
 	}
+	if u.ServerToolUse != nil && u.ServerToolUse.WebSearchRequests > 0 {
+		out.WebSearchRequests = u.ServerToolUse.WebSearchRequests
+	}
 	return out, whole
 }
 
@@ -195,16 +213,21 @@ type rUsage struct {
 	OutputTokensDetails struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
+	ServerToolUse *serverToolUse `json:"server_tool_use,omitempty"`
 }
 
 // usage: input_tokens is the whole prompt, what was read from the cache and
 // what was written to it among it.
 func (u rUsage) usage() Usage {
 	d := u.InputTokensDetails
-	return Usage{
+	out := Usage{
 		Input: max(u.InputTokens-d.CachedTokens-d.CacheWriteTokens, 0), Output: u.OutputTokens,
 		CacheRead: d.CachedTokens, CacheWrite: d.CacheWriteTokens, Reasoning: u.OutputTokensDetails.ReasoningTokens,
 	}
+	if u.ServerToolUse != nil && u.ServerToolUse.WebSearchRequests > 0 {
+		out.WebSearchRequests = u.ServerToolUse.WebSearchRequests
+	}
+	return out
 }
 
 // upstreamStop is why an upstream said its reply ended: Anthropic's

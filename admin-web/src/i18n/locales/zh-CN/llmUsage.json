@@ -111,7 +111,8 @@
       "upstream_stream": "流中断",
       "client_aborted": "客户端中止",
       "internal": "内部错误",
-      "plugin_disabled": "插件未启用"
+      "plugin_disabled": "插件未启用",
+      "loop_detected": "检测到死循环"
     },
     "servedBy": "实际：{model}",
     "attempts": "{count} 次尝试",

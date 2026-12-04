@@ -25,6 +25,8 @@ const (
 	ErrorUpstreamUnreachable ErrorClass = "upstream_unreachable"
 	// ErrorUpstreamStream 表示响应已开始但中途中断，或流内出现错误事件。不再切换。
 	ErrorUpstreamStream ErrorClass = "upstream_stream"
+	// ErrorLoopDetected 表示租户开启 loop_guard 后检测到模型回复陷入死循环，网关主动中止流（D-122）。不再切换。
+	ErrorLoopDetected ErrorClass = "loop_detected"
 	// ErrorClientAborted 表示客户端断开或 ctx 取消。
 	ErrorClientAborted ErrorClass = "client_aborted"
 	// ErrorUnsupported 表示插件或上游不具备所需能力（契约要求明确返回，不以空结果伪装成功）。

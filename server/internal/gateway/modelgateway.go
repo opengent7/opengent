@@ -90,6 +90,7 @@ type ModelAttemptUsage struct {
 	UsageStatus                       string
 	InputTokens, OutputTokens         int64
 	CacheReadTokens, CacheWriteTokens int64
+	WebSearchRequests                 int64
 	Price                             *ModelPriceSnapshot
 }
 
@@ -165,6 +166,8 @@ type ModelRoute struct {
 	// Skipped 是因插件对租户不可用（租户停用或平台禁止）被跳过的成员（不在 Members 中）。没有其他候选时请求以
 	// denied / plugin_disabled 结束。
 	Skipped []SkippedMember
+	// LoopGuard 表示租户开启了模型回复死循环检测（D-122，默认 false）。
+	LoopGuard bool
 }
 
 // SkippedMember 是路由时被跳过的成员：连接、插件与原因（domain.GatewayPluginReason*）。
@@ -551,7 +554,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				EffortRoundDown: c.EffortRoundDown,
 			},
 			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: body, Meta: meta,
-			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID,
+			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID, LoopGuard: rt.LoopGuard,
 		}, dst)
 		if bw != nil && !bw.fired && err == nil && res.Complete {
 			// a non-streaming reply (or a stream whose last event was not seen on the way): bind it now
@@ -687,13 +690,14 @@ func usageOf(e *ModelRequestEvent, res modelgateway.CallResult) {
 	e.UsageStatus = u.UsageStatus
 	e.InputTokens, e.OutputTokens = u.InputTokens, u.OutputTokens
 	e.CacheReadTokens, e.CacheWriteTokens = u.CacheReadTokens, u.CacheWriteTokens
+	e.WebSearchRequests = u.WebSearchRequests
 }
 
 // attemptUsage is one attempt's metered usage by the same rule as usageOf (tokens are 0 when unknown).
 func attemptUsage(res modelgateway.CallResult) *ModelAttemptUsage {
 	u := res.Usage
 	out := &ModelAttemptUsage{ServedModel: u.Served, UsageStatus: domain.LLMUsageUnknown}
-	if u.Input+u.Output+u.CacheRead+u.CacheWrite == 0 {
+	if u.Input+u.Output+u.CacheRead+u.CacheWrite+u.WebSearchRequests == 0 {
 		return out
 	}
 	out.UsageStatus = domain.LLMUsagePartial
@@ -702,6 +706,7 @@ func attemptUsage(res modelgateway.CallResult) *ModelAttemptUsage {
 	}
 	out.InputTokens, out.OutputTokens = int64(u.Input), int64(u.Output)
 	out.CacheReadTokens, out.CacheWriteTokens = int64(u.CacheRead), int64(u.CacheWrite)
+	out.WebSearchRequests = int64(u.WebSearchRequests)
 	return out
 }
 
@@ -721,6 +726,8 @@ func llmOutcome(err error) (outcome, errorClass string) {
 		return domain.LLMStatusFailed, domain.LLMErrorUpstreamUnreachable
 	case modelgateway.ErrorUpstreamStream:
 		return domain.LLMStatusFailed, domain.LLMErrorUpstreamStream
+	case modelgateway.ErrorLoopDetected:
+		return domain.LLMStatusFailed, domain.LLMErrorLoopDetected
 	}
 	return domain.LLMStatusFailed, domain.LLMErrorInternal
 }

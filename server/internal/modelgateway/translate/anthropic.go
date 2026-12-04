@@ -804,7 +804,7 @@ func (e *anthropicEncoder) event(ev Event) {
 	case KError:
 		e.close()
 		// OpenGent's own fixed text: the upstream's error is not passed on (D-078)
-		e.w.Event("error", map[string]any{"type": "error", "error": map[string]any{"type": "api_error", "message": failedText}})
+		e.w.Event("error", map[string]any{"type": "error", "error": map[string]any{"type": "api_error", "message": errorEventText(ev)}})
 	}
 	e.col.add(ev)
 }

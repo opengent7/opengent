@@ -2559,6 +2559,7 @@ const (
 	LlmUsageRequestErrorClassClientAborted       LlmUsageRequestErrorClass = "client_aborted"
 	LlmUsageRequestErrorClassDenied              LlmUsageRequestErrorClass = "denied"
 	LlmUsageRequestErrorClassInternal            LlmUsageRequestErrorClass = "internal"
+	LlmUsageRequestErrorClassLoopDetected        LlmUsageRequestErrorClass = "loop_detected"
 	LlmUsageRequestErrorClassNone                LlmUsageRequestErrorClass = "none"
 	LlmUsageRequestErrorClassPluginDisabled      LlmUsageRequestErrorClass = "plugin_disabled"
 	LlmUsageRequestErrorClassUpstreamHttp        LlmUsageRequestErrorClass = "upstream_http"
@@ -2576,6 +2577,8 @@ func (e LlmUsageRequestErrorClass) Valid() bool {
 	case LlmUsageRequestErrorClassDenied:
 		return true
 	case LlmUsageRequestErrorClassInternal:
+		return true
+	case LlmUsageRequestErrorClassLoopDetected:
 		return true
 	case LlmUsageRequestErrorClassNone:
 		return true
@@ -11451,6 +11454,9 @@ type LlmFailoverUsage struct {
 
 	// UsageReportedCount 其中报告了用量的尝试数；为 0 时 Token 省略（未知，不是 0）
 	UsageReportedCount int64 `json:"usage_reported_count"`
+
+	// WebSearchRequests 被替换尝试的上游原生服务端网页搜索请求次数合计；为 0 或未报告时省略
+	WebSearchRequests *int64 `json:"web_search_requests,omitempty"`
 }
 
 // LlmUsageCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
@@ -11491,6 +11497,9 @@ type LlmUsageMetrics struct {
 	// RequestCount 业务请求数（按请求终态计，失败切换不重复计数）
 	RequestCount       int64 `json:"request_count"`
 	UsageReportedCount int64 `json:"usage_reported_count"`
+
+	// WebSearchRequests 上游原生服务端网页搜索请求次数合计（D-076 / D-122，来自 `usage.server_tool_use.web_search_requests`）
+	WebSearchRequests *int64 `json:"web_search_requests,omitempty"`
 }
 
 // LlmUsageOverview defines model for LlmUsageOverview.
@@ -11614,6 +11623,9 @@ type LlmUsageRequest struct {
 	TokensPerSecond *float64                   `json:"tokens_per_second,omitempty"`
 	UsageStatus     LlmUsageRequestUsageStatus `json:"usage_status"`
 	UserId          string                     `json:"user_id"`
+
+	// WebSearchRequests 上游原生服务端网页搜索请求次数（D-076 / D-122）；没有报告或为 0 时省略
+	WebSearchRequests *int64 `json:"web_search_requests,omitempty"`
 }
 
 // LlmUsageRequestApp 调用方 Agent，由客户端协议推断（平台不读取请求头与正文）：anthropic → Claude Code，responses → Codex，
@@ -15722,6 +15734,11 @@ type TenantSecurityPolicy struct {
 	// 部署未开启模型网关或 Runtime 不支持时同样不下发模型；不会回退到模型供应商，也不会解密其 Key。运行中的实例重启后生效。
 	InstanceModelGateway *bool                               `json:"instance_model_gateway,omitempty"`
 	MinSandboxLevel      TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
+
+	// ModelGatewayLoopGuard 模型网关死循环检测开关（D-122，默认 false）。开启后，模型网关对流式与翻译路径的回复在内存中做无状态指纹检测：当模型反复输出
+	// 高度重复的文本或推理片段（死循环）时，立即中止上游请求并向客户端返回固定错误事件，同时正常保留截断前已消耗的 Token 计量，
+	// 请求错误分类记为 `loop_detected`。检测只保留滑动窗口内的哈希计数，不保存、不回显、不记录任何回复正文。省略时保持当前值；下一个请求即生效。
+	ModelGatewayLoopGuard *bool `json:"model_gateway_loop_guard,omitempty"`
 
 	// ModelGatewayRestartChanges 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
 	// Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/modelgateway/loopguard"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
@@ -34,10 +35,22 @@ var (
 	ErrUpstreamFailed = errors.New("upstream reported a failed reply")
 	// ErrEndedShort 表示上游的流在最后一个事件之前结束。
 	ErrEndedShort = errors.New("upstream reply ended before it was complete")
+	// ErrLoopDetected 表示开启 loop_guard 时检测到模型回复进入死循环并主动中止（D-122）。
+	ErrLoopDetected = errors.New("model reply entered a repetition loop")
 )
 
 // failedText 是转换后写给客户端的流内错误文案（OpenGent 自己的，不含上游内容）。
-const failedText = "the upstream model call failed"
+const (
+	failedText       = "the upstream model call failed"
+	loopDetectedText = "the model reply entered a repetition loop and was stopped by the gateway"
+)
+
+func errorEventText(ev Event) string {
+	if ev.Text == loopDetectedText {
+		return loopDetectedText
+	}
+	return failedText
+}
 
 // Supported reports whether a client speaking client can be served by an upstream speaking upstream through
 // translation (both must be open protocols and differ; the same protocol is passed through by native).
@@ -92,6 +105,8 @@ type Options struct {
 	Clock clock.Clock
 	// KeepaliveGap 是上游仍在发心跳而客户端已静默多久时，按客户端协议补发心跳；0 时为 1 秒。
 	KeepaliveGap time.Duration
+	// LoopGuard 为 true 时在内存中检测回复死循环，触发时写入固定错误事件并返回 ErrLoopDetected（D-122）。
+	LoopGuard bool
 }
 
 // Outcome is what a translated reply came to (flags only).
@@ -184,7 +199,29 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 	dec := decoderFor(upstream)
 	var col collector
 	var out Outcome
+	var lg *loopguard.Guard
+	if opt.LoopGuard {
+		lg = loopguard.New()
+	}
+	looped := false
 	emit := func(ev Event) {
+		if looped {
+			return
+		}
+		if lg != nil {
+			switch ev.Kind {
+			case KThink:
+				if lg.FeedThink(ev.Text) {
+					looped = true
+					return
+				}
+			case KText:
+				if lg.FeedText(ev.Text) {
+					looped = true
+					return
+				}
+			}
+		}
 		switch ev.Kind {
 		case KStop:
 			out.Ended = out.Ended || stopEnds(upstream)
@@ -205,10 +242,20 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 		if upstreamEnds(upstream, data) {
 			out.Ended = true
 		}
-		return dec(data, emit)
+		if derr := dec(data, emit); derr != nil {
+			return derr
+		}
+		if looped {
+			return ErrLoopDetected
+		}
+		return nil
 	}, alive)
 	out.Said = saidAnything(col.res.Parts)
 	switch {
+	case errors.Is(err, ErrLoopDetected):
+		out.Failed = true
+		enc.event(Event{Kind: KError, Text: loopDetectedText})
+		return out, ErrLoopDetected
 	case err != nil:
 		if !out.Failed {
 			enc.event(Event{Kind: KError})
@@ -226,16 +273,38 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 
 // Collect reads a whole upstream SSE reply (protocol upstream) and renders it as the non-streaming reply of
 // protocol client. A reply that failed before saying anything, or ended short, is an error (ErrUpstreamFailed,
-// ErrEndedShort, wire.ErrSSEEventTooLarge, or a read error of body) and renders nothing.
+// ErrEndedShort, ErrLoopDetected, wire.ErrSSEEventTooLarge, or a read error of body) and renders nothing.
 func Collect(client, upstream wire.Protocol, r *Request, body io.Reader, opt Options) ([]byte, Outcome, error) {
 	dec := decoderFor(upstream)
 	var col collector
 	var out Outcome
+	var lg *loopguard.Guard
+	if opt.LoopGuard {
+		lg = loopguard.New()
+	}
+	looped := false
 	err := wire.ReadSSE(body, func(_, data string) error {
 		if upstreamEnds(upstream, data) {
 			out.Ended = true
 		}
-		return dec(data, func(ev Event) {
+		if derr := dec(data, func(ev Event) {
+			if looped {
+				return
+			}
+			if lg != nil {
+				switch ev.Kind {
+				case KThink:
+					if lg.FeedThink(ev.Text) {
+						looped = true
+						return
+					}
+				case KText:
+					if lg.FeedText(ev.Text) {
+						looped = true
+						return
+					}
+				}
+			}
 			switch ev.Kind {
 			case KStop:
 				out.Ended = out.Ended || stopEnds(upstream)
@@ -243,10 +312,19 @@ func Collect(client, upstream wire.Protocol, r *Request, body io.Reader, opt Opt
 				out.Ended, out.Failed = true, true
 			}
 			col.add(ev)
-		})
+		}); derr != nil {
+			return derr
+		}
+		if looped {
+			return ErrLoopDetected
+		}
+		return nil
 	})
 	out.Said = saidAnything(col.res.Parts)
 	switch {
+	case errors.Is(err, ErrLoopDetected):
+		out.Failed = true
+		return nil, out, ErrLoopDetected
 	case err != nil:
 		return nil, out, err
 	case out.Failed && !out.Said:

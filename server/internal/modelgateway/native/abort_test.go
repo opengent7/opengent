@@ -193,7 +193,7 @@ func TestCopyFlushDelivered(t *testing.T) {
 			sniff := meter.NewSniffer(wire.Anthropic, "text/event-stream")
 			rec := httptest.NewRecorder()
 			r := io.MultiReader(strings.NewReader(end), errReader{})
-			delivered, err := copyFlush(ctx, rec, io.TeeReader(r, sniff), sniff.Settled)
+			delivered, _, err := copyFlush(ctx, rec, io.TeeReader(r, sniff), sniff.Settled, nil)
 			if err == nil || delivered != tc.want {
 				t.Fatalf("delivered %v, error %v", delivered, err)
 			}
@@ -225,7 +225,7 @@ func TestCopyFlushStopsOnFlushFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := strings.NewReader(strings.Repeat("x", 2*copyChunk))
 			w := &failingFlushClient{ResponseRecorder: httptest.NewRecorder(), err: tc.err}
-			delivered, err := copyFlush(context.Background(), w, r, func() bool { return true })
+			delivered, _, err := copyFlush(context.Background(), w, r, func() bool { return true }, nil)
 			if errors.Is(tc.err, errClientGone) {
 				if !errors.Is(err, errClientGone) || delivered || r.Len() != copyChunk {
 					t.Fatalf("flush failure: delivered=%v, unread=%d, error=%v", delivered, r.Len(), err)

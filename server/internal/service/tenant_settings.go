@@ -42,6 +42,8 @@ type SecurityPolicyOptions struct {
 	HideTenantEgressRules, TargetsRequireProjectMembership *bool
 	// RecordBackendCost 允许记录外部后端上报的实际费用（第 202 项），nil 保持当前值。
 	RecordBackendCost *bool
+	// ModelGatewayLoopGuard 开启模型网关回复死循环检测（D-122），nil 保持当前值。
+	ModelGatewayLoopGuard *bool
 }
 
 // applyVisibilitySwitches 把设置了的可见范围开关覆盖到当前值上（第 197、198 项），参数写入审计。
@@ -259,6 +261,11 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			p.RecordBackendCost = *opt.RecordBackendCost
 		}
 		params["record_backend_cost"] = p.RecordBackendCost
+		p.ModelGatewayLoopGuard = cur.ModelGatewayLoopGuard
+		if opt.ModelGatewayLoopGuard != nil {
+			p.ModelGatewayLoopGuard = *opt.ModelGatewayLoopGuard
+		}
+		params["model_gateway_loop_guard"] = p.ModelGatewayLoopGuard
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
 			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",
 				map[string]any{"OwnerApproval": p.BreakGlassApproval == domain.BreakGlassOwnerApproval}); err != nil {

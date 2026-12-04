@@ -87,5 +87,9 @@
   "backendCost": {
     "label": "Record backend actual costs",
     "help": "Off by default: costs reported by New API and Sub2API backends are only shown live on the external connection's Quota & usage and Reconciliation tabs and are not recorded. When on, you can sync backend costs from the connection's Reconciliation tab: the backend's actual charge (Sub2API actual cost, New API quota points) is recorded per backend request ID as a separate cost type, and the matching request's catalog estimate is shown as reversed under Model usage → Backend actual costs. Only tenant admins can see it; it is never split across members and does not change the usage and costs members and project admins see. Kept for 30 days."
+  },
+  "loopGuard": {
+    "label": "Stop runaway repetition loops (loop guard)",
+    "help": "Off by default. When on, the model gateway watches streaming and translated replies in memory using hash fingerprints only (no reply text is ever kept, logged or echoed). If a model falls into a runaway repetition loop, the gateway cancels the upstream call immediately, returns a fixed error event to the client, bills tokens consumed before cutoff normally, and marks the request error class as loop_detected."
   }
 }

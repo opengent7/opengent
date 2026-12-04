@@ -89,6 +89,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     model_gateway_restart_changes:
       tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT,
     record_backend_cost: tenant.security_policy.record_backend_cost ?? false,
+    model_gateway_loop_guard: tenant.security_policy.model_gateway_loop_guard ?? false,
   });
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
@@ -113,7 +114,8 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
       (tenant.security_policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT) ||
     p.model_gateway_restart_changes !==
       (tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT) ||
-    p.record_backend_cost !== (tenant.security_policy.record_backend_cost ?? false);
+    p.record_backend_cost !== (tenant.security_policy.record_backend_cost ?? false) ||
+    p.model_gateway_loop_guard !== (tenant.security_policy.model_gateway_loop_guard ?? false);
   const switchesValid = galleryURLValid(p);
   const save = useApiMutation({
     mutationFn: () =>
@@ -299,6 +301,19 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
             <FieldContent>
               <FieldLabel htmlFor="record-backend-cost">{tSwitch("backendCost.label")}</FieldLabel>
               <FieldDescription>{tSwitch("backendCost.help")}</FieldDescription>
+            </FieldContent>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="model-gateway-loop-guard"
+              checked={p.model_gateway_loop_guard ?? false}
+              onCheckedChange={(c) => setP({ ...p, model_gateway_loop_guard: c })}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="model-gateway-loop-guard">
+                {tSwitch("loopGuard.label")}
+              </FieldLabel>
+              <FieldDescription>{tSwitch("loopGuard.help")}</FieldDescription>
             </FieldContent>
           </Field>
           <RuntimeSwitchesFields value={p} onChange={(next) => setP({ ...p, ...next })} />

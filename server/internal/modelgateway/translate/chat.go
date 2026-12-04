@@ -1020,7 +1020,7 @@ func (e *chatEncoder) event(ev Event) {
 		}
 	case KError:
 		// OpenGent's own fixed text: the upstream's error is not passed on (D-078)
-		e.w.Event("", map[string]any{"error": map[string]any{"message": failedText, "type": "api_error"}})
+		e.w.Event("", map[string]any{"error": map[string]any{"message": errorEventText(ev), "type": "api_error"}})
 	}
 	e.col.add(ev)
 }

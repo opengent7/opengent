@@ -6,6 +6,7 @@ class LlmUsageRequestErrorClass(str, Enum):
     CLIENT_ABORTED = "client_aborted"
     DENIED = "denied"
     INTERNAL = "internal"
+    LOOP_DETECTED = "loop_detected"
     NONE = "none"
     PLUGIN_DISABLED = "plugin_disabled"
     UPSTREAM_HTTP = "upstream_http"

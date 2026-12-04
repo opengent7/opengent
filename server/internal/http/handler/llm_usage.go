@@ -34,10 +34,15 @@ func llmUsageInput(groupBy string, from, to *openapi_types.Date, tz, projectID *
 }
 
 func llmMetricsDTO(m service.LLMUsageMetrics) gen.LlmUsageMetrics {
+	var webSearch *int64
+	if m.WebSearchRequests > 0 {
+		v := m.WebSearchRequests
+		webSearch = &v
+	}
 	return gen.LlmUsageMetrics{
 		RequestCount: m.RequestCount, FailedCount: m.FailedCount, DeniedCount: m.DeniedCount, AbortedCount: m.AbortedCount,
 		AttemptCount: m.AttemptCount, UsageReportedCount: m.UsageReportedCount, InputTokens: m.InputTokens, OutputTokens: m.OutputTokens,
-		CacheReadTokens: m.CacheReadTokens, CacheWriteTokens: m.CacheWriteTokens, AvgLatencyMs: m.AvgLatencyMS(),
+		CacheReadTokens: m.CacheReadTokens, CacheWriteTokens: m.CacheWriteTokens, WebSearchRequests: webSearch, AvgLatencyMs: m.AvgLatencyMS(),
 	}
 }
 
@@ -163,7 +168,8 @@ func llmRequestsDTO(r *service.LLMUsageRequests) gen.LlmUsageRequestList {
 			UserId: it.UserID, MemberLabel: it.MemberLabel, ProtocolPath: gen.LlmUsageRequestProtocolPath(it.ProtocolPath),
 			RequestedModel: optString(it.RequestedModel), ServedModel: optString(it.ServedModel),
 			InputTokens: it.InputTokens, OutputTokens: it.OutputTokens, CacheReadTokens: it.CacheReadTokens,
-			UsageStatus: gen.LlmUsageRequestUsageStatus(it.UsageStatus), CostUsd: optString(it.CostUSD),
+			WebSearchRequests: it.WebSearchRequests,
+			UsageStatus:       gen.LlmUsageRequestUsageStatus(it.UsageStatus), CostUsd: optString(it.CostUSD),
 			TokensPerSecond: it.TokensPerSecond, FirstByteMs: it.FirstByteMS, LatencyMs: it.LatencyMS,
 			Status: gen.LlmUsageRequestStatus(it.Status), ErrorClass: gen.LlmUsageRequestErrorClass(it.ErrorClass),
 			StatusCode: it.StatusCode,
@@ -184,7 +190,8 @@ func llmRequestsDTO(r *service.LLMUsageRequests) gen.LlmUsageRequestList {
 			row.FailoverUsage = &gen.LlmFailoverUsage{
 				AttemptCount: f.AttemptCount, UsageReportedCount: f.UsageReportedCount, InputTokens: f.InputTokens,
 				OutputTokens: f.OutputTokens, CacheReadTokens: f.CacheReadTokens, CacheWriteTokens: f.CacheWriteTokens,
-				CostUsd: optString(f.CostUSD),
+				WebSearchRequests: f.WebSearchRequests,
+				CostUsd:           optString(f.CostUSD),
 			}
 		}
 		out.Items = append(out.Items, row)

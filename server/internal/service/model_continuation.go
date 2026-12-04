@@ -166,6 +166,7 @@ func boundMember(rt gateway.ModelRoute, b gateway.ContinuationBinding) (gateway.
 		out := gateway.ModelRoute{
 			RouteGroupID: rt.RouteGroupID, RevisionID: rt.RevisionID, Strategy: rt.Strategy, Members: []route.Member{m},
 			MemberIndexes: []int{b.MemberIndex}, BaseURLs: map[string]*url.URL{}, AccountLimits: rt.AccountLimits,
+			LoopGuard: rt.LoopGuard,
 		}
 		if base := rt.BaseURLs[m.ProviderID]; base != nil {
 			out.BaseURLs[m.ProviderID] = base

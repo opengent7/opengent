@@ -62,6 +62,7 @@ class LlmUsageRequest:
             input_tokens (Union[Unset, int]): 新增输入 Token（不含缓存读写）；没有报告用量时省略
             output_tokens (Union[Unset, int]):
             cache_read_tokens (Union[Unset, int]): 缓存命中（读取）Token
+            web_search_requests (Union[Unset, int]): 上游原生服务端网页搜索请求次数（D-076 / D-122）；没有报告或为 0 时省略
             cost_usd (Union[Unset, str]): 内部估算费用（USD，十进制字符串），不是供应商账单；未计价（没有价格、没有报告用量或代换路径）时省略 Example: 0.0276.
             tokens_per_second (Union[Unset, float]): 输出速度 = output_tokens ÷ (latency_ms − first_byte_ms) 秒；没有输出 Token
                 或首字节耗时时省略
@@ -90,6 +91,7 @@ class LlmUsageRequest:
     input_tokens: Union[Unset, int] = UNSET
     output_tokens: Union[Unset, int] = UNSET
     cache_read_tokens: Union[Unset, int] = UNSET
+    web_search_requests: Union[Unset, int] = UNSET
     cost_usd: Union[Unset, str] = UNSET
     tokens_per_second: Union[Unset, float] = UNSET
     first_byte_ms: Union[Unset, int] = UNSET
@@ -147,6 +149,8 @@ class LlmUsageRequest:
 
         cache_read_tokens = self.cache_read_tokens
 
+        web_search_requests = self.web_search_requests
+
         cost_usd = self.cost_usd
 
         tokens_per_second = self.tokens_per_second
@@ -190,6 +194,8 @@ class LlmUsageRequest:
             field_dict["output_tokens"] = output_tokens
         if cache_read_tokens is not UNSET:
             field_dict["cache_read_tokens"] = cache_read_tokens
+        if web_search_requests is not UNSET:
+            field_dict["web_search_requests"] = web_search_requests
         if cost_usd is not UNSET:
             field_dict["cost_usd"] = cost_usd
         if tokens_per_second is not UNSET:
@@ -278,6 +284,8 @@ class LlmUsageRequest:
 
         cache_read_tokens = d.pop("cache_read_tokens", UNSET)
 
+        web_search_requests = d.pop("web_search_requests", UNSET)
+
         cost_usd = d.pop("cost_usd", UNSET)
 
         tokens_per_second = d.pop("tokens_per_second", UNSET)
@@ -316,6 +324,7 @@ class LlmUsageRequest:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cache_read_tokens=cache_read_tokens,
+            web_search_requests=web_search_requests,
             cost_usd=cost_usd,
             tokens_per_second=tokens_per_second,
             first_byte_ms=first_byte_ms,

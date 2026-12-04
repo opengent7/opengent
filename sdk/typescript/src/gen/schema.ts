@@ -8635,6 +8635,12 @@ export interface components {
        */
       record_backend_cost?: boolean;
       /**
+       * @description 模型网关死循环检测开关（D-122，默认 false）。开启后，模型网关对流式与翻译路径的回复在内存中做无状态指纹检测：当模型反复输出
+       *     高度重复的文本或推理片段（死循环）时，立即中止上游请求并向客户端返回固定错误事件，同时正常保留截断前已消耗的 Token 计量，
+       *     请求错误分类记为 `loop_detected`。检测只保留滑动窗口内的哈希计数，不保存、不回显、不记录任何回复正文。省略时保持当前值；下一个请求即生效。
+       */
+      model_gateway_loop_guard?: boolean;
+      /**
        * @description 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
        *     Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
        *     `warn` 另给实例所有者发一次实例警告 `model_restart_required`（每个实例在下一次启动类操作之前只发一次）；`idle_restart` 在实例空闲时
@@ -11287,6 +11293,11 @@ export interface components {
       cache_read_tokens: number;
       /** Format: int64 */
       cache_write_tokens: number;
+      /**
+       * Format: int64
+       * @description 上游原生服务端网页搜索请求次数合计（D-076 / D-122，来自 `usage.server_tool_use.web_search_requests`）
+       */
+      web_search_requests?: number;
       /** Format: double */
       avg_latency_ms: number;
     };
@@ -11394,6 +11405,11 @@ export interface components {
        * @description 缓存命中（读取）Token
        */
       cache_read_tokens?: number;
+      /**
+       * Format: int64
+       * @description 上游原生服务端网页搜索请求次数（D-076 / D-122）；没有报告或为 0 时省略
+       */
+      web_search_requests?: number;
       /** @enum {string} */
       usage_status: "unknown" | "partial" | "complete";
       /**
@@ -11428,7 +11444,8 @@ export interface components {
         | "upstream_stream"
         | "client_aborted"
         | "internal"
-        | "plugin_disabled";
+        | "plugin_disabled"
+        | "loop_detected";
       /**
        * Format: int32
        * @description 写给实例的 HTTP 状态码
@@ -11461,6 +11478,11 @@ export interface components {
       cache_read_tokens?: number;
       /** Format: int64 */
       cache_write_tokens?: number;
+      /**
+       * Format: int64
+       * @description 被替换尝试的上游原生服务端网页搜索请求次数合计；为 0 或未报告时省略
+       */
+      web_search_requests?: number;
       /**
        * @description 有估算费用的被替换尝试的内部估算费用合计（USD）；没有时省略
        * @example 0.0012

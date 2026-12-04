@@ -34,6 +34,7 @@ type LLMUsageRequest struct {
 	InputTokens         *int64
 	OutputTokens        *int64
 	CacheReadTokens     *int64
+	WebSearchRequests   *int64
 	UsageStatus         string
 	// CostUSD 是内部估算费用（十进制字符串）；未计价时为空。
 	CostUSD         string
@@ -55,6 +56,7 @@ type LLMFailoverUsage struct {
 	AttemptCount, UsageReportedCount  int64
 	InputTokens, OutputTokens         *int64
 	CacheReadTokens, CacheWriteTokens *int64
+	WebSearchRequests                 *int64
 	CostUSD                           string
 }
 
@@ -195,7 +197,8 @@ func llmUsageRequest(r sqlc.ListLLMUsageRequestsRow) (LLMUsageRequest, error) {
 		App: domain.LLMRequestApp(protocol, r.ProviderType.String), ClientProtocol: protocol, ProtocolPath: r.ProtocolPath,
 		RequestedModel: r.RequestedModel.String, ServedModel: r.ServedModel.String,
 		InputTokens: optInt8(r.InputTokens), OutputTokens: optInt8(r.OutputTokens), CacheReadTokens: optInt8(r.CacheReadTokens),
-		UsageStatus: r.UsageStatus, FirstByteMS: optInt8(r.FirstByteMs), LatencyMS: r.LatencyMs,
+		WebSearchRequests: optPositiveInt8(r.WebSearchRequests),
+		UsageStatus:       r.UsageStatus, FirstByteMS: optInt8(r.FirstByteMs), LatencyMS: r.LatencyMs,
 		Status: r.Status, ErrorClass: r.ErrorClass, StatusCode: r.StatusCode, AttemptCount: r.AttemptCount,
 	}
 	if r.FailoverCount > 0 {
@@ -203,6 +206,10 @@ func llmUsageRequest(r sqlc.ListLLMUsageRequestsRow) (LLMUsageRequest, error) {
 		if r.FailoverUsageCount > 0 {
 			f.InputTokens, f.OutputTokens = &r.FailoverInputTokens, &r.FailoverOutputTokens
 			f.CacheReadTokens, f.CacheWriteTokens = &r.FailoverCacheReadTokens, &r.FailoverCacheWriteTokens
+			if r.FailoverWebSearchRequests > 0 {
+				v := r.FailoverWebSearchRequests
+				f.WebSearchRequests = &v
+			}
 		}
 		if r.FailoverCostCount > 0 {
 			amount, ok := new(big.Rat).SetString(r.FailoverCostAmount)
@@ -228,6 +235,14 @@ func llmUsageRequest(r sqlc.ListLLMUsageRequestsRow) (LLMUsageRequest, error) {
 
 func optInt8(v pgtype.Int8) *int64 {
 	if !v.Valid {
+		return nil
+	}
+	n := v.Int64
+	return &n
+}
+
+func optPositiveInt8(v pgtype.Int8) *int64 {
+	if !v.Valid || v.Int64 <= 0 {
 		return nil
 	}
 	n := v.Int64

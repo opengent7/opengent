@@ -97,9 +97,9 @@ func TestSniffChatFixture(t *testing.T) {
 	}
 }
 
-// TestUsageFieldsAreAllowListed 固定 Usage 的字段集合：新增字段意味着白名单变化，需要先追加决策（D-076）。
+// TestUsageFieldsAreAllowListed 固定 Usage 的字段集合：新增字段意味着白名单变化，需要先追加决策（D-076 / D-122）。
 func TestUsageFieldsAreAllowListed(t *testing.T) {
-	allowed := []string{"Input", "Output", "CacheRead", "CacheWrite", "CacheWrite1h", "Reasoning", "Served", "ResponseID", "Stop"}
+	allowed := []string{"Input", "Output", "CacheRead", "CacheWrite", "CacheWrite1h", "Reasoning", "WebSearchRequests", "Served", "ResponseID", "Stop"}
 	for _, typ := range []reflect.Type{reflect.TypeFor[Usage](), reflect.TypeFor[RequestMeta]()} {
 		for f := range typ.Fields() {
 			if !slices.Contains(append(allowed, "Model", "Stream"), f.Name) {

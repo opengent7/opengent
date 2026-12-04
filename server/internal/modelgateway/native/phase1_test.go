@@ -298,7 +298,7 @@ func FuzzPeekSSEFirstEvent(f *testing.F) {
 			input = input[:128<<10]
 		}
 		r := bytes.NewReader(input)
-		buf, errPayload, readErr := peekSSEFirstEvent(r)
+		buf, errPayload, _, readErr := peekSSEFirstEvent(r)
 		if readErr != nil {
 			t.Fatalf("unexpected read error: %v", readErr)
 		}

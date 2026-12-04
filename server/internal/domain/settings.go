@@ -105,6 +105,8 @@ type SecurityPolicy struct {
 	ModelRestartSwitches
 	// BackendCostSwitches 是外部后端实际费用的记录（第 202 项），见 llm_backend_cost.go。
 	BackendCostSwitches
+	// ModelGatewayLoopGuard 开启模型网关回复死循环检测（D-122，默认 false）。
+	ModelGatewayLoopGuard bool `json:"model_gateway_loop_guard"`
 	// RuntimeSwitches 是实例与 Runtime 的可选行为（产品负责人 2026-10-24），见 policy_switches.go。
 	RuntimeSwitches
 	// SandboxSwitches 是沙箱实例的可选行为（D-084，第 145 项），见 sandbox_switches.go。

@@ -99,7 +99,7 @@ func validAttemptResult(r gateway.ModelAttemptResult) error {
 		return domain.ErrInvalidLLMRequest
 	}
 	if u := r.Usage; u != nil {
-		if err := domain.ValidateLLMUsage(u.UsageStatus, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens); err != nil {
+		if err := domain.ValidateLLMUsage(u.UsageStatus, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.WebSearchRequests); err != nil {
 			return err
 		}
 	}
@@ -138,7 +138,8 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 		TenantID: r.TenantID, RequestID: r.RequestID, AttemptID: r.AttemptID, ServedModel: optText(u.ServedModel),
 		Status: r.Status, ErrorClass: r.ErrorClass, UsageStatus: usage, InputTokens: tokens(u.InputTokens),
 		OutputTokens: tokens(u.OutputTokens), CacheReadTokens: tokens(u.CacheReadTokens), CacheWriteTokens: tokens(u.CacheWriteTokens),
-		PriceSnapshot: cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
+		WebSearchRequests: tokens(u.WebSearchRequests),
+		PriceSnapshot:     cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
 		CostStatus: optText(cost.Status), CostSource: optText(cost.Source), OccurredAt: ts(at),
 	})
 	if err != nil || n == 0 {
@@ -207,7 +208,7 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 		(!e.HasFirstByte && e.FirstByteMS != 0) || !domain.ValidLLMClientProtocol(e.ClientProtocol) {
 		return domain.ErrInvalidLLMRequest
 	}
-	if err := domain.ValidateLLMUsage(e.UsageStatus, e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheWriteTokens); err != nil {
+	if err := domain.ValidateLLMUsage(e.UsageStatus, e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheWriteTokens, e.WebSearchRequests); err != nil {
 		return err
 	}
 	attemptID := ""
@@ -245,7 +246,8 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 			RequestedModel: optText(e.RequestedModel), ServedModel: optText(e.ServedModel),
 			BackendRequestID: optText(e.BackendRequestID), InputTokens: tokens(e.InputTokens),
 			OutputTokens: tokens(e.OutputTokens), CacheReadTokens: tokens(e.CacheReadTokens),
-			CacheWriteTokens: tokens(e.CacheWriteTokens), UsageStatus: usage, Status: e.Status,
+			CacheWriteTokens: tokens(e.CacheWriteTokens), WebSearchRequests: tokens(e.WebSearchRequests),
+			UsageStatus: usage, Status: e.Status,
 			ErrorClass: e.ErrorClass, Method: e.Method, ProtocolPath: e.ProtocolPath, StatusCode: e.StatusCode,
 			LatencyMs: e.LatencyMS, BytesIn: e.BytesIn, BytesOut: e.BytesOut, ClientAborted: e.ClientAborted,
 			PriceSnapshot: cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
@@ -428,7 +430,8 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 				DeniedCount: r.DeniedCount, AbortedCount: r.AbortedCount, LatencyMs: r.LatencyMs,
 				BytesIn: r.BytesIn, BytesOut: r.BytesOut, UsageReportedCount: r.UsageReportedCount,
 				InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CacheReadTokens: r.CacheReadTokens,
-				CacheWriteTokens: r.CacheWriteTokens, CostAmount: r.CostAmount, AttemptCount: r.AttemptCount,
+				CacheWriteTokens: r.CacheWriteTokens, WebSearchRequests: r.WebSearchRequests,
+				CostAmount: r.CostAmount, AttemptCount: r.AttemptCount,
 			}); err != nil {
 				return err
 			}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -256,11 +257,191 @@ func hasJSONValue(raw json.RawMessage) bool {
 	return len(b) > 0 && !bytes.Equal(b, []byte("null")) && !bytes.Equal(b, []byte("[]"))
 }
 
+// isInferencePath reports whether method + path is a primary inference endpoint where
+// pre-first-byte empty-reply detection applies (excluding count_tokens, models, GET, etc.).
+func isInferencePath(proto wire.Protocol, method, path string) bool {
+	if method != "" && method != http.MethodPost {
+		return false
+	}
+	return strings.Trim(path, "/") == translate.Path(proto)
+}
+
+// isEmptyReplyJSON reports whether a complete non-streaming HTTP 200 JSON body on an inference
+// endpoint carries no assistant output (empty body, empty content/choices/output with no text,
+// reasoning, or tool calls), so the gateway can retry another candidate before writing to the
+// client (D-122). Returns false on non-JSON or unrecognized payloads.
+func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return true
+	}
+	if trimmed[0] != '{' {
+		return false
+	}
+	switch proto {
+	case wire.Anthropic:
+		var v struct {
+			Content []json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(trimmed, &v) != nil {
+			return false
+		}
+		if len(v.Content) == 0 {
+			return true
+		}
+		for _, raw := range v.Content {
+			var block struct {
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				Thinking string `json:"thinking"`
+			}
+			if json.Unmarshal(raw, &block) != nil {
+				return false
+			}
+			switch block.Type {
+			case "text":
+				if strings.TrimSpace(block.Text) != "" {
+					return false
+				}
+			case "thinking":
+				if strings.TrimSpace(block.Thinking) != "" {
+					return false
+				}
+			default:
+				// tool_use, server_tool_use, redacted_thinking, or unknown block: non-empty
+				return false
+			}
+		}
+		return true
+	case wire.Chat:
+		var v struct {
+			Choices []struct {
+				Message struct {
+					Content          json.RawMessage   `json:"content"`
+					ToolCalls        []json.RawMessage `json:"tool_calls"`
+					FunctionCall     json.RawMessage   `json:"function_call"`
+					ReasoningContent string            `json:"reasoning_content"`
+					Reasoning        string            `json:"reasoning"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal(trimmed, &v) != nil {
+			return false
+		}
+		if len(v.Choices) == 0 {
+			return true
+		}
+		for _, c := range v.Choices {
+			m := c.Message
+			if len(m.ToolCalls) > 0 || hasJSONValue(m.FunctionCall) ||
+				strings.TrimSpace(m.ReasoningContent) != "" || strings.TrimSpace(m.Reasoning) != "" ||
+				hasNonEmptyContent(m.Content) {
+				return false
+			}
+		}
+		return true
+	case wire.Responses:
+		var v struct {
+			Output     []json.RawMessage `json:"output"`
+			OutputText string            `json:"output_text"`
+		}
+		if json.Unmarshal(trimmed, &v) != nil {
+			return false
+		}
+		if strings.TrimSpace(v.OutputText) != "" {
+			return false
+		}
+		if len(v.Output) == 0 {
+			return true
+		}
+		for _, raw := range v.Output {
+			var item struct {
+				Type    string            `json:"type"`
+				Content []json.RawMessage `json:"content"`
+			}
+			if json.Unmarshal(raw, &item) != nil {
+				return false
+			}
+			if item.Type != "message" {
+				return false
+			}
+			for _, cr := range item.Content {
+				var part struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}
+				if json.Unmarshal(cr, &part) != nil {
+					return false
+				}
+				if part.Type != "output_text" || strings.TrimSpace(part.Text) != "" {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func hasNonEmptyContent(raw json.RawMessage) bool {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		return false
+	}
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		return strings.TrimSpace(s) != ""
+	}
+	var arr []json.RawMessage
+	if json.Unmarshal(b, &arr) == nil {
+		return len(arr) > 0
+	}
+	return true
+}
+
+// isEmptyFirstChatChunk reports whether the very first SSE data payload on a Chat stream already
+// terminates with a non-empty finish_reason while carrying an empty delta (no text, reasoning, or
+// tool calls), indicating an immediate empty reply before first byte (D-122).
+func isEmptyFirstChatChunk(payload []byte) bool {
+	if !bytes.Contains(payload, []byte(`"finish_reason"`)) {
+		return false
+	}
+	var v struct {
+		Choices []struct {
+			Delta struct {
+				Content          json.RawMessage   `json:"content"`
+				ToolCalls        []json.RawMessage `json:"tool_calls"`
+				FunctionCall     json.RawMessage   `json:"function_call"`
+				ReasoningContent string            `json:"reasoning_content"`
+				Reasoning        string            `json:"reasoning"`
+			} `json:"delta"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(payload, &v) != nil || len(v.Choices) == 0 {
+		return false
+	}
+	sawFinish := false
+	for _, c := range v.Choices {
+		if c.FinishReason != "" {
+			sawFinish = true
+		}
+		d := c.Delta
+		if len(d.ToolCalls) > 0 || hasJSONValue(d.FunctionCall) ||
+			strings.TrimSpace(d.ReasoningContent) != "" || strings.TrimSpace(d.Reasoning) != "" ||
+			hasNonEmptyContent(d.Content) {
+			return false
+		}
+	}
+	return sawFinish
+}
+
 // peekSSEFirstEvent buffers only the first non-comment SSE event (or bare JSON error line) up to
-// maxErrorBody bytes so that a pseudo-200 stream whose very first event is an error can be caught
-// before any byte is written to the client (Wrote: false), allowing route.Dispatch to fail over.
-// Normal streams flush the buffered bytes immediately via io.MultiReader.
-func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, readErr error) {
+// maxErrorBody bytes so that a pseudo-200 stream whose very first event is an error, or an
+// immediate empty stream (0 events, bare [DONE], bare message_stop, or immediate empty finish),
+// can be caught before any byte is written to the client (Wrote: false), allowing route.Dispatch
+// to fail over (D-122). Normal streams flush the buffered bytes immediately via io.MultiReader.
+func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, empty bool, readErr error) {
 	br := bufio.NewReaderSize(r, 4096)
 	var raw bytes.Buffer
 	var eventName string
@@ -278,16 +459,16 @@ func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, readErr
 				raw.Write(line)
 			}
 			if raw.Len() >= maxErrorBody {
-				return flushPeeked(raw.Bytes(), br), nil, nil
+				return flushPeeked(raw.Bytes(), br), nil, false, nil
 			}
 			// Continue with the assembled full line below by falling through only if we didn't overflow;
 			// since we already wrote the full line to raw, check if we still need to inspect it.
-			return flushPeeked(raw.Bytes(), br), nil, nil
+			return flushPeeked(raw.Bytes(), br), nil, false, nil
 		}
 		if len(line) > 0 {
 			if raw.Len()+len(line) > maxErrorBody {
 				raw.Write(line)
-				return flushPeeked(raw.Bytes(), br), nil, nil
+				return flushPeeked(raw.Bytes(), br), nil, false, nil
 			}
 			raw.Write(line)
 			trimmed := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
@@ -296,21 +477,28 @@ func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, readErr
 				if hasData {
 					payload := bytes.TrimSpace(data.Bytes())
 					if isSSEErrorPayload(eventName, payload) {
-						return raw.Bytes(), append([]byte(nil), payload...), nil
+						return raw.Bytes(), append([]byte(nil), payload...), false, nil
 					}
-					return flushPeeked(raw.Bytes(), br), nil, nil
+					if bytes.Equal(payload, []byte("[DONE]")) || isEmptyFirstChatChunk(payload) {
+						return flushPeeked(raw.Bytes(), br), nil, true, nil
+					}
+					return flushPeeked(raw.Bytes(), br), nil, false, nil
 				}
 				eventName = ""
 			case trimmed[0] == ':':
 				// Flush keepalive comments immediately so clients waiting on slow upstreams
 				// (e.g. slot waits) do not hit idle timeouts while peeking.
-				return flushPeeked(raw.Bytes(), br), nil, nil
+				return flushPeeked(raw.Bytes(), br), nil, false, nil
 			case bytes.HasPrefix(trimmed, []byte("event:")):
 				eventName = strings.TrimSpace(string(trimmed[6:]))
+				if eventName == "message_stop" {
+					// Stream terminated immediately before any message_start or content event.
+					return flushPeeked(raw.Bytes(), br), nil, true, nil
+				}
 				if eventName != "" && eventName != "error" && eventName != "response.failed" {
 					// A named non-error SSE event (e.g. message_start, response.created, ping)
 					// cannot be a pseudo-200 error; flush immediately without waiting for its data line.
-					return flushPeeked(raw.Bytes(), br), nil, nil
+					return flushPeeked(raw.Bytes(), br), nil, false, nil
 				}
 			case bytes.HasPrefix(trimmed, []byte("data:")):
 				part := bytes.TrimPrefix(trimmed[5:], []byte(" "))
@@ -322,9 +510,12 @@ func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, readErr
 				// Some relays omit blank separators and send one JSON object per data line.
 				if payload := bytes.TrimSpace(data.Bytes()); bytes.Equal(payload, []byte("[DONE]")) || json.Valid(payload) {
 					if isSSEErrorPayload(eventName, payload) {
-						return raw.Bytes(), append([]byte(nil), payload...), nil
+						return raw.Bytes(), append([]byte(nil), payload...), false, nil
 					}
-					return flushPeeked(raw.Bytes(), br), nil, nil
+					if bytes.Equal(payload, []byte("[DONE]")) || isEmptyFirstChatChunk(payload) {
+						return flushPeeked(raw.Bytes(), br), nil, true, nil
+					}
+					return flushPeeked(raw.Bytes(), br), nil, false, nil
 				}
 			default:
 				// Bare JSON error line without data: prefix (8c733bb36).
@@ -332,7 +523,7 @@ func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, readErr
 					t := bytes.TrimSpace(trimmed)
 					if len(t) > 0 && t[0] == '{' && bytes.Contains(t, []byte(`"error"`)) && json.Valid(t) {
 						if isSSEErrorPayload("error", t) {
-							return raw.Bytes(), append([]byte(nil), t...), nil
+							return raw.Bytes(), append([]byte(nil), t...), false, nil
 						}
 					}
 				}
@@ -341,16 +532,22 @@ func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, readErr
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				if hasData {
-					if payload := bytes.TrimSpace(data.Bytes()); isSSEErrorPayload(eventName, payload) {
-						return raw.Bytes(), append([]byte(nil), payload...), nil
+					payload := bytes.TrimSpace(data.Bytes())
+					if isSSEErrorPayload(eventName, payload) {
+						return raw.Bytes(), append([]byte(nil), payload...), false, nil
 					}
+					if bytes.Equal(payload, []byte("[DONE]")) || isEmptyFirstChatChunk(payload) {
+						return flushPeeked(raw.Bytes(), br), nil, true, nil
+					}
+					return flushPeeked(raw.Bytes(), br), nil, false, nil
 				}
-				return flushPeeked(raw.Bytes(), br), nil, nil
+				// Immediate EOF with zero events / only whitespace.
+				return flushPeeked(raw.Bytes(), br), nil, len(bytes.TrimSpace(raw.Bytes())) == 0, nil
 			}
-			return raw.Bytes(), nil, err
+			return raw.Bytes(), nil, false, err
 		}
 	}
-	return flushPeeked(raw.Bytes(), br), nil, nil
+	return flushPeeked(raw.Bytes(), br), nil, false, nil
 }
 
 func flushPeeked(raw []byte, br *bufio.Reader) []byte {
@@ -519,6 +716,8 @@ func WriteError(w http.ResponseWriter, proto wire.Protocol, err error) {
 		code, msg, status = errs.CodeInvalidArgument, "the model gateway does not support this request", http.StatusNotImplemented
 	case modelgateway.ErrorUpstreamUnreachable:
 		fallback = http.StatusGatewayTimeout
+	case modelgateway.ErrorLoopDetected:
+		code, msg, status = errs.CodeUnavailable, loopDetectedMessage, http.StatusBadGateway
 	case modelgateway.ErrorInternal:
 		code, msg, fallback = errs.CodeInternal, "the model gateway failed", http.StatusInternalServerError
 	}

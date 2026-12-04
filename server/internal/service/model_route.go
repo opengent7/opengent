@@ -105,6 +105,12 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	if err != nil {
 		return out, err
 	}
+	// 租户安全策略（D-122 loop_guard 等）：每次请求读取，修改立即生效
+	policy, err := loadSecurityPolicy(ctx, q, tid)
+	if err != nil {
+		return out, err
+	}
+	out.LoopGuard = policy.ModelGatewayLoopGuard
 	usable := map[string]sqlc.ListModelRouteProvidersRow{}
 	skipped := map[string]gateway.SkippedMember{}
 	for _, p := range providers {

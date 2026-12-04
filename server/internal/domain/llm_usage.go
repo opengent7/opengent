@@ -39,6 +39,8 @@ const (
 	// LLMErrorPluginDisabled：路由组的成员都因插件对租户不可用（租户未启用或平台禁止）被跳过，请求被拒绝（status=denied），
 	// 不调用上游、没有尝试记录。
 	LLMErrorPluginDisabled = "plugin_disabled"
+	// LLMErrorLoopDetected：租户开启 model_gateway_loop_guard 后检测到模型回复陷入死循环，网关主动中止回复（D-122）。
+	LLMErrorLoopDetected = "loop_detected"
 )
 
 // 模型请求的协议路径类别：只按路径归类，不记录完整路径（路径中可能带有资源 ID）。
@@ -93,7 +95,7 @@ var (
 	llmStatuses     = []string{LLMStatusSucceeded, LLMStatusFailed, LLMStatusDenied, LLMStatusAborted}
 	llmErrorClasses = []string{
 		LLMErrorNone, LLMErrorDenied, LLMErrorBadRequest, LLMErrorUpstreamHTTP, LLMErrorUpstreamUnreachable,
-		LLMErrorUpstreamStream, LLMErrorClientAborted, LLMErrorInternal, LLMErrorPluginDisabled,
+		LLMErrorUpstreamStream, LLMErrorClientAborted, LLMErrorInternal, LLMErrorPluginDisabled, LLMErrorLoopDetected,
 	}
 	llmMethods = []string{
 		"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS",

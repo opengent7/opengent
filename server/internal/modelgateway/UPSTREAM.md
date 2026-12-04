@@ -1,7 +1,7 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-12-04（Phase 1 上游同步与 D-122 边界；此前 2026-11-04 上游同步）
+> 最后核对：2026-12-04（Phase 1 + Phase 2 上游同步与 D-122 边界；此前 2026-11-04 上游同步）
 > 关联代码：server/internal/modelgateway/
 
 `server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/archive/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单与迭代边界见 D-076、D-078、D-122。
@@ -41,10 +41,17 @@
 | `route/group.go` | `internal/provider/group.go` 的成员展开 | 成员来自已发布版本，账户来自 `model_gateway_accounts`；不迁 `groupmatch.go` / `grouprule.go` |
 | `translate/session.go` | `internal/gateway/gateway.go` 的 `conversationID` | 只返回第一条用户消息的 SHA-256 摘要；解析失败返回空串，不对整个正文求哈希；去掉 Gemini |
 | `native/compat.go` | `internal/gateway/gateway.go` 的 `withFields` | 只做 §6.3.2 列出的 `model` 改写；新写 Chat 流式补 `stream_options.include_usage` |
+| `loopguard/loopguard.go` | `internal/gateway/loop_guard.go` | 重写（D-122）：默认关闭、按租户开关 `model_gateway_loop_guard` 启用；去掉 `unitCount.text` 与 `loopTrip.units`，仅保留滑动窗口内 64 位 FNV-1a 哈希与整数计数，返回布尔值，不保存、不回显任何回复文本；run-on 周期检测改为 O(n) KMP 前缀函数 |
 
 新写（不含上游代码）：根包 `plugin.go` / `errors.go`（`og-model-gateway-plugin-v1` 契约）、`meter/request.go`（`ReadRequestMeta`）、`native/errors.go`（上游错误分类与 `WriteError`）、`wire/wire_test.go`、`meter/meter_test.go`、`translate/translate_test.go`、`native/native_test.go`、`route/route_test.go`、`translate/session_test.go`、`translate/effort.go` / `translate/effort_test.go`（按模型家族限定推理强度，`buildAnthropic` / `buildChat` / `buildResponses` 经它取值，替换上游的 `noXhigh` 与按模型转发原值）、`testdata/*.sse`（无真实凭据的夹具，白名单之外的内容带 `SECRET_` 标记）。
 
 迁入的每个文件头都注明上游路径与提交号。同步上游时按本表逐文件比对，不整包覆盖。
+
+## 2026-12-04 Phase 2 能力落地（D-122）
+
+- **首字节前空回复重试**：在推理端点（`v1/messages`、`v1/chat/completions`、`v1/responses`，排除 `count_tokens` 等非推理路径）识别 HTTP 200 空非流式 JSON 回复、零字节/裸 `[DONE]`/裸 `message_stop`/首块空 `finish_reason` SSE 回复以及非流式跨协议翻译后无文本无工具调用的空回复，以 `Wrote: false` + 可切换错误 `upstream_http` 返回给 `route.Dispatch` 切换候选。
+- **回复死循环检测（`loop_guard`）**：改形重写自上游 `loop_guard.go`，默认关闭（租户安全策略 `model_gateway_loop_guard`）；仅在内存中保留哈希计数，不保留任何回复片段。触发时立即取消上游请求、向客户端写固定错误事件，保留截断前已消耗 Token 的部分计量（`usage_status = partial`），请求与尝试错误分类记为 `loop_detected`（新增迁移与 Admin Web 展示/开关），并附代码/表格/日志零误报回归测试与 `FuzzLoopGuard`。
+- **D-076 新白名单元数据入账**：自有内核在未声明自定义 `TraceHeader` 或缺失时自动采集上游响应头 `request-id` / `x-request-id`（经 `CleanTraceID` 清理入 `llm_attempts.backend_trace_id`）；`meter.Usage` 采集 `usage.server_tool_use.web_search_requests` 并进入 `llm_usage_events`、`llm_attempt_usage_events`、`llm_usage_hourly` 与用量查询 API。
 
 ## 2026-12-04 Phase 1 同步评估（f0b99745ed05..588ad98b8aa4）
 
