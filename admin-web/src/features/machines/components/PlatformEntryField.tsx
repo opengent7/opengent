@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import { HelpTip } from "~/components/HelpTip";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 
@@ -31,7 +32,10 @@ export function PlatformEntryField({
   const { t } = useTranslation("machines");
   return (
     <Field>
-      <FieldLabel>{t("sandbox.platformEntry")}</FieldLabel>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel>{t("sandbox.platformEntry")}</FieldLabel>
+        <HelpTip content={t(`sandbox.platformEntryHelp.${value}`)} />
+      </div>
       <ToggleGroup
         variant="outline"
         size="sm"
@@ -47,7 +51,6 @@ export function PlatformEntryField({
           {t("sandbox.platformEntries.relay")}
         </ToggleGroupItem>
       </ToggleGroup>
-      <FieldDescription>{t(`sandbox.platformEntryHelp.${value}`)}</FieldDescription>
       {locked ? (
         <FieldDescription>{t("sandbox.platformEntryLocked")}</FieldDescription>
       ) : !relayAvailable ? (

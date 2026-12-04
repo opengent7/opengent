@@ -96,7 +96,8 @@
     "back": "Back",
     "next": "Next",
     "confirm": "Confirm",
-    "continue": "Continue"
+    "continue": "Continue",
+    "helpTip": "More info"
   },
   "table": {
     "columns": "Columns",

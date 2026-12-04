@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vite-plus/test";
 
@@ -68,7 +68,8 @@ it("sends the optional Daytona region and no options for existing drivers", () =
   expect(sandboxBody(osb).options).toBeUndefined();
 });
 
-it("sends the optional E2B session limit and explains the default by hosting (item 136)", () => {
+it("sends the optional E2B session limit and explains the default by hosting (item 136)", async () => {
+  const user = userEvent.setup();
   const e2b = {
     ...emptySandboxInput,
     driver: "e2b" as const,
@@ -96,9 +97,14 @@ it("sends the optional E2B session limit and explains the default by hosting (it
   const { rerender } = render(
     <SandboxTargetFields drivers={drivers} relayAvailable value={e2b} onChange={() => {}} />,
   );
-  expect(screen.getByLabelText(i18n.t("machines:sandbox.options.session_cap"))).toBeVisible();
+  const sessionCapInput = screen.getByLabelText(i18n.t("machines:sandbox.options.session_cap"));
+  expect(sessionCapInput).toBeVisible();
+  const sessionCapField = sessionCapInput.closest('[data-slot="field"]') as HTMLElement;
+  await user.click(
+    within(sessionCapField).getByRole("button", { name: i18n.t("common:actions.helpTip") }),
+  );
   expect(
-    screen.getByText(i18n.t("machines:sandbox.options.sessionCapHelp.selfHosted")),
+    await screen.findByText(i18n.t("machines:sandbox.options.sessionCapHelp.selfHosted")),
   ).toBeVisible();
   rerender(
     <SandboxTargetFields
@@ -108,7 +114,9 @@ it("sends the optional E2B session limit and explains the default by hosting (it
       onChange={() => {}}
     />,
   );
-  expect(screen.getByText(i18n.t("machines:sandbox.options.sessionCapHelp.saas"))).toBeVisible();
+  expect(
+    await screen.findByText(i18n.t("machines:sandbox.options.sessionCapHelp.saas")),
+  ).toBeVisible();
   expect(screen.getByText(i18n.t("machines:sandbox.options.sessionCapInvalid"))).toBeVisible();
   expect(screen.queryByLabelText(i18n.t("machines:sandbox.sandboxUrl"))).toBeNull();
 });
@@ -219,7 +227,15 @@ it("fills the Daytona endpoint and data processor and lists its requirements (M7
       onChange={() => {}}
     />,
   );
-  expect(screen.getByText(i18n.t("machines:sandbox.options.daytonaRequirements"))).toBeVisible();
+  const daytonaRegionField = screen
+    .getByLabelText(i18n.t("machines:sandbox.options.region"))
+    .closest('[data-slot="field"]') as HTMLElement;
+  await user.click(
+    within(daytonaRegionField).getByRole("button", { name: i18n.t("common:actions.helpTip") }),
+  );
+  expect(
+    await screen.findByText(i18n.t("machines:sandbox.options.daytonaRequirements")),
+  ).toBeVisible();
   expect(screen.getByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeVisible();
   expect(
     screen.getByText(

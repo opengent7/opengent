@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -14,13 +15,7 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -96,16 +91,18 @@ function SecretEnvForm({ settings }: SecretEnvFormProps) {
                     setAllowed(c ? [...allowed, name] : allowed.filter((x) => x !== name))
                   }
                 />
-                <FieldContent>
+                <div className="flex items-center gap-1.5">
                   <FieldLabel htmlFor={id} className="font-mono">
                     {name}
                   </FieldLabel>
-                  <FieldDescription>
-                    {name === "T3CODE_CODEX_LAUNCH_ARGS"
-                      ? t("platform:secretEnv.codexLaunchArgsHelp")
-                      : t("platform:secretEnv.genericHelp")}
-                  </FieldDescription>
-                </FieldContent>
+                  <HelpTip
+                    content={
+                      name === "T3CODE_CODEX_LAUNCH_ARGS"
+                        ? t("platform:secretEnv.codexLaunchArgsHelp")
+                        : t("platform:secretEnv.genericHelp")
+                    }
+                  />
+                </div>
               </Field>
             );
           })}

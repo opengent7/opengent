@@ -362,6 +362,13 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (Pro
 		if err != nil {
 			return err
 		}
+		if p.UserID != "" {
+			if _, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
+				TenantID: sc.TenantID, ProjectID: out.ID, UserID: p.UserID, Role: authz.ProjectAdmin,
+			}); err != nil {
+				return err
+			}
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "createProject", ResourceType: "project", ResourceID: out.ID,
 			Params: map[string]any{"slug": in.Slug},

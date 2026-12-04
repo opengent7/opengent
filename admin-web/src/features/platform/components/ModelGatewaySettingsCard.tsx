@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -14,13 +15,7 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -100,19 +95,20 @@ function SettingsForm({ settings }: { settings: Settings }) {
                   checked={value[s.key]}
                   onCheckedChange={(c) => setValue({ ...value, [s.key]: c })}
                 />
-                <FieldContent>
+                <div className="flex items-center gap-1.5">
                   <FieldLabel htmlFor={id}>
                     {t(`gatewaySwitches:platformSettings.${s.label}`)}
                   </FieldLabel>
-                  <FieldDescription>
-                    {t(`gatewaySwitches:platformSettings.${s.label}Help`)}
-                  </FieldDescription>
-                </FieldContent>
+                  <HelpTip content={t(`gatewaySwitches:platformSettings.${s.label}Help`)} />
+                </div>
               </Field>
             );
           })}
           <Field>
-            <FieldLabel>{t("gatewaySwitches:platformSettings.effortRounding")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("gatewaySwitches:platformSettings.effortRounding")}</FieldLabel>
+              <HelpTip content={t("gatewaySwitches:platformSettings.effortRoundingHelp")} />
+            </div>
             <OptionSelect
               label={t("gatewaySwitches:platformSettings.effortRounding")}
               value={value.effort_rounding}
@@ -124,9 +120,6 @@ function SettingsForm({ settings }: { settings: Settings }) {
                 if (v === "up" || v === "down") setValue({ ...value, effort_rounding: v });
               }}
             />
-            <FieldDescription>
-              {t("gatewaySwitches:platformSettings.effortRoundingHelp")}
-            </FieldDescription>
           </Field>
         </FieldGroup>
       </CardContent>

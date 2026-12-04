@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
@@ -16,14 +17,7 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -175,7 +169,10 @@ export function AgentPackageSettingsForm({ settings }: AgentPackageSettingsFormP
         ) : null}
         <FieldGroup>
           <Field>
-            <FieldLabel>{t("platform:agentPackages.cliSource")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("platform:agentPackages.cliSource")}</FieldLabel>
+              <HelpTip content={t(`platform:agentPackages.sourceHelp.${form.cli_source}`)} />
+            </div>
             <OptionSelect
               label={t("platform:agentPackages.cliSource")}
               className="w-72"
@@ -190,9 +187,6 @@ export function AgentPackageSettingsForm({ settings }: AgentPackageSettingsFormP
                 if (nextSource === "package") setAdvancedOpen(true);
               }}
             />
-            <FieldDescription>
-              {t(`platform:agentPackages.sourceHelp.${form.cli_source}`)}
-            </FieldDescription>
           </Field>
           <div>
             <Button
@@ -214,7 +208,12 @@ export function AgentPackageSettingsForm({ settings }: AgentPackageSettingsFormP
           {advancedOpen ? (
             <>
               <Field data-invalid={form.start_wait === "bounded" && !secondsValid}>
-                <FieldLabel>{t("platform:agentPackages.startWait.label")}</FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel>{t("platform:agentPackages.startWait.label")}</FieldLabel>
+                  <HelpTip
+                    content={t(`platform:agentPackages.startWait.help.${form.start_wait}`)}
+                  />
+                </div>
                 <div className="flex items-center gap-2">
                   <OptionSelect
                     label={t("platform:agentPackages.startWait.label")}
@@ -245,9 +244,6 @@ export function AgentPackageSettingsForm({ settings }: AgentPackageSettingsFormP
                     />
                   ) : null}
                 </div>
-                <FieldDescription>
-                  {t(`platform:agentPackages.startWait.help.${form.start_wait}`)}
-                </FieldDescription>
                 {form.start_wait === "bounded" && !secondsValid ? (
                   <FieldError>
                     {t("platform:agentPackages.startWait.invalidSeconds", {
@@ -264,14 +260,12 @@ export function AgentPackageSettingsForm({ settings }: AgentPackageSettingsFormP
                     checked={form[key]}
                     onCheckedChange={(c) => setForm({ ...form, [key]: c })}
                   />
-                  <FieldContent>
+                  <div className="flex items-center gap-1.5">
                     <FieldLabel htmlFor={`agent-packages-${key}`}>
                       {t(`platform:agentPackages.switches.${i18n}.label`)}
                     </FieldLabel>
-                    <FieldDescription>
-                      {t(`platform:agentPackages.switches.${i18n}.help`)}
-                    </FieldDescription>
-                  </FieldContent>
+                    <HelpTip content={t(`platform:agentPackages.switches.${i18n}.help`)} />
+                  </div>
                 </Field>
               ))}
             </>

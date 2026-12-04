@@ -8,6 +8,7 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -19,7 +20,7 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -80,7 +81,10 @@ export function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
       <CardContent>
         <FieldGroup>
           <Field>
-            <FieldLabel>{t("platform:relay.chooser")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("platform:relay.chooser")}</FieldLabel>
+              <HelpTip content={t(`platform:relay.chooserHelp.${chooser}`)} />
+            </div>
             <OptionSelect
               label={t("platform:relay.chooser")}
               value={chooser}
@@ -90,10 +94,12 @@ export function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
               }))}
               onChange={(v) => setChooser(v as RelaySettings["platform_entry_chooser"])}
             />
-            <FieldDescription>{t(`platform:relay.chooserHelp.${chooser}`)}</FieldDescription>
           </Field>
           <Field>
-            <FieldLabel>{t("platform:relay.renewal")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("platform:relay.renewal")}</FieldLabel>
+              <HelpTip content={t(`platform:relay.renewalHelp.${renewal}`)} />
+            </div>
             <OptionSelect
               label={t("platform:relay.renewal")}
               value={renewal}
@@ -103,7 +109,6 @@ export function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
               }))}
               onChange={(v) => setRenewal(v as RelaySettings["cert_renewal"])}
             />
-            <FieldDescription>{t(`platform:relay.renewalHelp.${renewal}`)}</FieldDescription>
           </Field>
         </FieldGroup>
       </CardContent>

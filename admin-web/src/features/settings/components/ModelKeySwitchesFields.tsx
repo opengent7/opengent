@@ -1,10 +1,11 @@
 import type { components } from "@opengent/sdk";
 import { useTranslation } from "react-i18next";
 
+import { HelpTip } from "~/components/HelpTip";
 import {
   Field,
-  FieldContent,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
   FieldLegend,
@@ -76,7 +77,10 @@ export function ModelKeySwitchesFields({
       <FieldDescription>{t("modelKeys.description")}</FieldDescription>
       <FieldGroup>
         <Field>
-          <FieldLabel>{t("modelKeys.issuers")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("modelKeys.issuers")}</FieldLabel>
+            <HelpTip content={t("modelKeys.issuersHelp")} />
+          </div>
           <OptionSelect
             label={t("modelKeys.issuers")}
             value={value.issuers}
@@ -88,7 +92,6 @@ export function ModelKeySwitchesFields({
               if (x === "all_members" || x === "project_admins") onChange({ ...value, issuers: x });
             }}
           />
-          <FieldDescription>{t("modelKeys.issuersHelp")}</FieldDescription>
         </Field>
         <Field orientation="horizontal">
           <Switch
@@ -96,15 +99,18 @@ export function ModelKeySwitchesFields({
             checked={value.projectAdminsLoosen}
             onCheckedChange={(c) => onChange({ ...value, projectAdminsLoosen: c })}
           />
-          <FieldContent>
+          <div className="flex items-center gap-1.5">
             <FieldLabel htmlFor="model-key-project-admins-loosen">
               {t("modelKeys.projectAdminsLoosen")}
             </FieldLabel>
-            <FieldDescription>{t("modelKeys.projectAdminsLoosenHelp")}</FieldDescription>
-          </FieldContent>
+            <HelpTip content={t("modelKeys.projectAdminsLoosenHelp")} />
+          </div>
         </Field>
         <Field data-invalid={!valid || undefined}>
-          <FieldLabel htmlFor="model-key-member-limit">{t("modelKeys.memberLimit")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel htmlFor="model-key-member-limit">{t("modelKeys.memberLimit")}</FieldLabel>
+            <HelpTip content={t("modelKeys.memberLimitHelp")} />
+          </div>
           <Input
             id="model-key-member-limit"
             inputMode="numeric"
@@ -113,9 +119,7 @@ export function ModelKeySwitchesFields({
             aria-invalid={!valid || undefined}
             onChange={(e) => onChange({ ...value, memberLimit: e.target.value.trim() })}
           />
-          <FieldDescription>
-            {valid ? t("modelKeys.memberLimitHelp") : t("modelKeys.memberLimitInvalid")}
-          </FieldDescription>
+          {!valid ? <FieldError>{t("modelKeys.memberLimitInvalid")}</FieldError> : null}
         </Field>
       </FieldGroup>
     </FieldSet>

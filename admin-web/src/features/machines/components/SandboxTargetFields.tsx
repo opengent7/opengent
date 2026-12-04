@@ -1,6 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useTranslation } from "react-i18next";
 
+import { HelpTip } from "~/components/HelpTip";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
@@ -181,7 +182,10 @@ export function SandboxTargetFields({
   return (
     <FieldGroup>
       <Field>
-        <FieldLabel>{t("sandbox.driver")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("sandbox.driver")}</FieldLabel>
+          <HelpTip content={t("sandbox.driverHelp")} />
+        </div>
         <ToggleGroup
           variant="outline"
           size="sm"
@@ -215,7 +219,6 @@ export function SandboxTargetFields({
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <FieldDescription>{t("sandbox.driverHelp")}</FieldDescription>
         {driver?.capabilities.hibernate === "stop" ? (
           <FieldDescription>{t("sandbox.hibernateStopHelp")}</FieldDescription>
         ) : null}
@@ -279,7 +282,10 @@ export function SandboxTargetFields({
       </Field>
       {value.driver === "e2b" && value.hosting !== "saas" ? (
         <Field>
-          <FieldLabel htmlFor="sandbox-url">{t("sandbox.sandboxUrl")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel htmlFor="sandbox-url">{t("sandbox.sandboxUrl")}</FieldLabel>
+            <HelpTip content={t("sandbox.sandboxUrlHelp")} />
+          </div>
           <Input
             id="sandbox-url"
             className="font-mono"
@@ -288,12 +294,22 @@ export function SandboxTargetFields({
             value={value.sandboxUrl}
             onChange={(e) => set({ sandboxUrl: e.target.value.trim() })}
           />
-          <FieldDescription>{t("sandbox.sandboxUrlHelp")}</FieldDescription>
         </Field>
       ) : null}
       {value.driver === "e2b" ? (
         <Field>
-          <FieldLabel htmlFor="sandbox-session-cap">{t("sandbox.options.session_cap")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel htmlFor="sandbox-session-cap">
+              {t("sandbox.options.session_cap")}
+            </FieldLabel>
+            <HelpTip
+              content={t(
+                value.hosting === "saas"
+                  ? "sandbox.options.sessionCapHelp.saas"
+                  : "sandbox.options.sessionCapHelp.selfHosted",
+              )}
+            />
+          </div>
           <Input
             id="sandbox-session-cap"
             className="w-32 font-mono"
@@ -301,13 +317,6 @@ export function SandboxTargetFields({
             value={value.sessionCap}
             onChange={(e) => set({ sessionCap: e.target.value.trim() })}
           />
-          <FieldDescription>
-            {t(
-              value.hosting === "saas"
-                ? "sandbox.options.sessionCapHelp.saas"
-                : "sandbox.options.sessionCapHelp.selfHosted",
-            )}
-          </FieldDescription>
           {value.sessionCap !== "" && !sessionCapPattern.test(value.sessionCap) ? (
             <FieldError>{t("sandbox.options.sessionCapInvalid")}</FieldError>
           ) : null}
@@ -316,7 +325,17 @@ export function SandboxTargetFields({
       {value.driver === "vercel" ? <VercelTargetOptions value={value} onChange={set} /> : null}
       {value.driver === "daytona" ? (
         <Field>
-          <FieldLabel htmlFor="sandbox-platform-region">{t("sandbox.options.region")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel htmlFor="sandbox-platform-region">{t("sandbox.options.region")}</FieldLabel>
+            <HelpTip
+              content={
+                <div className="flex flex-col gap-1.5">
+                  <p>{t("sandbox.options.daytonaHelp")}</p>
+                  <p>{t("sandbox.options.daytonaRequirements")}</p>
+                </div>
+              }
+            />
+          </div>
           <Input
             id="sandbox-platform-region"
             className="font-mono"
@@ -324,13 +343,14 @@ export function SandboxTargetFields({
             value={value.platformRegion}
             onChange={(e) => set({ platformRegion: e.target.value.trim() })}
           />
-          <FieldDescription>{t("sandbox.options.daytonaHelp")}</FieldDescription>
-          <FieldDescription>{t("sandbox.options.daytonaRequirements")}</FieldDescription>
         </Field>
       ) : null}
       {value.driver === "opensandbox" ? (
         <Field>
-          <FieldLabel>{t("sandbox.egressPolicy")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("sandbox.egressPolicy")}</FieldLabel>
+            <HelpTip content={t(`sandbox.egressPolicyHelp.${value.egressPolicy}`)} />
+          </div>
           <ToggleGroup
             variant="outline"
             size="sm"
@@ -346,7 +366,6 @@ export function SandboxTargetFields({
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <FieldDescription>{t(`sandbox.egressPolicyHelp.${value.egressPolicy}`)}</FieldDescription>
         </Field>
       ) : null}
       <PlatformEntryField
@@ -356,7 +375,10 @@ export function SandboxTargetFields({
         onChange={(platformEntry) => set({ platformEntry })}
       />
       <Field>
-        <FieldLabel htmlFor="sandbox-concurrency">{t("sandbox.concurrency")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor="sandbox-concurrency">{t("sandbox.concurrency")}</FieldLabel>
+          <HelpTip content={t("sandbox.concurrencyHelp")} />
+        </div>
         <Input
           id="sandbox-concurrency"
           type="number"
@@ -366,7 +388,6 @@ export function SandboxTargetFields({
           value={value.maxConcurrency}
           onChange={(e) => set({ maxConcurrency: e.target.value })}
         />
-        <FieldDescription>{t("sandbox.concurrencyHelp")}</FieldDescription>
       </Field>
       {value.hosting === "saas" ? (
         <>
