@@ -1,6 +1,6 @@
 // 来源：yetone/magpie internal/gateway 的 translate_stream_test.go、chat_tool_pairing_test.go、split_calls_test.go、
 // anthropic_schema_test.go、stop_context_test.go、tool_strict_test.go、anthropic_ids_test.go、thinking_block_test.go、
-// responses_allowed_tools_test.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
+// responses_allowed_tools_test.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：合并为一个文件并改包名；SSE 写入器换为 wire.SSEWriter，render* 增加时钟参数；去掉 Cursor / Devin /
 // Code Assist 与网页搜索相关的用例与断言（这些路径未迁入）。
 

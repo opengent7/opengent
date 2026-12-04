@@ -77,6 +77,11 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     model_gateway_restart_changes:
       tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT,
     record_backend_cost: tenant.security_policy.record_backend_cost ?? false,
+    model_gateway_loop_guard: tenant.security_policy.model_gateway_loop_guard ?? false,
+    model_gateway_stream_continuation:
+      tenant.security_policy.model_gateway_stream_continuation ?? false,
+    model_gateway_pii_masking: tenant.security_policy.model_gateway_pii_masking ?? false,
+    model_gateway_content_routing: tenant.security_policy.model_gateway_content_routing ?? false,
   });
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
@@ -101,7 +106,13 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
       (tenant.security_policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT) ||
     p.model_gateway_restart_changes !==
       (tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT) ||
-    p.record_backend_cost !== (tenant.security_policy.record_backend_cost ?? false);
+    p.record_backend_cost !== (tenant.security_policy.record_backend_cost ?? false) ||
+    p.model_gateway_loop_guard !== (tenant.security_policy.model_gateway_loop_guard ?? false) ||
+    p.model_gateway_stream_continuation !==
+      (tenant.security_policy.model_gateway_stream_continuation ?? false) ||
+    p.model_gateway_pii_masking !== (tenant.security_policy.model_gateway_pii_masking ?? false) ||
+    p.model_gateway_content_routing !==
+      (tenant.security_policy.model_gateway_content_routing ?? false);
   const switchesValid = galleryURLValid(p);
   const save = useApiMutation({
     mutationFn: () =>
@@ -289,6 +300,58 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
             <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="record-backend-cost">{tSwitch("backendCost.label")}</FieldLabel>
               <HelpTip content={tSwitch("backendCost.help")} />
+            </div>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="model-gateway-loop-guard"
+              checked={p.model_gateway_loop_guard ?? false}
+              onCheckedChange={(c) => setP({ ...p, model_gateway_loop_guard: c })}
+            />
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor="model-gateway-loop-guard">
+                {tSwitch("loopGuard.label")}
+              </FieldLabel>
+              <HelpTip content={tSwitch("loopGuard.help")} />
+            </div>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="model-gateway-stream-continuation"
+              checked={p.model_gateway_stream_continuation ?? false}
+              onCheckedChange={(c) => setP({ ...p, model_gateway_stream_continuation: c })}
+            />
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor="model-gateway-stream-continuation">
+                {tSwitch("streamContinuation.label")}
+              </FieldLabel>
+              <HelpTip content={tSwitch("streamContinuation.help")} />
+            </div>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="model-gateway-pii-masking"
+              checked={p.model_gateway_pii_masking ?? false}
+              onCheckedChange={(c) => setP({ ...p, model_gateway_pii_masking: c })}
+            />
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor="model-gateway-pii-masking">
+                {tSwitch("piiMasking.label")}
+              </FieldLabel>
+              <HelpTip content={tSwitch("piiMasking.help")} />
+            </div>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="model-gateway-content-routing"
+              checked={p.model_gateway_content_routing ?? false}
+              onCheckedChange={(c) => setP({ ...p, model_gateway_content_routing: c })}
+            />
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor="model-gateway-content-routing">
+                {tSwitch("contentRouting.label")}
+              </FieldLabel>
+              <HelpTip content={tSwitch("contentRouting.help")} />
             </div>
           </Field>
           <RuntimeSwitchesFields value={p} onChange={(next) => setP({ ...p, ...next })} />

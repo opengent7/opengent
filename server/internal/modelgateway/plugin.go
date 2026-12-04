@@ -148,6 +148,12 @@ type CallRequest struct {
 	// connector 把它们作为关联头发给外部后端，供崩溃后的对账（plan §4.1 第 5 步）；自有内核不发给供应商。
 	RequestID string
 	AttemptID string
+	// LoopGuard 表示租户开启了模型回复死循环检测（D-122，默认 false）：在内存中只做哈希指纹检测，检测到死循环时立即中止
+	// 上游流并向客户端返回固定错误事件，截断前已消耗的 Token 照常入账。
+	LoopGuard bool
+	// StreamContinuation 表示租户开启了跨协议流中断有界续写（D-122，默认 false）：仅在 translate 流式路径、同账户、
+	// 支持前缀续写的模型且输入 Token 未超限时生效，最多续写 2 次，所有轮次 Token 汇总入账。
+	StreamContinuation bool
 }
 
 // CallResult 是一次调用的终态元数据（不含正文）。

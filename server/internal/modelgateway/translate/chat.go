@@ -1,9 +1,11 @@
-// 来源：yetone/magpie internal/gateway/chat.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），以及
+// 来源：yetone/magpie internal/gateway/chat.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），以及
 // chattidy.go 的 partsText 与 noReasoning。
 // OpenGent 改动（D-078）：只保留跨协议编解码——parseChat、buildChat、pairToolMessages、chatDecoder、chatEncoder、
 // renderChat；去掉 Gemini（thought signature、thinking_config、extra_content）、MiniMax 的 <think> 回写、Cursor /
 // OpenRouter / Command Code 等按客户端或插件的分支与续写（prefill）；chatEncoder 的时间改为注入的 pkg/clock；
-// 解析错误改为固定哨兵错误；错误事件不读取、不回显上游的 error.message。
+// 解析错误改为固定哨兵错误；错误事件不读取、不回显上游的 error.message；合入 4164d7ba7（官方 Moonshot/Kimi 推理回放）、
+// 91dfeb071（后置 system 保持在原轮次）、d74754970（工具调用间 system 后移）、e1d4dca96（<thinking> 块）、
+// 2aea68921（reasoning_text）、7eae1c653（重复 id/name 跨 index 续接）、df26923a1 / cbc9dd7f0 / ab60a229c（用量）。
 
 package translate
 
@@ -13,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"mime"
+	"net"
 	"path"
 	"sort"
 	"strconv"
@@ -40,6 +43,7 @@ type cRequest struct {
 		Role             string          `json:"role"`
 		Content          json.RawMessage `json:"content"`
 		ReasoningContent string          `json:"reasoning_content,omitempty"`
+		ReasoningText    string          `json:"reasoning_text,omitempty"`
 		ToolCalls        []cToolCall     `json:"tool_calls,omitempty"`
 		ToolCallID       string          `json:"tool_call_id,omitempty"`
 	} `json:"messages"`
@@ -89,16 +93,30 @@ func parseChat(body []byte) (*Request, error) {
 		_ = json.Unmarshal(c.Stop, &r.Stop)
 	}
 	var sys []string
+	replied := false
 	for _, m := range c.Messages {
 		switch m.Role {
 		case "system", "developer":
+			if replied {
+				// Keep late system/developer reminders in place so the cached
+				// top-level system prefix is not rewritten every turn (91dfeb071).
+				if t := stringOrText(m.Content); t != "" {
+					r.Messages = append(r.Messages, Message{Role: m.Role, Parts: []Part{{Kind: Text, Text: t}}})
+				}
+				continue
+			}
 			sys = append(sys, stringOrText(m.Content))
 		case "user":
 			r.Messages = append(r.Messages, Message{Role: "user", Parts: chatParts(m.Content)})
 		case "assistant":
+			replied = true
 			msg := Message{Role: "assistant"}
-			if m.ReasoningContent != "" {
-				msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: m.ReasoningContent})
+			think := m.ReasoningContent
+			if think == "" {
+				think = m.ReasoningText
+			}
+			if think != "" {
+				msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: think})
 			}
 			msg.Parts = append(msg.Parts, chatParts(m.Content)...)
 			for _, tc := range m.ToolCalls {
@@ -106,6 +124,7 @@ func parseChat(body []byte) (*Request, error) {
 			}
 			r.Messages = append(r.Messages, msg)
 		case "tool":
+			replied = true
 			out, images := toolOutput(m.Content)
 			r.Messages = append(r.Messages, Message{Role: "user", Parts: []Part{{Kind: ToolResult, CallID: m.ToolCallID, Text: out, Images: images}}})
 		}
@@ -217,7 +236,28 @@ const noReasoning = " "
 // chatReplaysReasoning is whether a Chat upstream wants a turn's reasoning
 // back in reasoning_content: DeepSeek's models wherever they are served (#388).
 func chatReplaysReasoning(host, model string) bool {
-	return strings.Contains(host, "deepseek") || strings.Contains(strings.ToLower(model), "deepseek")
+	return strings.Contains(host, "deepseek") || strings.Contains(strings.ToLower(model), "deepseek") || kimiOfficialHost(host)
+}
+
+// kimiOfficialHost matches the four official Moonshot/Kimi API hosts (4164d7ba7).
+func kimiOfficialHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if name, port, err := net.SplitHostPort(h); err == nil {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+		h = name
+	} else if strings.Contains(h, ":") {
+		return false
+	}
+	h = strings.Trim(h, "[]")
+	switch h {
+	case "api.moonshot.ai", "api.moonshot.cn", "api.kimi.com", "api.kimi.ai":
+		return true
+	default:
+		return false
+	}
 }
 
 // buildChat renders a request for a Chat Completions upstream. host is the
@@ -311,7 +351,11 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 					s, _ := c["text"].(string)
 					b.WriteString(s)
 				}
-				msgs = append(msgs, map[string]any{"role": "user", "content": b.String()})
+				role := "user"
+				if m.Role == "system" || m.Role == "developer" {
+					role = m.Role
+				}
+				msgs = append(msgs, map[string]any{"role": role, "content": b.String()})
 			} else {
 				msgs = append(msgs, map[string]any{"role": "user", "content": content})
 			}
@@ -433,6 +477,7 @@ func pairToolMessages(msgs []map[string]any) []map[string]any {
 	order := map[string]int{}     // a pending call's place among them
 	answered := map[string]bool{} // pending calls a tool message answered
 	var tools []map[string]any    // answers to pending, held for sorting
+	var held []map[string]any     // system/developer messages between calls and their results (d74754970)
 
 	flushTools := func() {
 		if len(tools) == 0 {
@@ -454,6 +499,8 @@ func pairToolMessages(msgs []map[string]any) []map[string]any {
 				})
 			}
 		}
+		out = append(out, held...)
+		held = nil
 		pending, order, answered = nil, map[string]int{}, map[string]bool{}
 	}
 	// toolAsUser turns a tool message that answers no pending call into a
@@ -504,6 +551,14 @@ func pairToolMessages(msgs []map[string]any) []map[string]any {
 			}
 			answered[id] = true
 			tools = append(tools, m)
+		case "system", "developer":
+			if len(pending) > 0 {
+				// System/developer message between calls and their tool results
+				// moves after the tool results (d74754970).
+				held = append(held, m)
+				continue
+			}
+			out = append(out, m)
 		default:
 			flushPending()
 			out = append(out, m)
@@ -545,16 +600,18 @@ type cUsage struct {
 	} `json:"completion_tokens_details,omitempty"`
 	PromptCacheHitTokens     int `json:"prompt_cache_hit_tokens"`
 	CachedTokens             int `json:"cached_tokens"`
+	NumCachedTokens          int `json:"num_cached_tokens"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	ReasoningTokens          int `json:"reasoning_tokens"`
 }
 
-func (u cUsage) usage() Usage {
+func (u cUsage) counted() (Usage, bool) {
 	out := Usage{Output: u.CompletionTokens}
 	if d := u.PromptTokensDetails; d != nil {
 		out.CacheRead, out.CacheWrite = d.CachedTokens, d.CacheWriteTokens
 	}
-	for _, n := range []int{u.PromptCacheHitTokens, u.CachedTokens} {
+	for _, n := range []int{u.PromptCacheHitTokens, u.CachedTokens, u.NumCachedTokens} {
 		if out.CacheRead == 0 {
 			out.CacheRead = n
 		}
@@ -571,7 +628,18 @@ func (u cUsage) usage() Usage {
 	if u.CompletionTokensDetails != nil {
 		out.Reasoning = u.CompletionTokensDetails.ReasoningTokens
 	}
-	return out
+	if out.Reasoning == 0 && u.ReasoningTokens > 0 {
+		out.Reasoning = u.ReasoningTokens
+	}
+	return out, whole
+}
+
+func (u cUsage) streamed(p *promptCount) Usage {
+	out, whole := u.counted()
+	if !whole {
+		return out
+	}
+	return p.fit(out, u.PromptTokens)
 }
 
 func (u Usage) chat() map[string]any {
@@ -586,10 +654,12 @@ func (u Usage) chat() map[string]any {
 // chatDecoder turns a Chat Completions stream into events. Tool calls come
 // as indexed fragments; it tracks which one is open.
 type chatDecoder struct {
-	started bool
-	tool    int    // index of the open tool call, -1 for none
-	toolID  string // id of the open tool call, as some relays repeat it on every fragment
-	choice  string // index of the first choice seen; an empty string means none yet
+	started  bool
+	tool     int    // index of the open tool call, -1 for none
+	toolID   string // id of the open tool call, as some relays repeat it on every fragment
+	toolName string // name of the open tool call (7eae1c653)
+	choice   string // index of the first choice seen; an empty string means none yet
+	prompt   promptCount
 	// Open models served without a reasoning parser (and MiniMax's Chat API,
 	// #1267) give their thinking in the text as a leading <think>…</think>:
 	// lead holds the text while it could still be such a tag's start,
@@ -600,16 +670,18 @@ type chatDecoder struct {
 	past         bool // the reply's text has begun; no tag is looked for now
 }
 
-// thoughtTags are the tags a leading block of thinking comes between in a
-// Chat reply's text, by its opening tag.
-var thoughtTags = map[string]string{"<thought>": "</thought>", "<think>": "</think>"}
+const leadSpace = " \t\r\n"
 
-// text sends a piece of the reply's text, a leading <thought> or <think>
+// thoughtTags are the tags a leading block of thinking comes between in a
+// Chat reply's text, by its opening tag (e1d4dca96 adds <thinking>).
+var thoughtTags = map[string]string{"<thought>": "</thought>", "<thinking>": "</thinking>", "<think>": "</think>"}
+
+// text sends a piece of the reply's text, a leading <thought>, <thinking> or <think>
 // block of it as thinking.
 func (d *chatDecoder) text(s string, emit func(Event)) {
 	if !d.past && !d.thought {
 		d.lead += s
-		lead := strings.TrimLeft(d.lead, " \n")
+		lead := strings.TrimLeft(d.lead, leadSpace)
 		for open := range thoughtTags {
 			if len(lead) < len(open) && strings.HasPrefix(open, lead) {
 				return
@@ -687,6 +759,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 				Content          json.RawMessage `json:"content"`
 				ReasoningContent string          `json:"reasoning_content"`
 				Reasoning        string          `json:"reasoning"`
+				ReasoningText    string          `json:"reasoning_text"`
 				ToolCalls        []cToolCall     `json:"tool_calls"`
 			} `json:"delta"`
 			FinishReason string `json:"finish_reason"`
@@ -722,6 +795,9 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		if t == "" {
 			t = c.Delta.Reasoning
 		}
+		if t == "" {
+			t = c.Delta.ReasoningText
+		}
 		// Mistral's content may be typed parts, its thinking among them (#483)
 		var content string
 		if txt, think, ok := partsText(c.Delta.Content); ok {
@@ -744,11 +820,13 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 			if tc.Index != nil {
 				idx = *tc.Index
 			}
-			// A delta carrying the id the open call already goes by, or one
-			// more fragment of the open index, continues that call; only a
-			// new id or a new index starts the next one.
-			if idx != d.tool || (tc.ID != "" && tc.ID != d.toolID) {
-				d.tool, d.toolID = idx, tc.ID
+			// A delta repeating the currently open call's id and name at a new
+			// index continues that same call (7eae1c653); otherwise a new id or
+			// a new index starts the next one.
+			if d.tool >= 0 && idx != d.tool && tc.ID != "" && tc.ID == d.toolID && tc.Function.Name == d.toolName {
+				d.tool = idx
+			} else if idx != d.tool || (tc.ID != "" && tc.ID != d.toolID) {
+				d.tool, d.toolID, d.toolName = idx, tc.ID, tc.Function.Name
 				emit(Event{Kind: KToolStart, ID: tc.ID, Name: tc.Function.Name})
 			}
 			if tc.Function.Arguments != "" {
@@ -761,7 +839,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		}
 	}
 	if ch.Usage != nil && (ch.Usage.PromptTokens > 0 || ch.Usage.CompletionTokens > 0) {
-		emit(Event{Kind: KUsage, Usage: ch.Usage.usage()})
+		emit(Event{Kind: KUsage, Usage: ch.Usage.streamed(&d.prompt)})
 	}
 	return nil
 }
@@ -937,7 +1015,7 @@ func (e *chatEncoder) event(ev Event) {
 		}
 	case KError:
 		// OpenGent's own fixed text: the upstream's error is not passed on (D-078)
-		e.w.Event("", map[string]any{"error": map[string]any{"message": failedText, "type": "api_error"}})
+		e.w.Event("", map[string]any{"error": map[string]any{"message": errorEventText(ev), "type": "api_error"}})
 	}
 	e.col.add(ev)
 }

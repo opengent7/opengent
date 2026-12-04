@@ -2559,6 +2559,7 @@ const (
 	LlmUsageRequestErrorClassClientAborted       LlmUsageRequestErrorClass = "client_aborted"
 	LlmUsageRequestErrorClassDenied              LlmUsageRequestErrorClass = "denied"
 	LlmUsageRequestErrorClassInternal            LlmUsageRequestErrorClass = "internal"
+	LlmUsageRequestErrorClassLoopDetected        LlmUsageRequestErrorClass = "loop_detected"
 	LlmUsageRequestErrorClassNone                LlmUsageRequestErrorClass = "none"
 	LlmUsageRequestErrorClassPluginDisabled      LlmUsageRequestErrorClass = "plugin_disabled"
 	LlmUsageRequestErrorClassUpstreamHttp        LlmUsageRequestErrorClass = "upstream_http"
@@ -2576,6 +2577,8 @@ func (e LlmUsageRequestErrorClass) Valid() bool {
 	case LlmUsageRequestErrorClassDenied:
 		return true
 	case LlmUsageRequestErrorClassInternal:
+		return true
+	case LlmUsageRequestErrorClassLoopDetected:
 		return true
 	case LlmUsageRequestErrorClassNone:
 		return true
@@ -4575,6 +4578,57 @@ func (e ModelProviderType) Valid() bool {
 	case ModelProviderTypeAnthropic:
 		return true
 	case ModelProviderTypeOpenai:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteContentRuleReasoningEffort.
+const (
+	ModelRouteContentRuleReasoningEffortEmpty  ModelRouteContentRuleReasoningEffort = ""
+	ModelRouteContentRuleReasoningEffortHigh   ModelRouteContentRuleReasoningEffort = "high"
+	ModelRouteContentRuleReasoningEffortLow    ModelRouteContentRuleReasoningEffort = "low"
+	ModelRouteContentRuleReasoningEffortMax    ModelRouteContentRuleReasoningEffort = "max"
+	ModelRouteContentRuleReasoningEffortMedium ModelRouteContentRuleReasoningEffort = "medium"
+	ModelRouteContentRuleReasoningEffortNone   ModelRouteContentRuleReasoningEffort = "none"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteContentRuleReasoningEffort enum.
+func (e ModelRouteContentRuleReasoningEffort) Valid() bool {
+	switch e {
+	case ModelRouteContentRuleReasoningEffortEmpty:
+		return true
+	case ModelRouteContentRuleReasoningEffortHigh:
+		return true
+	case ModelRouteContentRuleReasoningEffortLow:
+		return true
+	case ModelRouteContentRuleReasoningEffortMax:
+		return true
+	case ModelRouteContentRuleReasoningEffortMedium:
+		return true
+	case ModelRouteContentRuleReasoningEffortNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteDecisionModelProtocol.
+const (
+	ModelRouteDecisionModelProtocolAnthropic ModelRouteDecisionModelProtocol = "anthropic"
+	ModelRouteDecisionModelProtocolChat      ModelRouteDecisionModelProtocol = "chat"
+	ModelRouteDecisionModelProtocolResponses ModelRouteDecisionModelProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteDecisionModelProtocol enum.
+func (e ModelRouteDecisionModelProtocol) Valid() bool {
+	switch e {
+	case ModelRouteDecisionModelProtocolAnthropic:
+		return true
+	case ModelRouteDecisionModelProtocolChat:
+		return true
+	case ModelRouteDecisionModelProtocolResponses:
 		return true
 	default:
 		return false
@@ -9617,11 +9671,14 @@ type CreateModelProviderRequestType string
 
 // CreateModelRouteGroupRequest defines model for CreateModelRouteGroupRequest.
 type CreateModelRouteGroupRequest struct {
-	AllowedProjectIds *[]string                `json:"allowed_project_ids,omitempty"`
-	Description       *string                  `json:"description,omitempty"`
-	Members           *[]ModelRouteMemberInput `json:"members,omitempty"`
-	ModelSlug         string                   `json:"model_slug"`
-	Name              string                   `json:"name"`
+	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+
+	// ContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
+	ContentRouting *ModelRouteContentRouting `json:"content_routing,omitempty"`
+	Description    *string                   `json:"description,omitempty"`
+	Members        *[]ModelRouteMemberInput  `json:"members,omitempty"`
+	ModelSlug      string                    `json:"model_slug"`
+	Name           string                    `json:"name"`
 
 	// Strategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
 	Strategy *CreateModelRouteGroupRequestStrategy `json:"strategy,omitempty"`
@@ -11451,6 +11508,9 @@ type LlmFailoverUsage struct {
 
 	// UsageReportedCount 其中报告了用量的尝试数；为 0 时 Token 省略（未知，不是 0）
 	UsageReportedCount int64 `json:"usage_reported_count"`
+
+	// WebSearchRequests 被替换尝试的上游原生服务端网页搜索请求次数合计；为 0 或未报告时省略
+	WebSearchRequests *int64 `json:"web_search_requests,omitempty"`
 }
 
 // LlmUsageCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
@@ -11491,6 +11551,9 @@ type LlmUsageMetrics struct {
 	// RequestCount 业务请求数（按请求终态计，失败切换不重复计数）
 	RequestCount       int64 `json:"request_count"`
 	UsageReportedCount int64 `json:"usage_reported_count"`
+
+	// WebSearchRequests 上游原生服务端网页搜索请求次数合计（D-076 / D-122，来自 `usage.server_tool_use.web_search_requests`）
+	WebSearchRequests *int64 `json:"web_search_requests,omitempty"`
 }
 
 // LlmUsageOverview defines model for LlmUsageOverview.
@@ -11614,6 +11677,9 @@ type LlmUsageRequest struct {
 	TokensPerSecond *float64                   `json:"tokens_per_second,omitempty"`
 	UsageStatus     LlmUsageRequestUsageStatus `json:"usage_status"`
 	UserId          string                     `json:"user_id"`
+
+	// WebSearchRequests 上游原生服务端网页搜索请求次数（D-076 / D-122）；没有报告或为 0 时省略
+	WebSearchRequests *int64 `json:"web_search_requests,omitempty"`
 }
 
 // LlmUsageRequestApp 调用方 Agent，由客户端协议推断（平台不读取请求头与正文）：anthropic → Claude Code，responses → Codex，
@@ -13192,12 +13258,53 @@ type ModelProviderSettingsUpdate struct {
 	AutoTest bool `json:"auto_test"`
 }
 
+// ModelRouteContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
+type ModelRouteContentRouting struct {
+	// DecisionModel 可选的决策模型配置（D-122）：限定本租户已授权给该项目的自有原生连接（排除外部后端），决策调用独立记账、不落盘回合判定。
+	DecisionModel *ModelRouteDecisionModel `json:"decision_model,omitempty"`
+	Rules         *[]ModelRouteContentRule `json:"rules,omitempty"`
+}
+
+// ModelRouteContentRule 规则意图路由条目（D-122）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
+type ModelRouteContentRule struct {
+	HasImages         *bool                                 `json:"has_images,omitempty"`
+	HasTools          *bool                                 `json:"has_tools,omitempty"`
+	Keywords          *[]string                             `json:"keywords,omitempty"`
+	MaxMessageChars   *int                                  `json:"max_message_chars,omitempty"`
+	MinMessageChars   *int                                  `json:"min_message_chars,omitempty"`
+	Name              string                                `json:"name"`
+	ReasoningEffort   *ModelRouteContentRuleReasoningEffort `json:"reasoning_effort,omitempty"`
+	TargetMemberIndex int                                   `json:"target_member_index"`
+}
+
+// ModelRouteContentRuleReasoningEffort defines model for ModelRouteContentRule.ReasoningEffort.
+type ModelRouteContentRuleReasoningEffort string
+
+// ModelRouteDecisionModel 可选的决策模型配置（D-122）：限定本租户已授权给该项目的自有原生连接（排除外部后端），决策调用独立记账、不落盘回合判定。
+type ModelRouteDecisionModel struct {
+	BackendModel string `json:"backend_model"`
+
+	// Hints 与成员顺序对应的简短用途提示，供决策模型区分成员定位
+	Hints      *[]string                       `json:"hints,omitempty"`
+	Protocol   ModelRouteDecisionModelProtocol `json:"protocol"`
+	ProviderId string                          `json:"provider_id"`
+
+	// TimeoutMs 单次决策调用超时（毫秒，默认 3000）；超时或失败自动回退到默认路由顺序
+	TimeoutMs *int `json:"timeout_ms,omitempty"`
+}
+
+// ModelRouteDecisionModelProtocol defines model for ModelRouteDecisionModel.Protocol.
+type ModelRouteDecisionModelProtocol string
+
 // ModelRouteGroup defines model for ModelRouteGroup.
 type ModelRouteGroup struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
-	AllowedProjectIds []string  `json:"allowed_project_ids"`
-	CreatedAt         time.Time `json:"created_at"`
-	Description       string    `json:"description"`
+	AllowedProjectIds []string `json:"allowed_project_ids"`
+
+	// ContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
+	ContentRouting *ModelRouteContentRouting `json:"content_routing,omitempty"`
+	CreatedAt      time.Time                 `json:"created_at"`
+	Description    string                    `json:"description"`
 
 	// DraftVersion 草稿版本，每次修改与发布时递增；修改与发布时作为 `expected_version`
 	DraftVersion int64  `json:"draft_version"`
@@ -13270,10 +13377,13 @@ type ModelRouteMemberInputProtocol string
 type ModelRouteRevision struct {
 	// ActiveContinuations 仍在有效期内、绑定到这个发布版本的 Responses continuation 数（第 189 项）：之后带 `previous_response_id` 的请求仍按这个版本
 	// 路由。只有计数，不含响应 ID、成员或实例。发布版本的列表与详情返回；发布接口的响应中省略。
-	ActiveContinuations *int64             `json:"active_continuations,omitempty"`
-	Id                  string             `json:"id"`
-	Members             []ModelRouteMember `json:"members"`
-	PublishedAt         time.Time          `json:"published_at"`
+	ActiveContinuations *int64 `json:"active_continuations,omitempty"`
+
+	// ContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
+	ContentRouting *ModelRouteContentRouting `json:"content_routing,omitempty"`
+	Id             string                    `json:"id"`
+	Members        []ModelRouteMember        `json:"members"`
+	PublishedAt    time.Time                 `json:"published_at"`
 
 	// PublishedBy 发布者；用户已删除时为空
 	PublishedBy  string `json:"published_by"`
@@ -15724,6 +15834,22 @@ type TenantSecurityPolicy struct {
 	InstanceModelGateway *bool                               `json:"instance_model_gateway,omitempty"`
 	MinSandboxLevel      TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
 
+	// ModelGatewayContentRouting 模型网关内容路由与决策模型开关（D-122，默认 false）。开启后，已发布路由组中配置的规则意图路由（按工具/图片/消息长度/关键词选择成员与推理强度）
+	// 与可选的自有连接决策模型（仅允许本租户已授权给该项目的原生连接，排除第三方外部服务，决策调用独立记账，不持久化回合判定）生效。
+	// 启用按回合内容路由的路由组与 D-085 有状态 continuation 互斥。省略时保持当前值；下一个请求即生效。
+	ModelGatewayContentRouting *bool `json:"model_gateway_content_routing,omitempty"`
+
+	// ModelGatewayLoopGuard 模型网关死循环检测开关（D-122，默认 false）。开启后，模型网关对流式与翻译路径的回复在内存中做无状态指纹检测：当模型反复输出
+	// 高度重复的文本或推理片段（死循环）时，立即中止上游请求并向客户端返回固定错误事件，同时正常保留截断前已消耗的 Token 计量，
+	// 请求错误分类记为 `loop_detected`。检测只保留滑动窗口内的哈希计数，不保存、不回显、不记录任何回复正文。省略时保持当前值；下一个请求即生效。
+	ModelGatewayLoopGuard *bool `json:"model_gateway_loop_guard,omitempty"`
+
+	// ModelGatewayPiiMasking 模型网关纯内存规则 PII 脱敏回填开关（D-122，默认 false）。开启后，网关仅使用内置确定性规则（不下载模型、不调用外部服务）
+	// 在内存中识别邮箱、中国大陆手机号、18 位身份证号、美国 SSN、信用卡号与常见 API 密钥，使用按租户隔离的纯内存随机密钥 HMAC
+	// 生成稳定占位符（保持缓存前缀、跳过历史 thinking/reasoning 块），并在流式与非流式回复返回客户端时无损回填；
+	// 原文与脱敏计数均不落盘、不进日志与账本。与 D-085 有状态 continuation（`previous_response_id`）互斥。省略时保持当前值；下一个请求即生效。
+	ModelGatewayPiiMasking *bool `json:"model_gateway_pii_masking,omitempty"`
+
 	// ModelGatewayRestartChanges 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
 	// Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
 	// `warn` 另给实例所有者发一次实例警告 `model_restart_required`（每个实例在下一次启动类操作之前只发一次）；`idle_restart` 在实例空闲时
@@ -15732,6 +15858,11 @@ type TenantSecurityPolicy struct {
 	// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。模型供应商模式不受影响。省略时保持当前值；
 	// 修改后由能力同步任务对运行中的实例重新判断。
 	ModelGatewayRestartChanges *TenantSecurityPolicyModelGatewayRestartChanges `json:"model_gateway_restart_changes,omitempty"`
+
+	// ModelGatewayStreamContinuation 模型网关受限流中断续写开关（D-122，默认 false）。仅在跨协议转换的流式路径生效：当上游流在正常输出文本中途断开且未涉及工具调用、
+	// 所用模型支持前缀续写、且输入 Token 未超过预算上限时，网关在同一上游账户内自动以已生成文本作前缀发起至多 2 次续写，
+	// 并把所有轮次的 Token 合并计入账本。省略时保持当前值；下一个请求即生效。
+	ModelGatewayStreamContinuation *bool `json:"model_gateway_stream_continuation,omitempty"`
 
 	// ModelGatewayUnroutedKeys `instance_model_gateway` 开启后，没有可用路由组的协议（待确认第 31 项）：`allow_member_keys`（默认）不算平台托管，成员
 	// 仍可绑定该协议的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 等 env 密钥自行使用；`block_all` 把全部模型变量
@@ -16099,7 +16230,10 @@ type UpdateModelProviderRequestCredentialMode string
 // UpdateModelRouteGroupRequest defines model for UpdateModelRouteGroupRequest.
 type UpdateModelRouteGroupRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
-	Description       *string   `json:"description,omitempty"`
+
+	// ContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
+	ContentRouting *ModelRouteContentRouting `json:"content_routing,omitempty"`
+	Description    *string                   `json:"description,omitempty"`
 
 	// ExpectedVersion 提供时要求等于当前 `draft_version`
 	ExpectedVersion *int64                              `json:"expected_version,omitempty"`

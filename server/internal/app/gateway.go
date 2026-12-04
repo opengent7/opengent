@@ -25,6 +25,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
+	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/objectstore"
@@ -509,6 +510,7 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			// 自有内核与外部 connector（阶段 2：CLIProxyAPI、New API）；外部后端由服务运维方独立部署，connector 只调用其推理 API。
 			Plugins:       plugins,
 			Registry:      route.NewRegistry(route.Options{Clock: clk, StickyTTL: mg.AffinityTTL}),
+			PIIRegistry:   pii.NewRegistry(0),
 			MaxAttempts:   mg.MaxAttempts,
 			AccountLimits: route.Limits{MaxConcurrency: mg.AccountMaxConcurrency, MaxRPM: mg.AccountMaxRPM},
 			// 调用前持久的尝试记录（llm_attempts）：写不进去就不调用上游（503）；控制面的用量汇总周期任务把崩溃留下的

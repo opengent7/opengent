@@ -20,6 +20,7 @@ from ..models.create_model_route_group_request_strategy import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.model_route_content_routing import ModelRouteContentRouting
   from ..models.model_route_member_input import ModelRouteMemberInput
 
 
@@ -41,6 +42,8 @@ class CreateModelRouteGroupRequest:
                 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
             members (Union[Unset, list['ModelRouteMemberInput']]):
             allowed_project_ids (Union[Unset, list[str]]):
+            content_routing (Union[Unset, ModelRouteContentRouting]): 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing`
+                才生效；生效时与 D-085 有状态 continuation 互斥）。
      """
 
     name: str
@@ -49,6 +52,7 @@ class CreateModelRouteGroupRequest:
     strategy: Union[Unset, CreateModelRouteGroupRequestStrategy] = UNSET
     members: Union[Unset, list['ModelRouteMemberInput']] = UNSET
     allowed_project_ids: Union[Unset, list[str]] = UNSET
+    content_routing: Union[Unset, 'ModelRouteContentRouting'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -56,6 +60,7 @@ class CreateModelRouteGroupRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_route_content_routing import ModelRouteContentRouting
         from ..models.model_route_member_input import ModelRouteMemberInput
         name = self.name
 
@@ -83,6 +88,10 @@ class CreateModelRouteGroupRequest:
 
 
 
+        content_routing: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.content_routing, Unset):
+            content_routing = self.content_routing.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -98,6 +107,8 @@ class CreateModelRouteGroupRequest:
             field_dict["members"] = members
         if allowed_project_ids is not UNSET:
             field_dict["allowed_project_ids"] = allowed_project_ids
+        if content_routing is not UNSET:
+            field_dict["content_routing"] = content_routing
 
         return field_dict
 
@@ -105,6 +116,7 @@ class CreateModelRouteGroupRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_route_content_routing import ModelRouteContentRouting
         from ..models.model_route_member_input import ModelRouteMemberInput
         d = dict(src_dict)
         name = d.pop("name")
@@ -136,6 +148,16 @@ class CreateModelRouteGroupRequest:
         allowed_project_ids = cast(list[str], d.pop("allowed_project_ids", UNSET))
 
 
+        _content_routing = d.pop("content_routing", UNSET)
+        content_routing: Union[Unset, ModelRouteContentRouting]
+        if isinstance(_content_routing,  Unset):
+            content_routing = UNSET
+        else:
+            content_routing = ModelRouteContentRouting.from_dict(_content_routing)
+
+
+
+
         create_model_route_group_request = cls(
             name=name,
             model_slug=model_slug,
@@ -143,6 +165,7 @@ class CreateModelRouteGroupRequest:
             strategy=strategy,
             members=members,
             allowed_project_ids=allowed_project_ids,
+            content_routing=content_routing,
         )
 
 

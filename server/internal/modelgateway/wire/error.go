@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/gateway.go 的 writeError / writeJSON@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/gateway.go 的 writeError / writeJSON@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：只写 OpenGent 自己的文案与错误码（errs.Code），不拼接上游错误正文；去掉按上游文案判断"上下文过长"的
 // 改写（tooLong）与 413 的提示；去掉 gemini 格式。
 

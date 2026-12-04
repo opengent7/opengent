@@ -91,11 +91,12 @@ type ModelRequestEvent struct {
 	ServedModel      string
 	BackendRequestID string
 	// UsageStatus 取 domain.LLMUsage*；unknown 时 Token 列为空（不能当作 0）。
-	UsageStatus      string
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
+	UsageStatus       string
+	InputTokens       int64
+	OutputTokens      int64
+	CacheReadTokens   int64
+	CacheWriteTokens  int64
+	WebSearchRequests int64
 	// Price 是最后一条尝试所用目录条目的价格快照（模型网关路径；没有价格或代换路径为 nil）：service 层据此估算费用。
 	Price *ModelPriceSnapshot
 	// FinalAttempt 是模型网关最后一条尝试的结果（llm_attempts，不是 nil 时事件的 attempt_id 指向它）：与终态事件在同一事务
@@ -372,7 +373,7 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 	e.RouteGroupID, e.RevisionID, e.AccountID = g.RouteGroupID, g.RevisionID, g.AccountID
 	e.RequestedModel, e.ServedModel, e.BackendRequestID = g.RequestedModel, g.ServedModel, g.BackendRequestID
 	e.UsageStatus, e.InputTokens, e.OutputTokens = g.UsageStatus, g.InputTokens, g.OutputTokens
-	e.CacheReadTokens, e.CacheWriteTokens = g.CacheReadTokens, g.CacheWriteTokens
+	e.CacheReadTokens, e.CacheWriteTokens, e.WebSearchRequests = g.CacheReadTokens, g.CacheWriteTokens, g.WebSearchRequests
 	if g.ProviderID != "" {
 		e.ProviderID = g.ProviderID
 	}

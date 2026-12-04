@@ -105,6 +105,14 @@ type SecurityPolicy struct {
 	ModelRestartSwitches
 	// BackendCostSwitches 是外部后端实际费用的记录（第 202 项），见 llm_backend_cost.go。
 	BackendCostSwitches
+	// ModelGatewayLoopGuard 开启模型网关回复死循环检测（D-122，默认 false）。
+	ModelGatewayLoopGuard bool `json:"model_gateway_loop_guard"`
+	// ModelGatewayStreamContinuation 开启模型网关跨协议流中断有界续写（D-122，默认 false）。
+	ModelGatewayStreamContinuation bool `json:"model_gateway_stream_continuation"`
+	// ModelGatewayPIIMasking 开启模型网关纯内存规则 PII 脱敏回填（D-122，默认 false；与 D-085 continuation 互斥）。
+	ModelGatewayPIIMasking bool `json:"model_gateway_pii_masking"`
+	// ModelGatewayContentRouting 开启模型网关内容路由与决策模型（D-122，默认 false；与 D-085 continuation 互斥）。
+	ModelGatewayContentRouting bool `json:"model_gateway_content_routing"`
 	// RuntimeSwitches 是实例与 Runtime 的可选行为（产品负责人 2026-10-24），见 policy_switches.go。
 	RuntimeSwitches
 	// SandboxSwitches 是沙箱实例的可选行为（D-084，第 145 项），见 sandbox_switches.go。

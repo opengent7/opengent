@@ -42,7 +42,10 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 		ContinuationModelMismatch:   strPtr(req.Body.ContinuationModelMismatch),
 		ModelGatewayRestartChanges:  strPtr(req.Body.ModelGatewayRestartChanges),
 		HideTenantEgressRules:       req.Body.HideTenantEgressRules, TargetsRequireProjectMembership: req.Body.TargetsRequireProjectMembership,
-		RecordBackendCost: req.Body.RecordBackendCost,
+		RecordBackendCost: req.Body.RecordBackendCost, ModelGatewayLoopGuard: req.Body.ModelGatewayLoopGuard,
+		ModelGatewayStreamContinuation: req.Body.ModelGatewayStreamContinuation,
+		ModelGatewayPIIMasking:         req.Body.ModelGatewayPiiMasking,
+		ModelGatewayContentRouting:     req.Body.ModelGatewayContentRouting,
 	})
 	if err != nil {
 		return nil, err

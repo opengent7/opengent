@@ -1,7 +1,7 @@
 // Package wire 是模型网关（M6 L，D-077）的协议层：协议常量、SSE 读写、请求体大小与读取时限，以及按协议格式写出
 // OpenGent 自己的错误。它不读取请求或响应正文中的任何业务字段；D-076 白名单内的元数据提取只在 modelgateway/meter 中。
 //
-// 来源：Protocol 常量取自 yetone/magpie internal/provider/provider.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie 与
+// 来源：Protocol 常量取自 yetone/magpie internal/provider/provider.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与
 // ../UPSTREAM.md），只保留 chat / responses / anthropic；gemini 暂不开放。
 package wire
 

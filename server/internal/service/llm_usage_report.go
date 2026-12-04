@@ -49,6 +49,7 @@ type LLMUsageMetrics struct {
 	UsageReportedCount                                   int64
 	InputTokens, OutputTokens                            int64
 	CacheReadTokens, CacheWriteTokens                    int64
+	WebSearchRequests                                    int64
 	// LatencyMS 是耗时之和（平均值 = LatencyMS / RequestCount）。
 	LatencyMS int64
 }
@@ -64,6 +65,7 @@ func (m *LLMUsageMetrics) add(r sqlc.LLMUsageReportRow) {
 	m.OutputTokens += r.OutputTokens
 	m.CacheReadTokens += r.CacheReadTokens
 	m.CacheWriteTokens += r.CacheWriteTokens
+	m.WebSearchRequests += r.WebSearchRequests
 	m.LatencyMS += r.LatencyMs
 }
 

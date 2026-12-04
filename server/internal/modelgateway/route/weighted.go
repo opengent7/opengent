@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/weighted.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/weighted.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：包级 wrr 改为租户 State 中按路由组版本的轮转；权重取路由组成员的 weight（上游是 Key 的权重），成员下的
 // 每个账户都按成员权重计；冷却判断改为 State.RestOf。
 

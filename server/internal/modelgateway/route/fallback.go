@@ -1,8 +1,8 @@
 // 来源：yetone/magpie internal/gateway/fallback.go 的首字节之前切换（forward 循环中"回复还没有发出任何字节时换下一个
-// 候选"）与 concurrency.go 的 laneMate 让位@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：重写为独立的 Dispatch：尝试次数由 Host 给出上限（plan §4.4 统一尝试预算）；是否切换只看插件的错误类别
-// （modelgateway.ErrorClass.Retryable）与是否已经写出字节，不用 quotaWords / unservedWords 读错误正文；去掉 fallback 模型、
-// 区域与形状回退、按错误正文改写后重发。
+// 候选"）与 concurrency.go 的 laneMate 让位@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
+// OpenGent 改动：重写为独立的 Dispatch：尝试次数由 Host 给出上限（plan §4.4 统一尝试预算）；是否切换看插件的固定错误类别
+// （modelgateway.ErrorClass.Retryable）、ModelScoped 与是否已经写出字节，不保存/不回显上游错误文本；去掉 fallback 模型、
+// 区域与形状回退。
 
 package route
 
@@ -77,10 +77,11 @@ func (s *State) Dispatch(ctx context.Context, cs []Candidate, budget int, try Tr
 		var e *modelgateway.Error
 		var retry time.Duration
 		status := 0
+		modelScoped := false
 		if errors.As(err, &e) {
-			retry, status = e.RetryAfter, e.StatusCode
+			retry, status, modelScoped = e.RetryAfter, e.StatusCode, e.ModelScoped
 		}
-		s.failedStatus(c, class, status, retry)
+		s.failedWithScope(c, class, status, retry, modelScoped)
 	}
 	return out
 }

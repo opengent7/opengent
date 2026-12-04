@@ -129,6 +129,23 @@ class TenantSecurityPolicy:
                 口径（`cost_source = backend`：原始单位与币种，Sub2API 的 `actual_cost` 与标准费用、New API 的额度点数），对应尝试的目录估算在报表中
                 标为已冲销（不删除）。只对租户管理员可见（`listLlmUsageBackendCosts`），不分摊到成员，不改变成员与项目管理员看到的用量与费用；只在原始
                 记录的 30 天保留期内。关闭后不再同步，已记录的条目保留到 30 天后清理。省略时保持当前值。
+            model_gateway_loop_guard (Union[Unset, bool]): 模型网关死循环检测开关（D-122，默认
+                false）。开启后，模型网关对流式与翻译路径的回复在内存中做无状态指纹检测：当模型反复输出
+                高度重复的文本或推理片段（死循环）时，立即中止上游请求并向客户端返回固定错误事件，同时正常保留截断前已消耗的 Token 计量，
+                请求错误分类记为 `loop_detected`。检测只保留滑动窗口内的哈希计数，不保存、不回显、不记录任何回复正文。省略时保持当前值；下一个请求即生效。
+            model_gateway_stream_continuation (Union[Unset, bool]): 模型网关受限流中断续写开关（D-122，默认
+                false）。仅在跨协议转换的流式路径生效：当上游流在正常输出文本中途断开且未涉及工具调用、
+                所用模型支持前缀续写、且输入 Token 未超过预算上限时，网关在同一上游账户内自动以已生成文本作前缀发起至多 2 次续写，
+                并把所有轮次的 Token 合并计入账本。省略时保持当前值；下一个请求即生效。
+            model_gateway_pii_masking (Union[Unset, bool]): 模型网关纯内存规则 PII 脱敏回填开关（D-122，默认
+                false）。开启后，网关仅使用内置确定性规则（不下载模型、不调用外部服务）
+                在内存中识别邮箱、中国大陆手机号、18 位身份证号、美国 SSN、信用卡号与常见 API 密钥，使用按租户隔离的纯内存随机密钥 HMAC
+                生成稳定占位符（保持缓存前缀、跳过历史 thinking/reasoning 块），并在流式与非流式回复返回客户端时无损回填；
+                原文与脱敏计数均不落盘、不进日志与账本。与 D-085 有状态 continuation（`previous_response_id`）互斥。省略时保持当前值；下一个请求即生效。
+            model_gateway_content_routing (Union[Unset, bool]): 模型网关内容路由与决策模型开关（D-122，默认
+                false）。开启后，已发布路由组中配置的规则意图路由（按工具/图片/消息长度/关键词选择成员与推理强度）
+                与可选的自有连接决策模型（仅允许本租户已授权给该项目的原生连接，排除第三方外部服务，决策调用独立记账，不持久化回合判定）生效。
+                启用按回合内容路由的路由组与 D-085 有状态 continuation 互斥。省略时保持当前值；下一个请求即生效。
             model_gateway_restart_changes (Union[Unset, TenantSecurityPolicyModelGatewayRestartChanges]):
                 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
                 Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
@@ -167,6 +184,10 @@ class TenantSecurityPolicy:
     model_virtual_key_project_admins_loosen: Union[Unset, bool] = UNSET
     continuation_model_mismatch: Union[Unset, TenantSecurityPolicyContinuationModelMismatch] = UNSET
     record_backend_cost: Union[Unset, bool] = UNSET
+    model_gateway_loop_guard: Union[Unset, bool] = UNSET
+    model_gateway_stream_continuation: Union[Unset, bool] = UNSET
+    model_gateway_pii_masking: Union[Unset, bool] = UNSET
+    model_gateway_content_routing: Union[Unset, bool] = UNSET
     model_gateway_restart_changes: Union[Unset, TenantSecurityPolicyModelGatewayRestartChanges] = UNSET
     hide_tenant_egress_rules: Union[Unset, bool] = UNSET
     targets_require_project_membership: Union[Unset, bool] = UNSET
@@ -239,6 +260,14 @@ class TenantSecurityPolicy:
 
         record_backend_cost = self.record_backend_cost
 
+        model_gateway_loop_guard = self.model_gateway_loop_guard
+
+        model_gateway_stream_continuation = self.model_gateway_stream_continuation
+
+        model_gateway_pii_masking = self.model_gateway_pii_masking
+
+        model_gateway_content_routing = self.model_gateway_content_routing
+
         model_gateway_restart_changes: Union[Unset, str] = UNSET
         if not isinstance(self.model_gateway_restart_changes, Unset):
             model_gateway_restart_changes = self.model_gateway_restart_changes.value
@@ -289,6 +318,14 @@ class TenantSecurityPolicy:
             field_dict["continuation_model_mismatch"] = continuation_model_mismatch
         if record_backend_cost is not UNSET:
             field_dict["record_backend_cost"] = record_backend_cost
+        if model_gateway_loop_guard is not UNSET:
+            field_dict["model_gateway_loop_guard"] = model_gateway_loop_guard
+        if model_gateway_stream_continuation is not UNSET:
+            field_dict["model_gateway_stream_continuation"] = model_gateway_stream_continuation
+        if model_gateway_pii_masking is not UNSET:
+            field_dict["model_gateway_pii_masking"] = model_gateway_pii_masking
+        if model_gateway_content_routing is not UNSET:
+            field_dict["model_gateway_content_routing"] = model_gateway_content_routing
         if model_gateway_restart_changes is not UNSET:
             field_dict["model_gateway_restart_changes"] = model_gateway_restart_changes
         if hide_tenant_egress_rules is not UNSET:
@@ -408,6 +445,14 @@ class TenantSecurityPolicy:
 
         record_backend_cost = d.pop("record_backend_cost", UNSET)
 
+        model_gateway_loop_guard = d.pop("model_gateway_loop_guard", UNSET)
+
+        model_gateway_stream_continuation = d.pop("model_gateway_stream_continuation", UNSET)
+
+        model_gateway_pii_masking = d.pop("model_gateway_pii_masking", UNSET)
+
+        model_gateway_content_routing = d.pop("model_gateway_content_routing", UNSET)
+
         _model_gateway_restart_changes = d.pop("model_gateway_restart_changes", UNSET)
         model_gateway_restart_changes: Union[Unset, TenantSecurityPolicyModelGatewayRestartChanges]
         if isinstance(_model_gateway_restart_changes,  Unset):
@@ -442,6 +487,10 @@ class TenantSecurityPolicy:
             model_virtual_key_project_admins_loosen=model_virtual_key_project_admins_loosen,
             continuation_model_mismatch=continuation_model_mismatch,
             record_backend_cost=record_backend_cost,
+            model_gateway_loop_guard=model_gateway_loop_guard,
+            model_gateway_stream_continuation=model_gateway_stream_continuation,
+            model_gateway_pii_masking=model_gateway_pii_masking,
+            model_gateway_content_routing=model_gateway_content_routing,
             model_gateway_restart_changes=model_gateway_restart_changes,
             hide_tenant_egress_rules=hide_tenant_egress_rules,
             targets_require_project_membership=targets_require_project_membership,

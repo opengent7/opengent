@@ -25,6 +25,8 @@ const (
 	ErrorUpstreamUnreachable ErrorClass = "upstream_unreachable"
 	// ErrorUpstreamStream 表示响应已开始但中途中断，或流内出现错误事件。不再切换。
 	ErrorUpstreamStream ErrorClass = "upstream_stream"
+	// ErrorLoopDetected 表示租户开启 loop_guard 后检测到模型回复陷入死循环，网关主动中止流（D-122）。不再切换。
+	ErrorLoopDetected ErrorClass = "loop_detected"
 	// ErrorClientAborted 表示客户端断开或 ctx 取消。
 	ErrorClientAborted ErrorClass = "client_aborted"
 	// ErrorUnsupported 表示插件或上游不具备所需能力（契约要求明确返回，不以空结果伪装成功）。
@@ -61,7 +63,10 @@ type Error struct {
 	StatusCode int
 	// RetryAfter 取自上游的 Retry-After 头；没有时为 0。
 	RetryAfter time.Duration
-	cause      error
+	// ModelScoped 为 true 表示该错误仅针对当前模型（如多模型池中单模型限流/过载/暂不可用），
+	// 调度器只冷却“账户 × 模型”，不影响同一账户下的其他模型（D-122）。
+	ModelScoped bool
+	cause       error
 }
 
 // Error 只输出错误分类与状态码，避免底层错误中的地址、凭据或正文进入日志。

@@ -1,17 +1,17 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-11-04（上游同步；此前 2026-10-24 `translate/effort.go`）
+> 最后核对：2026-12-04（Phase 1 + Phase 2 + Phase 3 上游同步与 D-122 边界；此前 2026-11-04 上游同步）
 > 关联代码：server/internal/modelgateway/
 
-`server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/design/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单见 D-076。
+`server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/archive/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单与迭代边界见 D-076、D-078、D-122。
 
-- 上游固定提交：`f0b99745ed059c3e7da5e21afcbd3d17b17aed46`
-- fork：`opengent7/magpie` 已从其含有自有提交的 `main` 快进到该上游 HEAD 并推送（未强推）；`f8214ec9` 已包含在新 HEAD 中，`native/auth.go` 仍只取其中的单认证头选择，不迁入按 401 正文学习。
+- 上游固定提交：`588ad98b8aa48abc55f40be551b080d777732a10`
+- fork：`opengent7/magpie` 已从 `f0d3f973` 快进到该上游 HEAD 并推送（未强推）；`f8214ec9` 已包含在新 HEAD 中，`native/auth.go` 仍只取其中的单认证头选择，不迁入运行时按 401 正文自动写回。
 
 ## 迁入文件对照
 
-| 本仓库文件 | 上游文件（@f0b99745ed059c3e7da5e21afcbd3d17b17aed46） | 本地修改 |
+| 本仓库文件 | 上游文件（@588ad98b8aa48abc55f40be551b080d777732a10） | 本地修改 |
 | --- | --- | --- |
 | `wire/protocol.go` | `internal/provider/provider.go` 的 `Protocol` 常量 | 只保留 `chat` / `responses` / `anthropic`（`gemini` 暂不开放）；新增 `ParseProtocol` 与 `Protocols` |
 | `wire/sse.go` | `internal/gateway/sse.go` | 导出名称；`sseWriter` 的 `time.Now` 改为注入的 `pkg/clock`；写入错误显式忽略 |
@@ -41,10 +41,45 @@
 | `route/group.go` | `internal/provider/group.go` 的成员展开 | 成员来自已发布版本，账户来自 `model_gateway_accounts`；不迁 `groupmatch.go` / `grouprule.go` |
 | `translate/session.go` | `internal/gateway/gateway.go` 的 `conversationID` | 只返回第一条用户消息的 SHA-256 摘要；解析失败返回空串，不对整个正文求哈希；去掉 Gemini |
 | `native/compat.go` | `internal/gateway/gateway.go` 的 `withFields` | 只做 §6.3.2 列出的 `model` 改写；新写 Chat 流式补 `stream_options.include_usage` |
+| `loopguard/loopguard.go` | `internal/gateway/loop_guard.go` | 重写（D-122）：默认关闭、按租户开关 `model_gateway_loop_guard` 启用；去掉 `unitCount.text` 与 `loopTrip.units`，仅保留滑动窗口内 64 位 FNV-1a 哈希与整数计数，返回布尔值，不保存、不回显任何回复文本；run-on 周期检测改为 O(n) KMP 前缀函数 |
 
 新写（不含上游代码）：根包 `plugin.go` / `errors.go`（`og-model-gateway-plugin-v1` 契约）、`meter/request.go`（`ReadRequestMeta`）、`native/errors.go`（上游错误分类与 `WriteError`）、`wire/wire_test.go`、`meter/meter_test.go`、`translate/translate_test.go`、`native/native_test.go`、`route/route_test.go`、`translate/session_test.go`、`translate/effort.go` / `translate/effort_test.go`（按模型家族限定推理强度，`buildAnthropic` / `buildChat` / `buildResponses` 经它取值，替换上游的 `noXhigh` 与按模型转发原值）、`testdata/*.sse`（无真实凭据的夹具，白名单之外的内容带 `SECRET_` 标记）。
 
 迁入的每个文件头都注明上游路径与提交号。同步上游时按本表逐文件比对，不整包覆盖。
+
+## 2026-12-04 Phase 3 能力落地（D-122）
+
+- **跨协议流中断有界续写（`model_gateway_stream_continuation`，默认关闭）**：在 `translate/continuation.go` 与 `native/native.go` 实现，仅限跨协议 `translate` 流式路径、同一上游账户、模型能力表支持前缀续写（如 Claude 3.x–4.5、DeepSeek、Qwen、Kimi/Moonshot、GLM、MiniMax，排除 `api.openai.com` 与无 prefill 模型）、未出现工具调用、输入 Token 不超过 128k 且最多续写 2 次；自动去重续接边界重复词，并将所有轮次 Token 汇总入账（`meter.Usage.Accumulate`）。
+- **纯内存规则 PII 脱敏回填（`model_gateway_pii_masking`，默认关闭）**：全新实现 `server/internal/modelgateway/pii/`（不迁入上游 ONNX/外部模型与落盘缓存）：仅用确定性规则与校验和（邮箱、中国大陆手机号、ISO 7064 校验的 18 位身份证、美国 SSN、Luhn 校验银行卡、常见 API 密钥）；按 Host 注入的租户隔离有界内存随机密钥 HMAC 生成稳定占位符（保持缓存前缀），跳过历史 `thinking`/`reasoning` 块，流式 SSE 与非流式 JSON 无损回填，不记录脱敏计数；与 D-085 有状态 continuation 互斥。
+- **规则意图路由与自有原生连接决策模型（`model_gateway_content_routing`，默认关闭）**：新增 `server/internal/modelgateway/contentroute/` 与路由组可选 `content_routing` 策略（迁移 `20261204160000_model_gateway_phase3.sql`，随发布版本快照不可变保存）。支持按工具/图片/消息字符长度/关键词选择成员与推理强度，以及可选决策模型（强制校验本租户项目授权的原生连接，排除外部后端；决策调用独立写入账本、超限/异常自动回退、不持久化回合判定）；与 D-085 有状态 continuation 互斥；同步补充 `docs/design/prd-opengent.md` §13.2 数据处理方说明。
+
+## 2026-12-04 Phase 2 能力落地（D-122）
+
+- **首字节前空回复重试**：在推理端点（`v1/messages`、`v1/chat/completions`、`v1/responses`，排除 `count_tokens` 等非推理路径）识别 HTTP 200 空非流式 JSON 回复、零字节/裸 `[DONE]`/裸 `message_stop`/首块空 `finish_reason` SSE 回复以及非流式跨协议翻译后无文本无工具调用的空回复，以 `Wrote: false` + 可切换错误 `upstream_http` 返回给 `route.Dispatch` 切换候选。
+- **回复死循环检测（`loop_guard`）**：改形重写自上游 `loop_guard.go`，默认关闭（租户安全策略 `model_gateway_loop_guard`）；仅在内存中保留哈希计数，不保留任何回复片段。触发时立即取消上游请求、向客户端写固定错误事件，保留截断前已消耗 Token 的部分计量（`usage_status = partial`），请求与尝试错误分类记为 `loop_detected`（新增迁移与 Admin Web 展示/开关），并附代码/表格/日志零误报回归测试与 `FuzzLoopGuard`。
+- **D-076 新白名单元数据入账**：自有内核在未声明自定义 `TraceHeader` 或缺失时自动采集上游响应头 `request-id` / `x-request-id`（经 `CleanTraceID` 清理入 `llm_attempts.backend_trace_id`）；`meter.Usage` 采集 `usage.server_tool_use.web_search_requests` 并进入 `llm_usage_events`、`llm_attempt_usage_events`、`llm_usage_hourly` 与用量查询 API。
+
+## 2026-12-04 Phase 1 同步评估（f0b99745ed05..588ad98b8aa4）
+
+- 上游核对基线从 `f0b99745ed05` 推进到 `588ad98b8aa48abc55f40be551b080d777732a10`（区间 4,347 个提交）；决策边界按 D-122 执行（网关不注入/不代执行工具、不落盘明文）。
+- 保留既有产品决定：`22512cde`（未知失败不冷却）与 `244a21d4`（fenced JSON 去围栏）继续不合入；`rest_probe`（后台多副本独立探测）与运行时 `LearnAuthHeader` 自动写回不合入。
+- 本轮新增核心能力（D-078 / D-122，全部只在单次请求内存中分类，不记录、不保存、不回显上游错误文本）：
+  1. **首字节前伪 200 错误判定**（改形合入 `538026e62` / `e68327b2` / `8c733bb36`）：非流式 200 JSON 错误体与流式 200 首个 SSE 错误事件（含无 `data:` 前缀的裸 JSON 错误行）在向客户端写出任何字节之前识别为固定 `ErrorClass`（含内嵌状态码），返回 `Wrote: false` 供 `route.Dispatch` 切换候选；遇到 `:` 保活注释立即透传，避免长排队时触发客户端空闲超时。
+  2. **按错误正文模式归类与单模型作用域冷却**（改形合入 `f3551387` / `25c36e862` / `4b283e4f2` / `82127a850` / `36b76f775`）：在 `native/errors.go` 内存中以固定模式归类（认证受限、限流/智谱 1308/1310、单模型过载/无可用渠道），`clear(body)` 立即擦除；`route.State` 新增 `account × model` 细粒度冷却与按租户容量上限 `Options.MaxRests`（默认 4096，先清过期再按最早截止淘汰）。
+  3. **单请求自适应 thinking 兼容重试**（改形合入 `be55c4542`）：Anthropic 上游 400 拒绝 `thinking.type=enabled` 且要求 adaptive 时，在本次请求内存中改写为 `{"type":"adaptive","display":"summarized"}` 并按预算映射 `output_config.effort` 重试一次，不保留跨请求学习状态。
+
+| 本地文件 | 上游对照文件 | 提交数 | 已核对到 | 2026-12-04 同步评估 |
+| --- | --- | ---: | --- | --- |
+| `translate/ir.go` | `internal/gateway/ir.go` + `format.go` | 33 / 3 | `588ad98b8aa4` | 合入 `df26923a1`（`promptCount` 避免多 chunk 重复计缓存）。未合入：Claude bridge、OpenCode/Gemini 专用分支、advisor、规则引擎与音频/视频扩展。 |
+| `translate/anthropic.go` | `internal/gateway/anthropic.go` | 31 | `588ad98b8aa4` | 合入 `91e814672`（`blocksCallsLast` 修复工具调用后文字块导致 DeepSeek 400）、`fee33668d` / `7a9c40413`（PDF `document` 与 `text` source 转换）。未合入：plugin/advisor/deferred-tools/Gemini 分支。 |
+| `translate/chat.go` | `internal/gateway/chat.go` + `chattidy.go` | 32 / 11 | `588ad98b8aa4` | 合入 `4164d7ba7`（官方 Moonshot/Kimi 主机工具轮次推理回放）、`91dfeb071`（后置 system 留在原轮次保持缓存前缀）、`d74754970`（工具调用间 system 后移）、`e1d4dca96`（`<thinking>` 块）、`2aea68921`（`reasoning_text`）、`7eae1c653`（重复 call id/name 跨 index 续接）、`df26923a1` / `cbc9dd7f0` / `ab60a229c`（用量）。未合入：Gemini/Devin/OpenCode 专用分支。 |
+| `translate/responses.go` | `internal/gateway/responses.go` | 17 | `588ad98b8aa4` | 合入 `9698622e0`（`joinResponsesToolRuns` 把工具序列中间项后移）、`a0ff869ba`（`searchCallArgs` 归一化 `8.0 -> 8`）、`fee33668d` / `7a9c40413`（PDF `input_file` 转换）。未合入：Codex 私有指令改写、Ultrafast、视频/音频与插件分支。 |
+| `translate/schema.go` | `internal/provider/grok.go` | 2 | `588ad98b8aa4` | 仅 Copilot Gemini / 惰性正则，无需合入。 |
+| `meter/usage.go`、`meter/sniff.go` | `ir.go`、`chat.go`、`sniff.go`、`upstream.go` | 33 / 32 / 4 / 4 | `588ad98b8aa4` | 合入 `df26923a1`（`promptCount`）、`cbc9dd7f0`（`num_cached_tokens`）、`ab60a229c`（顶层 `reasoning_tokens`）、`8c733bb36`（流内裸 JSON 错误行）；修复 `passthrough` 在 `StreamFailed` 时误置 `Complete=true`。 |
+| `wire/sse.go` | `internal/gateway/sse.go` | 2 | `588ad98b8aa4` | 合入 `8c733bb36`（`ReadSSEAlive` 识别无 `data:` 前缀的裸 JSON 错误行，支持多行且受 1 MiB 上限约束）。 |
+| `wire/request_bounds.go` | `internal/gateway/request_bounds.go` + `body_text.go` | 5 | `588ad98b8aa4` | 合入 `0791c91c5`（JSON 请求体中的非法 UTF-8 与孤立 UTF-16 代理项替换为 `U+FFFD`，合法正文零拷贝）。未合入 Codex WS / RFC 9842 增量。 |
+| `native/native.go`、`native/errors.go` | `internal/gateway/gateway.go`、`anthropic.go`、`upstream.go` | — | `588ad98b8aa4` | 改形合入伪 200 判定（JSON + 首事件 SSE）、错误正文模式分类与单模型标记、单请求 adaptive thinking 重试（`be55c4542`）；新增 `FuzzClassifyErrorAndPseudo200` 与 `FuzzPeekSSEFirstEvent` 模糊测试（D-105）。 |
+| `route/route.go`、`routing.go`、`fallback.go`、`affinity.go`、`concurrency.go`、`weighted.go`、`sink.go`、`rpm.go` | 对应 gateway 路由文件 | 83 / 92 / 29 / 4 / 0 / 0 / 0 | `588ad98b8aa4` | 改形合入单模型作用域冷却（`tenant + account + model`）与按租户冷却上限 `MaxRests`；其余上游提交多涉及订阅窗口、本地插件、Gemini、决策路由（P2）与 `rest_probe`（否决），按 D-122 剥离。 |
 
 ## 2026-11-04 同步评估
 

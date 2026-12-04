@@ -97,9 +97,9 @@ func TestSniffChatFixture(t *testing.T) {
 	}
 }
 
-// TestUsageFieldsAreAllowListed 固定 Usage 的字段集合：新增字段意味着白名单变化，需要先追加决策（D-076）。
+// TestUsageFieldsAreAllowListed 固定 Usage 的字段集合：新增字段意味着白名单变化，需要先追加决策（D-076 / D-122）。
 func TestUsageFieldsAreAllowListed(t *testing.T) {
-	allowed := []string{"Input", "Output", "CacheRead", "CacheWrite", "CacheWrite1h", "Reasoning", "Served", "ResponseID", "Stop"}
+	allowed := []string{"Input", "Output", "CacheRead", "CacheWrite", "CacheWrite1h", "Reasoning", "WebSearchRequests", "Served", "ResponseID", "Stop"}
 	for _, typ := range []reflect.Type{reflect.TypeFor[Usage](), reflect.TypeFor[RequestMeta]()} {
 		for f := range typ.Fields() {
 			if !slices.Contains(append(allowed, "Model", "Stream"), f.Name) {
@@ -108,8 +108,8 @@ func TestUsageFieldsAreAllowListed(t *testing.T) {
 		}
 	}
 	for f := range reflect.TypeFor[Sniffer]().Fields() {
-		// 除未完成的行 / 事件缓冲外，Sniffer 只保存白名单值与标志。
-		if !slices.Contains([]string{"proto", "sse", "buf", "data", "over", "u", "served", "ended", "failed", "final", "closing", "metered"}, f.Name) {
+		// 除未完成的行 / 事件缓冲外，Sniffer 只保存白名单值与标志（prompt 只保存三个整型 token 计数）。
+		if !slices.Contains([]string{"proto", "sse", "buf", "data", "over", "u", "prompt", "served", "ended", "failed", "final", "closing", "metered"}, f.Name) {
 			t.Errorf("Sniffer.%s is new: check it keeps only allow-listed values", f.Name)
 		}
 	}

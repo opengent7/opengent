@@ -21,6 +21,7 @@ from ..models.model_route_group_strategy import ModelRouteGroupStrategy
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.model_route_content_routing import ModelRouteContentRouting
   from ..models.model_route_member import ModelRouteMember
 
 
@@ -46,6 +47,8 @@ class ModelRouteGroup:
             allowed_project_ids (list[str]): 可用的项目；空表示全部项目
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
+            content_routing (Union[Unset, ModelRouteContentRouting]): 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing`
+                才生效；生效时与 D-085 有状态 continuation 互斥）。
             published_revision_id (Union[Unset, str]): 当前发布版本；从未发布时省略
             published_at (Union[Unset, datetime.datetime]):
      """
@@ -61,6 +64,7 @@ class ModelRouteGroup:
     allowed_project_ids: list[str]
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    content_routing: Union[Unset, 'ModelRouteContentRouting'] = UNSET
     published_revision_id: Union[Unset, str] = UNSET
     published_at: Union[Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -70,6 +74,7 @@ class ModelRouteGroup:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_route_content_routing import ModelRouteContentRouting
         from ..models.model_route_member import ModelRouteMember
         id = self.id
 
@@ -100,6 +105,10 @@ class ModelRouteGroup:
 
         updated_at = self.updated_at.isoformat()
 
+        content_routing: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.content_routing, Unset):
+            content_routing = self.content_routing.to_dict()
+
         published_revision_id = self.published_revision_id
 
         published_at: Union[Unset, str] = UNSET
@@ -122,6 +131,8 @@ class ModelRouteGroup:
             "created_at": created_at,
             "updated_at": updated_at,
         })
+        if content_routing is not UNSET:
+            field_dict["content_routing"] = content_routing
         if published_revision_id is not UNSET:
             field_dict["published_revision_id"] = published_revision_id
         if published_at is not UNSET:
@@ -133,6 +144,7 @@ class ModelRouteGroup:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_route_content_routing import ModelRouteContentRouting
         from ..models.model_route_member import ModelRouteMember
         d = dict(src_dict)
         id = d.pop("id")
@@ -178,6 +190,16 @@ class ModelRouteGroup:
 
 
 
+        _content_routing = d.pop("content_routing", UNSET)
+        content_routing: Union[Unset, ModelRouteContentRouting]
+        if isinstance(_content_routing,  Unset):
+            content_routing = UNSET
+        else:
+            content_routing = ModelRouteContentRouting.from_dict(_content_routing)
+
+
+
+
         published_revision_id = d.pop("published_revision_id", UNSET)
 
         _published_at = d.pop("published_at", UNSET)
@@ -202,6 +224,7 @@ class ModelRouteGroup:
             allowed_project_ids=allowed_project_ids,
             created_at=created_at,
             updated_at=updated_at,
+            content_routing=content_routing,
             published_revision_id=published_revision_id,
             published_at=published_at,
         )

@@ -651,39 +651,40 @@ type LlmAttempt struct {
 }
 
 type LlmAttemptUsageEvent struct {
-	EventID          string
-	TenantID         string
-	RequestID        string
-	AttemptID        string
-	AttemptNo        int32
-	ProjectID        string
-	UserID           string
-	InstanceID       string
-	CallerKind       string
-	VirtualKeyID     pgtype.Text
-	TargetScope      string
-	RouteGroupID     string
-	RevisionID       string
-	ProviderID       string
-	AccountID        string
-	RequestedModel   string
-	ServedModel      pgtype.Text
-	Status           string
-	ErrorClass       string
-	UsageStatus      string
-	InputTokens      pgtype.Int8
-	OutputTokens     pgtype.Int8
-	CacheReadTokens  pgtype.Int8
-	CacheWriteTokens pgtype.Int8
-	PriceSnapshot    []byte
-	CostAmount       pgtype.Numeric
-	CostCurrency     pgtype.Text
-	CostBasis        pgtype.Text
-	CostStatus       pgtype.Text
-	CostSource       pgtype.Text
-	OccurredAt       pgtype.Timestamptz
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
+	EventID           string
+	TenantID          string
+	RequestID         string
+	AttemptID         string
+	AttemptNo         int32
+	ProjectID         string
+	UserID            string
+	InstanceID        string
+	CallerKind        string
+	VirtualKeyID      pgtype.Text
+	TargetScope       string
+	RouteGroupID      string
+	RevisionID        string
+	ProviderID        string
+	AccountID         string
+	RequestedModel    string
+	ServedModel       pgtype.Text
+	Status            string
+	ErrorClass        string
+	UsageStatus       string
+	InputTokens       pgtype.Int8
+	OutputTokens      pgtype.Int8
+	CacheReadTokens   pgtype.Int8
+	CacheWriteTokens  pgtype.Int8
+	PriceSnapshot     []byte
+	CostAmount        pgtype.Numeric
+	CostCurrency      pgtype.Text
+	CostBasis         pgtype.Text
+	CostStatus        pgtype.Text
+	CostSource        pgtype.Text
+	OccurredAt        pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	WebSearchRequests pgtype.Int8
 }
 
 type LlmBackendCost struct {
@@ -755,6 +756,7 @@ type LlmUsageEvent struct {
 	UpdatedAt             pgtype.Timestamptz
 	FirstByteMs           pgtype.Int8
 	ClientProtocol        pgtype.Text
+	WebSearchRequests     pgtype.Int8
 }
 
 type LlmUsageHourly struct {
@@ -789,6 +791,7 @@ type LlmUsageHourly struct {
 	CostAmount         pgtype.Numeric
 	ServedModel        pgtype.Text
 	AttemptCount       int64
+	WebSearchRequests  int64
 }
 
 type LlmUsageRollupMark struct {
@@ -1012,6 +1015,7 @@ type ModelRouteGroup struct {
 	CreatedBy           pgtype.Text
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	ContentRouting      []byte
 }
 
 type ModelRouteMember struct {

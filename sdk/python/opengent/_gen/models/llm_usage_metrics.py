@@ -1,5 +1,14 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, BinaryIO, Generator, Optional, TextIO, TypeVar
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    BinaryIO,
+    Generator,
+    Optional,
+    TextIO,
+    TypeVar,
+    Union,
+)
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -28,6 +37,8 @@ class LlmUsageMetrics:
             cache_read_tokens (int):
             cache_write_tokens (int):
             avg_latency_ms (float):
+            web_search_requests (Union[Unset, int]): 上游原生服务端网页搜索请求次数合计（D-076 / D-122，来自
+                `usage.server_tool_use.web_search_requests`）
      """
 
     request_count: int
@@ -41,6 +52,7 @@ class LlmUsageMetrics:
     cache_read_tokens: int
     cache_write_tokens: int
     avg_latency_ms: float
+    web_search_requests: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -70,6 +82,8 @@ class LlmUsageMetrics:
 
         avg_latency_ms = self.avg_latency_ms
 
+        web_search_requests = self.web_search_requests
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -86,6 +100,8 @@ class LlmUsageMetrics:
             "cache_write_tokens": cache_write_tokens,
             "avg_latency_ms": avg_latency_ms,
         })
+        if web_search_requests is not UNSET:
+            field_dict["web_search_requests"] = web_search_requests
 
         return field_dict
 
@@ -116,6 +132,8 @@ class LlmUsageMetrics:
 
         avg_latency_ms = d.pop("avg_latency_ms")
 
+        web_search_requests = d.pop("web_search_requests", UNSET)
+
         llm_usage_metrics = cls(
             request_count=request_count,
             attempt_count=attempt_count,
@@ -128,6 +146,7 @@ class LlmUsageMetrics:
             cache_read_tokens=cache_read_tokens,
             cache_write_tokens=cache_write_tokens,
             avg_latency_ms=avg_latency_ms,
+            web_search_requests=web_search_requests,
         )
 
 

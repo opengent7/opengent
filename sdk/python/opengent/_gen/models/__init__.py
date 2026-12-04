@@ -623,6 +623,13 @@ from .model_provider_list import ModelProviderList
 from .model_provider_settings import ModelProviderSettings
 from .model_provider_settings_update import ModelProviderSettingsUpdate
 from .model_provider_type import ModelProviderType
+from .model_route_content_routing import ModelRouteContentRouting
+from .model_route_content_rule import ModelRouteContentRule
+from .model_route_content_rule_reasoning_effort import (
+    ModelRouteContentRuleReasoningEffort,
+)
+from .model_route_decision_model import ModelRouteDecisionModel
+from .model_route_decision_model_protocol import ModelRouteDecisionModelProtocol
 from .model_route_group import ModelRouteGroup
 from .model_route_group_list import ModelRouteGroupList
 from .model_route_group_status import ModelRouteGroupStatus
@@ -1571,6 +1578,11 @@ __all__ = (
     "ModelProviderSettings",
     "ModelProviderSettingsUpdate",
     "ModelProviderType",
+    "ModelRouteContentRouting",
+    "ModelRouteContentRule",
+    "ModelRouteContentRuleReasoningEffort",
+    "ModelRouteDecisionModel",
+    "ModelRouteDecisionModelProtocol",
     "ModelRouteGroup",
     "ModelRouteGroupList",
     "ModelRouteGroupStatus",

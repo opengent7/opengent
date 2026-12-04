@@ -215,14 +215,16 @@ type RouteGroup struct {
 	PublishedAt         *time.Time
 	AllowedProjectIDs   []string
 	Members             []domain.RouteMember
+	ContentRouting      *domain.ContentRoutingPolicy
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 }
 
 func newRouteGroup(g sqlc.ModelRouteGroup, members []domain.RouteMember) *RouteGroup {
+	cr, _ := domain.ParseContentRouting(g.ContentRouting)
 	v := &RouteGroup{
 		ID: g.ID, Name: g.Name, ModelSlug: g.ModelSlug, Description: g.Description, Strategy: g.Strategy, Status: g.Status,
-		DraftVersion: g.DraftVersion, AllowedProjectIDs: g.AllowedProjectIds, Members: members,
+		DraftVersion: g.DraftVersion, AllowedProjectIDs: g.AllowedProjectIds, Members: members, ContentRouting: cr,
 		CreatedAt: g.CreatedAt.Time.UTC(), UpdatedAt: g.UpdatedAt.Time.UTC(),
 	}
 	if g.PublishedRevisionID.Valid {
@@ -235,20 +237,21 @@ func newRouteGroup(g sqlc.ModelRouteGroup, members []domain.RouteMember) *RouteG
 
 // RouteRevision 是路由组的一个发布版本。
 type RouteRevision struct {
-	ID           string
-	RouteGroupID string
-	RevisionNo   int32
-	Strategy     string
-	Members      []domain.RouteMember
-	PublishedBy  string
-	PublishedAt  time.Time
+	ID             string
+	RouteGroupID   string
+	RevisionNo     int32
+	Strategy       string
+	Members        []domain.RouteMember
+	ContentRouting *domain.ContentRoutingPolicy
+	PublishedBy    string
+	PublishedAt    time.Time
 	// ActiveContinuations 是仍有效、绑定到这个版本的 continuation 数（第 189 项）；为 nil 时不返回（发布接口）。
 	ActiveContinuations *int64
 }
 
-func newRouteRevision(r sqlc.ModelRouteRevision, strategy string, members []domain.RouteMember) *RouteRevision {
+func newRouteRevision(r sqlc.ModelRouteRevision, strategy string, members []domain.RouteMember, cr *domain.ContentRoutingPolicy) *RouteRevision {
 	return &RouteRevision{
-		ID: r.ID, RouteGroupID: r.RouteGroupID, RevisionNo: r.RevisionNo, Strategy: strategy, Members: members,
+		ID: r.ID, RouteGroupID: r.RouteGroupID, RevisionNo: r.RevisionNo, Strategy: strategy, Members: members, ContentRouting: cr,
 		PublishedBy: r.PublishedBy.String, PublishedAt: r.PublishedAt.Time.UTC(),
 	}
 }

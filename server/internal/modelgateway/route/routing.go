@@ -1,10 +1,10 @@
 // 来源：yetone/magpie internal/gateway/routing.go（restAfter / rateRest / served / clearRest、Ordered 与 Weighted 分支）
-// 与 fallback.go（restLast、restingUntil、restOf、fallbackCooldown）@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：冷却状态从包级 routed / restingUntil 移到租户 State；时间来自注入的时钟；失败原因只取插件的错误类别
-// （modelgateway.ErrorClass）与 Retry-After，去掉 creditWords / quotaWords / resetsWhen 等读取错误正文的正则、订阅窗口
-// （allowance）、验证链接与 OpenRouter 共享池判断；认证失败的账户冷却 30 分钟（停用故障凭据而不是反复重试，plan §4.4），
-// 外部 connector 的 403 只冷却该账户在所收协议上的请求（Candidate.ProtocolScope，确认事项 194）；
-// 只保留 order（按 priority，同一成员内按账户顺序）与 weighted 两种排序，smart / rotate / least-used / pace 是 P1。
+// 与 fallback.go（restLast、restingUntil、restOf、fallbackCooldown）@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
+// OpenGent 改动：冷却状态从包级 routed / restingUntil 移到租户 State 并设容量上限（Options.MaxRests，D-122）；时间来自注入的时钟；
+// 失败原因取插件的固定错误类别（modelgateway.ErrorClass）、ModelScoped 范围与 Retry-After，不保存/不回显上游错误文本，去掉
+// 订阅窗口（allowance）、验证链接与 OpenRouter 共享池判断；认证失败的账户冷却 30 分钟（停用故障凭据而不是反复重试，plan §4.4），
+// 外部 connector 的 403 只冷却该账户在所收协议上的请求（Candidate.ProtocolScope，确认事项 194），单模型限流/过载只冷却
+// “账户 × 模型”（Rest.Model，D-122）；只保留 order 与 weighted 两种排序。
 
 package route
 
@@ -45,29 +45,32 @@ type Rest struct {
 	// Protocol 不为空时冷却只作用于账户收到这个协议的请求（外部 connector 的 403，见 Candidate.ProtocolScope）；为空时作用于
 	// 整个账户。
 	Protocol wire.Protocol
+	// Model 不为空时冷却只作用于该账户上的这个后端模型（D-122：单模型限流/过载不牵连同账户其他模型）。
+	Model string
 }
 
 type rests struct {
 	mu       sync.Mutex
-	m        map[string]Rest // 账户（或"账户 × 协议"，见 scopedKey）→ 冷却
-	failures map[string]int  // 账户 → 上次成功以来的失败次数
+	m        map[string]Rest // 账户（或"账户 × 协议" / "账户 × 模型"）→ 冷却
+	failures map[string]int  // 键 → 上次成功以来的失败次数
 }
 
 // scopedKey is the rest key of who's requests on protocol p alone.
 func scopedKey(who string, p wire.Protocol) string { return who + "\x00" + string(p) }
 
+// modelKey is the rest key of who's requests for a single backend model alone.
+func modelKey(who, model string) string { return who + "\x00m\x00" + model }
+
 // Failed 记录候选的一次可切换失败（首字节之前），让它的账户冷却：限流按 Retry-After（没有时一分钟，紧接着再被限流时加倍，
 // 最长 30 分钟）并沉到同一成员的末尾；凭据被拒冷却 30 分钟；其他失败一分钟起指数退避，最长 10 分钟。不可切换的错误
-// （请求不合法、客户端中止、流中断）不冷却。不知道上游状态码，凭据被拒按整个账户冷却；Dispatch 用 failedStatus。
+// （请求不合法、客户端中止、流中断）不冷却。不知道上游状态码，凭据被拒按整个账户冷却；Dispatch 用 failedWithScope。
 func (s *State) Failed(c Candidate, class modelgateway.ErrorClass, retryAfter time.Duration) Rest {
-	return s.failedStatus(c, class, 0, retryAfter)
+	return s.failedWithScope(c, class, 0, retryAfter, false)
 }
 
-// failedStatus is Failed knowing the upstream's status code: a 403 refusal of a candidate with a protocol scope
-// (an external connector) rests the account on that protocol only — the backend may refuse one protocol (Sub2API's
-// messages dispatch) and serve the others with the same key, and the error body that would tell the two apart is
-// never read. 401 and a refusal without a status code (the credential gone before the call) rest the whole account.
-func (s *State) failedStatus(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration) Rest {
+// failedWithScope records a retryable failure with optional protocol-scope (external connector 403)
+// or model-scope (single-model limit/overload, D-122) isolation, bounded by Options.MaxRests per tenant.
+func (s *State) failedWithScope(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration, modelScoped bool) Rest {
 	if !class.Retryable() {
 		return Rest{}
 	}
@@ -80,6 +83,9 @@ func (s *State) failedStatus(c Candidate, class modelgateway.ErrorClass, status 
 		s.rests.m, s.rests.failures = map[string]Rest{}, map[string]int{}
 	}
 	r := Rest{Why: class, By: "cooldown"}
+	if modelScoped && class != modelgateway.ErrorAuth && c.BackendModel != "" {
+		key, r.Model = modelKey(who, c.BackendModel), c.BackendModel
+	}
 	var d time.Duration
 	switch class {
 	case modelgateway.ErrorAuth:
@@ -89,7 +95,7 @@ func (s *State) failedStatus(c Candidate, class modelgateway.ErrorClass, status 
 		}
 	case modelgateway.ErrorRateLimited:
 		n := 1
-		if prev, ok := s.rests.m[who]; ok && prev.Why == modelgateway.ErrorRateLimited {
+		if prev, ok := s.rests.m[key]; ok && prev.Why == modelgateway.ErrorRateLimited {
 			switch {
 			case now.Before(prev.Until):
 				n = max(prev.Failures, 1) // the same burst's retries don't stretch it
@@ -104,10 +110,12 @@ func (s *State) failedStatus(c Candidate, class modelgateway.ErrorClass, status 
 		if ra := min(retryAfter, longestWait); ra > 0 && ra >= d {
 			d, r.By = ra, "retry-after"
 		}
-		s.sunk.sink(who, now)
+		if r.Model == "" {
+			s.sunk.sink(who, now)
+		}
 	default:
-		s.rests.failures[who]++
-		n := s.rests.failures[who]
+		s.rests.failures[key]++
+		n := s.rests.failures[key]
 		d, r.By, r.Failures = min(cooldown<<min(n-1, 10), longestRetry), "backoff", n
 		if ra := min(retryAfter, longestWait); ra > d {
 			d, r.By = ra, "retry-after"
@@ -121,32 +129,75 @@ func (s *State) failedStatus(c Candidate, class modelgateway.ErrorClass, status 
 		r.By = prev.By
 		r.Failures = max(r.Failures, prev.Failures)
 	}
+	if _, exists := s.rests.m[key]; !exists && s.opt.MaxRests > 0 && len(s.rests.m) >= s.opt.MaxRests {
+		s.evictRestsLocked(now)
+	}
 	s.rests.m[key] = r
 	return r
 }
 
-// Served 记录候选成功回答：结束其账户的冷却（与它在本次协议上的冷却）并清零连续失败次数。账户在其他协议上的冷却保留：
-// 一个协议的成功不说明另一个协议已被允许。
+// evictRestsLocked prunes expired rests first; if still at MaxRests, evicts the entry with the
+// earliest expiry so a single tenant cannot grow in-memory cooldown state without bound (D-122).
+func (s *State) evictRestsLocked(now time.Time) {
+	for k, r := range s.rests.m {
+		if !now.Before(r.Until) {
+			delete(s.rests.m, k)
+			delete(s.rests.failures, k)
+		}
+	}
+	for len(s.rests.m) >= s.opt.MaxRests {
+		var oldestKey string
+		var oldestUntil time.Time
+		first := true
+		for k, r := range s.rests.m {
+			if first || r.Until.Before(oldestUntil) {
+				oldestKey, oldestUntil, first = k, r.Until, false
+			}
+		}
+		if first {
+			break
+		}
+		delete(s.rests.m, oldestKey)
+		delete(s.rests.failures, oldestKey)
+	}
+}
+
+// Served 记录候选成功回答：结束其账户的冷却（以及它在本次协议与本次模型上的冷却）并清零连续失败次数。账户在其他协议
+// 或其他模型上的冷却保留。
 func (s *State) Served(c Candidate) {
 	s.rests.mu.Lock()
 	defer s.rests.mu.Unlock()
-	delete(s.rests.m, c.Who())
+	who := c.Who()
+	delete(s.rests.m, who)
+	delete(s.rests.failures, who)
 	if c.ProtocolScope != "" {
-		delete(s.rests.m, scopedKey(c.Who(), c.ProtocolScope))
+		pk := scopedKey(who, c.ProtocolScope)
+		delete(s.rests.m, pk)
+		delete(s.rests.failures, pk)
 	}
-	delete(s.rests.failures, c.Who())
+	if c.BackendModel != "" {
+		mk := modelKey(who, c.BackendModel)
+		delete(s.rests.m, mk)
+		delete(s.rests.failures, mk)
+	}
 }
 
-// RestOf 返回候选当前的冷却（没有冷却时 false）：整个账户的冷却，或候选有协议范围时该账户在这个协议上的冷却。
+// RestOf 返回候选当前的冷却（没有冷却时 false）：整个账户的冷却、该账户在当前协议上的冷却，或该账户在当前后端模型上的冷却。
 func (s *State) RestOf(c Candidate) (Rest, bool) {
 	s.rests.mu.Lock()
 	defer s.rests.mu.Unlock()
 	now := s.now()
-	if r, ok := s.rests.m[c.Who()]; ok && now.Before(r.Until) {
+	who := c.Who()
+	if r, ok := s.rests.m[who]; ok && now.Before(r.Until) {
 		return r, true
 	}
 	if c.ProtocolScope != "" {
-		if r, ok := s.rests.m[scopedKey(c.Who(), c.ProtocolScope)]; ok && now.Before(r.Until) {
+		if r, ok := s.rests.m[scopedKey(who, c.ProtocolScope)]; ok && now.Before(r.Until) {
+			return r, true
+		}
+	}
+	if c.BackendModel != "" {
+		if r, ok := s.rests.m[modelKey(who, c.BackendModel)]; ok && now.Before(r.Until) {
 			return r, true
 		}
 	}

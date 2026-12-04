@@ -1,7 +1,8 @@
-// 来源：yetone/magpie internal/gateway/sniff.go@f0b99745ed059c3e7da5e21afcbd3d17b17aed46（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/sniff.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动（D-076）：导出为 Sniffer；删掉 upstreamOf（OpenRouter 的 provider 字段）与 provider.APIError /
 // ErrorType（上游错误事件的 error.message / error.type），错误事件只记失败标志；error 字段只判断是否存在
-// （json.RawMessage，不解码其内容）；去掉 gemini 分支（首批不开放）；非流式正文超过上限后释放已累积的部分。
+// （json.RawMessage，不解码其内容）；去掉 gemini 分支（首批不开放）；非流式正文超过上限后释放已累积的部分；
+// 合入 df26923a1（promptCount）与 8c733bb36（流内裸 JSON 错误行）。
 
 package meter
 
@@ -24,12 +25,13 @@ const (
 // pass; a plain JSON body is kept and parsed at the end. 只读 D-076 白名单
 // 字段；不保存流过的内容（只保留当前未完成的一行 / 一个事件）。
 type Sniffer struct {
-	proto wire.Protocol
-	sse   bool
-	buf   []byte
-	data  []byte // SSE data lines of the event in progress
-	over  bool   // the JSON body outgrew the cap; give up on it
-	u     Usage
+	proto  wire.Protocol
+	sse    bool
+	buf    []byte
+	data   []byte // SSE data lines of the event in progress
+	over   bool   // the JSON body outgrew the cap; give up on it
+	u      Usage
+	prompt promptCount // Chat 流式多 chunk 重复报告 prompt_tokens 时去重缓存（df26923a1）
 	// served: the model the reply says answered it, the last it named
 	served string
 	// ended: the stream's last event went by (message_stop, [DONE],
@@ -112,6 +114,14 @@ func (s *Sniffer) line(line []byte) {
 		if json.Valid(bytes.TrimSpace(s.data)) {
 			s.flushEvent()
 		}
+		return
+	}
+	// 裸 JSON 错误行（8c733bb36）：流内无 data: 前缀的错误对象，同样识别为流内错误事件。
+	if len(s.data) == 0 {
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 && trimmed[0] == '{' && bytes.Contains(trimmed, []byte(`"error"`)) && json.Valid(trimmed) {
+			s.parse(trimmed)
+		}
 	}
 }
 
@@ -166,7 +176,11 @@ func (s *Sniffer) parse(b []byte) {
 				s.u.add(Usage{ResponseID: v.ID})
 			}
 			if v.Usage != nil {
-				s.u.add(v.Usage.usage())
+				if s.sse {
+					s.u.add(v.Usage.streamed(&s.prompt))
+				} else {
+					s.u.add(v.Usage.usage())
+				}
 				s.metered = true
 			}
 			// OpenGent: a Chat stream's reply is whole once its finish_reason and its usage went by ([DONE] only

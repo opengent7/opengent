@@ -97,7 +97,7 @@ const insertLLMAttemptUsage = `-- name: InsertLLMAttemptUsage :execrows
 INSERT INTO llm_attempt_usage_events (
     event_id, tenant_id, request_id, attempt_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id,
     target_scope, route_group_id, revision_id, provider_id, account_id, requested_model, served_model, status, error_class,
-    usage_status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, price_snapshot, cost_amount,
+    usage_status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_search_requests, price_snapshot, cost_amount,
     cost_currency, cost_status, cost_source, occurred_at
 )
 SELECT a.attempt_id, a.tenant_id, a.request_id, a.attempt_id, a.attempt_no, a.project_id, a.user_id, a.instance_id,
@@ -105,30 +105,31 @@ SELECT a.attempt_id, a.tenant_id, a.request_id, a.attempt_id, a.attempt_no, a.pr
     a.requested_model, $1, $2, $3, $4,
     $5, $6, $7, $8,
     $9, $10, $11, $12,
-    $13, $14
+    $13, $14, $15
 FROM llm_attempts a
-WHERE a.tenant_id = $15 AND a.request_id = $16 AND a.attempt_id = $17
+WHERE a.tenant_id = $16 AND a.request_id = $17 AND a.attempt_id = $18
 ON CONFLICT (tenant_id, request_id, attempt_id) DO NOTHING
 `
 
 type InsertLLMAttemptUsageParams struct {
-	ServedModel      pgtype.Text
-	Status           string
-	ErrorClass       string
-	UsageStatus      string
-	InputTokens      pgtype.Int8
-	OutputTokens     pgtype.Int8
-	CacheReadTokens  pgtype.Int8
-	CacheWriteTokens pgtype.Int8
-	PriceSnapshot    []byte
-	CostAmount       pgtype.Numeric
-	CostCurrency     pgtype.Text
-	CostStatus       pgtype.Text
-	CostSource       pgtype.Text
-	OccurredAt       pgtype.Timestamptz
-	TenantID         string
-	RequestID        string
-	AttemptID        string
+	ServedModel       pgtype.Text
+	Status            string
+	ErrorClass        string
+	UsageStatus       string
+	InputTokens       pgtype.Int8
+	OutputTokens      pgtype.Int8
+	CacheReadTokens   pgtype.Int8
+	CacheWriteTokens  pgtype.Int8
+	WebSearchRequests pgtype.Int8
+	PriceSnapshot     []byte
+	CostAmount        pgtype.Numeric
+	CostCurrency      pgtype.Text
+	CostStatus        pgtype.Text
+	CostSource        pgtype.Text
+	OccurredAt        pgtype.Timestamptz
+	TenantID          string
+	RequestID         string
+	AttemptID         string
 }
 
 // 尝试用量事件（M6 L 阶段 3）：失败切换中被替换的尝试的 Token 与估算费用，与尝试终态同一事务写入。归属与路由从持久的尝试记录
@@ -143,6 +144,7 @@ func (q *Queries) InsertLLMAttemptUsage(ctx context.Context, arg InsertLLMAttemp
 		arg.OutputTokens,
 		arg.CacheReadTokens,
 		arg.CacheWriteTokens,
+		arg.WebSearchRequests,
 		arg.PriceSnapshot,
 		arg.CostAmount,
 		arg.CostCurrency,
@@ -163,7 +165,7 @@ const insertModelRequest = `-- name: InsertModelRequest :execrows
 INSERT INTO llm_usage_events (
     event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
     provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
-    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_search_requests,
     usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
     bytes_in, bytes_out, client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
     first_byte_ms, client_protocol
@@ -173,54 +175,55 @@ INSERT INTO llm_usage_events (
     $10,
     $11, $12, $13, $14,
     $15, $16, $17, $18,
-    $19, $20,
-    $21, $22, $23, $24, $25,
-    $26, $27, $28, $29,
-    $30, $31, $32, $33,
-    $34, $35, $36, $37,
-    $38
+    $19, $20, $21,
+    $22, $23, $24, $25, $26,
+    $27, $28, $29, $30,
+    $31, $32, $33, $34,
+    $35, $36, $37, $38,
+    $39
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING
 `
 
 type InsertModelRequestParams struct {
-	RequestID        string
-	AttemptID        pgtype.Text
-	TenantID         string
-	ProjectID        string
-	UserID           string
-	InstanceID       string
-	CallerKind       string
-	VirtualKeyID     pgtype.Text
-	TargetScope      string
-	ProviderID       pgtype.Text
-	RouteGroupID     pgtype.Text
-	RevisionID       pgtype.Text
-	AccountID        pgtype.Text
-	RequestedModel   pgtype.Text
-	ServedModel      pgtype.Text
-	BackendRequestID pgtype.Text
-	InputTokens      pgtype.Int8
-	OutputTokens     pgtype.Int8
-	CacheReadTokens  pgtype.Int8
-	CacheWriteTokens pgtype.Int8
-	UsageStatus      string
-	Status           string
-	ErrorClass       string
-	Method           string
-	ProtocolPath     string
-	StatusCode       int32
-	LatencyMs        int64
-	BytesIn          int64
-	BytesOut         int64
-	ClientAborted    bool
-	PriceSnapshot    []byte
-	CostAmount       pgtype.Numeric
-	CostCurrency     pgtype.Text
-	CostStatus       pgtype.Text
-	CostSource       pgtype.Text
-	OccurredAt       pgtype.Timestamptz
-	FirstByteMs      pgtype.Int8
-	ClientProtocol   pgtype.Text
+	RequestID         string
+	AttemptID         pgtype.Text
+	TenantID          string
+	ProjectID         string
+	UserID            string
+	InstanceID        string
+	CallerKind        string
+	VirtualKeyID      pgtype.Text
+	TargetScope       string
+	ProviderID        pgtype.Text
+	RouteGroupID      pgtype.Text
+	RevisionID        pgtype.Text
+	AccountID         pgtype.Text
+	RequestedModel    pgtype.Text
+	ServedModel       pgtype.Text
+	BackendRequestID  pgtype.Text
+	InputTokens       pgtype.Int8
+	OutputTokens      pgtype.Int8
+	CacheReadTokens   pgtype.Int8
+	CacheWriteTokens  pgtype.Int8
+	WebSearchRequests pgtype.Int8
+	UsageStatus       string
+	Status            string
+	ErrorClass        string
+	Method            string
+	ProtocolPath      string
+	StatusCode        int32
+	LatencyMs         int64
+	BytesIn           int64
+	BytesOut          int64
+	ClientAborted     bool
+	PriceSnapshot     []byte
+	CostAmount        pgtype.Numeric
+	CostCurrency      pgtype.Text
+	CostStatus        pgtype.Text
+	CostSource        pgtype.Text
+	OccurredAt        pgtype.Timestamptz
+	FirstByteMs       pgtype.Int8
+	ClientProtocol    pgtype.Text
 }
 
 // 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
@@ -251,6 +254,7 @@ func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequest
 		arg.OutputTokens,
 		arg.CacheReadTokens,
 		arg.CacheWriteTokens,
+		arg.WebSearchRequests,
 		arg.UsageStatus,
 		arg.Status,
 		arg.ErrorClass,
@@ -280,14 +284,14 @@ const insertModelUsageHourly = `-- name: InsertModelUsageHourly :exec
 INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
     cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,
     denied_count, aborted_count, latency_ms, bytes_in, bytes_out, usage_reported_count, input_tokens, output_tokens,
-    cache_read_tokens, cache_write_tokens, cost_amount, attempt_count)
+    cache_read_tokens, cache_write_tokens, web_search_requests, cost_amount, attempt_count)
 VALUES ($1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
     $11, $12, $13, $14,
     $15, $16, $17, $18,
     $19, $20, $21, $22,
     $23, $24, $25, $26,
-    $27, coalesce($28::numeric, 0), $29)
+    $27, $28, coalesce($29::numeric, 0), $30)
 `
 
 type InsertModelUsageHourlyParams struct {
@@ -318,6 +322,7 @@ type InsertModelUsageHourlyParams struct {
 	OutputTokens       int64
 	CacheReadTokens    int64
 	CacheWriteTokens   int64
+	WebSearchRequests  int64
 	CostAmount         pgtype.Numeric
 	AttemptCount       int64
 }
@@ -352,6 +357,7 @@ func (q *Queries) InsertModelUsageHourly(ctx context.Context, arg InsertModelUsa
 		arg.OutputTokens,
 		arg.CacheReadTokens,
 		arg.CacheWriteTokens,
+		arg.WebSearchRequests,
 		arg.CostAmount,
 		arg.AttemptCount,
 	)
@@ -413,6 +419,7 @@ SELECT (CASE $1::text
        sum(latency_ms)::bigint AS latency_ms, sum(usage_reported_count)::bigint AS usage_reported_count,
        sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens,
        sum(cache_read_tokens)::bigint AS cache_read_tokens, sum(cache_write_tokens)::bigint AS cache_write_tokens,
+       sum(web_search_requests)::bigint AS web_search_requests,
        sum(cost_amount)::text AS cost_amount, sum(attempt_count)::bigint AS attempt_count
 FROM llm_usage_hourly
 WHERE tenant_id = $3 AND period_start >= $4 AND period_start < $5
@@ -449,6 +456,7 @@ type LLMUsageReportRow struct {
 	OutputTokens       int64
 	CacheReadTokens    int64
 	CacheWriteTokens   int64
+	WebSearchRequests  int64
 	CostAmount         string
 	AttemptCount       int64
 }
@@ -490,6 +498,7 @@ func (q *Queries) LLMUsageReport(ctx context.Context, arg LLMUsageReportParams) 
 			&i.OutputTokens,
 			&i.CacheReadTokens,
 			&i.CacheWriteTokens,
+			&i.WebSearchRequests,
 			&i.CostAmount,
 			&i.AttemptCount,
 		); err != nil {
@@ -661,11 +670,11 @@ func (q *Queries) ListLLMAttemptsForReconciliation(ctx context.Context, arg List
 
 const listLLMUsageRequests = `-- name: ListLLMUsageRequests :many
 SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
-       e.input_tokens, e.output_tokens, e.cache_read_tokens, e.usage_status, e.status, e.error_class, e.status_code,
+       e.input_tokens, e.output_tokens, e.cache_read_tokens, e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
        e.protocol_path, e.client_protocol, e.latency_ms, coalesce(e.first_byte_ms, a.first_byte_ms) AS first_byte_ms,
        e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type,
        ac.attempt_count, fu.failover_count, fu.failover_usage_count, fu.failover_input_tokens, fu.failover_output_tokens,
-       fu.failover_cache_read_tokens, fu.failover_cache_write_tokens, fu.failover_cost_count, fu.failover_cost_amount
+       fu.failover_cache_read_tokens, fu.failover_cache_write_tokens, fu.failover_web_search_requests, fu.failover_cost_count, fu.failover_cost_amount
 FROM llm_usage_events e
 LEFT JOIN llm_attempts a ON a.tenant_id = e.tenant_id AND a.request_id = e.request_id AND a.attempt_id = e.attempt_id
 LEFT JOIN model_providers mp ON mp.tenant_id = e.tenant_id AND mp.id = e.provider_id AND e.route_group_id IS NULL
@@ -679,6 +688,7 @@ CROSS JOIN LATERAL (
            coalesce(sum(u.output_tokens), 0)::bigint AS failover_output_tokens,
            coalesce(sum(u.cache_read_tokens), 0)::bigint AS failover_cache_read_tokens,
            coalesce(sum(u.cache_write_tokens), 0)::bigint AS failover_cache_write_tokens,
+           coalesce(sum(u.web_search_requests), 0)::bigint AS failover_web_search_requests,
            count(*) FILTER (WHERE u.cost_status = 'estimated' AND u.cost_currency = 'USD')::bigint AS failover_cost_count,
            coalesce(sum(u.cost_amount) FILTER (WHERE u.cost_status = 'estimated' AND u.cost_currency = 'USD'), 0)::text
                AS failover_cost_amount
@@ -711,36 +721,38 @@ type ListLLMUsageRequestsParams struct {
 }
 
 type ListLLMUsageRequestsRow struct {
-	EventID                  string
-	OccurredAt               pgtype.Timestamptz
-	ProjectID                string
-	UserID                   string
-	RequestedModel           pgtype.Text
-	ServedModel              pgtype.Text
-	InputTokens              pgtype.Int8
-	OutputTokens             pgtype.Int8
-	CacheReadTokens          pgtype.Int8
-	UsageStatus              string
-	Status                   string
-	ErrorClass               string
-	StatusCode               int32
-	ProtocolPath             string
-	ClientProtocol           pgtype.Text
-	LatencyMs                int64
-	FirstByteMs              pgtype.Int8
-	CostAmount               pgtype.Numeric
-	CostCurrency             pgtype.Text
-	CostStatus               pgtype.Text
-	ProviderType             pgtype.Text
-	AttemptCount             int64
-	FailoverCount            int64
-	FailoverUsageCount       int64
-	FailoverInputTokens      int64
-	FailoverOutputTokens     int64
-	FailoverCacheReadTokens  int64
-	FailoverCacheWriteTokens int64
-	FailoverCostCount        int64
-	FailoverCostAmount       string
+	EventID                   string
+	OccurredAt                pgtype.Timestamptz
+	ProjectID                 string
+	UserID                    string
+	RequestedModel            pgtype.Text
+	ServedModel               pgtype.Text
+	InputTokens               pgtype.Int8
+	OutputTokens              pgtype.Int8
+	CacheReadTokens           pgtype.Int8
+	WebSearchRequests         pgtype.Int8
+	UsageStatus               string
+	Status                    string
+	ErrorClass                string
+	StatusCode                int32
+	ProtocolPath              string
+	ClientProtocol            pgtype.Text
+	LatencyMs                 int64
+	FirstByteMs               pgtype.Int8
+	CostAmount                pgtype.Numeric
+	CostCurrency              pgtype.Text
+	CostStatus                pgtype.Text
+	ProviderType              pgtype.Text
+	AttemptCount              int64
+	FailoverCount             int64
+	FailoverUsageCount        int64
+	FailoverInputTokens       int64
+	FailoverOutputTokens      int64
+	FailoverCacheReadTokens   int64
+	FailoverCacheWriteTokens  int64
+	FailoverWebSearchRequests int64
+	FailoverCostCount         int64
+	FailoverCostAmount        string
 }
 
 // LLM 请求明细（M6 L，2026-10-23）：[since, until) 内的终态事件，按 (occurred_at, event_id) 倒序游标分页。只有元数据：
@@ -779,6 +791,7 @@ func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequ
 			&i.InputTokens,
 			&i.OutputTokens,
 			&i.CacheReadTokens,
+			&i.WebSearchRequests,
 			&i.UsageStatus,
 			&i.Status,
 			&i.ErrorClass,
@@ -798,6 +811,7 @@ func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequ
 			&i.FailoverOutputTokens,
 			&i.FailoverCacheReadTokens,
 			&i.FailoverCacheWriteTokens,
+			&i.FailoverWebSearchRequests,
 			&i.FailoverCostCount,
 			&i.FailoverCostAmount,
 		); err != nil {
@@ -961,19 +975,20 @@ SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, 
        coalesce(sum(input_tokens), 0)::bigint AS input_tokens, coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
        coalesce(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
        coalesce(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+       coalesce(sum(web_search_requests), 0)::bigint AS web_search_requests,
        coalesce(sum(cost_amount), 0)::numeric AS cost_amount
 FROM (
     SELECT true AS terminal, attempt_id IS NOT NULL AS has_attempt, event_id, user_id, project_id, instance_id, provider_id,
            requested_model, served_model, route_group_id, cost_currency, cost_basis, cost_source, cost_status, target_scope,
            status, usage_status, latency_ms, bytes_in, bytes_out, input_tokens, output_tokens, cache_read_tokens,
-           cache_write_tokens, cost_amount, occurred_at
+           cache_write_tokens, web_search_requests, cost_amount, occurred_at
     FROM llm_usage_events
     WHERE tenant_id = $1::text AND occurred_at >= $2::timestamptz
       AND occurred_at < $3::timestamptz
     UNION ALL
     SELECT false, true, event_id, user_id, project_id, instance_id, provider_id, requested_model, served_model,
            route_group_id, cost_currency, cost_basis, cost_source, cost_status, target_scope, status, usage_status,
-           0::bigint, 0::bigint, 0::bigint, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_amount,
+           0::bigint, 0::bigint, 0::bigint, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_search_requests, cost_amount,
            occurred_at
     FROM llm_attempt_usage_events
     WHERE tenant_id = $1::text AND occurred_at >= $2::timestamptz
@@ -1015,6 +1030,7 @@ type ModelUsageForPeriodRow struct {
 	OutputTokens       int64
 	CacheReadTokens    int64
 	CacheWriteTokens   int64
+	WebSearchRequests  int64
 	CostAmount         pgtype.Numeric
 }
 
@@ -1057,6 +1073,7 @@ func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeri
 			&i.OutputTokens,
 			&i.CacheReadTokens,
 			&i.CacheWriteTokens,
+			&i.WebSearchRequests,
 			&i.CostAmount,
 		); err != nil {
 			return nil, err
