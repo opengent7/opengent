@@ -41,8 +41,10 @@ import {
   type PlatformTrendDays,
   runtimesQuery,
   suspendedTenantsQuery,
+  systemSettingsQuery,
 } from "~/features/platform/api";
 import { PlatformOverviewFeeds } from "~/features/platform/components/PlatformOverviewFeeds";
+import { PlatformSetupChecklist } from "~/features/platform/components/PlatformSetupChecklist";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
@@ -77,6 +79,7 @@ export function PlatformOverviewPage() {
   const suspendedTenants = useQuery(suspendedTenantsQuery());
   const runtimes = useQuery(runtimesQuery());
   const agents = useQuery(agentsQuery());
+  const systemSettings = useQuery(systemSettingsQuery());
 
   const counts = overview.data?.counts;
   const instStats = overview.data?.instances;
@@ -199,6 +202,7 @@ export function PlatformOverviewPage() {
     <div className="flex flex-col gap-5">
       <PageHeader title={t("nav:items.overview")} description={t("nav:descriptions.overview")} />
       {error ? <ErrorAlert error={error} /> : null}
+      <PlatformSetupChecklist runtimes={runtimes.data?.items} settings={systemSettings.data} />
 
       <div className="grid gap-px overflow-hidden rounded-xl bg-border ring-1 ring-border sm:grid-cols-2 xl:grid-cols-5">
         <Metric

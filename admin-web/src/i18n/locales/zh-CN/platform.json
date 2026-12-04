@@ -52,6 +52,16 @@
       "today": "今日全平台唤醒 {wakes} 次 · 近 {days} 天平均唤醒 {average} 秒 · 唤醒成功率 {rate}",
       "hours": "运行小时"
     },
+    "setup": {
+      "title": "平台初始化检查",
+      "description": "已完成 {done} / {total} 项，补齐后成员即可在客户端正常创建并进入实例。",
+      "runtimeTitle": "设置默认 Runtime 版本",
+      "runtimeDescription": "登记并发布一个 Runtime 镜像并设为默认，成员才能创建实例。",
+      "runtimeAction": "前往 Runtime 版本",
+      "envDomainTitle": "配置公网实例环境域名",
+      "envDomainDescription": "当前控制台已对外开放，但实例环境域名仍为本机地址（localhost），外部客户端将无法连接实例。",
+      "envDomainAction": "查看域名配置"
+    },
     "stateBreakdown": {
       "title": "全平台实例状态分布",
       "description": "跨全部租户实例的当前状态占比。",
@@ -168,6 +178,8 @@
     "maxProjectsHelp": "留空表示不限",
     "saved": "套餐已保存",
     "selfService": "允许租户自助切换",
+    "allowSaasSandbox": "允许接入 SaaS 托管沙箱平台",
+    "allowSaasSandboxHelp": "开启后，本套餐租户的管理员可接入 E2B 云、Daytona、Vercel 等第三方 SaaS 托管沙箱（关闭时仅允许自托管沙箱）。",
     "allowRelay": "允许公网中继",
     "allowRelayHelp": "中继设置为“按套餐”时，本套餐租户的管理员可以为沙箱目标选择公网中继。"
   },
@@ -321,6 +333,8 @@
     "domainsDescription": "由部署配置决定，这里只读",
     "publicUrl": "控制台地址",
     "envDomain": "实例环境域名",
+    "localEnvDomainTitle": "实例环境域名仍为本机地址",
+    "localEnvDomain": "控制台地址已对外开放，但实例环境域名（OPENGENT_ENV_DOMAIN）仍指向 localhost。外部客户端打开实例时会尝试连接 *.env.localhost 导致失败，请为独立的泛域名配置 DNS 与 TLS 证书并更新服务端 OPENGENT_ENV_DOMAIN。",
     "sameSiteTitle": "实例域名与控制台域名重叠",
     "sameSite": "实例环境域名与控制台主机相同或互为子域名，实例内的页面可以读写控制台的部分 Cookie。建议为实例使用独立的域名（需求文档 §7.7）",
     "branding": "平台品牌",

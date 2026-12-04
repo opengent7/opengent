@@ -2,15 +2,18 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { PlusIcon, ServerIcon } from "lucide-react";
+import { PlusIcon, ServerIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { useCan } from "~/features/access/useCan";
+import { instanceClassesQuery } from "~/features/config/api";
 import { targetsQuery } from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { PoolBadge } from "~/features/machines/components/PoolBadge";
@@ -25,9 +28,24 @@ type TargetsPageProps = { tenant: string };
 /** 执行目标列表（需求文档 §10.2.2）。 */
 export function TargetsPage({ tenant }: TargetsPageProps) {
   const { t } = useTranslation(["machines", "nav"]);
+  const canConfig = useCan("config.view");
   const query = useQuery(targetsQuery(tenant));
+  const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: canConfig });
   const [wizard, setWizard] = useState(false);
   const columns = useTargetColumns(tenant);
+  const uncoveredTypes =
+    query.data && classes.data
+      ? Array.from(
+          new Set(
+            query.data.items
+              .map((item) => item.type)
+              .filter(
+                (type) =>
+                  !classes.data.items.some((cls) => cls.allowed_target_types.includes(type)),
+              ),
+          ),
+        )
+      : [];
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -40,6 +58,26 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
           </Button>
         }
       />
+      {uncoveredTypes.length > 0 ? (
+        <Alert>
+          <TriangleAlertIcon />
+          <AlertTitle>{t("machines:classMismatch.title")}</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {t("machines:classMismatch.description", {
+                types: uncoveredTypes.map((type) => t(`machines:types.${type}`)).join("、"),
+              })}
+            </span>
+            <Link
+              to="/t/$tenantSlug/config/instance-classes"
+              params={{ tenantSlug: tenant }}
+              className="font-medium underline underline-offset-4"
+            >
+              {t("machines:classMismatch.action")}
+            </Link>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <DataTable
         columns={columns}
         data={query.data?.items}

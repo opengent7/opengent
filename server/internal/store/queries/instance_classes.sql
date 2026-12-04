@@ -45,8 +45,8 @@ DELETE FROM instance_classes WHERE tenant_id = $1 AND id = $2 AND NOT is_default
 
 -- name: SeedInstanceClass :exec
 -- 补齐默认规格：已存在同名规格时跳过（幂等，可并发调用）。
-INSERT INTO instance_classes (id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, is_default)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO instance_classes (id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, allowed_target_types, is_default)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT DO NOTHING;
 
 -- name: CountInstanceClasses :one

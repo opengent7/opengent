@@ -34,10 +34,12 @@ func seedInstanceClasses(ctx context.Context, q *sqlc.Queries, tenantID string) 
 	if err != nil || n > 0 {
 		return err
 	}
+	allowed := domain.DefaultAllowedTargetTypes()
 	for _, c := range domain.DefaultInstanceClasses() {
 		if err := q.SeedInstanceClass(ctx, sqlc.SeedInstanceClassParams{
 			ID: ids.New(ids.InstanceClass), TenantID: tenantID, Key: c.Key, Name: c.Name,
-			CpuMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes, DiskBytes: c.DiskBytes, IsDefault: c.Default,
+			CpuMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes, DiskBytes: c.DiskBytes,
+			AllowedTargetTypes: allowed, IsDefault: c.Default,
 		}); err != nil {
 			return err
 		}

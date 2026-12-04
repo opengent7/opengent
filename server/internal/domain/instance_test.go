@@ -207,8 +207,14 @@ func TestTargetTypeAllowed(t *testing.T) {
 
 func TestDefaultInstanceClasses(t *testing.T) {
 	defaults := 0
+	allowed := DefaultAllowedTargetTypes()
+	for _, want := range []string{"docker", "kubernetes", "ssh", "sandbox"} {
+		if !TargetTypeAllowed(allowed, want) {
+			t.Fatalf("DefaultAllowedTargetTypes() = %v, missing %q", allowed, want)
+		}
+	}
 	for _, c := range DefaultInstanceClasses() {
-		if err := ValidateInstanceClass(c.Key, c.InstanceClass, "standard", []string{"docker"}, ""); err != nil {
+		if err := ValidateInstanceClass(c.Key, c.InstanceClass, "standard", allowed, ""); err != nil {
 			t.Errorf("%s: %v", c.Key, err)
 		}
 		if c.Default {
