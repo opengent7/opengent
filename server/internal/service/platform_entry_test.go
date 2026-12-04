@@ -41,7 +41,7 @@ func TestInstallInfoPlatformEntry(t *testing.T) {
 
 func TestEntryWarnings(t *testing.T) {
 	lookups := map[string][]netip.Addr{
-		"gw.internal": {netip.MustParseAddr("10.1.7.232")},
+		"gw.internal": {netip.MustParseAddr("10.1.6.6")},
 		"gw.example":  {netip.MustParseAddr("203.0.113.7")},
 	}
 	svc := func(addrs ...string) *TargetService {
@@ -64,14 +64,14 @@ func TestEntryWarnings(t *testing.T) {
 		cfg   sqlc.TargetSandboxConfig
 		warns bool
 	}{
-		{"private IP", svc("10.1.7.232:8443", "10.1.7.232:8444"), e2bDirect, true},
+		{"private IP", svc("10.1.6.6:8443", "10.1.6.6:8444"), e2bDirect, true},
 		{"host name resolving to a private address", svc("gw.internal:8443", "gw.internal:8444"), e2bDirect, true},
 		{"loopback credential endpoint", svc("gw.example:8443", "gw.example:8444", "127.0.0.1:8446"), e2bDirect, true},
 		{"public addresses", svc("gw.example:8443", "gw.example:8444"), e2bDirect, false},
 		{"unresolvable host", svc("gw.unknown:8443", "gw.unknown:8444"), e2bDirect, false},
-		{"relay entry", svc("10.1.7.232:8443", "10.1.7.232:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverE2B, PlatformEntry: domain.PlatformEntryRelay}, false},
-		{"daytona direct entry with a private IP (M7-3)", svc("10.1.7.232:8443", "10.1.7.232:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverDaytona, PlatformEntry: domain.PlatformEntryDirect}, true},
-		{"opensandbox may reach private addresses", svc("10.1.7.232:8443", "10.1.7.232:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverOpenSandbox, PlatformEntry: domain.PlatformEntryDirect}, false},
+		{"relay entry", svc("10.1.6.6:8443", "10.1.6.6:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverE2B, PlatformEntry: domain.PlatformEntryRelay}, false},
+		{"daytona direct entry with a private IP (M7-3)", svc("10.1.6.6:8443", "10.1.6.6:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverDaytona, PlatformEntry: domain.PlatformEntryDirect}, true},
+		{"opensandbox may reach private addresses", svc("10.1.6.6:8443", "10.1.6.6:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverOpenSandbox, PlatformEntry: domain.PlatformEntryDirect}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.svc.entryWarnings(context.Background(), tc.cfg)

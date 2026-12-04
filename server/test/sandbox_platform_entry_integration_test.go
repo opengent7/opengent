@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/config"
@@ -68,7 +67,7 @@ func TestSandboxPlatformEntry(t *testing.T) {
 	// 配置了中继、平台地址是私有地址的部署。
 	c, built = newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-		cfg.Tunnel.EnrollPublicAddr, cfg.Tunnel.HubPublicAddr = "10.1.7.232:8443", "10.1.7.232:8444"
+		cfg.Tunnel.EnrollPublicAddr, cfg.Tunnel.HubPublicAddr = "10.1.6.6:8443", "10.1.6.6:8444"
 		cfg.Tunnel.RelayEntry = relayEntry
 	})
 	built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": fakeSandboxDriver{}, "e2b": fakeSandboxDriver{}})

@@ -172,7 +172,7 @@ func TestSandboxTargetValidation(t *testing.T) {
 
 func TestNonPublicIP(t *testing.T) {
 	for addr, want := range map[string]bool{
-		"10.1.7.232": true, "192.168.31.234": true, "172.16.0.1": true, "127.0.0.1": true, "169.254.169.254": true,
+		"10.1.6.6": true, "192.168.31.234": true, "172.16.0.1": true, "127.0.0.1": true, "169.254.169.254": true,
 		"100.64.0.1": true, "0.0.0.0": true, "::1": true, "fd00::1": true, "fe80::1": true, "::ffff:10.0.0.1": true,
 		"8.8.8.8": false, "203.0.113.10": false, "100.128.0.1": false, "2001:4860:4860::8888": false,
 	} {
