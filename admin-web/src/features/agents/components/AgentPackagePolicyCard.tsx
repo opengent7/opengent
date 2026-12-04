@@ -4,15 +4,10 @@ import { TriangleAlertIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
 import { api } from "~/api/client";
@@ -40,7 +35,6 @@ export function AgentPackagePolicyCard({ tenant }: AgentPackagePolicyCardProps) 
     <Card>
       <CardHeader>
         <CardTitle>{t("policy.title")}</CardTitle>
-        <CardDescription>{t("policy.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         {query.isPending ? (
@@ -73,7 +67,12 @@ export function AgentPackagePolicyFields({ tenant, policy }: AgentPackagePolicyF
         </Alert>
       ) : null}
       <Field>
-        <FieldLabel>{t("policy.cliSource.label")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("policy.cliSource.label")}</FieldLabel>
+          <HelpTip
+            content={overridable ? t("policy.cliSource.help") : t("policy.cliSource.notAllowed")}
+          />
+        </div>
         <OptionSelect
           label={t("policy.cliSource.label")}
           className="w-72"
@@ -92,7 +91,6 @@ export function AgentPackagePolicyFields({ tenant, policy }: AgentPackagePolicyF
           }
         />
         <FieldDescription>
-          {overridable ? t("policy.cliSource.help") : t("policy.cliSource.notAllowed")}{" "}
           {t("policy.cliSource.effective", { source: t(`policy.sources.${effective}`) })}
         </FieldDescription>
       </Field>
@@ -103,15 +101,18 @@ export function AgentPackagePolicyFields({ tenant, policy }: AgentPackagePolicyF
           disabled={update.isPending}
           onCheckedChange={(c) => update.mutate({ member_version_choice: c })}
         />
-        <FieldContent>
+        <div className="flex items-center gap-1.5">
           <FieldLabel htmlFor="agent-package-policy-member-choice">
             {t("policy.memberChoice.label")}
           </FieldLabel>
-          <FieldDescription>{t("policy.memberChoice.help")}</FieldDescription>
-        </FieldContent>
+          <HelpTip content={t("policy.memberChoice.help")} />
+        </div>
       </Field>
       <Field>
-        <FieldLabel>{t("policy.fallback.label")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("policy.fallback.label")}</FieldLabel>
+          <HelpTip content={t("policy.fallback.help")} />
+        </div>
         <OptionSelect
           label={t("policy.fallback.label")}
           className="w-72"
@@ -128,7 +129,6 @@ export function AgentPackagePolicyFields({ tenant, policy }: AgentPackagePolicyF
           }
         />
         <FieldDescription>
-          {t("policy.fallback.help")}{" "}
           {t(
             policy.effective_compatible_fallback
               ? "policy.fallback.effectiveOn"

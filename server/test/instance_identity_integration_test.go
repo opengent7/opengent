@@ -392,6 +392,9 @@ func TestInstanceConfigSubstitutesModelKeys(t *testing.T) {
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": false,
+	}, bearer(w.adminA)), http.StatusOK, "")
 	r := c.do(http.MethodPost, "/model-providers", map[string]any{
 		"type": "anthropic", "name": "a", "api_key": "sk-ant-real-0001", "models": []map[string]any{{"slug": "claude-x"}},
 	}, bearer(w.adminA), h)

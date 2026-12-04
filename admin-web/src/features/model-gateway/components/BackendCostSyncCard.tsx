@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -76,7 +76,6 @@ export function BackendCostSyncCard({ tenant, provider }: BackendCostSyncCardPro
     <Card data-testid="backend-cost-sync-card">
       <CardHeader>
         <CardTitle>{t("backendCostSync.title")}</CardTitle>
-        <CardDescription>{t("backendCostSync.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 text-sm">
         {tenantView.isPending || caps.isPending ? (

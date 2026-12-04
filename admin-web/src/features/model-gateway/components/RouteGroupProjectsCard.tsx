@@ -5,14 +5,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Spinner } from "~/components/ui/spinner";
 import { modelGatewayKeys, type RouteGroup } from "~/features/model-gateway/api";
 import { gatewayErrorMessage, isVersionConflict } from "~/features/model-gateway/errors";
@@ -44,7 +37,6 @@ export function RouteGroupProjectsCard({ tenant, group: g }: RouteGroupProjectsC
     <Card>
       <CardHeader>
         <CardTitle>{t("modelGateway:projects.title")}</CardTitle>
-        <CardDescription>{t("modelGateway:projects.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {error ? (

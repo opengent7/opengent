@@ -6,17 +6,11 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -24,7 +18,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -41,7 +35,7 @@ export function PlansPage() {
   const query = useQuery(plansQuery());
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.plans")} description={t("nav:descriptions.plans")} />
+      <PageHeader title={t("nav:items.plans")} />
       {query.isPending ? (
         <Skeleton className="h-64" />
       ) : query.isError ? (
@@ -109,7 +103,6 @@ function PlanCard({ plan }: PlanCardProps) {
           <span className="font-mono text-xs font-normal text-muted-foreground">{plan.key}</span>
           {plan.is_default ? <Badge>{t("platform:plans.default")}</Badge> : null}
         </CardTitle>
-        <CardDescription>{t("platform:plans.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>
@@ -124,9 +117,12 @@ function PlanCard({ plan }: PlanCardProps) {
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor={`plan-${plan.id}-projects`}>
-                {t("platform:plans.maxProjects")}
-              </FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor={`plan-${plan.id}-projects`}>
+                  {t("platform:plans.maxProjects")}
+                </FieldLabel>
+                <HelpTip content={t("platform:plans.maxProjectsHelp")} />
+              </div>
               <Input
                 id={`plan-${plan.id}-projects`}
                 type="number"
@@ -134,7 +130,6 @@ function PlanCard({ plan }: PlanCardProps) {
                 value={maxProjects}
                 onChange={(e) => setMaxProjects(e.target.value === "" ? 0 : Number(e.target.value))}
               />
-              <FieldDescription>{t("platform:plans.maxProjectsHelp")}</FieldDescription>
             </Field>
           </div>
           <PlanQuotasForm idPrefix={`plan-${plan.id}`} value={quotas} onChange={setQuotas} />
@@ -149,27 +144,31 @@ function PlanCard({ plan }: PlanCardProps) {
             />
           </Field>
           <Field orientation="horizontal">
-            <FieldLabel htmlFor={`plan-${plan.id}-allow-saas-sandbox`}>
-              {t("platform:plans.allowSaasSandbox")}
-            </FieldLabel>
+            <div className="flex flex-auto items-center gap-1.5">
+              <FieldLabel htmlFor={`plan-${plan.id}-allow-saas-sandbox`}>
+                {t("platform:plans.allowSaasSandbox")}
+              </FieldLabel>
+              <HelpTip content={t("platform:plans.allowSaasSandboxHelp")} />
+            </div>
             <Switch
               id={`plan-${plan.id}-allow-saas-sandbox`}
               checked={allowSaasSandbox}
               onCheckedChange={setAllowSaasSandbox}
             />
           </Field>
-          <FieldDescription>{t("platform:plans.allowSaasSandboxHelp")}</FieldDescription>
           <Field orientation="horizontal">
-            <FieldLabel htmlFor={`plan-${plan.id}-allow-relay`}>
-              {t("platform:plans.allowRelay")}
-            </FieldLabel>
+            <div className="flex flex-auto items-center gap-1.5">
+              <FieldLabel htmlFor={`plan-${plan.id}-allow-relay`}>
+                {t("platform:plans.allowRelay")}
+              </FieldLabel>
+              <HelpTip content={t("platform:plans.allowRelayHelp")} />
+            </div>
             <Switch
               id={`plan-${plan.id}-allow-relay`}
               checked={allowRelay}
               onCheckedChange={setAllowRelay}
             />
           </Field>
-          <FieldDescription>{t("platform:plans.allowRelayHelp")}</FieldDescription>
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end">

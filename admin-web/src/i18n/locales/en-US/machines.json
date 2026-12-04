@@ -3,6 +3,12 @@
   "addNode": "Add node",
   "comingSoon": "Coming soon",
   "nodesReady": "{ready} / {total} ready",
+  "managedNoNodes": "— (Managed)",
+  "sandboxLevels": {
+    "standard": "Standard",
+    "gvisor": "gVisor",
+    "kata": "Kata"
+  },
   "saved": "Machine updated",
   "deleted": "Machine deleted",
   "classMismatch": {
@@ -44,6 +50,7 @@
   },
   "tabs": {
     "nodes": "Nodes",
+    "sandbox": "Sandbox & credentials",
     "access": "Visibility",
     "settings": "Settings"
   },
@@ -87,6 +94,10 @@
       "install": {
         "title": "Install",
         "description": "Run the install command on the host; the node is usable once it registers."
+      },
+      "credentials": {
+        "title": "Credentials",
+        "description": "Enter platform credentials and run a connectivity check to mark this target ready."
       }
     },
     "tokenExpiresKubernetes": "Run it in a terminal that can reach the cluster with helm and curl installed; the operator goes into the opengent-system namespace. The token works once and expires {when}.",
@@ -206,7 +217,7 @@
     "title": "Sandbox platform",
     "description": "Instances run on a third-party sandbox platform and are reached through instance tunnels; the platform API key is write-only.",
     "driver": "Driver",
-    "driverHelp": "Only drivers that passed the conformance tests are listed.",
+    "driverHelp": "Lists sandbox platform drivers currently offered by this platform.",
     "drivers": {
       "opensandbox": "OpenSandbox",
       "e2b": "E2B-compatible",
@@ -237,6 +248,7 @@
     "region": "Data residency region",
     "dataProcessor": "Data processor",
     "acknowledge": "I understand that code, sessions and secrets in instances will be sent to this third-party platform.",
+    "saasRequiredHint": "Fill in the data residency region, data processor, and check the acknowledgment to continue.",
     "apiKey": "API key",
     "apiKeyHelp": "Only the last 4 characters are shown after saving.",
     "saveAndCheck": "Save and check",

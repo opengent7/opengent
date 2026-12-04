@@ -8,7 +8,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
   Table,
@@ -45,7 +45,6 @@ export function InstanceActivityCard({ tenant, instance }: InstanceActivityCardP
     <Card>
       <CardHeader>
         <CardTitle>{t("instances:activity.title")}</CardTitle>
-        <CardDescription>{t("instances:activity.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <Tabs value={tab} onValueChange={(v) => setTab(v as ActivityTab)}>

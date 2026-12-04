@@ -106,7 +106,7 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
   ];
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.allUsers")} description={t("nav:descriptions.allUsers")} />
+      <PageHeader title={t("nav:items.allUsers")} />
       <DataTable
         columns={columns}
         data={query.data?.items}

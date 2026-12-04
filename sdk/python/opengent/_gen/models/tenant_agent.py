@@ -33,7 +33,8 @@ class TenantAgent:
             kind (TenantAgentKind):
             display_name (str):
             enabled (bool):
-            provider_available (bool): 租户是否已配置所需类型的模型供应商（内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现
+            provider_available (bool): 租户是否已配置可供该 Agent 使用的模型来源（开启 `instance_model_gateway`
+                时检查已发布的对应协议模型路由组，关闭时检查单连接模型供应商；内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现
             pinned_version (Union[Unset, str]): 固定的版本号；省略表示跟随通道（内置 Agent 为 `channel`，ACP Agent 为 stable）的最新发布版本
             channel (Union[Unset, TenantAgentChannel]): 内置 Agent 没有固定版本时跟随的通道（默认 stable；beta 通道没有发布版本时取 stable）。ACP Agent 总是
                 stable

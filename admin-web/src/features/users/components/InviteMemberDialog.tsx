@@ -12,7 +12,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -95,7 +94,6 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("users:invite.title")}</DialogTitle>
-          <DialogDescription>{t("users:invite.description")}</DialogDescription>
         </DialogHeader>
         {deliveryFailed ? (
           <div className="flex flex-col gap-3">

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -61,7 +61,11 @@ it("shows the reconciliation options with their defaults and saves a change", as
   wrap(<ReconcileOptions tenant="acme" provider={PROVIDER} />);
   const quota = screen.getByRole("switch", { name: "按 QuotaPerUnit 换算后比较费用" });
   expect(quota).not.toBeChecked();
-  expect(screen.getByText(/同一用户其他令牌的请求会显示为“OpenGent 缺失”/)).toBeInTheDocument();
+  const scopeField = screen.getByRole("combobox").closest('[data-slot="field"]') as HTMLElement;
+  await user.click(within(scopeField).getByRole("button", { name: "查看说明" }));
+  expect(
+    await screen.findByText(/同一用户其他令牌的请求会显示为“OpenGent 缺失”/),
+  ).toBeInTheDocument();
   await user.click(quota);
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
@@ -71,11 +75,16 @@ it("shows the reconciliation options with their defaults and saves a change", as
   );
 });
 
-it("explains the current-token scope", () => {
+it("explains the current-token scope", async () => {
+  const user = userEvent.setup();
   wrap(
     <ReconcileOptions tenant="acme" provider={{ ...PROVIDER, reconcile_scope: "current_token" }} />,
   );
-  expect(screen.getByText(/托管轮换之前旧令牌发出的请求会显示为“后端缺失”/)).toBeInTheDocument();
+  const scopeField = screen.getByRole("combobox").closest('[data-slot="field"]') as HTMLElement;
+  await user.click(within(scopeField).getByRole("button", { name: "查看说明" }));
+  expect(
+    await screen.findByText(/托管轮换之前旧令牌发出的请求会显示为“后端缺失”/),
+  ).toBeInTheDocument();
 });
 
 it("hides the reconciliation options for other backends", () => {
@@ -91,7 +100,8 @@ it("turns off deleting the original key on the first rotation", async () => {
   wrap(<RotationOriginalKeyOption tenant="acme" provider={PROVIDER} />);
   const sw = screen.getByRole("switch", { name: "第一次轮换后删除原有的推理 Key" });
   expect(sw).toBeChecked();
-  expect(screen.getByText(/默认开/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "查看说明" }));
+  expect(await screen.findByText(/默认开/)).toBeInTheDocument();
   await user.click(sw);
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({

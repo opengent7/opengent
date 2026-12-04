@@ -12,7 +12,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -158,7 +157,6 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
           <DialogTitle>
             {initial ? t("config:classes.edit") : t("config:classes.create")}
           </DialogTitle>
-          <DialogDescription>{t("config:classes.description")}</DialogDescription>
         </DialogHeader>
         <form onSubmit={form.handleSubmit((v) => save.mutate(v))} noValidate>
           <FieldGroup>

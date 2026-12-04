@@ -10,6 +10,7 @@ import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { type RouteGroup, routeGroupsPageQuery } from "~/features/model-gateway/api";
+import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { RouteGroupDialog } from "~/features/model-gateway/components/RouteGroupDialog";
 import { useCursorPage } from "~/hooks/useCursorPage";
@@ -22,8 +23,9 @@ export function RouteGroupsPage({ tenant, cursor }: RouteGroupsPageProps) {
   const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("items.routeGroups")} description={t("descriptions.routeGroups")} />
+      <PageHeader title={t("items.routeGroups")} />
       <ModelGatewayGate>
+        <GatewayDisabledNotice tenant={tenant} />
         <RouteGroupsTable tenant={tenant} cursor={cursor} />
       </ModelGatewayGate>
     </div>

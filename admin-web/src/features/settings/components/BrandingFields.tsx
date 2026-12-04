@@ -3,9 +3,10 @@ import { ImageUpIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { toast } from "~/components/ui/toast";
@@ -71,7 +72,10 @@ export function BrandingFields({
         />
       </Field>
       <Field data-invalid={!colorValid}>
-        <FieldLabel htmlFor="brand-color">{t("settings:branding.primaryColor")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor="brand-color">{t("settings:branding.primaryColor")}</FieldLabel>
+          <HelpTip content={t("settings:branding.colorHelp")} />
+        </div>
         <div className="flex items-center gap-2">
           <input
             type="color"
@@ -97,7 +101,6 @@ export function BrandingFields({
             </Button>
           ) : null}
         </div>
-        <FieldDescription>{t("settings:branding.colorHelp")}</FieldDescription>
         {colorValid && (!lightOk || !darkOk) ? (
           <Alert>
             <TriangleAlertIcon />
@@ -189,7 +192,10 @@ function LogoField({ label, value, onChange, dark, upload: save }: LogoFieldProp
   };
   return (
     <Field>
-      <FieldLabel>{label}</FieldLabel>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel>{label}</FieldLabel>
+        <HelpTip content={t("branding.logoHelp")} />
+      </div>
       <div
         className={
           dark
@@ -231,7 +237,6 @@ function LogoField({ label, value, onChange, dark, upload: save }: LogoFieldProp
           </Button>
         ) : null}
       </div>
-      <FieldDescription>{t("branding.logoHelp")}</FieldDescription>
     </Field>
   );
 }

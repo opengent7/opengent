@@ -50,7 +50,6 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.targets")}
-        description={t("nav:descriptions.targets")}
         actions={
           <Button onClick={() => setWizard(true)}>
             <PlusIcon data-icon="inline-start" />
@@ -85,6 +84,7 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(x) => x.id}
+        defaultHidden={["labels", "created"]}
         empty={{
           icon: ServerIcon,
           title: t("machines:empty.title"),
@@ -139,11 +139,14 @@ export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
       id: "nodes",
       header: t("fields.nodes"),
       meta: { label: t("fields.nodes") },
-      cell: ({ row }) => (
-        <span className="tabular-nums">
-          {t("nodesReady", { ready: row.original.nodes_ready, total: row.original.nodes_total })}
-        </span>
-      ),
+      cell: ({ row }) =>
+        row.original.type === "sandbox" ? (
+          <span className="text-muted-foreground">{t("managedNoNodes")}</span>
+        ) : (
+          <span className="tabular-nums">
+            {t("nodesReady", { ready: row.original.nodes_ready, total: row.original.nodes_total })}
+          </span>
+        ),
     },
     {
       id: "visibility",
@@ -168,7 +171,13 @@ export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
       id: "sandbox",
       header: t("fields.minSandbox"),
       meta: { label: t("fields.minSandbox") },
-      cell: ({ row }) => <span className="font-mono">{row.original.min_sandbox_level}</span>,
+      cell: ({ row }) => (
+        <span>
+          {t(`sandboxLevels.${row.original.min_sandbox_level}`, {
+            defaultValue: row.original.min_sandbox_level,
+          })}
+        </span>
+      ),
     },
     {
       id: "labels",

@@ -11,7 +11,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -111,7 +110,6 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("projects:machines.assign")}</DialogTitle>
-          <DialogDescription>{t("projects:machines.assignDescription")}</DialogDescription>
         </DialogHeader>
         <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">
           {assignable.length === 0 && !all.isPending ? (

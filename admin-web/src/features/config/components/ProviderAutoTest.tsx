@@ -4,11 +4,12 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { api } from "~/api/client";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
-import { Field, FieldContent, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -91,14 +92,12 @@ function AutoTestForm({ tenant, settings }: AutoTestFormProps) {
       <CardContent>
         <Field orientation="horizontal">
           <Switch id="provider-auto-test" checked={on} onCheckedChange={setOn} />
-          <FieldContent>
+          <div className="flex items-center gap-1.5">
             <FieldLabel htmlFor="provider-auto-test">
               {t("visibilitySwitches:providerTests.autoTest")}
             </FieldLabel>
-            <FieldDescription>
-              {t("visibilitySwitches:providerTests.autoTestHelp", { interval })}
-            </FieldDescription>
-          </FieldContent>
+            <HelpTip content={t("visibilitySwitches:providerTests.autoTestHelp", { interval })} />
+          </div>
         </Field>
       </CardContent>
       <CardFooter className="justify-end">

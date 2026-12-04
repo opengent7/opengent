@@ -4,14 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Spinner } from "~/components/ui/spinner";
 import {
   BrandingFields,
@@ -44,7 +37,6 @@ export function BrandingCard({ tenant }: BrandingCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:branding.title")}</CardTitle>
-        <CardDescription>{t("settings:branding.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <BrandingFields value={b} onChange={setB} fallbackName={tenant.name} upload={upload} />

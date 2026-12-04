@@ -101,7 +101,7 @@ function SignupCard() {
             </FieldGroup>
           </form>
         )}
-        <Button variant="link" render={<Link to="/login" />}>
+        <Button variant="link" nativeButton={false} render={<Link to="/login" />}>
           {t("signup.backToLogin")}
         </Button>
       </CardContent>

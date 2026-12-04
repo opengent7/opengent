@@ -9,7 +9,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -85,7 +84,6 @@ export function BuildImageDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("customImages:build.title", { name: image.name })}</DialogTitle>
-          <DialogDescription>{t("customImages:build.description")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           {error ? (
@@ -95,6 +93,7 @@ export function BuildImageDialog({
                 <Button
                   variant="link"
                   className="w-fit px-0"
+                  nativeButton={false}
                   render={
                     <Link
                       to="/t/$tenantSlug/config/custom-images/builds/$buildId"

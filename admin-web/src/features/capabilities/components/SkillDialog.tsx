@@ -8,7 +8,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -76,7 +75,6 @@ export function SkillDialog({ tenant, projectId, initial, onClose, onCreated }: 
               ? t("capabilities:skill.edit", { name: initial.name })
               : t("capabilities:skill.create")}
           </DialogTitle>
-          <DialogDescription>{t("capabilities:skill.description")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}

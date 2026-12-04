@@ -22,10 +22,7 @@ export function ImageBuildPage({ search, onSearchChange }: ImageBuildPageProps) 
   const { tab, ...queue } = search;
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.imageBuild")}
-        description={t("nav:descriptions.imageBuild")}
-      />
+      <PageHeader title={t("nav:items.imageBuild")} />
       <Tabs value={tab} onValueChange={(v) => onSearchChange({ tab: v as ImageBuildTab })}>
         <TabsList variant="line">
           {IMAGE_BUILD_TABS.map((x) => (

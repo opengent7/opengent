@@ -2,7 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { HelpTip } from "~/components/HelpTip";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { Switch } from "~/components/ui/switch";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
@@ -49,22 +50,25 @@ export function ReconcileOptions({ tenant, provider }: ConnectionOptionsProps) {
   const scope: ReconcileScope = provider.reconcile_scope ?? "backend_user";
   return (
     <div className="flex flex-col gap-4" data-testid="reconcile-options">
-      <Field orientation="horizontal" className="items-start">
+      <Field orientation="horizontal">
         <Switch
           id="reconcile-quota-per-unit"
           checked={quota}
           disabled={save.isPending}
           onCheckedChange={(on) => save.mutate({ reconcile_quota_per_unit: on })}
         />
-        <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-1.5">
           <FieldLabel htmlFor="reconcile-quota-per-unit">
             {t("connectionOptions.quotaPerUnit")}
           </FieldLabel>
-          <FieldDescription>{t("connectionOptions.quotaPerUnitHelp")}</FieldDescription>
+          <HelpTip content={t("connectionOptions.quotaPerUnitHelp")} />
         </div>
       </Field>
       <Field>
-        <FieldLabel>{t("connectionOptions.scope")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("connectionOptions.scope")}</FieldLabel>
+          <HelpTip content={t(`connectionOptions.scopeHelp.${scope}`)} />
+        </div>
         <OptionSelect
           label={t("connectionOptions.scope")}
           className="w-72"
@@ -79,7 +83,6 @@ export function ReconcileOptions({ tenant, provider }: ConnectionOptionsProps) {
             label: t(`connectionOptions.scopes.${x}`),
           }))}
         />
-        <FieldDescription>{t(`connectionOptions.scopeHelp.${scope}`)}</FieldDescription>
       </Field>
     </div>
   );
@@ -93,22 +96,22 @@ export function RotationOriginalKeyOption({ tenant, provider }: ConnectionOption
   const save = useConnectionOptions(tenant, provider);
   const on = provider.rotation_delete_original_key ?? true;
   return (
-    <Field orientation="horizontal" className="items-start" data-testid="rotation-original-key">
+    <Field orientation="horizontal" data-testid="rotation-original-key">
       <Switch
         id="rotation-delete-original-key"
         checked={on}
         disabled={save.isPending}
         onCheckedChange={(next) => save.mutate({ rotation_delete_original_key: next })}
       />
-      <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-1.5">
         <FieldLabel htmlFor="rotation-delete-original-key">
           {t("connectionOptions.deleteOriginalKey")}
         </FieldLabel>
-        <FieldDescription>
-          {t(
+        <HelpTip
+          content={t(
             on ? "connectionOptions.deleteOriginalKeyOn" : "connectionOptions.deleteOriginalKeyOff",
           )}
-        </FieldDescription>
+        />
       </div>
     </Field>
   );

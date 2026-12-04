@@ -266,7 +266,6 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
 
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-xs text-muted-foreground">{t("requests.description")}</p>
       <DataTable
         columns={columns}
         data={requests.data?.items}

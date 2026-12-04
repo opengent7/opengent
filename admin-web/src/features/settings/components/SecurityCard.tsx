@@ -4,24 +4,12 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { isApiError } from "~/api/errors";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -78,7 +66,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     allow_direct_model_keys: tenant.security_policy.allow_direct_model_keys ?? true,
     break_glass_approval: tenant.security_policy.break_glass_approval ?? "notify",
     allow_mcp_endpoint: tenant.security_policy.allow_mcp_endpoint ?? false,
-    instance_model_gateway: tenant.security_policy.instance_model_gateway ?? false,
+    instance_model_gateway: tenant.security_policy.instance_model_gateway ?? true,
     allow_model_virtual_keys: tenant.security_policy.allow_model_virtual_keys ?? false,
     model_virtual_key_max_ttl_days: tenant.security_policy.model_virtual_key_max_ttl_days ?? 90,
     ...withSwitchDefaults(tenant.security_policy),
@@ -103,7 +91,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true) ||
     p.break_glass_approval !== (tenant.security_policy.break_glass_approval ?? "notify") ||
     p.allow_mcp_endpoint !== (tenant.security_policy.allow_mcp_endpoint ?? false) ||
-    p.instance_model_gateway !== (tenant.security_policy.instance_model_gateway ?? false) ||
+    p.instance_model_gateway !== (tenant.security_policy.instance_model_gateway ?? true) ||
     p.allow_model_virtual_keys !== (tenant.security_policy.allow_model_virtual_keys ?? false) ||
     Number(maxTTL) !== (tenant.security_policy.model_virtual_key_max_ttl_days ?? 90) ||
     switchesDirty(p, tenant.security_policy) ||
@@ -141,7 +129,6 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:security.title")}</CardTitle>
-        <CardDescription>{t("settings:security.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>
@@ -163,7 +150,10 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
             <ErrorAlert error={error} />
           ) : null}
           <Field>
-            <FieldLabel>{t("settings:security.minSandbox")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("settings:security.minSandbox")}</FieldLabel>
+              <HelpTip content={t("settings:security.minSandboxHelp")} />
+            </div>
             <ToggleGroup
               variant="outline"
               size="sm"
@@ -179,7 +169,6 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            <FieldDescription>{t("settings:security.minSandboxHelp")}</FieldDescription>
           </Field>
           <Field orientation="horizontal">
             <Switch
@@ -187,12 +176,12 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               checked={p.allow_member_capabilities}
               onCheckedChange={(c) => setP({ ...p, allow_member_capabilities: c })}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="allow-member-caps">
                 {t("settings:security.memberCapabilities")}
               </FieldLabel>
-              <FieldDescription>{t("settings:security.memberCapabilitiesHelp")}</FieldDescription>
-            </FieldContent>
+              <HelpTip content={t("settings:security.memberCapabilitiesHelp")} />
+            </div>
           </Field>
           <Field orientation="horizontal">
             <Switch
@@ -200,12 +189,12 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               checked={p.allow_direct_model_keys ?? true}
               onCheckedChange={(c) => setP({ ...p, allow_direct_model_keys: c })}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="allow-direct-model-keys">
                 {t("settings:security.directModelKeys")}
               </FieldLabel>
-              <FieldDescription>{t("settings:security.directModelKeysHelp")}</FieldDescription>
-            </FieldContent>
+              <HelpTip content={t("settings:security.directModelKeysHelp")} />
+            </div>
           </Field>
           <Field>
             <FieldLabel>{t("settings:security.breakGlassApproval")}</FieldLabel>
@@ -230,25 +219,25 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               checked={p.allow_mcp_endpoint ?? false}
               onCheckedChange={(c) => setP({ ...p, allow_mcp_endpoint: c })}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="allow-mcp-endpoint">
                 {t("settings:security.mcpEndpoint")}
               </FieldLabel>
-              <FieldDescription>{t("settings:security.mcpEndpointHelp")}</FieldDescription>
-            </FieldContent>
+              <HelpTip content={t("settings:security.mcpEndpointHelp")} />
+            </div>
           </Field>
           <Field orientation="horizontal">
             <Switch
               id="instance-model-gateway"
-              checked={p.instance_model_gateway ?? false}
+              checked={p.instance_model_gateway ?? true}
               onCheckedChange={(c) => setP({ ...p, instance_model_gateway: c })}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="instance-model-gateway">
                 {t("settings:security.instanceModelGateway")}
               </FieldLabel>
-              <FieldDescription>{t("settings:security.instanceModelGatewayHelp")}</FieldDescription>
-            </FieldContent>
+              <HelpTip content={t("settings:security.instanceModelGatewayHelp")} />
+            </div>
           </Field>
           <Field orientation="horizontal">
             <Switch
@@ -256,17 +245,20 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               checked={p.allow_model_virtual_keys ?? false}
               onCheckedChange={(c) => setP({ ...p, allow_model_virtual_keys: c })}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="allow-model-virtual-keys">
                 {t("settings:security.modelVirtualKeys")}
               </FieldLabel>
-              <FieldDescription>{t("settings:security.modelVirtualKeysHelp")}</FieldDescription>
-            </FieldContent>
+              <HelpTip content={t("settings:security.modelVirtualKeysHelp")} />
+            </div>
           </Field>
           <Field data-invalid={!maxTTLValid || undefined}>
-            <FieldLabel htmlFor="model-virtual-key-max-ttl">
-              {t("settings:security.modelVirtualKeyMaxTTL")}
-            </FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor="model-virtual-key-max-ttl">
+                {t("settings:security.modelVirtualKeyMaxTTL")}
+              </FieldLabel>
+              <HelpTip content={t("settings:security.modelVirtualKeyMaxTTLHelp")} />
+            </div>
             <Input
               id="model-virtual-key-max-ttl"
               inputMode="numeric"
@@ -275,11 +267,9 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               aria-invalid={!maxTTLValid || undefined}
               onChange={(e) => setMaxTTL(e.target.value.trim())}
             />
-            <FieldDescription>
-              {maxTTLValid
-                ? t("settings:security.modelVirtualKeyMaxTTLHelp")
-                : t("settings:security.modelVirtualKeyMaxTTLInvalid")}
-            </FieldDescription>
+            {!maxTTLValid ? (
+              <FieldError>{t("settings:security.modelVirtualKeyMaxTTLInvalid")}</FieldError>
+            ) : null}
           </Field>
           <ModelKeySwitchesFields value={keySwitches} onChange={setKeySwitches} />
           <ContinuationMismatchField
@@ -296,10 +286,10 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               checked={p.record_backend_cost ?? false}
               onCheckedChange={(c) => setP({ ...p, record_backend_cost: c })}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="record-backend-cost">{tSwitch("backendCost.label")}</FieldLabel>
-              <FieldDescription>{tSwitch("backendCost.help")}</FieldDescription>
-            </FieldContent>
+              <HelpTip content={tSwitch("backendCost.help")} />
+            </div>
           </Field>
           <RuntimeSwitchesFields value={p} onChange={(next) => setP({ ...p, ...next })} />
           <SandboxUpgradeApplyField

@@ -12,18 +12,10 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -64,7 +56,7 @@ export function LifecyclePage({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "nav"]);
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.lifecycle")} description={t("nav:descriptions.lifecycle")} />
+      <PageHeader title={t("nav:items.lifecycle")} />
       <TenantPolicyCard tenant={tenant} />
       <OverridesCard tenant={tenant} />
       <EffectiveCard tenant={tenant} />
@@ -115,7 +107,6 @@ function TenantPolicyCard({ tenant }: TenantScopedProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("config:lifecycle.tenantTitle")}</CardTitle>
-        <CardDescription>{t("config:lifecycle.tenantDescription")}</CardDescription>
       </CardHeader>
       <CardContent>
         {query.isPending ? (
@@ -214,7 +205,6 @@ function OverridesCard({ tenant }: TenantScopedProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("config:lifecycle.overridesTitle")}</CardTitle>
-        <CardDescription>{t("config:lifecycle.overridesDescription")}</CardDescription>
       </CardHeader>
       <CardContent>
         <DataTable
@@ -291,7 +281,6 @@ function OverrideDialog({ tenant, initial, names, onClose }: OverrideDialogProps
           <DialogTitle>
             {initial ? t("config:lifecycle.editOverride") : t("config:lifecycle.addOverride")}
           </DialogTitle>
-          <DialogDescription>{t("config:lifecycle.overrideHelp")}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[60vh] overflow-y-auto">
           <FieldGroup>
@@ -368,7 +357,6 @@ function EffectiveCard({ tenant }: TenantScopedProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("config:lifecycle.effectiveTitle")}</CardTitle>
-        <CardDescription>{t("config:lifecycle.effectiveDescription")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <div className="grid gap-3 sm:grid-cols-3">

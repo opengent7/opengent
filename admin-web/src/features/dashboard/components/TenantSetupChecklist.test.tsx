@@ -1,0 +1,146 @@
+import type { components } from "@opengent/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { TenantAccess } from "~/features/access/permissions";
+import { TenantSetupChecklist } from "~/features/dashboard/components/TenantSetupChecklist";
+
+const accessRef = vi.hoisted(() => ({ current: null as TenantAccess | null }));
+vi.mock("~/features/shell/context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/features/shell/context")>()),
+  useCurrentAccess: () => accessRef.current,
+}));
+
+const tenantAdminAccess: TenantAccess = {
+  tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+  isSuperAdmin: false,
+  tenantRole: "tenant_admin",
+  viaPlatform: false,
+  managedProjectIds: [],
+};
+
+const TARGET = {
+  id: "tgt_1",
+  name: "main",
+  type: "docker",
+  access_mode: "agent",
+  visibility: "tenant",
+  project_ids: [],
+  min_sandbox_level: "standard",
+  pool: false,
+  labels: {},
+  status: "ready",
+  nodes_total: 1,
+  nodes_ready: 1,
+  created_at: "2026-12-01T08:00:00Z",
+} as components["schemas"]["Target"];
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  accessRef.current = null;
+});
+
+function renderChecklist(opts: {
+  instanceModelGateway?: boolean;
+  legacyProviders?: number;
+  publishedRouteGroups?: number;
+}) {
+  accessRef.current = tenantAdminAccess;
+  vi.spyOn(api.tenants, "get").mockResolvedValue({
+    id: "tnt_acme",
+    slug: "acme",
+    name: "Acme",
+    status: "active",
+    plan_id: "pln_default",
+    default_locale: "zh-CN",
+    default_timezone: "UTC",
+    quota_overrides: {},
+    quotas: {},
+    branding: {},
+    security_policy: {
+      min_sandbox_level: "standard",
+      allow_member_capabilities: true,
+      ...(opts.instanceModelGateway === undefined
+        ? {}
+        : { instance_model_gateway: opts.instanceModelGateway }),
+    },
+    created_at: "2026-12-01T08:00:00Z",
+  } as components["schemas"]["Tenant"]);
+  vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
+    items: [{ id: "cls_1", allowed_target_types: ["docker"] }],
+  } as never);
+  vi.spyOn(api.projects, "list").mockResolvedValue({
+    items: [{ id: "prj_1", status: "active", member_count: 1 }],
+  } as never);
+  vi.spyOn(api.modelProviders, "list").mockResolvedValue({
+    items: Array.from({ length: opts.legacyProviders ?? 0 }, (_, i) => ({ id: `mpr_${i}` })),
+  } as never);
+  vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+    items: Array.from({ length: opts.publishedRouteGroups ?? 0 }, (_, i) => ({
+      id: `mrg_${i}`,
+      status: "published",
+    })),
+  } as never);
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRootRoute();
+  const page = createRoute({
+    getParentRoute: () => root,
+    path: "/",
+    component: () => <TenantSetupChecklist tenant="acme" targets={[TARGET]} />,
+  });
+  const gateway = createRoute({
+    getParentRoute: () => root,
+    path: "/t/$tenantSlug/config/model-gateway",
+    component: () => <div>gateway</div>,
+  });
+  const providers = createRoute({
+    getParentRoute: () => root,
+    path: "/t/$tenantSlug/config/model-providers",
+    component: () => <div>providers</div>,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([page, gateway, providers]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+describe("TenantSetupChecklist", () => {
+  it("guides to Model Gateway by default and requires a published route group even if legacy providers exist", async () => {
+    renderChecklist({ legacyProviders: 1, publishedRouteGroups: 0 });
+    expect(await screen.findByText("在模型网关中添加供应商并发布路由组")).toBeVisible();
+    expect(screen.getByRole("link", { name: "前往模型网关" })).toHaveAttribute(
+      "href",
+      "/t/acme/config/model-gateway",
+    );
+  });
+
+  it("hides once a gateway route group is published", async () => {
+    renderChecklist({ legacyProviders: 0, publishedRouteGroups: 1 });
+    await vi.waitFor(() => expect(api.modelRouteGroups.list).toHaveBeenCalled());
+    expect(screen.queryByText("租户环境就绪检查")).toBeNull();
+  });
+
+  it("uses legacy model providers when instance_model_gateway is explicitly false", async () => {
+    renderChecklist({ instanceModelGateway: false, legacyProviders: 0, publishedRouteGroups: 0 });
+    expect(await screen.findByText("配置模型供应商或发布模型路由组")).toBeVisible();
+    expect(screen.getByRole("link", { name: "前往模型配置" })).toHaveAttribute(
+      "href",
+      "/t/acme/config/model-providers",
+    );
+  });
+});

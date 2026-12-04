@@ -5,22 +5,10 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -46,7 +34,6 @@ export function InstanceLogSettingsCard() {
     <Card>
       <CardHeader>
         <CardTitle>{t("instanceLogs.title")}</CardTitle>
-        <CardDescription>{t("instanceLogs.description")}</CardDescription>
       </CardHeader>
       {query.isPending ? (
         <CardContent>
@@ -77,14 +64,12 @@ function InstanceLogForm({ settings }: InstanceLogFormProps) {
         <FieldGroup>
           <Field orientation="horizontal">
             <Switch id="instance-log-redact" checked={redact} onCheckedChange={setRedact} />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="instance-log-redact">
                 {t("visibilitySwitches:instanceLogs.redactSecrets")}
               </FieldLabel>
-              <FieldDescription>
-                {t("visibilitySwitches:instanceLogs.redactSecretsHelp")}
-              </FieldDescription>
-            </FieldContent>
+              <HelpTip content={t("visibilitySwitches:instanceLogs.redactSecretsHelp")} />
+            </div>
           </Field>
         </FieldGroup>
       </CardContent>

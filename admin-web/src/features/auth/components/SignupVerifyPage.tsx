@@ -72,7 +72,7 @@ export function SignupVerifyPage() {
                 {t("signupVerify.confirm")}
               </Button>
             )}
-            <Button variant="link" render={<Link to="/login" />}>
+            <Button variant="link" nativeButton={false} render={<Link to="/login" />}>
               {t("signup.backToLogin")}
             </Button>
           </CardContent>

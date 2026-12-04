@@ -1,9 +1,9 @@
 import { useTranslation } from "react-i18next";
 
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import {
   Field,
-  FieldContent,
   FieldDescription,
   FieldError,
   FieldLabel,
@@ -55,7 +55,6 @@ export function ImageSwitchesFields({
   return (
     <FieldSet>
       <FieldLegend>{t("imageSwitches.title")}</FieldLegend>
-      <FieldDescription>{t("imageSwitches.description")}</FieldDescription>
       <Alert>
         <AlertTitle>{t("imageSwitches.floorTitle")}</AlertTitle>
         <AlertDescription>
@@ -84,15 +83,18 @@ export function ImageSwitchesFields({
           disabled={disabled}
           onCheckedChange={(c) => onChange({ build_before_approval: c })}
         />
-        <FieldContent>
+        <div className="flex items-center gap-1.5">
           <FieldLabel htmlFor="image-switch-build-before-approval">
             {t("imageSwitches.buildBeforeApproval")}
           </FieldLabel>
-          <FieldDescription>{t("imageSwitches.buildBeforeApprovalHelp")}</FieldDescription>
-        </FieldContent>
+          <HelpTip content={t("imageSwitches.buildBeforeApprovalHelp")} />
+        </div>
       </Field>
       <Field>
-        <FieldLabel>{t("imageSwitches.secretScanScope")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("imageSwitches.secretScanScope")}</FieldLabel>
+          <HelpTip content={t("imageSwitches.secretScanScopeHelp")} />
+        </div>
         <ToggleGroup
           variant="outline"
           size="sm"
@@ -111,10 +113,12 @@ export function ImageSwitchesFields({
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <FieldDescription>{t("imageSwitches.secretScanScopeHelp")}</FieldDescription>
       </Field>
       <Field>
-        <FieldLabel>{t("imageSwitches.verificationMode")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("imageSwitches.verificationMode")}</FieldLabel>
+          <HelpTip content={t("imageSwitches.verificationModeHelp")} />
+        </div>
         <ToggleGroup
           variant="outline"
           size="sm"
@@ -141,7 +145,6 @@ export function ImageSwitchesFields({
             );
           })}
         </ToggleGroup>
-        <FieldDescription>{t("imageSwitches.verificationModeHelp")}</FieldDescription>
       </Field>
       <Field orientation="horizontal" data-disabled={disabled || undefined}>
         <Switch
@@ -150,15 +153,18 @@ export function ImageSwitchesFields({
           disabled={disabled}
           onCheckedChange={(c) => onChange({ require_tenant_image_verification: c })}
         />
-        <FieldContent>
+        <div className="flex items-center gap-1.5">
           <FieldLabel htmlFor="image-switch-require-tenant-verification">
             {t("imageSwitches.requireTenantVerification")}
           </FieldLabel>
-          <FieldDescription>{t("imageSwitches.requireTenantVerificationHelp")}</FieldDescription>
-        </FieldContent>
+          <HelpTip content={t("imageSwitches.requireTenantVerificationHelp")} />
+        </div>
       </Field>
       <Field>
-        <FieldLabel>{t("imageSwitches.blockedAction")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("imageSwitches.blockedAction")}</FieldLabel>
+          <HelpTip content={t("imageSwitches.blockedActionHelp")} />
+        </div>
         <ToggleGroup
           variant="outline"
           size="sm"
@@ -187,13 +193,17 @@ export function ImageSwitchesFields({
             );
           })}
         </ToggleGroup>
-        <FieldDescription>
-          {t("imageSwitches.blockedActionHelp")}
-          {stayLocked ? ` ${t("imageSwitches.stayNotAllowed")}` : null}
-        </FieldDescription>
+        {stayLocked ? (
+          <FieldDescription>{t("imageSwitches.stayNotAllowed")}</FieldDescription>
+        ) : null}
       </Field>
       <Field data-invalid={graceInvalid || undefined}>
-        <FieldLabel htmlFor="image-switch-grace-hours">{t("imageSwitches.graceHours")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor="image-switch-grace-hours">
+            {t("imageSwitches.graceHours")}
+          </FieldLabel>
+          <HelpTip content={t("imageSwitches.graceHoursHelp", { max: maxGrace })} />
+        </div>
         <Input
           id="image-switch-grace-hours"
           type="number"
@@ -214,14 +224,13 @@ export function ImageSwitchesFields({
           <FieldError>
             {t("imageSwitches.graceHoursRange", { min: GRACE_HOURS_RANGE[0], max: maxGrace })}
           </FieldError>
-        ) : (
-          <FieldDescription>
-            {t("imageSwitches.graceHoursHelp", { max: maxGrace })}
-          </FieldDescription>
-        )}
+        ) : null}
       </Field>
       <Field>
-        <FieldLabel>{t("imageSwitches.upgradeNotReady")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("imageSwitches.upgradeNotReady")}</FieldLabel>
+          <HelpTip content={t("imageSwitches.upgradeNotReadyHelp")} />
+        </div>
         <ToggleGroup
           variant="outline"
           size="sm"
@@ -243,10 +252,12 @@ export function ImageSwitchesFields({
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <FieldDescription>{t("imageSwitches.upgradeNotReadyHelp")}</FieldDescription>
       </Field>
       <Field>
-        <FieldLabel>{t("imageSwitches.revisionRollout")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("imageSwitches.revisionRollout")}</FieldLabel>
+          <HelpTip content={t("imageSwitches.revisionRolloutHelp")} />
+        </div>
         <ToggleGroup
           variant="outline"
           size="sm"
@@ -264,7 +275,6 @@ export function ImageSwitchesFields({
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <FieldDescription>{t("imageSwitches.revisionRolloutHelp")}</FieldDescription>
       </Field>
     </FieldSet>
   );

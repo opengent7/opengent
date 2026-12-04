@@ -1,9 +1,10 @@
 import type { components } from "@opengent/sdk";
 import { useTranslation } from "react-i18next";
 
+import { HelpTip } from "~/components/HelpTip";
 import {
   Field,
-  FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
   FieldLegend,
@@ -82,10 +83,12 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
   return (
     <FieldSet>
       <FieldLegend>{t("runtimeSwitches.title")}</FieldLegend>
-      <FieldDescription>{t("runtimeSwitches.description")}</FieldDescription>
       <FieldGroup>
         <Field>
-          <FieldLabel>{t("runtimeSwitches.ideTerminalEnv")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("runtimeSwitches.ideTerminalEnv")}</FieldLabel>
+            <HelpTip content={t("runtimeSwitches.ideTerminalEnvHelp")} />
+          </div>
           <OptionSelect
             label={t("runtimeSwitches.ideTerminalEnv")}
             value={v.ide_terminal_env}
@@ -97,10 +100,12 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
               if (x === "proxy_only" || x === "inherit_t3") onChange({ ...v, ide_terminal_env: x });
             }}
           />
-          <FieldDescription>{t("runtimeSwitches.ideTerminalEnvHelp")}</FieldDescription>
         </Field>
         <Field>
-          <FieldLabel>{t("runtimeSwitches.ideMarketplace")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("runtimeSwitches.ideMarketplace")}</FieldLabel>
+            <HelpTip content={t("runtimeSwitches.ideMarketplaceHelp")} />
+          </div>
           <OptionSelect
             label={t("runtimeSwitches.ideMarketplace")}
             value={v.ide_extension_marketplace}
@@ -114,11 +119,15 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
                 onChange({ ...v, ide_extension_marketplace: x });
             }}
           />
-          <FieldDescription>{t("runtimeSwitches.ideMarketplaceHelp")}</FieldDescription>
         </Field>
         {v.ide_extension_marketplace === "custom" ? (
           <Field data-invalid={!urlValid || undefined}>
-            <FieldLabel htmlFor="ide-gallery-url">{t("runtimeSwitches.ideGalleryURL")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor="ide-gallery-url">
+                {t("runtimeSwitches.ideGalleryURL")}
+              </FieldLabel>
+              <HelpTip content={t("runtimeSwitches.ideGalleryURLHelp")} />
+            </div>
             <Input
               id="ide-gallery-url"
               type="url"
@@ -127,15 +136,16 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
               aria-invalid={!urlValid || undefined}
               onChange={(e) => onChange({ ...v, ide_extension_gallery_url: e.target.value.trim() })}
             />
-            <FieldDescription>
-              {urlValid
-                ? t("runtimeSwitches.ideGalleryURLHelp")
-                : t("runtimeSwitches.ideGalleryURLInvalid")}
-            </FieldDescription>
+            {!urlValid ? (
+              <FieldError>{t("runtimeSwitches.ideGalleryURLInvalid")}</FieldError>
+            ) : null}
           </Field>
         ) : null}
         <Field>
-          <FieldLabel>{t("runtimeSwitches.rebuildFallback")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("runtimeSwitches.rebuildFallback")}</FieldLabel>
+            <HelpTip content={t("runtimeSwitches.rebuildFallbackHelp")} />
+          </div>
           <OptionSelect
             label={t("runtimeSwitches.rebuildFallback")}
             value={v.rebuild_snapshot_fallback}
@@ -148,10 +158,12 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
                 onChange({ ...v, rebuild_snapshot_fallback: x });
             }}
           />
-          <FieldDescription>{t("runtimeSwitches.rebuildFallbackHelp")}</FieldDescription>
         </Field>
         <Field>
-          <FieldLabel>{t("runtimeSwitches.unroutedKeys")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("runtimeSwitches.unroutedKeys")}</FieldLabel>
+            <HelpTip content={t("runtimeSwitches.unroutedKeysHelp")} />
+          </div>
           <OptionSelect
             label={t("runtimeSwitches.unroutedKeys")}
             value={v.model_gateway_unrouted_keys}
@@ -164,7 +176,6 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
                 onChange({ ...v, model_gateway_unrouted_keys: x });
             }}
           />
-          <FieldDescription>{t("runtimeSwitches.unroutedKeysHelp")}</FieldDescription>
         </Field>
       </FieldGroup>
     </FieldSet>

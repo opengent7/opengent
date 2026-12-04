@@ -111,6 +111,9 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		_, _ = io.WriteString(w, "model-ok")
 	}))
 	defer model.Close()
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": false,
+	}, bearer(w.adminA)), http.StatusOK, "")
 	pr := c.do(http.MethodPost, "/model-providers", map[string]any{
 		"type": "openai", "name": "e2e", "base_url": model.URL + "/v1", "api_key": realKey, "models": []map[string]any{{"slug": "gpt-e2e"}},
 	}, bearer(w.adminA), h)

@@ -52,9 +52,13 @@ it("shows no warning when the setting is effective and keeps the switches at the
     effective: true,
   } as Settings);
   const user = userEvent.setup();
-  // 旧服务端的响应没有新开关：按默认值显示与保存。
+  // 旧服务端的响应没有新开关：默认在 image 模式下折叠高级制品策略，展开后按默认值显示与保存。
   renderForm({ cli_source: "image", auto_fetch_on_publish: false, effective: true });
   expect(screen.queryByTestId("agent-packages-ineffective")).toBeNull();
+  expect(screen.queryAllByRole("switch")).toHaveLength(0);
+  await user.click(
+    screen.getByRole("button", { name: i18n.t("platform:agentPackages.advancedToggle") }),
+  );
   for (const sw of screen.getAllByRole("switch")) expect(sw).not.toBeChecked();
   await user.click(
     screen.getByRole("switch", { name: i18n.t("platform:agentPackages.switches.autoFetch.label") }),

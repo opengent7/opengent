@@ -7,12 +7,12 @@ import { z } from "zod";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -204,7 +204,6 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
               ? t("modelGateway:models.edit", { name: initial.model_slug })
               : t("modelGateway:models.create")}
           </DialogTitle>
-          <DialogDescription>{t("modelGateway:models.dialogDescription")}</DialogDescription>
         </DialogHeader>
         <form
           noValidate
@@ -219,9 +218,12 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                 <ErrorAlert error={error} message={gatewayErrorMessage(error, "modelSave")} />
               ) : null}
               <Field data-invalid={Boolean(errors.backend_model)}>
-                <FieldLabel htmlFor="mgm-backend">
-                  {t("modelGateway:models.fields.backendModel")}
-                </FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="mgm-backend">
+                    {t("modelGateway:models.fields.backendModel")}
+                  </FieldLabel>
+                  <HelpTip content={t("modelGateway:models.backendHelp")} />
+                </div>
                 <Input
                   id="mgm-backend"
                   className="font-mono"
@@ -229,7 +231,6 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                   aria-invalid={Boolean(errors.backend_model)}
                   {...form.register("backend_model")}
                 />
-                <FieldDescription>{t("modelGateway:models.backendHelp")}</FieldDescription>
                 <FieldError errors={[errors.backend_model]} />
                 {initial === null ? (
                   <UpstreamModelPicker
@@ -249,9 +250,12 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
               </Field>
               {external ? (
                 <Field data-invalid={Boolean(errors.backend_route_ref)}>
-                  <FieldLabel htmlFor="mgm-route-ref">
-                    {t("modelGateway:models.fields.routeRef")}
-                  </FieldLabel>
+                  <div className="flex items-center gap-1.5">
+                    <FieldLabel htmlFor="mgm-route-ref">
+                      {t("modelGateway:models.fields.routeRef")}
+                    </FieldLabel>
+                    <HelpTip content={t("modelGateway:models.routeRefHelp")} />
+                  </div>
                   <Input
                     id="mgm-route-ref"
                     className="font-mono"
@@ -259,7 +263,6 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                     aria-invalid={Boolean(errors.backend_route_ref)}
                     {...form.register("backend_route_ref")}
                   />
-                  <FieldDescription>{t("modelGateway:models.routeRefHelp")}</FieldDescription>
                   <FieldError errors={[errors.backend_route_ref]} />
                 </Field>
               ) : null}
@@ -315,9 +318,12 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                 <FieldError errors={[errors.protocols]} />
               </FieldSet>
               <Field data-invalid={Boolean(errors.context_tokens)}>
-                <FieldLabel htmlFor="mgm-context">
-                  {t("modelGateway:models.fields.contextTokens")}
-                </FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="mgm-context">
+                    {t("modelGateway:models.fields.contextTokens")}
+                  </FieldLabel>
+                  <HelpTip content={t("modelGateway:models.contextHelp")} />
+                </div>
                 <Input
                   id="mgm-context"
                   inputMode="numeric"
@@ -325,12 +331,15 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                   aria-invalid={Boolean(errors.context_tokens)}
                   {...form.register("context_tokens")}
                 />
-                <FieldDescription>{t("modelGateway:models.contextHelp")}</FieldDescription>
                 <FieldError errors={[errors.context_tokens]} />
               </Field>
               <FieldSet>
-                <FieldLegend variant="label">{t("modelGateway:models.priceLegend")}</FieldLegend>
-                <FieldDescription>{t("modelGateway:models.priceHelp")}</FieldDescription>
+                <div className="flex items-center gap-1.5">
+                  <FieldLegend variant="label" className="mb-0">
+                    {t("modelGateway:models.priceLegend")}
+                  </FieldLegend>
+                  <HelpTip content={t("modelGateway:models.priceHelp")} />
+                </div>
                 <Field orientation="horizontal">
                   <Controller
                     control={form.control}

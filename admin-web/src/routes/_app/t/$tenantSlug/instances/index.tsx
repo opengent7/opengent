@@ -19,7 +19,7 @@ function InstancesRoute() {
   const navigate = useNavigate({ from: Route.fullPath });
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("items.instances")} description={t("descriptions.instances")} />
+      <PageHeader title={t("items.instances")} />
       <InstancesTable
         tenant={tenantSlug}
         filters={search}

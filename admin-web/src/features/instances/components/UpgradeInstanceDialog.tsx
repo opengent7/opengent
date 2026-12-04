@@ -9,7 +9,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -50,7 +49,6 @@ export function UpgradeInstanceDialog({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("instances:actions.upgrade.label")}</DialogTitle>
-            <DialogDescription>{t("instances:upgrade.description")}</DialogDescription>
           </DialogHeader>
           {query.isPending ? (
             <Skeleton className="h-16" />

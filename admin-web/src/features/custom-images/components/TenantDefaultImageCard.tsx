@@ -6,16 +6,10 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -48,7 +42,6 @@ export function TenantDefaultImageCard({ tenant }: TenantDefaultImageCardProps) 
     <Card role="region" aria-label={t("tenantDefault.title")}>
       <CardHeader>
         <CardTitle>{t("tenantDefault.title")}</CardTitle>
-        <CardDescription>{t("tenantDefault.description")}</CardDescription>
       </CardHeader>
       {query.isPending ? (
         <CardContent>
@@ -128,18 +121,19 @@ function TenantDefaultForm({ tenant, images }: TenantDefaultFormProps) {
             </Alert>
           ) : null}
           <Field>
-            <FieldLabel>{t("customImages:tenantDefault.label")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("customImages:tenantDefault.label")}</FieldLabel>
+              <HelpTip content={t("customImages:tenantDefault.help")} />
+            </div>
             <OptionSelect
               label={t("customImages:tenantDefault.label")}
               value={value}
               options={options}
               onChange={setValue}
             />
-            <FieldDescription>
-              {candidates.length === 0
-                ? t("customImages:tenantDefault.noCandidates")
-                : t("customImages:tenantDefault.help")}
-            </FieldDescription>
+            {candidates.length === 0 ? (
+              <FieldDescription>{t("customImages:tenantDefault.noCandidates")}</FieldDescription>
+            ) : null}
           </Field>
         </FieldGroup>
       </CardContent>

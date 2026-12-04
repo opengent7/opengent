@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { tenantQuotaQuery } from "~/features/config/api";
 import { QuotaUsageCell } from "~/features/config/components/QuotaUsageCell";
@@ -25,7 +25,6 @@ export function ImageQuotaCard({ tenant }: ImageQuotaCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("customImages:quota.title")}</CardTitle>
-        <CardDescription>{t("customImages:quota.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         {query.isPending ? (

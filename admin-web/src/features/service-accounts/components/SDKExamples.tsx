@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 
 const EXAMPLES = {
@@ -45,7 +45,6 @@ export function SDKExamples() {
     <Card>
       <CardHeader>
         <CardTitle>{t("examples.title")}</CardTitle>
-        <CardDescription>{t("examples.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <Tabs defaultValue="typescript">

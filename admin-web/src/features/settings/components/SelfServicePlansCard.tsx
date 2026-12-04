@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { useCan } from "~/features/access/useCan";
 import { availablePlansQuery, useChangeTenantPlan } from "~/features/settings/api";
@@ -27,7 +27,6 @@ export function SelfServicePlansCard({ tenant }: SelfServicePlansCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("selfService.title")}</CardTitle>
-        <CardDescription>{t("selfService.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {query.data.items.map((plan) => (

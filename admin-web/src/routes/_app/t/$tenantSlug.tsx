@@ -3,6 +3,7 @@ import { useEffect } from "react";
 
 import { setCurrentTenant } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { Skeleton } from "~/components/ui/skeleton";
 import { hasAdminAccess, tenantAccess } from "~/features/access/permissions";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { recordTenantView } from "~/features/tenants/tenantView";
@@ -43,8 +44,22 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
     if (access.viaPlatform) await recordTenantView(tenant.id);
     return { access, tenant };
   },
+  pendingMs: 150,
+  pendingComponent: TenantRoutePending,
   component: TenantLayout,
 });
+
+function TenantRoutePending() {
+  return (
+    <div className="flex flex-col gap-6" aria-busy="true">
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-7 w-40" />
+        <Skeleton className="h-4 w-72" />
+      </div>
+      <Skeleton className="h-64 rounded-xl" />
+    </div>
+  );
+}
 
 function TenantLayout() {
   const { tenant, me } = Route.useRouteContext();

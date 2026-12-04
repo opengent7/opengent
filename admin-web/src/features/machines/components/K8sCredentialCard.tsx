@@ -6,7 +6,7 @@ import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { machineKeys, tenantHeaders } from "~/features/machines/api";
@@ -49,7 +49,6 @@ export function K8sCredentialCard({ tenant, targetId }: K8sCredentialCardProps) 
     <Card>
       <CardHeader>
         <CardTitle>{t("machines:k8sApi.title")}</CardTitle>
-        <CardDescription>{t("machines:k8sApi.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {query.isPending ? (

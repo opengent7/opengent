@@ -66,7 +66,7 @@ export function AgentsPage({ tenant }: AgentsPageProps) {
   );
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.agents")} description={t("agents:description")} />
+      <PageHeader title={t("nav:items.agents")} />
       <AgentPackagePolicyCard tenant={tenant} />
       {settings.isError ? <ErrorAlert error={settings.error} /> : null}
       {agents.isPending ? (

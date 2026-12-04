@@ -69,6 +69,11 @@
   },
   "sidebar": {
     "toggle": "折叠侧边栏",
-    "managedProjects": "我管理的项目"
+    "managedProjects": "我管理的项目",
+    "backToConsole": "返回控制台"
+  },
+  "tabs": {
+    "scrollLeft": "向左滚动标签",
+    "scrollRight": "向右滚动标签"
   }
 }

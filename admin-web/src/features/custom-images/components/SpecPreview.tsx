@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { type CustomImageSpec, renderQuery } from "~/features/custom-images/api";
@@ -35,7 +35,6 @@ export function SpecPreview({ tenant, spec }: SpecPreviewProps) {
             <Spinner className="size-3.5" aria-label={t("preview.rendering")} />
           ) : null}
         </CardTitle>
-        <CardDescription>{t("preview.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {query.isPending ? (

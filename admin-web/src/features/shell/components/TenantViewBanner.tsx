@@ -17,7 +17,7 @@ export function TenantViewBanner() {
     >
       <ShieldAlertIcon className="size-4 shrink-0" />
       <span className="flex-1">{t("tenantView.banner", { tenant: access.tenant.name })}</span>
-      <Button size="sm" variant="outline" render={<Link to="/platform" />}>
+      <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/platform" />}>
         {t("tenantView.back")}
       </Button>
     </div>

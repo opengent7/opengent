@@ -8,14 +8,7 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Spinner } from "~/components/ui/spinner";
 import {
   Table,
@@ -58,7 +51,6 @@ export function EgressReapplyCard({ tenant, targetId }: EgressReapplyCardProps) 
     <Card>
       <CardHeader>
         <CardTitle>{t("reapply.title")}</CardTitle>
-        <CardDescription>{t("reapply.description")}</CardDescription>
         <CardAction>
           <Button variant="outline" size="sm" disabled={run.isPending} onClick={() => run.mutate()}>
             {run.isPending ? <Spinner data-icon="inline-start" /> : null}

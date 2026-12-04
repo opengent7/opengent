@@ -41,10 +41,7 @@ export function ModelGatewayPluginsPage() {
   const query = useQuery(platformGatewayPluginsQuery());
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.platformModelGatewayPlugins")}
-        description={t("modelGateway:pluginCatalog.platformDescription")}
-      />
+      <PageHeader title={t("nav:items.platformModelGatewayPlugins")} />
       {query.isPending ? (
         <div className="flex flex-col gap-4" aria-busy="true" data-testid="plugins-loading">
           {[0, 1].map((i) => (
@@ -106,11 +103,7 @@ function PlatformPluginCard({ plugin }: { plugin: PlatformPlugin }) {
             <PluginKindBadge kind={plugin.manifest.plugin_kind} />
             <StatusBadge kind="gatewayPluginPlatform" status={plugin.platform_status} />
           </div>
-          <CardDescription>
-            {t(`pluginCatalog.kindHelp.${plugin.manifest.plugin_kind}`)}
-            {t("listSeparator")}
-            {tenants}
-          </CardDescription>
+          <CardDescription>{tenants}</CardDescription>
         </div>
         {denied ? (
           <Button size="sm" onClick={() => setConfirm("allow")}>

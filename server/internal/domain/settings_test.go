@@ -32,16 +32,17 @@ func TestSecurityPolicy(t *testing.T) {
 	for raw, want := range map[string]SecurityPolicy{
 		"":                                    DefaultSecurityPolicy(),
 		"{}":                                  DefaultSecurityPolicy(),
-		`{"min_sandbox_level":"gvisor"}`:      {MinSandboxLevel: "gvisor", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify, ModelVirtualKeyMaxTTLDays: 90},
-		`{"allow_member_capabilities":false}`: {MinSandboxLevel: "standard", AllowMemberCapabilities: false, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify, ModelVirtualKeyMaxTTLDays: 90},
-		`{"allow_direct_model_keys":false}`:   {MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: false, BreakGlassApproval: BreakGlassNotify, ModelVirtualKeyMaxTTLDays: 90},
+		`{"min_sandbox_level":"gvisor"}`:      {MinSandboxLevel: "gvisor", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify, InstanceModelGateway: true, ModelVirtualKeyMaxTTLDays: 90},
+		`{"allow_member_capabilities":false}`: {MinSandboxLevel: "standard", AllowMemberCapabilities: false, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify, InstanceModelGateway: true, ModelVirtualKeyMaxTTLDays: 90},
+		`{"allow_direct_model_keys":false}`:   {MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: false, BreakGlassApproval: BreakGlassNotify, InstanceModelGateway: true, ModelVirtualKeyMaxTTLDays: 90},
+		`{"instance_model_gateway":false}`:    {MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify, InstanceModelGateway: false, ModelVirtualKeyMaxTTLDays: 90},
 		`{"break_glass_approval":"owner_approval"}`: {
 			MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassOwnerApproval,
-			ModelVirtualKeyMaxTTLDays: 90,
+			InstanceModelGateway: true, ModelVirtualKeyMaxTTLDays: 90,
 		},
 		`{"allow_model_virtual_keys":true,"model_virtual_key_max_ttl_days":30}`: {
 			MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
-			AllowModelVirtualKeys: true, ModelVirtualKeyMaxTTLDays: 30,
+			InstanceModelGateway: true, AllowModelVirtualKeys: true, ModelVirtualKeyMaxTTLDays: 30,
 		},
 	} {
 		want.RuntimeSwitches = DefaultRuntimeSwitches()   // 缺少的开关取默认值（policy_switches_test.go）
@@ -83,15 +84,19 @@ func TestPreferences(t *testing.T) {
 	}
 }
 
-// TestInstanceModelSourceFor 覆盖实例模型来源（M6 L，2026-10-22 只走模型网关）：策略关闭用模型供应商；策略开启时部署与 Runtime
-// 都就绪才走网关，否则不下发模型（不回退到模型供应商）；策略默认关闭。
+// TestInstanceModelSourceFor 覆盖实例模型来源（M6 L、D-123）：策略默认开启（只走模型网关），部署与 Runtime
+// 都就绪才走网关，否则不下发模型（不回退到模型供应商）；策略显式关闭时回退到单连接模型供应商。
 func TestInstanceModelSourceFor(t *testing.T) {
-	if DefaultSecurityPolicy().InstanceModelGateway {
-		t.Fatal("instance_model_gateway must default to off")
+	if !DefaultSecurityPolicy().InstanceModelGateway {
+		t.Fatal("instance_model_gateway must default to on")
 	}
-	p, err := ParseSecurityPolicy([]byte(`{"instance_model_gateway":true}`))
-	if err != nil || !p.InstanceModelGateway {
-		t.Fatalf("parse: %+v %v", p, err)
+	p, err := ParseSecurityPolicy([]byte(`{"instance_model_gateway":false}`))
+	if err != nil || p.InstanceModelGateway {
+		t.Fatalf("parse false: %+v %v", p, err)
+	}
+	pOn, err := ParseSecurityPolicy([]byte(`{"instance_model_gateway":true}`))
+	if err != nil || !pOn.InstanceModelGateway {
+		t.Fatalf("parse true: %+v %v", pOn, err)
 	}
 	for _, tc := range []struct {
 		policy, deployment, runtime bool

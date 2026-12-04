@@ -17,8 +17,9 @@ import {
   SheetHeader,
   SheetTitle,
 } from "~/components/ui/sheet";
+import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { useAuditActionLabel } from "~/features/audit/actionLabels";
+import { useAuditActionLabel, useAuditResourceTypeLabel } from "~/features/audit/actionLabels";
 import { type AuditSearch, auditQuery } from "~/features/audit/api";
 import { RANGES, type AuditRange } from "~/features/audit/range";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -46,8 +47,14 @@ type AuditPageProps = {
  */
 export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
-  const { t } = useTranslation(["audit", "nav", "common", "platform"]);
+  const { t, i18n } = useTranslation(["audit", "nav", "common", "platform", "shell"]);
   const actionLabel = useAuditActionLabel();
+  const resourceTypeLabel = useAuditResourceTypeLabel();
+  const roleLabel = (role?: string) => {
+    if (!role) return "";
+    const key = `shell:roles.${role}`;
+    return i18n.exists(key) ? t(key as never) : role;
+  };
   const platform = tenant === undefined;
   const set = (patch: Partial<AuditSearch>) => onSearch({ ...search, cursor: undefined, ...patch });
   const query = useQuery(auditQuery(tenant, search));
@@ -101,14 +108,22 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     {
       id: "actor",
       header: t("audit:fields.actor"),
-      cell: ({ row }) => (
-        <div className="flex flex-col">
-          <span>{actorName(row.original)}</span>
-          {row.original.actor_role ? (
-            <span className="text-muted-foreground">{row.original.actor_role}</span>
-          ) : null}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const e = row.original;
+        const pendingName =
+          Boolean(tenant) &&
+          e.actor_type !== "system" &&
+          !members.member(e.actor_id) &&
+          members.query.isPending;
+        return (
+          <div className="flex flex-col">
+            {pendingName ? <Skeleton className="h-4 w-24" /> : <span>{actorName(e)}</span>}
+            {e.actor_role ? (
+              <span className="text-muted-foreground">{roleLabel(e.actor_role)}</span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "action",
@@ -118,13 +133,11 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
         return (
           <button
             type="button"
-            className="flex flex-col items-start text-left hover:underline"
+            className="text-left hover:underline"
+            title={row.original.action}
             onClick={() => setOpen(row.original)}
           >
-            <span>{label}</span>
-            {label !== row.original.action ? (
-              <span className="font-mono text-muted-foreground">{row.original.action}</span>
-            ) : null}
+            {label}
           </button>
         );
       },
@@ -134,8 +147,13 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
       header: t("audit:fields.resource"),
       cell: ({ row }) => (
         <div className="flex flex-col">
-          <span>{row.original.resource_type}</span>
-          <span className="font-mono text-muted-foreground">{row.original.resource_id}</span>
+          <span>{resourceTypeLabel(row.original.resource_type)}</span>
+          <span
+            className="max-w-48 truncate font-mono text-muted-foreground"
+            title={row.original.resource_id}
+          >
+            {row.original.resource_id}
+          </span>
         </div>
       ),
     },
@@ -158,15 +176,23 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     },
   ];
 
+  const bundle = i18n.getResourceBundle(i18n.language, "audit") as
+    | { resourceTypes?: Record<string, string> }
+    | undefined;
+  const knownResourceTypes = Object.keys(bundle?.resourceTypes ?? {});
+  const resourceTypeOptions = [
+    { value: ALL, label: t("audit:allResourceTypes") },
+    ...(search.resource_type && !knownResourceTypes.includes(search.resource_type)
+      ? [{ value: search.resource_type, label: resourceTypeLabel(search.resource_type) }]
+      : []),
+    ...knownResourceTypes.map((key) => ({ value: key, label: resourceTypeLabel(key) })),
+  ];
   const filtered = Boolean(
     search.actor || search.action || search.resource_type || search.result || search.tenant,
   );
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={platform ? t("platform:audit.title") : t("nav:items.audit")}
-        description={platform ? t("platform:audit.description") : t("nav:descriptions.audit")}
-      />
+      <PageHeader title={platform ? t("platform:audit.title") : t("nav:items.audit")} />
       <DataTable
         columns={columns}
         data={query.data?.items}
@@ -174,6 +200,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(e) => e.id}
+        defaultHidden={["ip"]}
         pagination={pagination}
         toolbar={
           <>
@@ -231,14 +258,13 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                 <SearchIcon />
               </InputGroupAddon>
             </InputGroup>
-            <InputGroup className="w-40">
-              <InputGroupInput
-                placeholder={t("audit:resourcePlaceholder")}
-                aria-label={t("audit:fields.resourceType")}
-                value={search.resource_type ?? ""}
-                onChange={(e) => set({ resource_type: e.target.value.trim() || undefined })}
-              />
-            </InputGroup>
+            <OptionSelect
+              className="w-40"
+              label={t("audit:fields.resourceType")}
+              value={search.resource_type ?? ALL}
+              options={resourceTypeOptions}
+              onChange={(v) => set({ resource_type: v === ALL ? undefined : v })}
+            />
             <OptionSelect
               className="w-28"
               label={t("audit:fields.result")}
@@ -295,10 +321,11 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                   <span className="font-mono text-muted-foreground">{open.actor_id}</span>
                 </dd>
                 <dt className="text-muted-foreground">{t("audit:fields.role")}</dt>
-                <dd>{open.actor_role || "—"}</dd>
+                <dd>{open.actor_role ? roleLabel(open.actor_role) : "—"}</dd>
                 <dt className="text-muted-foreground">{t("audit:fields.resource")}</dt>
-                <dd className="font-mono">
-                  {open.resource_type} / {open.resource_id}
+                <dd>
+                  {resourceTypeLabel(open.resource_type)}{" "}
+                  <span className="font-mono text-muted-foreground">{open.resource_id}</span>
                 </dd>
                 <dt className="text-muted-foreground">{t("audit:fields.result")}</dt>
                 <dd>{t(`audit:results.${open.result}`)}</dd>

@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -34,13 +34,20 @@ function renderFields(policy: Policy) {
   );
 }
 
-it("shows the defaults and explains that only the platform setting applies", () => {
+it("shows the defaults and explains that only the platform setting applies", async () => {
+  const user = userEvent.setup();
   renderFields(DEFAULT_POLICY);
   expect(
     screen.getByRole("switch", { name: i18n.t("agents:policy.memberChoice.label") }),
   ).not.toBeChecked();
+  const cliSourceField = screen
+    .getByRole("combobox", { name: i18n.t("agents:policy.cliSource.label") })
+    .closest('[data-slot="field"]') as HTMLElement;
+  await user.click(
+    within(cliSourceField).getByRole("button", { name: i18n.t("common:actions.helpTip") }),
+  );
   expect(
-    screen.getByText(i18n.t("agents:policy.cliSource.notAllowed"), { exact: false }),
+    await screen.findByText(i18n.t("agents:policy.cliSource.notAllowed"), { exact: false }),
   ).toBeInTheDocument();
   expect(screen.queryByTestId("agent-package-policy-ineffective")).toBeNull();
 });
@@ -59,7 +66,8 @@ it("lets the tenant admin allow members to choose versions", async () => {
   );
 });
 
-it("warns when packages are in use but object storage is missing", () => {
+it("warns when packages are in use but object storage is missing", async () => {
+  const user = userEvent.setup();
   renderFields({
     ...DEFAULT_POLICY,
     cli_source: "package",
@@ -70,7 +78,13 @@ it("warns when packages are in use but object storage is missing", () => {
   expect(screen.getByTestId("agent-package-policy-ineffective")).toHaveTextContent(
     i18n.t("agents:policy.ineffective"),
   );
+  const cliSourceField = screen
+    .getByRole("combobox", { name: i18n.t("agents:policy.cliSource.label") })
+    .closest('[data-slot="field"]') as HTMLElement;
+  await user.click(
+    within(cliSourceField).getByRole("button", { name: i18n.t("common:actions.helpTip") }),
+  );
   expect(
-    screen.getByText(i18n.t("agents:policy.cliSource.help"), { exact: false }),
+    await screen.findByText(i18n.t("agents:policy.cliSource.help"), { exact: false }),
   ).toBeInTheDocument();
 });

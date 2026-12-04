@@ -9,7 +9,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -66,7 +65,6 @@ export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjec
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("projects:create.title")}</DialogTitle>
-          <DialogDescription>{t("projects:create.description")}</DialogDescription>
         </DialogHeader>
         <form onSubmit={form.handleSubmit((v) => create.mutate(v))} noValidate>
           <FieldGroup>

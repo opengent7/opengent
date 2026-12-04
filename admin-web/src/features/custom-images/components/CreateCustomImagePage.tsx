@@ -10,7 +10,7 @@ import { z } from "zod";
 import { api } from "~/api/client";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Field,
   FieldContent,
@@ -132,12 +132,13 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
         <Button
           variant="link"
           className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
+          nativeButton={false}
           render={<Link to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: tenant }} />}
         >
           <ChevronLeftIcon data-icon="inline-start" />
           {t("nav:items.customImages")}
         </Button>
-        <PageHeader title={t("customImages:create")} description={t("customImages:createHelp")} />
+        <PageHeader title={t("customImages:create")} />
       </div>
       <FormProvider {...form}>
         <form
@@ -276,7 +277,6 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
             <Card>
               <CardHeader>
                 <CardTitle>{t("customImages:specTitle")}</CardTitle>
-                <CardDescription>{t("customImages:specHelp")}</CardDescription>
               </CardHeader>
               <CardContent>
                 <SpecFields />
@@ -287,6 +287,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                 type="button"
                 variant="ghost"
                 disabled={create.isPending}
+                nativeButton={false}
                 render={
                   <Link to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: tenant }} />
                 }

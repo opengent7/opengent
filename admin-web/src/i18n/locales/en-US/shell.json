@@ -69,6 +69,11 @@
   },
   "sidebar": {
     "toggle": "Toggle sidebar",
-    "managedProjects": "Projects I manage"
+    "managedProjects": "Projects I manage",
+    "backToConsole": "Back to console"
+  },
+  "tabs": {
+    "scrollLeft": "Scroll tabs left",
+    "scrollRight": "Scroll tabs right"
   }
 }

@@ -8,7 +8,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -86,7 +85,6 @@ export function VersionDialog({
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("capabilities:version.title", { name })}</DialogTitle>
-          <DialogDescription>{t(`capabilities:version.description.${kind}`)}</DialogDescription>
         </DialogHeader>
         {error ? <ErrorAlert error={error} /> : null}
         <Tabs value={mode} onValueChange={(v) => setMode(v as "zip" | "git")}>

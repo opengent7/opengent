@@ -1,7 +1,7 @@
 {
   "setup": {
     "title": "Tenant setup checklist",
-    "description": "{done} of {total} completed. Finish these steps so members can launch instances and chat.",
+    "description": "{done} of {total} completed",
     "targetTitle": "Connect at least one ready target",
     "targetDescription": "Connect a Docker, Kubernetes, SSH host, or sandbox platform such as E2B and verify it is ready.",
     "targetAction": "Go to machines",
@@ -13,7 +13,10 @@
     "projectAction": "Go to projects",
     "modelTitle": "Configure a model provider or route group",
     "modelDescription": "Add an Anthropic / OpenAI model provider and key, or publish a model gateway route group.",
-    "modelAction": "Go to models"
+    "modelAction": "Go to models",
+    "modelGatewayTitle": "Add a provider and publish a route group",
+    "modelGatewayDescription": "Configure an upstream provider, account and model catalog in the default model gateway, then publish at least one route group for instances.",
+    "modelGatewayAction": "Go to model gateway"
   },
   "metrics": {
     "targets": "Targets",

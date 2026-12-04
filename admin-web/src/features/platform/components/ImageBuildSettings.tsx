@@ -6,18 +6,12 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -83,7 +77,6 @@ function SettingsForm({ settings }: { settings: Settings }) {
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.limits")}</CardTitle>
-          <CardDescription>{t("platform:imageBuild.limitsHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -111,7 +104,6 @@ function SettingsForm({ settings }: { settings: Settings }) {
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.platforms")}</CardTitle>
-          <CardDescription>{t("platform:imageBuild.platformsHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -143,12 +135,14 @@ function SettingsForm({ settings }: { settings: Settings }) {
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.floor")}</CardTitle>
-          <CardDescription>{t("platform:imageBuild.floorHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
             <Field>
-              <FieldLabel>{t("platform:imageBuild.minSeverity")}</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel>{t("platform:imageBuild.minSeverity")}</FieldLabel>
+                <HelpTip content={t("platform:imageBuild.minSeverityHelp")} />
+              </div>
               <ToggleGroup
                 variant="outline"
                 size="sm"
@@ -164,7 +158,6 @@ function SettingsForm({ settings }: { settings: Settings }) {
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
-              <FieldDescription>{t("platform:imageBuild.minSeverityHelp")}</FieldDescription>
             </Field>
             <Field orientation="horizontal">
               <Switch
@@ -172,12 +165,12 @@ function SettingsForm({ settings }: { settings: Settings }) {
                 checked={v.scan_block_unfixed}
                 onCheckedChange={(c) => setV({ ...v, scan_block_unfixed: c })}
               />
-              <FieldContent>
+              <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="ibs-block-unfixed">
                   {t("platform:imageBuild.blockUnfixed")}
                 </FieldLabel>
-                <FieldDescription>{t("platform:imageBuild.blockUnfixedHelp")}</FieldDescription>
-              </FieldContent>
+                <HelpTip content={t("platform:imageBuild.blockUnfixedHelp")} />
+              </div>
             </Field>
             <Field orientation="horizontal">
               <Switch
@@ -185,12 +178,12 @@ function SettingsForm({ settings }: { settings: Settings }) {
                 checked={v.allow_scan_waiver}
                 onCheckedChange={(c) => setV({ ...v, allow_scan_waiver: c })}
               />
-              <FieldContent>
+              <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="ibs-allow-waiver">
                   {t("platform:imageBuild.allowWaiver")}
                 </FieldLabel>
-                <FieldDescription>{t("platform:imageBuild.allowWaiverHelp")}</FieldDescription>
-              </FieldContent>
+                <HelpTip content={t("platform:imageBuild.allowWaiverHelp")} />
+              </div>
             </Field>
           </FieldGroup>
         </CardContent>

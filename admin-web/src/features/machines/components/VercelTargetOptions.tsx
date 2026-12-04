@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import { HelpTip } from "~/components/HelpTip";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 
@@ -58,7 +59,10 @@ export function VercelTargetOptions({ value, onChange }: VercelTargetOptionsProp
         />
       </Field>
       <Field>
-        <FieldLabel htmlFor="sandbox-project">{t("sandbox.options.project_id")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor="sandbox-project">{t("sandbox.options.project_id")}</FieldLabel>
+          <HelpTip content={t("sandbox.options.vercelHelp")} />
+        </div>
         <Input
           id="sandbox-project"
           className="font-mono"
@@ -66,10 +70,12 @@ export function VercelTargetOptions({ value, onChange }: VercelTargetOptionsProp
           value={value.projectId}
           onChange={(e) => onChange({ projectId: e.target.value.trim() })}
         />
-        <FieldDescription>{t("sandbox.options.vercelHelp")}</FieldDescription>
       </Field>
       <Field>
-        <FieldLabel htmlFor="sandbox-platform-region">{t("sandbox.options.region")}</FieldLabel>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor="sandbox-platform-region">{t("sandbox.options.region")}</FieldLabel>
+          <HelpTip content={t("sandbox.vercel.regionHelp")} />
+        </div>
         <Input
           id="sandbox-platform-region"
           className="font-mono"
@@ -77,7 +83,6 @@ export function VercelTargetOptions({ value, onChange }: VercelTargetOptionsProp
           value={value.platformRegion}
           onChange={(e) => onChange({ platformRegion: e.target.value.trim() })}
         />
-        <FieldDescription>{t("sandbox.vercel.regionHelp")}</FieldDescription>
       </Field>
     </>
   );

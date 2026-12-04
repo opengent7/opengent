@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/com
 import { useCan } from "~/features/access/useCan";
 import { instanceClassesQuery, providersQuery } from "~/features/config/api";
 import { routeGroupsPageQuery } from "~/features/model-gateway/api";
-import { tenantProjectsQuery } from "~/features/tenants/api";
+import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 
 type Target = components["schemas"]["Target"];
 
@@ -21,6 +21,7 @@ type SetupRoute =
   | "/t/$tenantSlug/targets"
   | "/t/$tenantSlug/config/instance-classes"
   | "/t/$tenantSlug/projects"
+  | "/t/$tenantSlug/config/model-gateway"
   | "/t/$tenantSlug/config/model-providers";
 
 type CheckItem = {
@@ -32,11 +33,12 @@ type CheckItem = {
   to: SetupRoute;
 };
 
-/** 租户冷启动就绪度检查：机器、实例规格匹配、项目成员与模型供应商全部就绪后自动隐藏。 */
+/** 租户冷启动就绪度检查：机器、实例规格匹配、项目成员与模型（默认 Magpie 模型网关路由组）全部就绪后自动隐藏。 */
 export function TenantSetupChecklist({ tenant, targets }: TenantSetupChecklistProps) {
   const { t } = useTranslation("dashboard");
   const canConfig = useCan("config.view");
   const canGateway = useCan("model_gateway.manage");
+  const tenantDetail = useQuery({ ...tenantQuery(tenant), enabled: canConfig });
   const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: canConfig });
   const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: canConfig });
   const providers = useQuery({ ...providersQuery(tenant), enabled: canConfig });
@@ -45,7 +47,17 @@ export function TenantSetupChecklist({ tenant, targets }: TenantSetupChecklistPr
     enabled: canConfig && canGateway,
   });
 
-  if (!canConfig || !targets || !classes.data || !projects.data || !providers.data) {
+  const useGateway = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
+  const preferGateway = useGateway && canGateway;
+
+  if (
+    !canConfig ||
+    !targets ||
+    !classes.data ||
+    !projects.data ||
+    !providers.data ||
+    (preferGateway && routeGroups.isPending)
+  ) {
     return null;
   }
 
@@ -65,7 +77,9 @@ export function TenantSetupChecklist({ tenant, targets }: TenantSetupChecklistPr
   const hasPublishedRouteGroup = (routeGroups.data?.items ?? []).some(
     (g) => g.status === "published",
   );
-  const hasModel = providers.data.items.length > 0 || hasPublishedRouteGroup;
+  const hasModel = preferGateway
+    ? hasPublishedRouteGroup
+    : providers.data.items.length > 0 || hasPublishedRouteGroup;
 
   const items: CheckItem[] = [
     {
@@ -95,10 +109,12 @@ export function TenantSetupChecklist({ tenant, targets }: TenantSetupChecklistPr
     {
       key: "model",
       done: hasModel,
-      title: t("setup.modelTitle"),
-      description: t("setup.modelDescription"),
-      actionLabel: t("setup.modelAction"),
-      to: "/t/$tenantSlug/config/model-providers",
+      title: preferGateway ? t("setup.modelGatewayTitle") : t("setup.modelTitle"),
+      description: preferGateway ? t("setup.modelGatewayDescription") : t("setup.modelDescription"),
+      actionLabel: preferGateway ? t("setup.modelGatewayAction") : t("setup.modelAction"),
+      to: preferGateway
+        ? "/t/$tenantSlug/config/model-gateway"
+        : "/t/$tenantSlug/config/model-providers",
     },
   ];
 

@@ -127,11 +127,8 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
   ];
   return (
     <section className="flex flex-col gap-4" aria-label={t("platform:rollouts.title")}>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-base font-semibold">{t("platform:rollouts.title")}</h2>
-          <p className="text-sm text-muted-foreground">{t("platform:rollouts.description")}</p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 className="text-base font-semibold">{t("platform:rollouts.title")}</h2>
         <Button
           disabled={
             !query.isSuccess ||

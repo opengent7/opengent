@@ -43,7 +43,9 @@ it("is off by default and turns on remembering results", async () => {
   wrap(<ProviderAutoTestCard tenant="acme" />);
   const toggle = await screen.findByRole("switch", { name: "记住测试结果并定期自动测试" });
   expect(toggle).not.toBeChecked();
-  expect(screen.getByText(/每 6 小时/)).toBeVisible();
+  expect(screen.queryByText(/每 6 小时/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "查看说明" }));
+  expect(await screen.findByText(/每 6 小时/)).toBeVisible();
   await user.click(toggle);
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(save).toHaveBeenCalledWith({ body: { auto_test: true } }));

@@ -1,7 +1,8 @@
 import type { components } from "@opengent/sdk";
 import { useTranslation } from "react-i18next";
 
-import { Field, FieldContent, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { HelpTip } from "~/components/HelpTip";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { Switch } from "~/components/ui/switch";
 
 type Policy = components["schemas"]["TenantSecurityPolicy"];
@@ -53,10 +54,10 @@ export function VisibilitySwitchesFields({ value, onChange }: VisibilitySwitches
               checked={value[key]}
               onCheckedChange={(c) => onChange({ ...value, [key]: c })}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor={id}>{t(`visibility.${label}`)}</FieldLabel>
-              <FieldDescription>{t(`visibility.${label}Help`)}</FieldDescription>
-            </FieldContent>
+              <HelpTip content={t(`visibility.${label}Help`)} />
+            </div>
           </Field>
         );
       })}

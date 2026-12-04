@@ -66,7 +66,10 @@ func TestModelProviders(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"name": "x"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 实例启动时下发解密后的供应商配置，并写审计。
+	// 实例启动时下发解密后的供应商配置（单连接兼容模式，关闭 instance_model_gateway），并写审计。
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": false,
+	}, bearer(w.adminA)), http.StatusOK, "")
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	f, _, _ := lp.setupFakeNode(t)
 	cr := c.do(http.MethodPost, "/instances", map[string]any{"name": "llm", "project_id": w.p1}, bearer(w.memberA), h)

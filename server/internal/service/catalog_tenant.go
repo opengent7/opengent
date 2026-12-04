@@ -61,7 +61,7 @@ func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentVie
 		if err != nil {
 			return err
 		}
-		types, err := q.ListTenantModelProviderTypes(ctx, tenantID)
+		types, err := tenantAvailableModelProviderTypes(ctx, q, tenantID)
 		if err != nil {
 			return err
 		}
@@ -171,7 +171,7 @@ func (s *CatalogService) loadTenantAgent(ctx context.Context, q *sqlc.Queries, t
 	if err != nil {
 		return err
 	}
-	types, err := q.ListTenantModelProviderTypes(ctx, tenantID)
+	types, err := tenantAvailableModelProviderTypes(ctx, q, tenantID)
 	if err != nil {
 		return err
 	}

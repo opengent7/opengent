@@ -9,7 +9,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -64,7 +63,6 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("platform:pool.grants.addTitle")}</DialogTitle>
-          <DialogDescription>{t("platform:pool.grants.addDescription")}</DialogDescription>
         </DialogHeader>
         {error ? <ErrorAlert error={error} /> : null}
         {loadError ? <ErrorAlert error={loadError} /> : null}

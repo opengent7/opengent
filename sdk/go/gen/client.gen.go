@@ -15401,7 +15401,7 @@ type TenantAgent struct {
 	// PinnedVersion 固定的版本号；省略表示跟随通道（内置 Agent 为 `channel`，ACP Agent 为 stable）的最新发布版本
 	PinnedVersion *string `json:"pinned_version,omitempty"`
 
-	// ProviderAvailable 租户是否已配置所需类型的模型供应商（内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现
+	// ProviderAvailable 租户是否已配置可供该 Agent 使用的模型来源（开启 `instance_model_gateway` 时检查已发布的对应协议模型路由组，关闭时检查单连接模型供应商；内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现
 	ProviderAvailable bool `json:"provider_available"`
 
 	// RequiredProviderType ACP Agent 所需的模型供应商类型
@@ -15715,11 +15715,12 @@ type TenantSecurityPolicy struct {
 	// code-server 会重启）；Runtime 不支持时打开 IDE 返回 `INVALID_STATE`（`details.reason=runtime_upgrade_required`）。
 	IdeTerminalEnv *TenantSecurityPolicyIdeTerminalEnv `json:"ide_terminal_env,omitempty"`
 
-	// InstanceModelGateway 是否让实例内的 Agent 经模型网关使用本租户已发布的路由组（M6 L），默认 false；省略时保持当前值。部署也要开启模型网关
-	// （`model_gateway.enabled`）才生效。开启后实例启动时按 Agent 的协议（Claude Code 为 Anthropic Messages，Codex 为
+	// InstanceModelGateway 是否让实例内的 Agent 经平台内置模型网关（Magpie 内核）使用本租户已发布的路由组（M6 L、D-123），默认 true；省略时保持当前值。
+	// 部署也要开启模型网关（`model_gateway.enabled`）才生效。开启后实例启动时按 Agent 的协议（Claude Code 为 Anthropic Messages，Codex 为
 	// OpenAI Responses，Qwen Code 为 OpenAI Chat）判断：实例所在项目有可用的已发布路由组时，该 Agent 改走模型网关（模型
 	// 列表为这些路由组的模型名，实例内只有占位凭据），没有可用路由组时不下发模型并写 `instance.warning`（`code=no_model_route`）。
-	// 部署未开启模型网关或 Runtime 不支持时同样不下发模型；不会回退到模型供应商，也不会解密其 Key。运行中的实例重启后生效。
+	// 部署未开启模型网关或 Runtime 不支持时同样不下发模型；不会回退到单连接模型供应商，也不会解密其 Key。显式设为 false 时退回
+	// 单连接模型供应商（兼容模式）。运行中的实例重启后生效。
 	InstanceModelGateway *bool                               `json:"instance_model_gateway,omitempty"`
 	MinSandboxLevel      TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
 

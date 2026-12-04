@@ -61,6 +61,7 @@ const ZOD_LOCALES: Record<Locale, typeof z.locales.en> = {
 
 function applyZodLocale(lng: string) {
   if (isLocale(lng)) z.config(ZOD_LOCALES[lng]());
+  if (typeof document !== "undefined") document.documentElement.lang = lng;
 }
 
 export function isLocale(v: unknown): v is Locale {

@@ -45,10 +45,10 @@ export function PlatformOverviewFeeds({
   const signups = useQuery(signupRequestsQuery("pending_approval"));
   const pendingSignups = (signups.data?.items ?? []).slice(0, FEED_LIMIT);
   const topRuntimes = runtimes.slice(0, FEED_LIMIT);
-  const topAgents = agents.slice(0, FEED_LIMIT);
+  const catalogAgents = agents;
 
   return (
-    <div className="grid gap-5 lg:grid-cols-3">
+    <div className="grid gap-5 @3xl:grid-cols-2 @5xl:grid-cols-3">
       <Card>
         <CardHeader className="border-b">
           <CardTitle>{t("platform:overview.feeds.signupsAndTenants")}</CardTitle>
@@ -160,7 +160,7 @@ export function PlatformOverviewFeeds({
             <ErrorAlert error={agentsError} />
           ) : (
             <>
-              {topAgents.length === 0 ? (
+              {catalogAgents.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
                   {t("platform:overview.feeds.empty")}
                 </p>
@@ -169,7 +169,7 @@ export function PlatformOverviewFeeds({
                   className="flex flex-col divide-y text-sm"
                   aria-label={t("platform:overview.feeds.agentsAndBuilds")}
                 >
-                  {topAgents.map((agent) => (
+                  {catalogAgents.map((agent) => (
                     <li
                       key={agent.id}
                       className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
@@ -180,10 +180,11 @@ export function PlatformOverviewFeeds({
                           {agent.executable}
                         </span>
                       </div>
-                      <StatusBadge
-                        kind="catalogEntry"
-                        status={agent.enabled_by_default ? "enabled" : "disabled"}
-                      />
+                      <Badge variant={agent.enabled_by_default ? "secondary" : "outline"}>
+                        {agent.enabled_by_default
+                          ? t("platform:overview.feeds.agentDefaultEnabled")
+                          : t("platform:overview.feeds.agentOptIn")}
+                      </Badge>
                     </li>
                   ))}
                 </ul>

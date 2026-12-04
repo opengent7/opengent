@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { instanceLogsQuery } from "~/features/instances/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -76,11 +76,8 @@ export function InstanceLogsCard({ tenant, instance }: InstanceLogsCardProps) {
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
-          <CardTitle>{t("instances:logs.title")}</CardTitle>
-          <CardDescription>{t("instances:logs.description")}</CardDescription>
-        </div>
+      <CardHeader className="flex flex-row items-center justify-between gap-4">
+        <CardTitle>{t("instances:logs.title")}</CardTitle>
         {requested && running ? (
           <Button
             variant="ghost"

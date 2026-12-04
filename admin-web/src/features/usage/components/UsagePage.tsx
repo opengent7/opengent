@@ -147,7 +147,6 @@ function ResourceUsagePage({
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("title")}
-        description={t("description")}
         actions={
           <Button disabled={!valid || download.isPending} onClick={() => download.mutate(filters)}>
             <DownloadIcon data-icon="inline-start" />

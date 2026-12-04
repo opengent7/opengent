@@ -8,7 +8,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -51,7 +50,6 @@ export function PluginDialog({ tenant, onClose, onCreated }: PluginDialogProps) 
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("capabilities:plugin.create")}</DialogTitle>
-          <DialogDescription>{t("capabilities:plugin.description")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}

@@ -2,16 +2,10 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { exportTenantData } from "~/features/settings/api";
@@ -28,12 +22,13 @@ export function TenantExportCard({ tenant }: TenantExportCardProps) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("export.title")}</CardTitle>
-        <CardDescription>{t("export.description")}</CardDescription>
+        <div className="flex items-center gap-1.5">
+          <CardTitle>{t("export.title")}</CardTitle>
+          <HelpTip content={t("export.rangeHelp")} />
+        </div>
       </CardHeader>
       <CardContent>
         <FieldGroup>
-          <FieldDescription>{t("export.rangeHelp")}</FieldDescription>
           <div className="grid gap-3 sm:grid-cols-2">
             {(["from", "to"] as const).map((key) => (
               <Field key={key} data-invalid={!valid}>

@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -87,7 +87,8 @@ it("fills the Vercel API URL and data processor when the driver is picked", asyn
   );
 });
 
-it("shows the Vercel requirements, team, project and region fields", () => {
+it("shows the Vercel requirements, team, project and region fields", async () => {
+  const user = userEvent.setup();
   render(
     <SandboxTargetFields
       drivers={[vercelDriver]}
@@ -101,11 +102,13 @@ it("shows the Vercel requirements, team, project and region fields", () => {
   expect(screen.getByLabelText(i18n.t("machines:sandbox.options.project_id"))).toHaveValue(
     "prj_def",
   );
-  expect(screen.getByLabelText(i18n.t("machines:sandbox.options.region"))).toHaveAttribute(
-    "placeholder",
-    "iad1",
+  const regionInput = screen.getByLabelText(i18n.t("machines:sandbox.options.region"));
+  expect(regionInput).toHaveAttribute("placeholder", "iad1");
+  const regionField = regionInput.closest('[data-slot="field"]') as HTMLElement;
+  await user.click(
+    within(regionField).getByRole("button", { name: i18n.t("common:actions.helpTip") }),
   );
-  expect(screen.getByText(i18n.t("machines:sandbox.vercel.regionHelp"))).toBeVisible();
+  expect(await screen.findByText(i18n.t("machines:sandbox.vercel.regionHelp"))).toBeVisible();
 });
 
 it("explains Vercel check failures and warnings by their codes", () => {

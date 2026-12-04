@@ -47,11 +47,7 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("modelKeys:tenantTitle")}
-        description={
-          policy && !policy.enabled
-            ? `${t("modelKeys:tenantDescription")} ${t("modelKeys:tenantPolicyOff")}`
-            : t("modelKeys:tenantDescription")
-        }
+        description={policy && !policy.enabled ? t("modelKeys:tenantPolicyOff") : undefined}
       />
       <ModelKeysTable
         showMember

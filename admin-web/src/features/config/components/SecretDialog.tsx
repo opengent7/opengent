@@ -8,7 +8,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -110,7 +109,6 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
               ? t("config:secrets.edit", { name: initial.name })
               : t("config:secrets.create")}
           </DialogTitle>
-          <DialogDescription>{t("config:secrets.writeOnly")}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[65vh] overflow-y-auto">
           <FieldGroup>

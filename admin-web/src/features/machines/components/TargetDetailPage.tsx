@@ -99,6 +99,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
         <Button
           variant="link"
           className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
+          nativeButton={false}
           render={
             managePool ? (
               <Link to="/platform/pool" />
@@ -135,7 +136,9 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
           <TabsList variant="line">
             {tabs.map((x) => (
               <TabsTrigger key={x} value={x}>
-                {t(`machines:tabs.${x}`)}
+                {x === "nodes" && query.data.type === "sandbox"
+                  ? t("machines:tabs.sandbox")
+                  : t(`machines:tabs.${x}`)}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -148,8 +151,11 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
             {query.data.type === "sandbox" ? (
               <SandboxTargetCard tenant={tenant} target={query.data} />
             ) : null}
-            {/* 对已有沙箱重新下发 tunnel 方式的出站规则（确认事项 106）；platform 方式由同步任务调和。 */}
-            {query.data.type === "sandbox" && query.data.sandbox?.egress_mode !== "platform" ? (
+            {/* 对已有沙箱重新下发 tunnel 方式的出站规则（确认事项 106）；仅 E2B 云（SaaS）支持，platform 方式由同步任务调和。 */}
+            {query.data.type === "sandbox" &&
+            query.data.sandbox?.driver === "e2b" &&
+            query.data.sandbox?.hosting === "saas" &&
+            query.data.sandbox?.egress_mode !== "platform" ? (
               <EgressReapplyCard tenant={tenant} targetId={targetId} />
             ) : null}
             {query.data.type === "sandbox" ? null : (
@@ -239,7 +245,6 @@ function PoolTargetCard({ target }: PoolTargetCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("pool.detailTitle")}</CardTitle>
-        <CardDescription>{t("pool.detailDescription")}</CardDescription>
       </CardHeader>
       <CardContent>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
@@ -275,7 +280,6 @@ function AccessCard({ tenant, target }: AccessCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("machines:visibility.label")}</CardTitle>
-        <CardDescription>{t("machines:visibility.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <VisibilityEditor tenant={tenant} value={value} onChange={setValue} />
@@ -391,9 +395,7 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
       <Card className="ring-destructive/40">
         <CardHeader>
           <CardTitle>{t("machines:delete.title")}</CardTitle>
-          <CardDescription>
-            {hasNodes ? t("machines:delete.hasNodes") : t("machines:delete.description")}
-          </CardDescription>
+          {hasNodes ? <CardDescription>{t("machines:delete.hasNodes")}</CardDescription> : null}
         </CardHeader>
         <CardFooter className="justify-end border-destructive/30 bg-destructive/5">
           <Button variant="destructive" disabled={hasNodes} onClick={() => setDeleting(true)}>

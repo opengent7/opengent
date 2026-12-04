@@ -154,10 +154,10 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.customImages")}
-        description={t("nav:descriptions.customImages")}
         actions={
           canCreate ? (
             <Button
+              nativeButton={false}
               render={
                 <Link
                   to="/t/$tenantSlug/config/custom-images/new"

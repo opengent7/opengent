@@ -175,12 +175,21 @@ type instanceProxy struct {
 // sessionPath 是 Gateway 在实例域名上的自有端点：用 Access Token 或一次性票据建立 og_gw Cookie，不转发。
 const sessionPath = "/_og/session"
 
-// instanceID 从 Host 中取出实例 ID：{instanceId}.{env_domain}。
+// normalizeInstanceHostID 把 RFC 1123 兼容的连字符形式（ins-<ulid>）还原为内部实例 ID（ins_<ulid>），
+// 同时兼容历史下划线形式（ins_<ulid>），使严格校验 RFC 1123 主机名的 TLS 客户端（如 OpenSSL 3.x / Python）可经通配符证书访问。
+func normalizeInstanceHostID(label string) string {
+	if rest, ok := strings.CutPrefix(label, "ins-"); ok {
+		return "ins_" + rest
+	}
+	return label
+}
+
+// instanceID 从 Host 中取出实例 ID：{instanceId}.{env_domain}（同时接受 ins_<ulid> 与 ins-<ulid>）。
 func (p *instanceProxy) instanceID(host string) string {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	id := strings.TrimSuffix(strings.ToLower(host), p.o.EnvDomain)
+	id := normalizeInstanceHostID(strings.TrimSuffix(strings.ToLower(host), p.o.EnvDomain))
 	if !ids.Valid(ids.Instance, id) {
 		return ""
 	}

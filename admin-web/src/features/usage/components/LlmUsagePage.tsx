@@ -256,7 +256,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("title")}
-        description={t("description")}
         actions={
           llmView === "report" ? (
             <Button disabled={!valid || download.isPending} onClick={() => download.mutate()}>
@@ -394,7 +393,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
                 <Card key={key}>
                   <CardHeader>
                     <CardTitle>{t(`trend.${key}`)}</CardTitle>
-                    <CardDescription>{t("trend.description")}</CardDescription>
                   </CardHeader>
                   <CardContent>
                     {overview.isPending ? (

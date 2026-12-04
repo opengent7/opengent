@@ -75,6 +75,19 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	if got := syncJobs(); got != jobs+1 {
 		t.Fatalf("publishing a route group must enqueue one tenant sync: %d -> %d", jobs, got)
 	}
+	// 默认开启 instance_model_gateway 时，ACP Agent 的 provider_available 按已发布的路由组协议（chat）计算。
+	taResp := c.do(http.MethodGet, "/tenant-agents", nil, bearer(w.adminA), h)
+	expect(t, taResp, http.StatusOK, "")
+	var qwenAvailable bool
+	for _, it := range taResp.body["items"].([]any) {
+		a := it.(map[string]any)
+		if a["agent_key"] == "qwen-code" {
+			qwenAvailable, _ = a["provider_available"].(bool)
+		}
+	}
+	if !qwenAvailable {
+		t.Fatalf("qwen-code must report provider_available=true when a published route group serves chat: %v", taResp.body)
+	}
 
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	memberID := mustUserID(t, c, w.memberA)
@@ -137,7 +150,25 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	}
 	on := service.NewModelProviderService(db, rec, box).WithModelGateway(true)
 
-	// 租户策略默认关闭：只有模型供应商。
+	// 租户策略默认开启（D-123）：新建租户直接经模型网关；显式关闭后切回模型供应商，省略该字段保持当前值。
+	r = c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.adminA))
+	expect(t, r, http.StatusOK, "")
+	if r.body["security_policy"].(map[string]any)["instance_model_gateway"] != true {
+		t.Fatalf("new tenant must default to instance_model_gateway=true: %v", r.body["security_policy"])
+	}
+	r = c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": false,
+	}, bearer(w.adminA))
+	expect(t, r, http.StatusOK, "")
+	if r.body["security_policy"].(map[string]any)["instance_model_gateway"] != false {
+		t.Fatalf("security policy off: %v", r.body)
+	}
+	// 省略该字段的旧客户端保持当前值（false）。
+	r = c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{"min_sandbox_level": "standard", "allow_member_capabilities": true}, bearer(w.adminA))
+	expect(t, r, http.StatusOK, "")
+	if r.body["security_policy"].(map[string]any)["instance_model_gateway"] != false {
+		t.Fatalf("omitted field must keep false: %v", r.body)
+	}
 	if gw, legacy := gateways(config(on, inP1, ready)); len(gw) != 0 || len(legacy) != 2 {
 		t.Fatalf("policy off: gateway %v, providers %v", gw, legacy)
 	}
@@ -151,7 +182,7 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": true,
 	}, bearer(w.memberA)), http.StatusForbidden, "PERMISSION_DENIED")
-	// 省略该字段的旧客户端保持当前值。
+	// 省略该字段的旧客户端保持当前值（true）。
 	r = c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{"min_sandbox_level": "standard", "allow_member_capabilities": true}, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	if r.body["security_policy"].(map[string]any)["instance_model_gateway"] != true {

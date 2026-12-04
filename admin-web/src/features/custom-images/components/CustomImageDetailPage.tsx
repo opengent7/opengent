@@ -51,6 +51,7 @@ export function CustomImageDetailPage(props: CustomImageDetailPageProps) {
       <Button
         variant="link"
         className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
+        nativeButton={false}
         render={
           <Link to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: props.tenant }} />
         }

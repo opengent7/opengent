@@ -64,7 +64,6 @@ export function UsersPage({ tenant, tab, cursor }: UsersPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.users")}
-        description={t("nav:descriptions.users")}
         actions={
           <Button onClick={() => setInviteOpen(true)}>
             <UserPlusIcon data-icon="inline-start" />
