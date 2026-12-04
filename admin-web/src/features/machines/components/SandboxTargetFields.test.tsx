@@ -110,6 +110,41 @@ it("sends the optional E2B session limit and explains the default by hosting (it
   );
   expect(screen.getByText(i18n.t("machines:sandbox.options.sessionCapHelp.saas"))).toBeVisible();
   expect(screen.getByText(i18n.t("machines:sandbox.options.sessionCapInvalid"))).toBeVisible();
+  expect(screen.queryByLabelText(i18n.t("machines:sandbox.sandboxUrl"))).toBeNull();
+});
+
+it("prefills E2B Cloud defaults when switching hosting to saas", async () => {
+  const user = userEvent.setup();
+  let state: Parameters<typeof SandboxTargetFields>[0]["value"] = {
+    ...emptySandboxInput,
+    driver: "e2b",
+    hosting: "self-hosted",
+  };
+  const drivers: Driver[] = [
+    {
+      driver: "e2b",
+      hosting: ["self-hosted", "saas"],
+      capabilities: caps("pause"),
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+      egress_modes: ["tunnel"],
+    },
+  ];
+  render(
+    <SandboxTargetFields
+      drivers={drivers}
+      relayAvailable={false}
+      value={state}
+      onChange={(next) => {
+        state = next;
+      }}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.saas") }));
+  expect(state.hosting).toBe("saas");
+  expect(state.endpoint).toBe("https://api.e2b.app");
+  expect(state.dataProcessor).toBe("E2B");
+  expect(state.region).toBe("us-east");
+  expect(state.sandboxUrl).toBe("");
 });
 
 it("labels drivers that hibernate by stopping and shows their limits", () => {

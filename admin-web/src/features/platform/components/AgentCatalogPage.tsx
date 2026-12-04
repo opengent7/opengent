@@ -12,6 +12,7 @@ import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -28,7 +29,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -367,6 +374,7 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
   const npmPackage = agent.acp?.npm_package;
   const [version, setVersion] = useState("");
   const [runtime, setRuntime] = useState("");
+  const [publishStable, setPublishStable] = useState(false);
   const [dist, setDist] = useState<PackagesForm["kind"]>(npmPackage ? "npm" : "binary");
   const [npm, setNpm] = useState("");
   const [integrity, setIntegrity] = useState("");
@@ -388,17 +396,29 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
   const setRow = (platform: BinaryPlatform, field: keyof BinaryRow, value: string) =>
     setBinary((b) => ({ ...b, [platform]: { ...b[platform], [field]: value.trim() } }));
   const add = useApiMutation({
-    mutationFn: () =>
-      api.agents.createVersion({
+    mutationFn: async () => {
+      const created = await api.agents.createVersion({
         path: { agent: agent.key },
         body: {
           version,
           compatible_runtime: runtime || undefined,
           packages: packages?.ok ? packages.value : undefined,
         },
-      }),
+      });
+      if (!acp && publishStable) {
+        await api.agents.verifyVersion({ path: { agent: agent.key, version } });
+        await api.agents.publishVersion({
+          path: { agent: agent.key, version },
+          body: { channel: "stable" },
+        });
+      }
+      return created;
+    },
     invalidate: [catalogKeys.versions(agent.key)],
-    success: t("platform:agents.added", { version }),
+    success:
+      !acp && publishStable
+        ? t("platform:agents.addedAndPublished", { version })
+        : t("platform:agents.added", { version }),
     onSuccess: onClose,
   });
   return (
@@ -436,6 +456,21 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
             />
             <FieldDescription>{t("platform:agents.runtimeHelp")}</FieldDescription>
           </Field>
+          {acp ? null : (
+            <Field orientation="horizontal">
+              <Checkbox
+                id="agent-publish-stable"
+                checked={publishStable}
+                onCheckedChange={(checked) => setPublishStable(checked === true)}
+              />
+              <FieldContent>
+                <FieldLabel htmlFor="agent-publish-stable">
+                  {t("platform:agents.publishStableNow")}
+                </FieldLabel>
+                <FieldDescription>{t("platform:agents.publishStableNowHelp")}</FieldDescription>
+              </FieldContent>
+            </Field>
+          )}
           {acp ? (
             <>
               <Field>

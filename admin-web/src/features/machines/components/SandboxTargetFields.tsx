@@ -61,12 +61,14 @@ const optionPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 /** E2B 单次运行上限的写法：0，或小时 / 分钟（24h、90m、1h30m）。范围与"长于重启窗口"由服务端校验。 */
 const sessionCapPattern = /^(0|\d+h(\d+m)?|\d+m)$/;
 
-/** SaaS 驱动的平台 API 默认地址与数据处理方（选择驱动时只填入空字段，管理员可以修改）。 */
-const saasDefaults: Partial<Record<Driver["driver"], { endpoint: string; dataProcessor: string }>> =
-  {
-    daytona: { endpoint: "https://app.daytona.io/api", dataProcessor: "Daytona Platforms Inc." },
-    vercel: { endpoint: vercelDefaultEndpoint, dataProcessor: "Vercel Inc." },
-  };
+/** SaaS 驱动的平台 API 默认地址与数据处理方（选择驱动或切换到 SaaS 时只填入空字段，管理员可以修改）。 */
+const saasDefaults: Partial<
+  Record<Driver["driver"], { endpoint: string; dataProcessor: string; region?: string }>
+> = {
+  e2b: { endpoint: "https://api.e2b.app", dataProcessor: "E2B", region: "us-east" },
+  daytona: { endpoint: "https://app.daytona.io/api", dataProcessor: "Daytona Platforms Inc." },
+  vercel: { endpoint: vercelDefaultEndpoint, dataProcessor: "Vercel Inc." },
+};
 
 /** 只能 SaaS 托管、且只接受 https 的驱动。 */
 function saasOnly(driver: SandboxInput["driver"]): boolean {
@@ -188,16 +190,19 @@ export function SandboxTargetFields({
           onValueChange={(v) => {
             const next = drivers.find((d) => d.driver === v[0]);
             if (next) {
-              const defaults = saasDefaults[next.driver];
+              const nextHosting = next.hosting.includes(value.hosting)
+                ? value.hosting
+                : (next.hosting[0] ?? "self-hosted");
+              const defaults = nextHosting === "saas" ? saasDefaults[next.driver] : undefined;
               set({
                 driver: next.driver,
-                hosting: next.hosting.includes(value.hosting)
-                  ? value.hosting
-                  : (next.hosting[0] ?? "self-hosted"),
+                hosting: nextHosting,
+                ...(nextHosting === "saas" ? { sandboxUrl: "" } : {}),
                 ...(defaults
                   ? {
                       endpoint: value.endpoint || defaults.endpoint,
                       dataProcessor: value.dataProcessor || defaults.dataProcessor,
+                      region: value.region || defaults.region || "",
                     }
                   : {}),
               });
@@ -229,7 +234,21 @@ export function SandboxTargetFields({
             aria-label={t("sandbox.hosting")}
             value={[value.hosting]}
             onValueChange={(v) => {
-              if (v[0] === "self-hosted" || v[0] === "saas") set({ hosting: v[0] });
+              if (v[0] === "self-hosted" || v[0] === "saas") {
+                const defaults =
+                  v[0] === "saas" ? saasDefaults[value.driver as Driver["driver"]] : undefined;
+                set({
+                  hosting: v[0],
+                  ...(v[0] === "saas" ? { sandboxUrl: "" } : {}),
+                  ...(defaults
+                    ? {
+                        endpoint: value.endpoint || defaults.endpoint,
+                        dataProcessor: value.dataProcessor || defaults.dataProcessor,
+                        region: value.region || defaults.region || "",
+                      }
+                    : {}),
+                });
+              }
             }}
           >
             {driver.hosting.map((h) => (
@@ -249,14 +268,16 @@ export function SandboxTargetFields({
           className="font-mono"
           maxLength={500}
           placeholder={
-            saasDefaults[value.driver as Driver["driver"]]?.endpoint ?? "http://10.0.0.5:8090"
+            (value.hosting === "saas"
+              ? saasDefaults[value.driver as Driver["driver"]]?.endpoint
+              : undefined) ?? "http://10.0.0.5:8090"
           }
           value={value.endpoint}
           onChange={(e) => set({ endpoint: e.target.value.trim() })}
         />
         {plainHttp ? <FieldError>{t("sandbox.plainHttp")}</FieldError> : null}
       </Field>
-      {value.driver === "e2b" ? (
+      {value.driver === "e2b" && value.hosting !== "saas" ? (
         <Field>
           <FieldLabel htmlFor="sandbox-url">{t("sandbox.sandboxUrl")}</FieldLabel>
           <Input
@@ -350,19 +371,33 @@ export function SandboxTargetFields({
       {value.hosting === "saas" ? (
         <>
           <Field>
-            <FieldLabel htmlFor="sandbox-region">{t("sandbox.region")}</FieldLabel>
+            <FieldLabel htmlFor="sandbox-region">
+              {t("sandbox.region")}
+              <span className="text-destructive" aria-hidden>
+                {" "}
+                *
+              </span>
+            </FieldLabel>
             <Input
               id="sandbox-region"
               maxLength={100}
+              placeholder="us-east"
               value={value.region}
               onChange={(e) => set({ region: e.target.value })}
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor="sandbox-processor">{t("sandbox.dataProcessor")}</FieldLabel>
+            <FieldLabel htmlFor="sandbox-processor">
+              {t("sandbox.dataProcessor")}
+              <span className="text-destructive" aria-hidden>
+                {" "}
+                *
+              </span>
+            </FieldLabel>
             <Input
               id="sandbox-processor"
               maxLength={200}
+              placeholder={saasDefaults[value.driver as Driver["driver"]]?.dataProcessor ?? "E2B"}
               value={value.dataProcessor}
               onChange={(e) => set({ dataProcessor: e.target.value })}
             />
@@ -377,6 +412,11 @@ export function SandboxTargetFields({
               {t("sandbox.acknowledge")}
             </FieldLabel>
           </Field>
+          {value.region.trim() === "" ||
+          value.dataProcessor.trim() === "" ||
+          !value.acknowledged ? (
+            <FieldDescription>{t("sandbox.saasRequiredHint")}</FieldDescription>
+          ) : null}
         </>
       ) : null}
     </FieldGroup>

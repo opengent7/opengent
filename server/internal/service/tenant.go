@@ -588,6 +588,11 @@ func setupTenant(ctx context.Context, q *sqlc.Queries, tenantID, adminUserID, ac
 	}); err != nil {
 		return "", err
 	}
+	if _, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
+		ProjectID: projectID, TenantID: tenantID, UserID: adminUserID, Role: authz.ProjectAdmin,
+	}); err != nil {
+		return "", err
+	}
 	return projectID, nil
 }
 

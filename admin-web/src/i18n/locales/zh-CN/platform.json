@@ -192,6 +192,9 @@
     "addVersionTitle": "为 {name} 添加版本",
     "addVersionDescription": "新版本处于待验证状态，验证通过后才能发布到渠道",
     "added": "版本 {version} 已添加",
+    "addedAndPublished": "版本 {version} 已添加并发布到稳定通道",
+    "publishStableNow": "添加后立即验证并发布到稳定通道",
+    "publishStableNowHelp": "自动完成「标记为已验证」与「发布到稳定通道」，无需重复点击行菜单。",
     "runtimeHelp": "该版本要求的最低 Runtime 版本",
     "verify": "标记为已验证",
     "publishStable": "发布到稳定渠道",
@@ -260,6 +263,9 @@
     "add": "添加版本",
     "addDescription": "登记一个已构建的 Runtime 镜像，新版本处于测试状态",
     "added": "Runtime {version} 已添加",
+    "addedAndPublished": "Runtime {version} 已添加并发布",
+    "publishNow": "添加后立即发布",
+    "publishNowHelp": "登记完成后直接从「测试中」转为「已发布」，减少一次菜单操作。",
     "version": "版本",
     "image": "镜像",
     "imageHelp": "必须带摘要，例如 registry.example.com/opengent/runtime@sha256:…",
@@ -450,7 +456,7 @@
     "started": "验证已受理，可在报告中查看进度",
     "force": "强制继续",
     "reason": "强制操作原因",
-    "gateHelp": "服务端拒绝了此发布操作（INVALID_STATE）。最新验证须通过；紧急继续需填写原因（最多 500 字），原因将写入审计。版本仍须已发布，其他状态限制仍由服务端校验。",
+    "gateHelp": "该版本尚未通过自动验证。推荐先在「系统设置 → Runtime 验证」执行自检；测试或紧急场景下可填写原因（最多 500 字）直接设为默认，操作与原因将写入审计。",
     "checks": {
       "t3": "T3 版本",
       "codex": "Codex 版本",
@@ -639,6 +645,7 @@
     "title": "Agent CLI 来源",
     "description": "内置 Agent（Claude Code、Codex）在实例中使用哪里的命令行。变更在实例下次启动、唤醒或重启时生效。",
     "cliSource": "来源",
+    "advancedToggle": "高级制品策略（仅制品模式或租户覆盖时生效）",
     "sources": {
       "image": "Runtime 镜像（预装）",
       "package": "制品（按版本挂载）"
