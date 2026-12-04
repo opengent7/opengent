@@ -569,12 +569,15 @@ func (d *Driver) snapshots(ctx context.Context, t sandbox.Target, name string) (
 }
 
 // Renew 实现 sandbox.Renewer：把运行中会话的剩余时长延长到 TTL，但不超过会话上限（开始后 24 小时）；到达上限时平台停止
-// 沙箱（数据随快照保留，下一次进入时冷启动）。到期前的计划内重启由控制器负责（M7-5，见 SessionDeadline）。没有沙箱或
-// 未运行时不处理。
+// 沙箱（数据随快照保留，下一次进入时冷启动）。到期前的计划内重启由控制器负责（M7-5，见 SessionDeadline）。没有沙箱时
+// 不处理；沙箱已停止或无运行中会话时返回 sandbox.ErrSandboxPaused，由控制面同步为休眠状态。
 func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Instance) error {
 	s, err := d.get(ctx, t, SandboxName(inst.ID))
-	if err != nil || s == nil || s.Sandbox.Status != "running" || s.Session == nil || s.Session.Status != "running" {
+	if err != nil || s == nil {
 		return err
+	}
+	if s.Sandbox.Status != "running" || s.Session == nil || s.Session.Status != "running" {
+		return sandbox.ErrSandboxPaused
 	}
 	start := sessionStart(s.Session)
 	end := start.Add(time.Duration(s.Session.Timeout) * time.Millisecond)

@@ -533,11 +533,15 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	return nil
 }
 
-// Renew 实现 sandbox.Renewer：把运行中沙箱的剩余时长重置为 TTL。没有沙箱或已暂停时不处理（由下一次启动恢复）。
+// Renew 实现 sandbox.Renewer：把运行中沙箱的剩余时长重置为 TTL。没有沙箱时不处理；沙箱已在平台侧暂停时返回
+// sandbox.ErrSandboxPaused，由控制面同步为休眠状态以便下次进入时自动唤醒。
 func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Instance) error {
 	s, err := d.find(ctx, t, inst.ID)
-	if err != nil || s == nil || s.State != "running" {
+	if err != nil || s == nil {
 		return err
+	}
+	if s.State != "running" {
+		return sandbox.ErrSandboxPaused
 	}
 	return d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/timeout", map[string]any{"timeout": d.ttlSeconds()}, nil)
 }

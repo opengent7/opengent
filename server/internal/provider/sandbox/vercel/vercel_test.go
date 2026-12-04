@@ -248,7 +248,7 @@ func TestObservationAndMaintenanceNeverResume(t *testing.T) {
 	require.NoError(t, x.d.Stop(ctx, x.target, provider.StopRequest{Instance: req.Instance}))
 
 	require.NoError(t, x.d.Stop(ctx, x.target, provider.StopRequest{Instance: req.Instance}))
-	require.NoError(t, x.d.Renew(ctx, x.target, req.Instance))
+	require.ErrorIs(t, x.d.Renew(ctx, x.target, req.Instance), sandbox.ErrSandboxPaused)
 	_, ok, err := x.d.SessionDeadline(ctx, x.target, req.Instance)
 	require.NoError(t, err)
 	assert.False(t, ok)
