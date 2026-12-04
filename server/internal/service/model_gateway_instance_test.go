@@ -123,3 +123,21 @@ func TestACPGatewayOnlyMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectScopesOverlap(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a, b []string
+		want bool
+	}{
+		{"both all projects", nil, nil, true},
+		{"left all projects", nil, []string{"prj_1"}, true},
+		{"right all projects", []string{"prj_1"}, nil, true},
+		{"shared project", []string{"prj_1", "prj_2"}, []string{"prj_2", "prj_3"}, true},
+		{"disjoint projects", []string{"prj_1"}, []string{"prj_2"}, false},
+	} {
+		if got := projectScopesOverlap(tc.a, tc.b); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
   Table,
@@ -146,9 +146,6 @@ export function LlmBackendCostsView({
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted-foreground">
-        {t("backendCosts.description", { from: range.from, to: range.to })}
-      </p>
       {tenant.isSuccess && !recording ? (
         <p className="text-sm text-muted-foreground" data-testid="backend-costs-off">
           {t("backendCosts.off")}
@@ -160,7 +157,6 @@ export function LlmBackendCostsView({
         <Card size="sm">
           <CardHeader>
             <CardTitle>{t("backendCosts.totals")}</CardTitle>
-            <CardDescription>{t("backendCosts.totalsDescription")}</CardDescription>
           </CardHeader>
           <CardContent>
             {costs.isPending ? (

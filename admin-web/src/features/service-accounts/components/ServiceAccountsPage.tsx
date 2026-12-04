@@ -12,6 +12,8 @@ import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { Skeleton } from "~/components/ui/skeleton";
+import { useMemberNames } from "~/features/projects/api";
 import { serviceAccountKeys, serviceAccountsQuery } from "~/features/service-accounts/api";
 import { ServiceAccountDialog } from "~/features/service-accounts/components/ServiceAccountDialog";
 import { ServiceAccountDetail } from "~/features/service-accounts/components/ServiceAccountDetail";
@@ -29,6 +31,10 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
   const { formatDate } = useTimeZoneFormats();
   const accounts = useQuery(serviceAccountsQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
+  const creatorUserIds = (accounts.data?.items ?? [])
+    .map((a) => a.created_by)
+    .filter((id): id is string => Boolean(id?.startsWith("usr_")));
+  const members = useMemberNames(tenant, creatorUserIds);
   const [editing, setEditing] = useState<Account | "new" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [disabling, setDisabling] = useState<Account | null>(null);
@@ -62,6 +68,7 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
     {
       id: "projects",
       header: t("serviceAccounts:fields.projects"),
+      meta: { label: t("serviceAccounts:fields.projects") },
       cell: ({ row }) =>
         row.original.role === "tenant_admin" ? (
           t("serviceAccounts:allProjects")
@@ -78,6 +85,7 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
     {
       id: "scopes",
       header: t("serviceAccounts:fields.scopes"),
+      meta: { label: t("serviceAccounts:fields.scopes") },
       cell: ({ row }) =>
         row.original.scopes
           .map((scope) => t(`serviceAccounts:scopes.${scope}`))
@@ -86,6 +94,7 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
     {
       id: "keyCount",
       header: t("serviceAccounts:fields.keyCount"),
+      meta: { label: t("serviceAccounts:fields.keyCount") },
       cell: ({ row }) => (
         <span className="tabular-nums">{formatNumber(row.original.key_count)}</span>
       ),
@@ -93,6 +102,7 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
     {
       id: "lastUsed",
       header: t("serviceAccounts:fields.lastUsed"),
+      meta: { label: t("serviceAccounts:fields.lastUsed") },
       cell: ({ row }) =>
         row.original.last_used_at
           ? formatDate(row.original.last_used_at)
@@ -106,7 +116,15 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
     {
       id: "createdBy",
       header: t("serviceAccounts:fields.createdBy"),
-      cell: ({ row }) => row.original.created_by ?? t("serviceAccounts:unknown"),
+      meta: { label: t("serviceAccounts:fields.createdBy") },
+      cell: ({ row }) => {
+        const id = row.original.created_by;
+        if (!id) return t("serviceAccounts:unknown");
+        if (id.startsWith("usr_") && !members.member(id) && members.query.isPending) {
+          return <Skeleton className="h-4 w-24" />;
+        }
+        return members.name(id);
+      },
     },
     {
       id: "actions",
@@ -140,7 +158,6 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("serviceAccounts:title")}
-        description={t("serviceAccounts:description")}
         actions={
           <Button onClick={() => setEditing("new")}>
             <PlusIcon data-icon="inline-start" />

@@ -1,4 +1,23 @@
 {
+  "setup": {
+    "title": "租户环境就绪检查",
+    "description": "已完成 {done} / {total} 项",
+    "targetTitle": "接入至少一台就绪的执行目标",
+    "targetDescription": "接入 Docker / Kubernetes / SSH 主机或 E2B 等沙箱平台并确认状态为就绪。",
+    "targetAction": "前往机器",
+    "classTitle": "实例规格已允许调度到当前机器类型",
+    "classDescription": "确认至少一个实例规格勾选了已接入机器的类型（如沙箱平台、Kubernetes 等）。",
+    "classAction": "前往实例规格",
+    "projectTitle": "至少一个活跃项目已添加成员",
+    "projectDescription": "成员需要加入项目后才能在该项目下创建实例。",
+    "projectAction": "前往项目",
+    "modelTitle": "配置模型供应商或发布模型路由组",
+    "modelDescription": "添加 Anthropic / OpenAI 模型供应商与密钥，或在模型网关中发布路由组。",
+    "modelAction": "前往模型配置",
+    "modelGatewayTitle": "在模型网关中添加供应商并发布路由组",
+    "modelGatewayDescription": "在平台默认模型网关中配置上游供应商、账户与模型目录，并发布至少一个路由组供实例使用。",
+    "modelGatewayAction": "前往模型网关"
+  },
   "metrics": {
     "targets": "执行目标",
     "targetsAbnormal": "{count} 台异常",

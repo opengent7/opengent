@@ -9,14 +9,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -25,7 +18,7 @@ import { publicBrandingQuery } from "~/features/auth/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
 import { platformKeys, systemSettingsQuery } from "~/features/platform/api";
-import { sharesSite } from "~/features/platform/sameSite";
+import { envDomainIsLocalOnPublicSite, sharesSite } from "~/features/platform/sameSite";
 import { BrandingFields, brandingValid } from "~/features/settings/components/BrandingFields";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
@@ -51,10 +44,7 @@ export function SystemSettingsPage() {
   const query = useQuery(systemSettingsQuery());
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.systemSettings")}
-        description={t("nav:descriptions.systemSettings")}
-      />
+      <PageHeader title={t("nav:items.systemSettings")} />
       {query.isPending ? (
         <Skeleton className="h-64" />
       ) : query.isError ? (
@@ -98,12 +88,12 @@ function SettingsForm({ settings }: SettingsFormProps) {
     success: t("settings:saved"),
   });
   const risky = sharesSite(settings.public_url, settings.env_domain);
+  const localEnvOnPublic = envDomainIsLocalOnPublicSite(settings.public_url, settings.env_domain);
   return (
     <div className="flex flex-col gap-6">
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:system.domains")}</CardTitle>
-          <CardDescription>{t("platform:system.domainsDescription")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -115,6 +105,13 @@ function SettingsForm({ settings }: SettingsFormProps) {
               <FieldLabel htmlFor="sys-env">{t("platform:system.envDomain")}</FieldLabel>
               <Input id="sys-env" readOnly className="font-mono" value={settings.env_domain} />
             </Field>
+            {localEnvOnPublic ? (
+              <Alert variant="destructive">
+                <TriangleAlertIcon />
+                <AlertTitle>{t("platform:system.localEnvDomainTitle")}</AlertTitle>
+                <AlertDescription>{t("platform:system.localEnvDomain")}</AlertDescription>
+              </Alert>
+            ) : null}
             {risky ? (
               <Alert variant="destructive">
                 <TriangleAlertIcon />
@@ -128,7 +125,6 @@ function SettingsForm({ settings }: SettingsFormProps) {
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:system.branding")}</CardTitle>
-          <CardDescription>{t("platform:system.brandingDescription")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>

@@ -341,7 +341,7 @@ test.describe("model gateway administration", () => {
     await page.getByRole("tab", { name: "对账" }).click();
     await expect(page).toHaveURL(/tab=reconciliation/);
     const card = page.getByTestId("reconciliation-card");
-    await expect(card).toContainText("从不更正 OpenGent 账本");
+    await expect(card).toContainText("对账报告");
     await expect(card.getByTestId("reconciliation-hint")).toBeVisible();
     expect(gw.externalReads.filter((r) => r.includes("reconciliation"))).toEqual([]);
 
@@ -620,18 +620,18 @@ test.describe("model gateway administration", () => {
     await expect(sub).toContainText(/平台禁止了该插件：本租户不能启用/);
   });
 
-  test("enables the instance_model_gateway tenant policy", async ({ page }) => {
+  test("defaults instance_model_gateway on and lets tenant admins toggle it", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/settings?tab=security");
     const toggle = page.getByRole("switch", { name: "实例经模型网关使用模型" });
-    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeChecked();
     await toggle.click();
     await page.getByRole("button", { name: "保存", exact: true }).click();
     await expect
       .poll(() => state.writes.find((w) => w.key === "PUT /tenants/acme/security-policy")?.body)
-      .toMatchObject({ instance_model_gateway: true });
+      .toMatchObject({ instance_model_gateway: false });
     await page.reload();
-    await expect(page.getByRole("switch", { name: "实例经模型网关使用模型" })).toBeChecked();
+    await expect(page.getByRole("switch", { name: "实例经模型网关使用模型" })).not.toBeChecked();
   });
 
   test("non-admins cannot open model gateway pages", async ({ page }) => {

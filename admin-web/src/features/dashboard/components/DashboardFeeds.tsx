@@ -44,7 +44,7 @@ export function DashboardFeeds({ tenant }: FeedsProps) {
   const canCaps = useCan("capabilities.view");
   const canAudit = useCan("audit.view");
   return (
-    <div className="grid gap-5 lg:grid-cols-3">
+    <div className="grid gap-5 @3xl:grid-cols-2 @5xl:grid-cols-3">
       {canInstances ? <RecentTasks tenant={tenant} /> : null}
       {canCaps ? <RecentCapabilities tenant={tenant} /> : null}
       {canAudit ? <RecentActivity tenant={tenant} /> : null}

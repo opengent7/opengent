@@ -27,7 +27,7 @@ function NotFound() {
         <EmptyDescription>{t("errors.notFound")}</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button variant="outline" render={<Link to="/" />}>
+        <Button variant="outline" nativeButton={false} render={<Link to="/" />}>
           {t("actions.backHome")}
         </Button>
       </EmptyContent>

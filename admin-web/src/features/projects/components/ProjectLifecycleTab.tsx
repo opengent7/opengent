@@ -6,14 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
@@ -60,11 +53,6 @@ export function ProjectLifecycleTab({ tenant, project }: ProjectLifecycleTabProp
     <Card>
       <CardHeader>
         <CardTitle>{t("config:lifecycle.projectTitle")}</CardTitle>
-        <CardDescription>
-          {admin
-            ? t("config:lifecycle.projectDescription")
-            : t("config:lifecycle.projectAdminDescription")}
-        </CardDescription>
       </CardHeader>
       <CardContent>
         {saved.isPending ? (

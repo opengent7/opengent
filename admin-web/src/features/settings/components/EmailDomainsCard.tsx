@@ -9,7 +9,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Empty, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
@@ -49,7 +49,6 @@ export function EmailDomainsCard({ tenantId }: EmailDomainsCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:domains.title")}</CardTitle>
-        <CardDescription>{t("settings:domains.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         <FieldGroup>

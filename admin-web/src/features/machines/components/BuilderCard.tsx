@@ -6,14 +6,7 @@ import { api } from "~/api/client";
 import { errorMessage, isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Field,
   FieldContent,
@@ -71,9 +64,6 @@ export function BuilderCard({ tenant, target, pool }: BuilderCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("machines:builder.title")}</CardTitle>
-        <CardDescription>
-          {pool ? t("machines:builder.poolDescription") : t("machines:builder.tenantDescription")}
-        </CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>

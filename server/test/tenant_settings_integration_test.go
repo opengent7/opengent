@@ -25,7 +25,7 @@ func TestTenantBranding(t *testing.T) {
 	if b := r.body["branding"].(map[string]any); len(b) != 0 {
 		t.Fatalf("default branding: %v", b)
 	}
-	if p := r.body["security_policy"].(map[string]any); p["min_sandbox_level"] != "standard" || p["allow_member_capabilities"] != true {
+	if p := r.body["security_policy"].(map[string]any); p["min_sandbox_level"] != "standard" || p["allow_member_capabilities"] != true || p["instance_model_gateway"] != true {
 		t.Fatalf("default security policy: %v", p)
 	}
 

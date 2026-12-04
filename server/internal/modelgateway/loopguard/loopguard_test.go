@@ -106,7 +106,7 @@ func TestLoopGuardSSEProtocols(t *testing.T) {
 		},
 		{
 			name: "anthropic text_delta",
-			event: func(i int) string {
+			event: func(_ int) string {
 				return "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Let me try again.\\n\"}}\n\n"
 			},
 		},
@@ -119,13 +119,13 @@ func TestLoopGuardSSEProtocols(t *testing.T) {
 		},
 		{
 			name: "responses output_text",
-			event: func(i int) string {
+			event: func(_ int) string {
 				return "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Repeating output line.\\n\"}\n\n"
 			},
 		},
 		{
 			name: "responses reasoning_text",
-			event: func(i int) string {
+			event: func(_ int) string {
 				return "event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"Repeating reasoning line.\\n\"}\n\n"
 			},
 		},

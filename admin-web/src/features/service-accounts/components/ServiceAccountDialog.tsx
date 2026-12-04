@@ -12,7 +12,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -121,7 +120,6 @@ export function ServiceAccountDialog({
           <DialogTitle>
             {t(account ? "serviceAccounts:edit" : "serviceAccounts:create")}
           </DialogTitle>
-          <DialogDescription>{t("serviceAccounts:formDescription")}</DialogDescription>
         </DialogHeader>
         <form noValidate onSubmit={form.handleSubmit((values) => save.mutate(values))}>
           <FieldGroup>

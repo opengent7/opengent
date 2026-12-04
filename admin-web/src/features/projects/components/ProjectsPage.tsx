@@ -173,7 +173,6 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.projects")}
-        description={t("nav:descriptions.projects")}
         actions={
           admin ? (
             <Button onClick={() => setCreateOpen(true)}>

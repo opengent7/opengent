@@ -41,10 +41,14 @@ it("switches a sandbox target to the public relay", async () => {
       onOtherEntry={0}
     />,
   );
-  expect(screen.getByText(i18n.t("machines:sandbox.platformEntryHelp.direct"))).toBeVisible();
+  await user.click(screen.getByRole("button", { name: i18n.t("common:actions.helpTip") }));
+  expect(
+    await screen.findByText(i18n.t("machines:sandbox.platformEntryHelp.direct")),
+  ).toBeVisible();
   expect(screen.queryByRole("button", { name: saveLabel() })).toBeNull();
   await user.click(screen.getByRole("button", { name: relayLabel() }));
-  expect(screen.getByText(i18n.t("machines:sandbox.platformEntryHelp.relay"))).toBeVisible();
+  await user.click(screen.getByRole("button", { name: i18n.t("common:actions.helpTip") }));
+  expect(await screen.findByText(i18n.t("machines:sandbox.platformEntryHelp.relay"))).toBeVisible();
   expect(screen.getByText(i18n.t("machines:sandbox.platformEntryEffect"))).toBeVisible();
   await user.click(screen.getByRole("button", { name: saveLabel() }));
   await waitFor(() =>

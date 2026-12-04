@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Spinner } from "~/components/ui/spinner";
 import { machineKeys, tenantHeaders } from "~/features/machines/api";
@@ -50,7 +50,6 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("machines:sandbox.title")}</CardTitle>
-        <CardDescription>{t("machines:sandbox.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-xs">
@@ -68,8 +67,17 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
           ) : null}
           <dt className="text-muted-foreground">{t("machines:sandbox.platformEntry")}</dt>
           <dd>{t(`machines:sandbox.platformEntries.${sb.platform_entry}`)}</dd>
-          <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
-          <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
+          {sb.driver === "opensandbox" ? (
+            <>
+              <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
+              <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-muted-foreground">{t("machines:sandbox.egressMode.label")}</dt>
+              <dd>{t(`machines:sandbox.egressMode.modes.${sb.egress_mode}`)}</dd>
+            </>
+          )}
           {(["team_id", "project_id", "region"] as const).map((k) =>
             sb.options[k] ? (
               <Fragment key={k}>
@@ -286,10 +294,7 @@ function SandboxTemplates({ templates }: SandboxTemplatesProps) {
   const { formatDateTime } = useTimeZoneFormats();
   return (
     <div className="flex flex-col gap-2">
-      <div>
-        <p className="text-xs font-medium">{t("sandbox.templates")}</p>
-        <p className="text-xs text-muted-foreground">{t("sandbox.templatesHelp")}</p>
-      </div>
+      <p className="text-xs font-medium">{t("sandbox.templates")}</p>
       <ul className="flex flex-col divide-y border-y text-xs">
         {templates.map((tpl) => (
           <li key={tpl.name} className="flex flex-col gap-1 px-3 py-2">

@@ -1,7 +1,8 @@
 import type { components } from "@opengent/sdk";
 import { useTranslation } from "react-i18next";
 
-import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { HelpTip } from "~/components/HelpTip";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 
 export type ModelGatewayRestartChanges = NonNullable<
@@ -25,7 +26,10 @@ export function ModelRestartChangesField({ value, onChange }: ModelRestartChange
   const { t } = useTranslation("gatewaySwitches");
   return (
     <Field>
-      <FieldLabel>{t("restartChanges.label")}</FieldLabel>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel>{t("restartChanges.label")}</FieldLabel>
+        <HelpTip content={t("restartChanges.help")} />
+      </div>
       <OptionSelect
         label={t("restartChanges.label")}
         value={value ?? MODEL_RESTART_CHANGES_DEFAULT}
@@ -39,7 +43,6 @@ export function ModelRestartChangesField({ value, onChange }: ModelRestartChange
           if (next) onChange(next);
         }}
       />
-      <FieldDescription>{t("restartChanges.help")}</FieldDescription>
     </Field>
   );
 }

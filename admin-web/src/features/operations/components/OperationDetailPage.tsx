@@ -27,10 +27,7 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
   const operation = query.data;
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("operation.title")}
-        description={t("operation.description", { id: operationId })}
-      />
+      <PageHeader title={t("operation.title")} />
       {query.isPending ? (
         <Skeleton className="h-64" />
       ) : query.isError ? (

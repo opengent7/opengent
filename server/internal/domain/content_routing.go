@@ -19,8 +19,9 @@ const (
 	MaxRuleNameLen = 64
 	// DefaultDecisionTimeoutMS is the default decision-model call timeout.
 	DefaultDecisionTimeoutMS = 3000
-	// MinDecisionTimeoutMS / MaxDecisionTimeoutMS bound the decision-model call timeout.
+	// MinDecisionTimeoutMS bounds the minimum decision-model call timeout in milliseconds.
 	MinDecisionTimeoutMS = 500
+	// MaxDecisionTimeoutMS bounds the maximum decision-model call timeout in milliseconds.
 	MaxDecisionTimeoutMS = 10000
 	// MaxDecisionHintLen caps each member hint string passed to the decision model.
 	MaxDecisionHintLen = 128

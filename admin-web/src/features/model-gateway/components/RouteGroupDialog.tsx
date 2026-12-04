@@ -12,7 +12,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -91,7 +90,6 @@ export function RouteGroupDialog({ tenant, initial, onClose, onSaved }: RouteGro
               ? t("modelGateway:routeGroups.edit", { name: initial.name })
               : t("modelGateway:routeGroups.create")}
           </DialogTitle>
-          <DialogDescription>{t("modelGateway:routeGroups.dialogDescription")}</DialogDescription>
         </DialogHeader>
         <form
           noValidate

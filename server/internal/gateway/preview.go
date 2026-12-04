@@ -118,7 +118,8 @@ func (p *previewProxy) target(host string) (int, string) {
 	if !ok {
 		return 0, ""
 	}
-	portText, id, ok := strings.Cut(label, "-")
+	portText, rawID, ok := strings.Cut(label, "-")
+	id := normalizeInstanceHostID(rawID)
 	if !ok || !ids.Valid(ids.Instance, id) {
 		return 0, ""
 	}

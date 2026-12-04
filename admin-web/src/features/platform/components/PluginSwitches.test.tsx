@@ -49,7 +49,8 @@ it("changes the tenant default after confirmation", async () => {
   wrap(<PluginTenantDefaultField plugin={PLUGIN} name="CLIProxyAPI" />);
   const select = screen.getByRole("combobox", { name: "租户默认" });
   expect(select).toHaveTextContent("默认停用");
-  expect(screen.getByText(/目前 3 个租户/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "查看说明" }));
+  expect(await screen.findByText(/目前 3 个租户/)).toBeVisible();
   await user.click(select);
   await user.click(await screen.findByRole("option", { name: "默认启用" }));
   expect(await screen.findByRole("alertdialog")).toHaveTextContent("3 个租户");
@@ -95,7 +96,8 @@ it("turns dedicated management on directly and asks before turning it off", asyn
   );
   const toggle = screen.getByRole("switch", { name: "允许专属管理" });
   expect(toggle).not.toBeChecked();
-  expect(screen.getByText(/目前没有连接申请该级别/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "查看说明" }));
+  expect(await screen.findByText(/目前没有连接申请该级别/)).toBeVisible();
   await user.click(toggle);
   await waitFor(() =>
     expect(set).toHaveBeenCalledWith({

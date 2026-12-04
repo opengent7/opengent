@@ -1,7 +1,8 @@
 import type { components } from "@opengent/sdk";
 import { useTranslation } from "react-i18next";
 
-import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { HelpTip } from "~/components/HelpTip";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 
 export type ContinuationModelMismatch = NonNullable<
@@ -21,7 +22,10 @@ export function ContinuationMismatchField({ value, onChange }: ContinuationMisma
   const { t } = useTranslation("gatewaySwitches");
   return (
     <Field>
-      <FieldLabel>{t("continuation.label")}</FieldLabel>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel>{t("continuation.label")}</FieldLabel>
+        <HelpTip content={t("continuation.help")} />
+      </div>
       <OptionSelect
         label={t("continuation.label")}
         value={value ?? CONTINUATION_MISMATCH_DEFAULT}
@@ -33,7 +37,6 @@ export function ContinuationMismatchField({ value, onChange }: ContinuationMisma
           if (x === "reject" || x === "ignore") onChange(x);
         }}
       />
-      <FieldDescription>{t("continuation.help")}</FieldDescription>
     </Field>
   );
 }

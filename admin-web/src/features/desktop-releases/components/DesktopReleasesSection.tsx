@@ -9,17 +9,11 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -81,7 +75,6 @@ export function DesktopReleasesSection() {
       <Card>
         <CardHeader>
           <CardTitle id="desktop-releases-title">{t("platform:desktop.title")}</CardTitle>
-          <CardDescription>{t("platform:desktop.description")}</CardDescription>
         </CardHeader>
         <CardContent>
           <DataTable
@@ -150,7 +143,6 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
               channel: t(`platform:desktop.channels.${policy.channel}`),
             })}
           </CardTitle>
-          <CardDescription>{t("platform:desktop.policyDescription")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -177,16 +169,18 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor={`desktop-${policy.channel}-url`}>
-                {t("platform:desktop.updateUrl")}
-              </FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor={`desktop-${policy.channel}-url`}>
+                  {t("platform:desktop.updateUrl")}
+                </FieldLabel>
+                <HelpTip content={t("platform:desktop.updateUrlDescription")} />
+              </div>
               <Input
                 id={`desktop-${policy.channel}-url`}
                 value={policy.update_url}
                 readOnly
                 className="font-mono"
               />
-              <FieldDescription>{t("platform:desktop.updateUrlDescription")}</FieldDescription>
             </Field>
           </FieldGroup>
         </CardContent>

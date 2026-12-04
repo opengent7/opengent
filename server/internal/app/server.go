@@ -45,6 +45,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/instancetunnel"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/provider/node"
@@ -552,6 +553,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	instances := service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
 		Pairing: pairing, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
 		PreviewDomain: cfg.HTTP.PreviewDomain, IDE: lc.Controller, Sessions: lc.Controller, Logs: lc.Controller,
+		SandboxRenew: func(ctx context.Context, inst provider.Instance) error {
+			if lc.TargetTypes.typeOf(ctx, inst.TenantID, inst.TargetID) != "sandbox" {
+				return nil
+			}
+			return lc.Sandboxes.Renew(ctx, inst)
+		},
 	})
 	// 指定沙箱目标创建 / 换自定义镜像时按驱动的能力判断（M7-8）。
 	instances.SetSandboxCapabilities(targets.SandboxCapabilities)

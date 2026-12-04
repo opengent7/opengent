@@ -15,7 +15,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -246,7 +245,11 @@ export function RuntimesPage() {
                 ) : null}
                 {s === "published" && !rt.is_default ? (
                   <DropdownMenuItem
-                    onClick={() =>
+                    onClick={() => {
+                      if (rt.latest_verification?.status !== "passed") {
+                        setForcing(rt);
+                        return;
+                      }
                       op.mutate(
                         { rt, op: "setDefault" },
                         {
@@ -254,8 +257,8 @@ export function RuntimesPage() {
                             if (isVerificationGateError(error)) setForcing(rt);
                           },
                         },
-                      )
-                    }
+                      );
+                    }}
                   >
                     {t("platform:runtimes.setDefault")}
                   </DropdownMenuItem>
@@ -293,7 +296,6 @@ export function RuntimesPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.runtimes")}
-        description={t("nav:descriptions.runtimes")}
         actions={
           <Button onClick={() => setAdding(true)}>
             <PlusIcon data-icon="inline-start" />
@@ -358,12 +360,13 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
     min_client_version: "",
   });
   const [features, setFeatures] = useState<RuntimeFeature[]>([]);
+  const [publishNow, setPublishNow] = useState(false);
   const imageOk = IMAGE.test(v.image);
   const valid =
     /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(v.version) && imageOk && v.t3_version.trim() !== "";
   const add = useApiMutation({
-    mutationFn: () =>
-      api.runtimes.create({
+    mutationFn: async () => {
+      const created = await api.runtimes.create({
         body: {
           version: v.version,
           image: v.image,
@@ -373,9 +376,16 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
           // 按枚举顺序提交，与勾选顺序无关。
           features: RUNTIME_FEATURES.filter((f) => features.includes(f)),
         },
-      }),
+      });
+      if (publishNow) {
+        await api.runtimes.publish({ path: { runtime_version: created.version } });
+      }
+      return created;
+    },
     invalidate: [platformKeys.runtimes()],
-    success: t("platform:runtimes.added", { version: v.version }),
+    success: publishNow
+      ? t("platform:runtimes.addedAndPublished", { version: v.version })
+      : t("platform:runtimes.added", { version: v.version }),
     onSuccess: onClose,
   });
   const field = (k: keyof typeof v, label: string, placeholder?: string) => (
@@ -395,7 +405,6 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("platform:runtimes.add")}</DialogTitle>
-          <DialogDescription>{t("platform:runtimes.addDescription")}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           <div className="grid grid-cols-2 gap-3">
@@ -459,6 +468,17 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
               </Alert>
             ) : null}
           </FieldSet>
+          <Field orientation="horizontal">
+            <Checkbox
+              id="rt-publish-now"
+              checked={publishNow}
+              onCheckedChange={(checked) => setPublishNow(checked === true)}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="rt-publish-now">{t("platform:runtimes.publishNow")}</FieldLabel>
+              <FieldDescription>{t("platform:runtimes.publishNowHelp")}</FieldDescription>
+            </FieldContent>
+          </Field>
         </FieldGroup>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>

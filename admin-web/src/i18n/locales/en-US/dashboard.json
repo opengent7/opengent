@@ -1,4 +1,23 @@
 {
+  "setup": {
+    "title": "Tenant setup checklist",
+    "description": "{done} of {total} completed",
+    "targetTitle": "Connect at least one ready target",
+    "targetDescription": "Connect a Docker, Kubernetes, SSH host, or sandbox platform such as E2B and verify it is ready.",
+    "targetAction": "Go to machines",
+    "classTitle": "Instance classes match connected target types",
+    "classDescription": "Make sure at least one instance class allows scheduling to each connected target type.",
+    "classAction": "Go to instance classes",
+    "projectTitle": "At least one active project has members",
+    "projectDescription": "Members need to belong to a project before creating instances in it.",
+    "projectAction": "Go to projects",
+    "modelTitle": "Configure a model provider or route group",
+    "modelDescription": "Add an Anthropic / OpenAI model provider and key, or publish a model gateway route group.",
+    "modelAction": "Go to models",
+    "modelGatewayTitle": "Add a provider and publish a route group",
+    "modelGatewayDescription": "Configure an upstream provider, account and model catalog in the default model gateway, then publish at least one route group for instances.",
+    "modelGatewayAction": "Go to model gateway"
+  },
   "metrics": {
     "targets": "Targets",
     "targetsAbnormal": "{count, plural, one {# not ready} other {# not ready}}",

@@ -3,6 +3,8 @@
 import * as React from "react";
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { cva, type VariantProps } from "class-variance-authority";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "~/lib/utils";
 
 function Tabs({ className, orientation = "horizontal", ...props }: TabsPrimitive.Root.Props) {
@@ -31,11 +33,17 @@ const tabsListVariants = cva(
   },
 );
 
+type ScrollFadeState = { start: boolean; end: boolean };
+
 /**
- * 横向滚动的页签栏：还有内容没显示的一侧渐隐，提示可以继续滚动；当前页签不在可视范围内时滚到可见处。
+ * 横向滚动的页签栏：还有内容没显示的一侧渐隐并显示可点击的滚动箭头；当前页签不在可视范围内时滚到可见处。
  * 只在浏览器里测量（jsdom 没有 ResizeObserver）。
  */
-function useScrollFade(ref: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
+function useScrollFade(
+  ref: React.RefObject<HTMLElement | null>,
+  enabled: boolean,
+): ScrollFadeState {
+  const [fade, setFade] = React.useState<ScrollFadeState>({ start: false, end: false });
   React.useEffect(() => {
     const el = ref.current;
     if (!enabled || !el || typeof ResizeObserver === "undefined") return;
@@ -43,8 +51,9 @@ function useScrollFade(ref: React.RefObject<HTMLDivElement | null>, enabled: boo
       const start = el.scrollLeft > 1;
       const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
       el.dataset.fade = start && end ? "both" : start ? "start" : end ? "end" : "none";
+      setFade((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
     };
-    const active = el.querySelector<HTMLElement>("[data-active]");
+    const active = el.querySelector<HTMLElement>("[data-active], [aria-current='page']");
     if (active && active.offsetLeft + active.offsetWidth > el.clientWidth) {
       el.scrollLeft = active.offsetLeft + active.offsetWidth - el.clientWidth + 48;
     }
@@ -57,6 +66,7 @@ function useScrollFade(ref: React.RefObject<HTMLDivElement | null>, enabled: boo
       observer.disconnect();
     };
   }, [ref, enabled]);
+  return fade;
 }
 
 function TabsList({
@@ -64,9 +74,13 @@ function TabsList({
   variant = "default",
   ...props
 }: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+  const { t } = useTranslation("shell");
   const ref = React.useRef<HTMLDivElement>(null);
-  useScrollFade(ref, variant === "line");
-  return (
+  const fade = useScrollFade(ref, variant === "line");
+  const scrollBy = (delta: number) => {
+    ref.current?.scrollBy({ left: delta, behavior: "smooth" });
+  };
+  const list = (
     <TabsPrimitive.List
       ref={ref}
       data-slot="tabs-list"
@@ -74,6 +88,34 @@ function TabsList({
       className={cn(tabsListVariants({ variant }), className)}
       {...props}
     />
+  );
+  if (variant !== "line") return list;
+  return (
+    <div className="relative flex min-w-0 items-center">
+      {fade.start ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={t("tabs.scrollLeft")}
+          onClick={() => scrollBy(-200)}
+          className="absolute left-0 z-10 flex size-6 items-center justify-center rounded-full border bg-background/95 text-muted-foreground shadow-xs transition-colors hover:text-foreground"
+        >
+          <ChevronLeftIcon className="size-3.5" />
+        </button>
+      ) : null}
+      {list}
+      {fade.end ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={t("tabs.scrollRight")}
+          onClick={() => scrollBy(200)}
+          className="absolute right-0 z-10 flex size-6 items-center justify-center rounded-full border bg-background/95 text-muted-foreground shadow-xs transition-colors hover:text-foreground"
+        >
+          <ChevronRightIcon className="size-3.5" />
+        </button>
+      ) : null}
+    </div>
   );
 }
 

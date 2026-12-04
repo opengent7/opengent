@@ -19,7 +19,7 @@ export function NodesPage({ tenant }: NodesPageProps) {
   );
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.nodes")} description={t("nav:descriptions.nodes")} />
+      <PageHeader title={t("nav:items.nodes")} />
       <NodesTable
         tenant={tenant}
         showTarget

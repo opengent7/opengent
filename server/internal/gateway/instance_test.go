@@ -185,3 +185,39 @@ func TestCookieOnlyAllowsReadsOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestInstanceAndPreviewHostAcceptsHyphenID(t *testing.T) {
+	ip := &instanceProxy{o: InstanceOptions{EnvDomain: ".env.example"}}
+	for _, tt := range []struct {
+		host string
+		want string
+	}{
+		{"ins_01m905xemfyzgvfw5b4q8gkjhz.env.example", "ins_01m905xemfyzgvfw5b4q8gkjhz"},
+		{"ins-01m905xemfyzgvfw5b4q8gkjhz.env.example:443", "ins_01m905xemfyzgvfw5b4q8gkjhz"},
+		{"INS-01M905XEMFYZGVFW5B4Q8GKJHZ.env.example", "ins_01m905xemfyzgvfw5b4q8gkjhz"},
+		{"ins-.env.example", ""},
+		{"other.env.example", ""},
+		{"a.ins-01m905xemfyzgvfw5b4q8gkjhz.env.example", ""},
+	} {
+		if got := ip.instanceID(tt.host); got != tt.want {
+			t.Errorf("instanceID(%q) = %q, want %q", tt.host, got, tt.want)
+		}
+	}
+
+	pp := &previewProxy{o: PreviewOptions{PreviewDomain: ".preview.example"}}
+	for _, tt := range []struct {
+		host     string
+		wantPort int
+		wantID   string
+	}{
+		{"3000-ins_01m905xemfyzgvfw5b4q8gkjhz.preview.example", 3000, "ins_01m905xemfyzgvfw5b4q8gkjhz"},
+		{"3000-ins-01m905xemfyzgvfw5b4q8gkjhz.preview.example:443", 3000, "ins_01m905xemfyzgvfw5b4q8gkjhz"},
+		{"0-ins-01m905xemfyzgvfw5b4q8gkjhz.preview.example", 0, ""},
+		{"3000-ins-.preview.example", 0, ""},
+	} {
+		port, id := pp.target(tt.host)
+		if port != tt.wantPort || id != tt.wantID {
+			t.Errorf("target(%q) = (%d, %q), want (%d, %q)", tt.host, port, id, tt.wantPort, tt.wantID)
+		}
+	}
+}

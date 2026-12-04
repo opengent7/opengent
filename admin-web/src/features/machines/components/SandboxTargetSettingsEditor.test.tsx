@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -64,11 +64,16 @@ describe("SandboxTargetSettingsEditor", () => {
         driverCustomImage
       />,
     );
+    const strictSwitch = screen.getByRole("switch", {
+      name: i18n.t("machines:targetSettings.strictAccountChecks"),
+    });
+    await user.click(strictSwitch);
+    const strictField = strictSwitch.closest('[data-slot="field"]') as HTMLElement;
     await user.click(
-      screen.getByRole("switch", { name: i18n.t("machines:targetSettings.strictAccountChecks") }),
+      within(strictField).getByRole("button", { name: i18n.t("common:actions.helpTip") }),
     );
     expect(
-      screen.getByText(i18n.t("machines:targetSettings.strictAccountChecksHelp.on")),
+      await screen.findByText(i18n.t("machines:targetSettings.strictAccountChecksHelp.on")),
     ).toBeVisible();
     const retention = screen.getByLabelText(i18n.t("machines:targetSettings.snapshotRetention"));
     await user.clear(retention);

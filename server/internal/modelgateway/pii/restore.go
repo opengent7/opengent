@@ -164,8 +164,10 @@ func NewResponseWriter(w http.ResponseWriter, proto wire.Protocol, sess *Session
 	}
 }
 
+// Header implements http.ResponseWriter.
 func (rw *ResponseWriter) Header() http.Header { return rw.w.Header() }
 
+// WriteHeader implements http.ResponseWriter and detects SSE streams before writing headers.
 func (rw *ResponseWriter) WriteHeader(code int) {
 	if rw.wroteHdr {
 		return
@@ -457,7 +459,6 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, bool) {
 						prev, _ := d["content"].(string)
 						d["content"] = prev + rem
 						changed = true
-						allSuppressed = false
 					}
 				}
 			}

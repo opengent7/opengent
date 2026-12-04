@@ -9,7 +9,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -65,7 +64,6 @@ export function RequestBreakGlassDialog({
       <DialogContent className="sm:max-w-lg" showCloseButton={!pending}>
         <DialogHeader>
           <DialogTitle>{t("breakGlass:request.title")}</DialogTitle>
-          <DialogDescription>{t("breakGlass:request.description")}</DialogDescription>
         </DialogHeader>
         <form
           noValidate

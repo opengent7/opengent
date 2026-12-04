@@ -54,7 +54,7 @@ export function LoginPage({ redirectTo, ssoError }: LoginPageProps) {
               </TabsContent>
             </Tabs>
             {signup.data && signup.data.mode !== "disabled" ? (
-              <Button variant="link" render={<Link to="/signup" />}>
+              <Button variant="link" nativeButton={false} render={<Link to="/signup" />}>
                 {t("signup.title")}
               </Button>
             ) : null}

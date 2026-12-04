@@ -99,10 +99,7 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
   ];
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.allProjects")}
-        description={t("nav:descriptions.allProjects")}
-      />
+      <PageHeader title={t("nav:items.allProjects")} />
       <DataTable
         columns={columns}
         data={query.data?.items}

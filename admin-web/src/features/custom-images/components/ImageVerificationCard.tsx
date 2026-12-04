@@ -4,16 +4,10 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { instanceClassesQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -87,11 +81,6 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
     <Card>
       <CardHeader>
         <CardTitle>{t("customImages:verification.settingsTitle")}</CardTitle>
-        <CardDescription>
-          {image.scope === "project"
-            ? t("customImages:verification.settingsHelpProject")
-            : t("customImages:verification.settingsHelpTenant")}
-        </CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>
@@ -115,7 +104,10 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
             </Field>
           ) : null}
           <Field>
-            <FieldLabel>{t("customImages:verification.owner")}</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("customImages:verification.owner")}</FieldLabel>
+              <HelpTip content={t("customImages:verification.ownerHelp")} />
+            </div>
             <ProjectMemberPicker
               tenant={tenant}
               project={projectId}
@@ -128,7 +120,6 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
               }
               onChange={(owner_id) => setValue({ ...value, owner_id })}
             />
-            <FieldDescription>{t("customImages:verification.ownerHelp")}</FieldDescription>
           </Field>
           <Field>
             <FieldLabel>{t("customImages:verification.instanceClass")}</FieldLabel>

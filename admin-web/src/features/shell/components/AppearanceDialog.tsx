@@ -1,13 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { AppearanceSettings } from "~/components/appearance/AppearanceSettings";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { useShellStore } from "~/features/shell/store";
 
 export function AppearanceDialog() {
@@ -19,7 +13,6 @@ export function AppearanceDialog() {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("appearance.title")}</DialogTitle>
-          <DialogDescription>{t("appearance.description")}</DialogDescription>
         </DialogHeader>
         <AppearanceSettings />
       </DialogContent>

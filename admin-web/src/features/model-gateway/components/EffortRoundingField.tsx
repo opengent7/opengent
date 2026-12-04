@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
-import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { HelpTip } from "~/components/HelpTip";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 
 export const EFFORT_ROUNDINGS = ["inherit", "up", "down"] as const;
@@ -20,7 +21,10 @@ export function EffortRoundingField({ value, onChange }: EffortRoundingFieldProp
   const label = t("connection.effortRounding");
   return (
     <Field>
-      <FieldLabel>{label}</FieldLabel>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel>{label}</FieldLabel>
+        <HelpTip content={t("connection.help")} />
+      </div>
       <OptionSelect
         label={label}
         value={value}
@@ -30,7 +34,6 @@ export function EffortRoundingField({ value, onChange }: EffortRoundingFieldProp
           if (next) onChange(next);
         }}
       />
-      <FieldDescription>{t("connection.help")}</FieldDescription>
     </Field>
   );
 }

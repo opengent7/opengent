@@ -37,6 +37,7 @@ import {
   TableHeader,
   TableRow,
 } from "~/components/ui/table";
+import { cn } from "~/lib/utils";
 
 declare module "@tanstack/react-table" {
   // oxlint-disable-next-line no-unused-vars -- TanStack Table 的模块扩展要求保留泛型参数。
@@ -103,6 +104,7 @@ export function DataTable<T>({
     onColumnVisibilityChange: setVisibility,
   });
   const hideable = table.getAllLeafColumns().filter((c) => c.columnDef.meta?.label);
+  const showColumnsMenu = hideable.length > 0 && (isPending || table.getRowModel().rows.length > 0);
 
   let body: ReactNode;
   if (isPending) {
@@ -144,7 +146,14 @@ export function DataTable<T>({
           {table.getHeaderGroups().map((hg) => (
             <TableRow key={hg.id}>
               {hg.headers.map((h) => (
-                <TableHead key={h.id} className={h.column.columnDef.meta?.className}>
+                <TableHead
+                  key={h.id}
+                  className={cn(
+                    h.column.columnDef.meta?.className,
+                    h.column.id === "actions" &&
+                      "sticky right-0 z-10 bg-muted shadow-[-1px_0_0_var(--border)] in-surface:bg-card",
+                  )}
+                >
                   {h.isPlaceholder ? null : flexRender(h.column.columnDef.header, h.getContext())}
                 </TableHead>
               ))}
@@ -155,7 +164,14 @@ export function DataTable<T>({
           {table.getRowModel().rows.map((row) => (
             <TableRow key={row.id}>
               {row.getVisibleCells().map((cell) => (
-                <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}>
+                <TableCell
+                  key={cell.id}
+                  className={cn(
+                    cell.column.columnDef.meta?.className,
+                    cell.column.id === "actions" &&
+                      "sticky right-0 z-10 bg-card shadow-[-1px_0_0_var(--border)]",
+                  )}
+                >
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}
                 </TableCell>
               ))}
@@ -168,10 +184,10 @@ export function DataTable<T>({
 
   return (
     <div className="flex flex-col gap-3">
-      {toolbar || hideable.length > 0 ? (
+      {toolbar || showColumnsMenu ? (
         <div className="flex flex-wrap items-start gap-2">
           <div className="flex flex-1 flex-wrap items-center gap-2">{toolbar}</div>
-          {hideable.length > 0 ? (
+          {showColumnsMenu ? (
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
                 <Columns3Icon data-icon="inline-start" />

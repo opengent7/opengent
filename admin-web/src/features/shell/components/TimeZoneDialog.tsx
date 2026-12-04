@@ -7,7 +7,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -61,7 +60,6 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("shell:timeZone.title")}</DialogTitle>
-          <DialogDescription>{t("shell:timeZone.description")}</DialogDescription>
         </DialogHeader>
         <Field>
           <FieldLabel>{t("shell:timeZone.field")}</FieldLabel>

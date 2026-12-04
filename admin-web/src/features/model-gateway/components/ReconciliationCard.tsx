@@ -7,7 +7,7 @@ import { isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -149,7 +149,6 @@ export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps
     <Card data-testid="reconciliation-card">
       <CardHeader>
         <CardTitle>{t("external.reconcile.title")}</CardTitle>
-        <CardDescription>{t("external.reconcile.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 text-sm">
         <ReconcileOptions tenant={tenant} provider={provider} />

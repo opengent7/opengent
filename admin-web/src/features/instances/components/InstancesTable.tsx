@@ -11,6 +11,7 @@ import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
+import { Skeleton } from "~/components/ui/skeleton";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -145,6 +146,7 @@ export function InstancesTable({
       meta: { label: t("instances:fields.owner") },
       cell: ({ row }) => {
         const m = member(row.original.owner_id);
+        if (!m && members.query.isPending) return <Skeleton className="h-4 w-24" />;
         return <span title={m?.email}>{m ? m.name || m.email : row.original.owner_id}</span>;
       },
     },
@@ -378,7 +380,7 @@ export function InstancesTable({
         onRetry={() => void query.refetch()}
         getRowId={(i) => i.id}
         pagination={pagination}
-        defaultHidden={["runtime", "deleteAfter"]}
+        defaultHidden={["runtime", "deleteAfter", "image", "reclaimAt", "archiveExpiresAt"]}
         toolbar={toolbar}
         empty={
           filtered

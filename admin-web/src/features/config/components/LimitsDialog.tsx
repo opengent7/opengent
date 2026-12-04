@@ -17,7 +17,7 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type LimitsDialogProps = {
   title: string;
-  description: string;
+  description?: string;
   initial: QuotaLimits;
   save: (value: QuotaLimits) => Promise<unknown>;
   invalidate: readonly unknown[];
@@ -49,7 +49,7 @@ export function LimitsDialog({
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          {description ? <DialogDescription>{description}</DialogDescription> : null}
         </DialogHeader>
         <QuotaLimitsForm idPrefix="quota-edit" value={value} onChange={setValue} keys={keys} />
         <DialogFooter>

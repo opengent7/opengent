@@ -53,17 +53,31 @@ describe("service account navigation", () => {
 
 describe("merged navigation entries", () => {
   const modelGatewayOnly = (action: string | undefined) => action === "model_gateway.manage";
+  const configOnly = (action: string | undefined) => action === "config.view";
 
   it("shows one entry per section linking to the first permitted child", () => {
     const items = visibleNav(TENANT_NAV, () => true).flatMap((g) => g.items);
     expect(items.map((i) => i.key)).toContain("machines");
     expect(items.map((i) => i.key)).not.toContain("nodes");
-    expect(items.find((i) => i.key === "models")?.to).toBe("/t/$tenantSlug/config/model-providers");
+    const models = items.find((i) => i.key === "models");
+    expect(models?.to).toBe("/t/$tenantSlug/config/model-gateway");
+    expect(models?.children?.map((c) => c.key)).toEqual([
+      "modelGateway",
+      "routeGroups",
+      "modelGatewayPlugins",
+      "modelVirtualKeys",
+      "modelProviders",
+    ]);
 
     const limited = visibleNav(TENANT_NAV, modelGatewayOnly).flatMap((g) => g.items);
     expect(limited.map((i) => i.key)).toEqual(["models"]);
     expect(limited[0]?.to).toBe("/t/$tenantSlug/config/model-gateway");
     expect(limited[0]?.children?.map((c) => c.key)).not.toContain("modelProviders");
+
+    const legacyOnly = visibleNav(TENANT_NAV, configOnly).flatMap((g) => g.items);
+    expect(legacyOnly.find((i) => i.key === "models")?.to).toBe(
+      "/t/$tenantSlug/config/model-providers",
+    );
   });
 
   it("hides a merged entry when no child is permitted", () => {

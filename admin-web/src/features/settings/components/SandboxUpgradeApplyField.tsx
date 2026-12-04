@@ -1,7 +1,8 @@
 import type { components } from "@opengent/sdk";
 import { useTranslation } from "react-i18next";
 
-import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { HelpTip } from "~/components/HelpTip";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 
 export type SandboxUpgradeApply = NonNullable<
@@ -21,7 +22,10 @@ export function SandboxUpgradeApplyField({ value, onChange }: SandboxUpgradeAppl
   const { t } = useTranslation("sandboxSwitches");
   return (
     <Field>
-      <FieldLabel>{t("upgradeApply.label")}</FieldLabel>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel>{t("upgradeApply.label")}</FieldLabel>
+        <HelpTip content={t("upgradeApply.help")} />
+      </div>
       <OptionSelect
         label={t("upgradeApply.label")}
         value={value ?? SANDBOX_UPGRADE_APPLY_DEFAULT}
@@ -33,7 +37,6 @@ export function SandboxUpgradeApplyField({ value, onChange }: SandboxUpgradeAppl
           if (x === "on_rebuild" || x === "auto_rebuild") onChange(x);
         }}
       />
-      <FieldDescription>{t("upgradeApply.help")}</FieldDescription>
     </Field>
   );
 }

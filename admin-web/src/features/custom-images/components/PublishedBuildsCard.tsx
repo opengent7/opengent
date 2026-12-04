@@ -45,11 +45,9 @@ export function PublishedBuildsCard({ tenant, image }: PublishedBuildsCardProps)
             ? t("customImages:targets.titlePublished", { n: revision })
             : t("customImages:targets.titleLatest", { n: revision })}
         </CardTitle>
-        <CardDescription>
-          {image.published_revision
-            ? t("customImages:targets.help")
-            : t("customImages:targets.helpUnpublished")}
-        </CardDescription>
+        {!image.published_revision ? (
+          <CardDescription>{t("customImages:targets.helpUnpublished")}</CardDescription>
+        ) : null}
       </CardHeader>
       <CardContent>
         {builds.isPending || runtimes.isPending ? (

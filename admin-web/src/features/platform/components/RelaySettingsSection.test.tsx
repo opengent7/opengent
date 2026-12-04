@@ -53,7 +53,11 @@ it("saves who may choose the platform entry and the renewal mode", async () => {
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.click(screen.getByRole("combobox", { name: "谁可以选择平台入口" }));
   await user.click(await screen.findByRole("option", { name: "按套餐" }));
-  expect(screen.getByText(/套餐开启“允许公网中继”的租户/)).toBeVisible();
+  const chooserField = screen
+    .getByRole("combobox", { name: "谁可以选择平台入口" })
+    .closest('[data-slot="field"]') as HTMLElement;
+  await user.click(within(chooserField).getByRole("button", { name: "查看说明" }));
+  expect(await screen.findByText(/套餐开启“允许公网中继”的租户/)).toBeVisible();
   await user.click(screen.getByRole("combobox", { name: "中继证书续期" }));
   await user.click(await screen.findByRole("option", { name: "需要超级管理员批准" }));
   await user.click(screen.getByRole("button", { name: "保存" }));

@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { useCan } from "~/features/access/useCan";
 import { configKeys, projectQuotaQuery } from "~/features/config/api";
@@ -27,11 +27,8 @@ export function ProjectQuotaTab({ tenant, project }: ProjectQuotaTabProps) {
   const [editing, setEditing] = useState(false);
   return (
     <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <CardTitle>{t("config:quotas.projectsTitle")}</CardTitle>
-          <CardDescription>{t("config:quotas.projectsDescription")}</CardDescription>
-        </div>
+      <CardHeader className="flex flex-row items-center justify-between gap-4">
+        <CardTitle>{t("config:quotas.projectsTitle")}</CardTitle>
         {admin ? (
           <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
             {t("common:actions.edit")}
@@ -62,7 +59,6 @@ export function ProjectQuotaTab({ tenant, project }: ProjectQuotaTabProps) {
       {editing && query.data ? (
         <LimitsDialog
           title={t("config:quotas.editProject", { name: project.name })}
-          description={t("config:quotas.editProjectHelp")}
           initial={query.data.limits}
           save={(v) => api.quotas.setProject({ path: { project: project.id }, body: v })}
           invalidate={configKeys.quotas(tenant)}

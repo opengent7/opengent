@@ -68,11 +68,6 @@ func (s *State) Failed(c Candidate, class modelgateway.ErrorClass, retryAfter ti
 	return s.failedWithScope(c, class, 0, retryAfter, false)
 }
 
-// failedStatus is retained for callers/tests passing status without model scoping.
-func (s *State) failedStatus(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration) Rest {
-	return s.failedWithScope(c, class, status, retryAfter, false)
-}
-
 // failedWithScope records a retryable failure with optional protocol-scope (external connector 403)
 // or model-scope (single-model limit/overload, D-122) isolation, bounded by Options.MaxRests per tenant.
 func (s *State) failedWithScope(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration, modelScoped bool) Rest {

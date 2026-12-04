@@ -312,5 +312,15 @@
     "count": "{count, plural, one {# line} other {# lines}}",
     "truncated": "Showing the latest {count, plural, one {# line} other {# lines}}; older logs are not shown",
     "collectedAt": "Fetched at {time}"
+  },
+  "statusReasons": {
+    "sandbox_paused": "Sandbox paused by platform",
+    "sandbox_expired": "Sandbox expired",
+    "idle_timeout": "Hibernated after idle timeout",
+    "reclaim": "Reclaimed after prolonged inactivity",
+    "quota_exceeded": "Quota limit exceeded",
+    "admin_action": "Administrator action",
+    "runtime_blocked": "Runtime version blocked",
+    "capacity_unavailable": "Target capacity unavailable"
   }
 }

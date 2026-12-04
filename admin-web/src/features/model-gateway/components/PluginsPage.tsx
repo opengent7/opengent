@@ -37,13 +37,10 @@ type PluginsPageProps = { tenant: string };
  * 平台禁止的插件不能启用。真正的鉴权在后端（租户管理员）。
  */
 export function PluginsPage({ tenant }: PluginsPageProps) {
-  const { t } = useTranslation(["nav", "modelGateway"]);
+  const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.modelGatewayPlugins")}
-        description={t("modelGateway:pluginCatalog.description")}
-      />
+      <PageHeader title={t("items.modelGatewayPlugins")} />
       <ModelGatewayGate>
         <PluginList tenant={tenant} />
       </ModelGatewayGate>
@@ -130,8 +127,6 @@ function PluginCard({ tenant, plugin }: PluginCardProps) {
             {denied ? <StatusBadge kind="gatewayPluginPlatform" status="denied" /> : null}
           </div>
           <CardDescription>
-            {t(`pluginCatalog.kindHelp.${plugin.manifest.plugin_kind}`)}
-            {t("listSeparator")}
             {t("pluginCatalog.connectionCount", { count: plugin.connection_count })}
           </CardDescription>
         </div>

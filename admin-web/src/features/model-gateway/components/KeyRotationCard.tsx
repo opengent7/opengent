@@ -8,7 +8,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
   type GatewayOperation,
@@ -74,11 +74,8 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
 
   return (
     <Card data-testid="key-rotation-card">
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1.5">
-          <CardTitle>{t("modelGateway:keyRotation.title")}</CardTitle>
-          <CardDescription>{t("modelGateway:keyRotation.description")}</CardDescription>
-        </div>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+        <CardTitle>{t("modelGateway:keyRotation.title")}</CardTitle>
         <Button
           variant="outline"
           size="sm"

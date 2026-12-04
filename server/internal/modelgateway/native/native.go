@@ -271,7 +271,7 @@ handleOK:
 	defer p.traceInto(&result, res.Header)
 	ct := res.Header.Get("Content-Type")
 	sse := strings.HasPrefix(ct, "text/event-stream")
-	var bodyReader io.Reader = res.Body
+	var bodyReader io.Reader
 	if sse {
 		buffered, errPayload, empty, perr := peekSSEFirstEvent(res.Body)
 		if perr != nil {

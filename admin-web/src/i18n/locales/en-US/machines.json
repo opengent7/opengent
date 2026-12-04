@@ -3,8 +3,19 @@
   "addNode": "Add node",
   "comingSoon": "Coming soon",
   "nodesReady": "{ready} / {total} ready",
+  "managedNoNodes": "— (Managed)",
+  "sandboxLevels": {
+    "standard": "Standard",
+    "gvisor": "gVisor",
+    "kata": "Kata"
+  },
   "saved": "Machine updated",
   "deleted": "Machine deleted",
+  "classMismatch": {
+    "title": "No instance class allows some connected target types",
+    "description": "You have connected {types}, but no instance class allows scheduling to them yet. Instances will fail to schedule until you enable those types.",
+    "action": "Update instance classes"
+  },
   "fields": {
     "name": "Name",
     "type": "Type",
@@ -39,6 +50,7 @@
   },
   "tabs": {
     "nodes": "Nodes",
+    "sandbox": "Sandbox & credentials",
     "access": "Visibility",
     "settings": "Settings"
   },
@@ -82,6 +94,10 @@
       "install": {
         "title": "Install",
         "description": "Run the install command on the host; the node is usable once it registers."
+      },
+      "credentials": {
+        "title": "Credentials",
+        "description": "Enter platform credentials and run a connectivity check to mark this target ready."
       }
     },
     "tokenExpiresKubernetes": "Run it in a terminal that can reach the cluster with helm and curl installed; the operator goes into the opengent-system namespace. The token works once and expires {when}.",
@@ -201,7 +217,7 @@
     "title": "Sandbox platform",
     "description": "Instances run on a third-party sandbox platform and are reached through instance tunnels; the platform API key is write-only.",
     "driver": "Driver",
-    "driverHelp": "Only drivers that passed the conformance tests are listed.",
+    "driverHelp": "Lists sandbox platform drivers currently offered by this platform.",
     "drivers": {
       "opensandbox": "OpenSandbox",
       "e2b": "E2B-compatible",
@@ -232,6 +248,7 @@
     "region": "Data residency region",
     "dataProcessor": "Data processor",
     "acknowledge": "I understand that code, sessions and secrets in instances will be sent to this third-party platform.",
+    "saasRequiredHint": "Fill in the data residency region, data processor, and check the acknowledgment to continue.",
     "apiKey": "API key",
     "apiKeyHelp": "Only the last 4 characters are shown after saving.",
     "saveAndCheck": "Save and check",
@@ -243,6 +260,7 @@
     "verified": "Checked again",
     "replace": "Replace API key",
     "noDriver": "No driver available",
+    "saasPlanDisabled": "SaaS-hosted sandboxes are disabled on this tenant's plan (self-hosted only). To connect E2B Cloud, ask a super admin to enable \"Allow SaaS sandbox platforms\" under Platform → Plans.",
     "templates": "Templates",
     "templatesHelp": "Instances are created from templates built from the Runtime image. After a successful check, the template for the default version and class is built ahead; others are built on first start.",
     "templateResources": "{cpu} vCPU · {memory} MiB",
@@ -262,7 +280,7 @@
     "checkWarnings": {
       "platform_entry_private": {
         "title": "Platform addresses are private",
-        "description": "This E2B or Daytona target connects directly, but the platform's published addresses are private or reserved. E2B Cloud and Daytona sandboxes cannot reach them, so instances will fail to start. Switch the platform entry to the public relay, or expose the platform on public addresses."
+        "description": "This E2B or Daytona target connects directly, but the server's published enrollment / tunnel / credential addresses (OPENGENT_ENROLL_PUBLIC_ADDR, OPENGENT_HUB_PUBLIC_ADDR, OPENGENT_CREDENTIAL_PUBLIC_ADDR) are private or loopback. E2B Cloud and Daytona sandboxes cannot reach them, so instances will fail to start. Expose public addresses in the platform server deployment config (not in target labels), or switch the platform entry to the public relay."
       },
       "daytona_network_tier_unknown": {
         "title": "The Daytona organization's tier is unknown",

@@ -12,7 +12,6 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -198,11 +197,6 @@ export function ConnectTargetWizard({
                 ? t("machines:pool.wizardTitle")
                 : t("machines:wizard.title")}
           </DialogTitle>
-          <DialogDescription>
-            {step === "install" && kind === "ssh"
-              ? t("machines:sshInstall.description")
-              : t(`machines:wizard.steps.${step}.description`)}
-          </DialogDescription>
         </DialogHeader>
         {existing ? null : (
           <ol
@@ -224,7 +218,10 @@ export function ConnectTargetWizard({
                 >
                   {i < index ? <CheckIcon className="size-3" /> : i + 1}
                 </span>
-                {t(`machines:wizard.steps.${s}.title`)}
+                {s === "install" &&
+                (kind === "sandbox" || (kind === "kubernetes" && accessMode === "api"))
+                  ? t("machines:wizard.steps.credentials.title")
+                  : t(`machines:wizard.steps.${s}.title`)}
                 {i < steps.length - 1 ? (
                   <span className="mx-1 h-px w-4 bg-border" aria-hidden />
                 ) : null}

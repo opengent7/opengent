@@ -18,10 +18,7 @@ export function CapabilitiesPage({ tenant, tab }: CapabilitiesPageProps) {
   const navigate = useNavigate({ from: "/t/$tenantSlug/capabilities" });
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.capabilities")}
-        description={t("nav:descriptions.capabilities")}
-      />
+      <PageHeader title={t("nav:items.capabilities")} />
       <Tabs
         value={tab}
         onValueChange={(v) => void navigate({ search: { tab: v as CapabilityTab }, replace: true })}

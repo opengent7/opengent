@@ -10,14 +10,7 @@ import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -50,7 +43,7 @@ export function QuotasPage({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "nav"]);
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.quotas")} description={t("nav:descriptions.quotas")} />
+      <PageHeader title={t("nav:items.quotas")} />
       <TenantCard tenant={tenant} />
       <ImageQuotaCard tenant={tenant} />
       <ProjectQuotas tenant={tenant} />
@@ -78,7 +71,6 @@ function TenantCard({ tenant }: TenantScopedProps) {
       <Card>
         <CardHeader>
           <CardTitle>{t("config:quotas.tenantTitle")}</CardTitle>
-          <CardDescription>{t("config:quotas.tenantDescription")}</CardDescription>
         </CardHeader>
         <CardContent>
           <dl className="grid grid-cols-[8rem_1fr] items-center gap-x-4 gap-y-3 text-xs">
@@ -96,7 +88,6 @@ function TenantCard({ tenant }: TenantScopedProps) {
       <Card>
         <CardHeader>
           <CardTitle>{t("config:quotas.defaultsTitle")}</CardTitle>
-          <CardDescription>{t("config:quotas.defaultsDescription")}</CardDescription>
         </CardHeader>
         <CardContent>
           <QuotaLimitsForm
@@ -173,7 +164,6 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("config:quotas.projectsTitle")}</CardTitle>
-        <CardDescription>{t("config:quotas.projectsDescription")}</CardDescription>
       </CardHeader>
       <CardContent>
         <DataTable
@@ -188,7 +178,6 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
       {editing ? (
         <LimitsDialog
           title={t("config:quotas.editProject", { name: editing.name })}
-          description={t("config:quotas.editProjectHelp")}
           initial={editing.limits ?? {}}
           save={(v) => api.quotas.setProject({ path: { project: editing.id }, body: v })}
           invalidate={configKeys.quotas(tenant)}
@@ -242,7 +231,6 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("config:quotas.membersTitle")}</CardTitle>
-        <CardDescription>{t("config:quotas.membersDescription")}</CardDescription>
       </CardHeader>
       <CardContent>
         <DataTable
@@ -258,7 +246,6 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
       {editing ? (
         <LimitsDialog
           title={t("config:quotas.editMember", { name: editing.name })}
-          description={t("config:quotas.editMemberHelp")}
           initial={editing.override ?? {}}
           save={(v) => api.quotas.setMember({ path: { tenant, user: editing.id }, body: v })}
           invalidate={configKeys.quotas(tenant)}

@@ -606,11 +606,6 @@ type cUsage struct {
 	ReasoningTokens          int `json:"reasoning_tokens"`
 }
 
-func (u cUsage) usage() Usage {
-	out, _ := u.counted()
-	return out
-}
-
 func (u cUsage) counted() (Usage, bool) {
 	out := Usage{Output: u.CompletionTokens}
 	if d := u.PromptTokensDetails; d != nil {

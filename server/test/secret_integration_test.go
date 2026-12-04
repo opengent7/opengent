@@ -148,7 +148,10 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 	p2Secret := secret(w.memberA, map[string]any{"scope": "project", "project_id": w.p2, "name": "p2key", "type": "file", "value": "p2"})
 	own := secret(w.memberA, map[string]any{"scope": "user", "name": "ssh", "type": "file", "file_name": "id_ed25519", "value": "PRIVATE-KEY"})
 
-	// 模型供应商：只对 p1 开放，API Key 保存为租户级 api_key 密钥，不能删除也不能绑定。
+	// 模型供应商（兼容模式）：只对 p1 开放，API Key 保存为租户级 api_key 密钥，不能删除也不能绑定。
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": false,
+	}, bearer(w.adminA)), http.StatusOK, "")
 	r := c.do(http.MethodPost, "/model-providers", map[string]any{
 		"type": "openai", "name": "OAI", "api_key": "sk-provider-key", "allowed_project_ids": []string{w.p1},
 		"models": []map[string]any{{"slug": "gpt-6-luna"}},

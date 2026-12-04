@@ -158,7 +158,6 @@ export function PoolPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.pool")}
-        description={t("nav:descriptions.pool")}
         actions={
           <Button onClick={() => setWizard(true)}>
             <PlusIcon data-icon="inline-start" />
@@ -167,12 +166,9 @@ export function PoolPage() {
         }
       />
       <section className="flex flex-col gap-3" aria-labelledby="pool-machines">
-        <div className="flex flex-col gap-1">
-          <h2 id="pool-machines" className="text-base font-semibold">
-            {t("platform:pool.machines.title")}
-          </h2>
-          <p className="text-sm text-muted-foreground">{t("platform:pool.machines.description")}</p>
-        </div>
+        <h2 id="pool-machines" className="text-base font-semibold">
+          {t("platform:pool.machines.title")}
+        </h2>
         <DataTable
           columns={targetColumns}
           data={machines}
@@ -189,13 +185,10 @@ export function PoolPage() {
         />
       </section>
       <section className="flex flex-col gap-3" aria-labelledby="pool-grants">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <h2 id="pool-grants" className="text-base font-semibold">
-              {t("platform:pool.grants.title")}
-            </h2>
-            <p className="text-sm text-muted-foreground">{t("platform:pool.grants.description")}</p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h2 id="pool-grants" className="text-base font-semibold">
+            {t("platform:pool.grants.title")}
+          </h2>
           <Button variant="outline" disabled={!canGrant} onClick={() => setGranting({})}>
             <PlusIcon data-icon="inline-start" />
             {t("platform:pool.grants.add")}

@@ -106,6 +106,8 @@ type ConnectOptions struct {
 	Sessions SessionRevoker
 	// Logs 读取运行中实例的系统日志（`GET /instances/{id}/logs`）；为 nil 时不可用。
 	Logs RuntimeLogReader
+	// SandboxRenew 检查并续期运行中的沙箱实例；返回 sandbox.ErrSandboxPaused 时 :connect 自动同步为休眠并唤醒。
+	SandboxRenew func(ctx context.Context, inst provider.Instance) error
 }
 
 // NewInstanceService 创建 InstanceService。

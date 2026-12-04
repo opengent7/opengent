@@ -75,7 +75,7 @@ export function TenantSwitcher() {
         render={
           <Button
             variant="ghost"
-            className="max-w-64 gap-1.5"
+            className="min-w-0 max-w-40 gap-1.5 sm:max-w-52 md:max-w-64"
             // 可访问名称要包含按钮上显示的文字（WCAG 2.5.3），否则语音输入念出看到的名称时找不到这个按钮。
             aria-label={current ? t("tenantSwitcher.labelCurrent", { name: current }) : label}
           />
@@ -85,14 +85,14 @@ export function TenantSwitcher() {
         <ChevronsUpDownIcon data-icon="inline-end" className="text-muted-foreground" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 gap-0 p-0">
-        <Command shouldFilter={false}>
+        <Command shouldFilter={false} label={t("tenantSwitcher.label")}>
           <CommandInput
             value={search}
             onValueChange={setSearch}
             placeholder={t("tenantSwitcher.search")}
             aria-label={t("tenantSwitcher.search")}
           />
-          <CommandList>
+          <CommandList aria-label={t("tenantSwitcher.label")}>
             <CommandEmpty>
               {others.isFetching ? <Spinner className="mx-auto" /> : t("tenantSwitcher.empty")}
             </CommandEmpty>

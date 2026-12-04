@@ -89,8 +89,8 @@ type SecurityPolicy struct {
 	BreakGlassApproval string `json:"break_glass_approval"`
 	// AllowMCPEndpoint 允许实例所有者把实例作为 MCP 端点供外部 Agent 使用（M6 M，D-073）；默认关闭。
 	AllowMCPEndpoint bool `json:"allow_mcp_endpoint"`
-	// InstanceModelGateway 让实例内的 Agent 经模型网关使用租户已发布的路由组（M6 L）；默认关闭。部署也要开启模型网关
-	// （model_gateway.enabled），见 InstanceModelSourceFor。
+	// InstanceModelGateway 让实例内的 Agent 经模型网关使用租户已发布的路由组（M6 L、D-123）；默认开启。部署也要开启模型网关
+	// （model_gateway.enabled），见 InstanceModelSourceFor；关闭时回退到单连接模型供应商（兼容模式）。
 	InstanceModelGateway bool `json:"instance_model_gateway"`
 	// AllowModelVirtualKeys 允许成员与服务账号签发模型网关虚拟 Key（实例外调用方，P1）；默认关闭，由租户管理员开启。关闭时
 	// 不能签发与轮换，已签发的 Key 在网关被拒绝（保留，重新开启后恢复，过期与吊销的除外）。
@@ -151,11 +151,12 @@ func InstanceModelSourceFor(p SecurityPolicy, deploymentEnabled, runtimeReady bo
 // Runtime Agent 同步计划的 managed_only 与实例条目列表的 managed_only 都用它计算，两者保持一致；目前没有项目或实例级覆盖。
 func (p SecurityPolicy) CapabilitiesManagedOnly() bool { return !p.AllowMemberCapabilities }
 
-// DefaultSecurityPolicy 是未设置时的策略：最低沙箱等级 standard，允许成员自行添加 Skill / MCP（§9.8 默认允许）。
+// DefaultSecurityPolicy 是未设置时的策略：最低沙箱等级 standard，允许成员自行添加 Skill / MCP（§9.8 默认允许），
+// 实例默认经内置模型网关使用已发布的路由组（D-123）。
 func DefaultSecurityPolicy() SecurityPolicy {
 	return SecurityPolicy{
 		MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
-		ModelVirtualKeyMaxTTLDays: VirtualKeyDefaultMaxTTLDays, RuntimeSwitches: DefaultRuntimeSwitches(),
+		InstanceModelGateway: true, ModelVirtualKeyMaxTTLDays: VirtualKeyDefaultMaxTTLDays, RuntimeSwitches: DefaultRuntimeSwitches(),
 		SandboxSwitches:           DefaultSandboxSwitches(),
 		ModelKeySwitches:          DefaultModelKeySwitches(),
 		ModelContinuationSwitches: DefaultModelContinuationSwitches(),

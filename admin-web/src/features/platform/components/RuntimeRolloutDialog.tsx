@@ -72,9 +72,9 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
           <DialogTitle>
             {t(rollout ? "platform:rollouts.promote" : "platform:rollouts.create")}
           </DialogTitle>
-          <DialogDescription>
-            {t(rollout ? "platform:rollouts.promoteHelp" : "platform:rollouts.createHelp")}
-          </DialogDescription>
+          {!rollout ? (
+            <DialogDescription>{t("platform:rollouts.createHelp")}</DialogDescription>
+          ) : null}
         </DialogHeader>
         <FieldGroup>
           {!rollout ? (

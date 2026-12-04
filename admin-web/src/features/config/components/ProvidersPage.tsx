@@ -1,8 +1,8 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BotIcon, PlusIcon } from "lucide-react";
+import { ArrowRightIcon, BotIcon, InfoIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,9 +10,11 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { useCan } from "~/features/access/useCan";
 import { configKeys, providerSettingsQuery, providersQuery } from "~/features/config/api";
 import {
   ProviderAutoTestCard,
@@ -21,7 +23,7 @@ import {
 import { ProviderDialog } from "~/features/config/components/ProviderDialog";
 import { ProviderTestButton } from "~/features/config/components/ProviderTestButton";
 import { SecretsTable } from "~/features/config/components/SecretsTable";
-import { tenantProjectsQuery } from "~/features/tenants/api";
+import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Provider = components["schemas"]["ModelProvider"];
@@ -35,10 +37,7 @@ export function ProvidersPage({ tenant, tab }: ProvidersPageProps) {
   const navigate = useNavigate({ from: "/t/$tenantSlug/config/model-providers" });
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.modelProviders")}
-        description={t("nav:descriptions.modelProviders")}
-      />
+      <PageHeader title={t("nav:items.modelProviders")} />
       <Tabs
         value={tab}
         onValueChange={(v) => void navigate({ search: { tab: v as ProvidersTab }, replace: true })}
@@ -61,10 +60,13 @@ export function ProvidersPage({ tenant, tab }: ProvidersPageProps) {
 
 function ProvidersTable({ tenant }: ProvidersTableProps) {
   const { t } = useTranslation(["config", "common", "visibilitySwitches"]);
+  const canGateway = useCan("model_gateway.manage");
+  const tenantDetail = useQuery(tenantQuery(tenant));
   const query = useQuery(providersQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const settings = useQuery(providerSettingsQuery(tenant));
   const autoTest = settings.data?.auto_test ?? false;
+  const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
   const [editing, setEditing] = useState<Provider | "new" | null>(null);
   const [deleting, setDeleting] = useState<Provider | null>(null);
   const remove = useApiMutation({
@@ -92,7 +94,12 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
       header: t("config:providers.fields.baseUrl"),
       meta: { label: t("config:providers.fields.baseUrl") },
       cell: ({ row }) => (
-        <span className="font-mono text-muted-foreground">{row.original.base_url || "—"}</span>
+        <span
+          className="block max-w-44 truncate font-mono text-muted-foreground"
+          title={row.original.base_url || undefined}
+        >
+          {row.original.base_url || "—"}
+        </span>
       ),
     },
     {
@@ -174,6 +181,64 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
   ];
   return (
     <>
+      {gatewayEnabled ? (
+        <Alert>
+          <InfoIcon />
+          <AlertTitle>{t("config:providers.gatewayDefaultBanner.title")}</AlertTitle>
+          <AlertDescription className="flex flex-col gap-2">
+            <span>{t("config:providers.gatewayDefaultBanner.description")}</span>
+            {canGateway ? (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to="/t/$tenantSlug/config/model-gateway"
+                      params={{ tenantSlug: tenant }}
+                    />
+                  }
+                >
+                  {t("config:providers.gatewayDefaultBanner.goGateway")}
+                  <ArrowRightIcon data-icon="inline-end" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  nativeButton={false}
+                  render={
+                    <Link to="/t/$tenantSlug/config/route-groups" params={{ tenantSlug: tenant }} />
+                  }
+                >
+                  {t("config:providers.gatewayDefaultBanner.goRouteGroups")}
+                </Button>
+              </div>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : used.length > 0 && canGateway ? (
+        <Alert>
+          <InfoIcon />
+          <AlertTitle>{t("config:providers.legacyLimitBanner.title")}</AlertTitle>
+          <AlertDescription className="flex flex-col gap-2">
+            <span>{t("config:providers.legacyLimitBanner.description")}</span>
+            <div>
+              <Button
+                variant="outline"
+                size="sm"
+                nativeButton={false}
+                render={
+                  <Link to="/t/$tenantSlug/config/model-gateway" params={{ tenantSlug: tenant }} />
+                }
+              >
+                {t("config:providers.legacyLimitBanner.goGateway")}
+                <ArrowRightIcon data-icon="inline-end" />
+              </Button>
+            </div>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <DataTable
         columns={columns}
         data={query.data?.items}

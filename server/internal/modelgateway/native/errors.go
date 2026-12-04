@@ -638,7 +638,7 @@ func rewriteThinkingAdaptive(body []byte) ([]byte, bool) {
 			}
 		}
 		if !hasEffort {
-			effort := "medium"
+			var effort string
 			switch {
 			case budget <= 4096:
 				effort = "low"

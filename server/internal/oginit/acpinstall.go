@@ -706,6 +706,11 @@ func (a *AgentExec) InstallACP(ctx context.Context, in []ACPInstall, env map[str
 			extra = append(extra, k+"="+v)
 		}
 	}
+	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
+		if v := env[k]; v != "" && env[strings.ToLower(k)] == "" {
+			extra = append(extra, strings.ToLower(k)+"="+v)
+		}
+	}
 	if p := env["HTTPS_PROXY"]; p != "" {
 		extra = append(extra, "npm_config_https_proxy="+p)
 	}

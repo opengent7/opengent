@@ -3,8 +3,19 @@
   "addNode": "添加节点",
   "comingSoon": "即将支持",
   "nodesReady": "{ready} / {total} 就绪",
+  "managedNoNodes": "—（托管）",
+  "sandboxLevels": {
+    "standard": "标准（standard）",
+    "gvisor": "gVisor",
+    "kata": "Kata"
+  },
   "saved": "机器已更新",
   "deleted": "机器已删除",
+  "classMismatch": {
+    "title": "部分机器类型尚未被任何实例规格允许",
+    "description": "当前已接入 {types}，但没有任何实例规格勾选允许该机器类型，创建实例时将无法调度到这里。",
+    "action": "前往实例规格勾选"
+  },
   "fields": {
     "name": "名称",
     "type": "类型",
@@ -39,6 +50,7 @@
   },
   "tabs": {
     "nodes": "节点",
+    "sandbox": "沙箱概览与凭据",
     "access": "可见范围",
     "settings": "设置"
   },
@@ -82,6 +94,10 @@
       "install": {
         "title": "安装",
         "description": "在主机上执行安装命令，节点注册后即可使用。"
+      },
+      "credentials": {
+        "title": "凭据",
+        "description": "填写平台访问凭据并校验连通性，校验通过后即可使用。"
       }
     },
     "tokenExpiresKubernetes": "在能访问目标集群、装有 helm 与 curl 的终端执行，Operator 安装在 opengent-system 命名空间。令牌只能使用一次，{when} 过期。",
@@ -201,7 +217,7 @@
     "title": "沙箱平台",
     "description": "实例运行在第三方沙箱平台上，经实例主动隧道访问；平台账号的 API Key 只写不读。",
     "driver": "驱动",
-    "driverHelp": "只列出已通过一致性测试的驱动。",
+    "driverHelp": "列出当前平台已启用的沙箱平台驱动。",
     "drivers": {
       "opensandbox": "OpenSandbox",
       "e2b": "E2B 兼容",
@@ -232,6 +248,7 @@
     "region": "数据驻留地域",
     "dataProcessor": "数据处理方",
     "acknowledge": "我确认实例中的代码、会话与密钥将进入该第三方平台。",
+    "saasRequiredHint": "请填写数据驻留地域、数据处理方并勾选第三方平台数据处理确认，才能继续下一步。",
     "apiKey": "API Key",
     "apiKeyHelp": "保存后只显示末 4 位。",
     "saveAndCheck": "保存并校验",
@@ -243,6 +260,7 @@
     "verified": "已重新校验",
     "replace": "更换 API Key",
     "noDriver": "暂无可用驱动",
+    "saasPlanDisabled": "当前套餐未开放 SaaS 托管沙箱（仅支持自托管）。如需接入 E2B 云，请联系超级管理员在「平台管理 → 套餐定义」中开启「允许接入 SaaS 托管沙箱平台」。",
     "templates": "模板",
     "templatesHelp": "实例由 Runtime 镜像构建的模板创建。校验通过后预先构建默认版本与默认规格的模板，其余在首次启动时构建。",
     "templateResources": "{cpu} vCPU · {memory} MiB",
@@ -262,7 +280,7 @@
     "checkWarnings": {
       "platform_entry_private": {
         "title": "平台地址是私有地址",
-        "description": "这个 E2B / Daytona 目标使用直连入口，但平台公布的地址是私有或保留地址，E2B 云与 Daytona 的沙箱访问不到，实例将无法启动。请把平台入口改为公网中继，或为平台开放公网地址。"
+        "description": "这个 E2B / Daytona 目标使用直连入口，但平台服务端公布的注册 / 隧道 / 凭据地址（OPENGENT_ENROLL_PUBLIC_ADDR、OPENGENT_HUB_PUBLIC_ADDR、OPENGENT_CREDENTIAL_PUBLIC_ADDR）是私有或回环地址，E2B 云与 Daytona 沙箱访问不到，实例将无法启动。请在平台宿主机部署配置中开放公网地址与监听（注意：不是在机器标签中填写），或把平台入口改为公网中继。"
       },
       "daytona_network_tier_unknown": {
         "title": "无法确认 Daytona 组织的网络分级",

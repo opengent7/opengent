@@ -10,7 +10,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -170,7 +170,6 @@ export function InstanceSnapshotsCard({
     <Card>
       <CardHeader>
         <CardTitle>{t("instances:snapshots.title")}</CardTitle>
-        <CardDescription>{t("instances:snapshots.description")}</CardDescription>
       </CardHeader>
       <CardContent>{body}</CardContent>
       {deleting ? (

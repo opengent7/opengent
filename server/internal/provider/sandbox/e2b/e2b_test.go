@@ -482,7 +482,7 @@ func TestRenewOnlyRunning(t *testing.T) {
 	require.NoError(t, d.Renew(ctx, tgt, inst))
 	assert.Len(t, f.renewed, 1)
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
-	require.NoError(t, d.Renew(ctx, tgt, inst))
+	require.ErrorIs(t, d.Renew(ctx, tgt, inst), sandbox.ErrSandboxPaused)
 	assert.Len(t, f.renewed, 1, "a paused sandbox is not renewed")
 }
 

@@ -4,8 +4,9 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
-import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { Switch } from "~/components/ui/switch";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import type { PlatformPlugin } from "~/features/model-gateway/api";
@@ -45,7 +46,10 @@ export function PluginTenantDefaultField({
   const label = t("pluginDefault.label");
   return (
     <Field className="max-w-sm">
-      <FieldLabel>{label}</FieldLabel>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel>{label}</FieldLabel>
+        <HelpTip content={t("pluginDefault.help", { count })} />
+      </div>
       <OptionSelect
         label={label}
         value={current}
@@ -57,7 +61,6 @@ export function PluginTenantDefaultField({
           if ((v === "enabled" || v === "disabled") && v !== current) setPending(v);
         }}
       />
-      <FieldDescription>{t("pluginDefault.help", { count })}</FieldDescription>
       <ConfirmDialog
         open={pending !== null}
         onOpenChange={(open) => !open && setPending(null)}
@@ -106,16 +109,16 @@ export function PluginDedicatedManagementField({
   if (!offersDedicated(plugin)) return null;
   const id = `plugin-dedicated-${plugin.plugin_key}`;
   return (
-    <Field orientation="horizontal" className="items-start">
+    <Field orientation="horizontal">
       <Switch
         id={id}
         checked={allowed}
         disabled={set.isPending}
         onCheckedChange={(on) => (on ? set.mutate(true) : setConfirmOff(true))}
       />
-      <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-1.5">
         <FieldLabel htmlFor={id}>{t("dedicated.label")}</FieldLabel>
-        <FieldDescription>{t("dedicated.help", { count })}</FieldDescription>
+        <HelpTip content={t("dedicated.help", { count })} />
       </div>
       <ConfirmDialog
         open={confirmOff}

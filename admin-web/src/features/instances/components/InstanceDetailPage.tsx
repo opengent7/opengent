@@ -46,7 +46,7 @@ type InstanceDetailPageProps = { tenant: string; instanceId: string };
  */
 export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
-  const { t } = useTranslation(["instances", "nav", "common"]);
+  const { t, i18n } = useTranslation(["instances", "nav", "common"]);
   const access = useCurrentAccess();
   const currentTenant = useCurrentTenant();
   const query = useQuery(instanceQuery(tenant, instanceId));
@@ -61,6 +61,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
     <Button
       variant="link"
       className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
+      nativeButton={false}
       render={<Link to="/t/$tenantSlug/instances" params={{ tenantSlug: tenant }} />}
     >
       <ChevronLeftIcon data-icon="inline-start" />
@@ -157,7 +158,13 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
       {inst.status_reason || inst.status_message ? (
         <Alert variant={s === "failed" || s === "unavailable" ? "destructive" : "default"}>
           <InfoIcon />
-          <AlertTitle>{inst.status_reason || t("instances:status")}</AlertTitle>
+          <AlertTitle>
+            {inst.status_reason
+              ? i18n.exists(`instances:statusReasons.${inst.status_reason}`)
+                ? t(`instances:statusReasons.${inst.status_reason}` as never)
+                : inst.status_reason
+              : t("instances:status")}
+          </AlertTitle>
           {inst.status_message ? <AlertDescription>{inst.status_message}</AlertDescription> : null}
         </Alert>
       ) : null}
@@ -197,7 +204,13 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
                 )}
               </Row>
               <Row label={t("instances:fields.owner")}>
-                {owner ? `${owner.name || owner.email} · ${owner.email}` : inst.owner_id}
+                {owner ? (
+                  `${owner.name || owner.email} · ${owner.email}`
+                ) : members.query.isPending ? (
+                  <Skeleton className="h-4 w-36" />
+                ) : (
+                  inst.owner_id
+                )}
               </Row>
               <Row label={t("instances:fields.created")}>{formatDateTime(inst.created_at)}</Row>
               <Row label={t("instances:fields.lastActive")}>

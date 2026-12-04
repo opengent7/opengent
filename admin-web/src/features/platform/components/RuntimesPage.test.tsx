@@ -130,4 +130,30 @@ describe("RuntimesPage features", () => {
     await userEvent.click(dialog.getByRole("checkbox", { name: label("trusted_issuer") }));
     expect(dialog.queryByText(hint)).toBeNull();
   });
+
+  it("opens the override confirmation directly when setting an unverified runtime as default", async () => {
+    const unverified: Runtime = {
+      ...RUNTIME,
+      id: "rtv_unverified",
+      version: "0.6.0",
+      is_default: false,
+      latest_verification: undefined,
+    };
+    setup([unverified]);
+    const setDefault = vi.spyOn(api.runtimes, "setDefault").mockResolvedValue({
+      ...unverified,
+      is_default: true,
+    });
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: i18n.t("platform:actionsFor", { name: "0.6.0" }),
+      }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: i18n.t("platform:runtimes.setDefault") }),
+    );
+    expect(setDefault).not.toHaveBeenCalled();
+    expect(await screen.findByText(i18n.t("platform:verification.gateHelp"))).toBeVisible();
+  });
 });

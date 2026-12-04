@@ -209,6 +209,116 @@ func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, pr
 	return out, nil
 }
 
+// projectScopesOverlap 判定两个项目白名单（空切片表示全部项目）是否至少有一个共同允许的项目。
+func projectScopesOverlap(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(a, func(id string) bool { return slices.Contains(b, id) })
+}
+
+// tenantAvailableModelProviderTypes 返回本租户当前可供 ACP Agent 使用的模型供应商类型（anthropic / openai）：
+// 开启 instance_model_gateway（默认，D-123）时按租户已发布的可用路由组计算（anthropic 协议对应 anthropic，chat 协议
+// 对应 openai）；关闭时沿用单连接模型供应商表。
+func tenantAvailableModelProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {
+	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := domain.ParseSecurityPolicy(rawPolicy)
+	if err != nil {
+		return nil, err
+	}
+	if !policy.InstanceModelGateway {
+		return q.ListTenantModelProviderTypes(ctx, tenantID)
+	}
+	return tenantGatewayProviderTypes(ctx, q, tenantID)
+}
+
+// tenantGatewayProviderTypes 汇总租户已发布路由组在网关专用模式下可服务的 ACP 供应商类型（anthropic / openai）。
+func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {
+	groups, err := q.ListInstanceModelRoutes(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	type group struct {
+		row     sqlc.ListInstanceModelRoutesRow
+		members []domain.RouteMember
+	}
+	var parsed []group
+	var providerIDs []string
+	for _, g := range groups {
+		var members []domain.RouteMember
+		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
+			return nil, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
+		}
+		for _, m := range members {
+			if !slices.Contains(providerIDs, m.ProviderID) {
+				providerIDs = append(providerIDs, m.ProviderID)
+			}
+		}
+		parsed = append(parsed, group{row: g, members: members})
+	}
+	if len(providerIDs) == 0 {
+		return nil, nil
+	}
+	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: providerIDs})
+	if err != nil {
+		return nil, err
+	}
+	entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tenantID, ProviderIds: providerIDs})
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
+	if err != nil {
+		return nil, err
+	}
+	withAccount := map[string]bool{}
+	for _, a := range accounts {
+		withAccount[a.ProviderID] = true
+	}
+	providerByID := map[string]sqlc.ListModelRouteProvidersRow{}
+	for _, p := range providers {
+		_, hasBase := gatewayBaseURL(p)
+		if p.Status == domain.GatewayStatusActive && hasBase && withAccount[p.ID] {
+			providerByID[p.ID] = p
+		}
+	}
+	var out []string
+	add := func(t string) {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	acpProtocols := []struct {
+		client       wire.Protocol
+		providerType string
+	}{
+		{wire.Protocol(adapter.GatewayAnthropic), "anthropic"},
+		{wire.Protocol(adapter.GatewayChat), "openai"},
+	}
+	for _, g := range parsed {
+		for _, ap := range acpProtocols {
+			if slices.Contains(out, ap.providerType) {
+				continue
+			}
+			if slices.ContainsFunc(g.members, func(m domain.RouteMember) bool {
+				p, ok := providerByID[m.ProviderID]
+				if !ok || !projectScopesOverlap(g.row.AllowedProjectIds, p.AllowedProjectIds) {
+					return false
+				}
+				up := wire.Protocol(m.Protocol)
+				_, servedByCatalog := catalogServes(entries, m)
+				return servedByCatalog && (up == ap.client || translate.Supported(ap.client, up))
+			}) {
+				add(ap.providerType)
+			}
+		}
+	}
+	return out, nil
+}
+
 // managedModelTypes 返回实例所在项目由平台托管的供应商类型（anthropic / openai，M6 L）：有按项目可用的模型供应商且其下发方式
 // 为凭据代换（代换方式，或直接注入方式但租户策略不允许、实例在平台资源池上），或租户策略开启实例经模型网关且有该类型 Agent
 // 可用的已发布路由组；租户选择 model_gateway_unrouted_keys=block_all 时为全部类型。绑定 env 密钥时据此保护模型变量（domain.ValidBindingEnvName）；目标的用户隔离能力与 Runtime 版本在
