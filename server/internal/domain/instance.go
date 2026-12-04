@@ -308,6 +308,12 @@ type SeedInstanceClass struct {
 	Default bool
 }
 
+// DefaultAllowedTargetTypes 是新租户默认实例规格允许调度的机器类型：涵盖全部受支持的执行目标类型，
+// 避免接入沙箱平台、Kubernetes 或 SSH 机器后因规格默认仅限 Docker 而静默无法调度。
+func DefaultAllowedTargetTypes() []string {
+	return []string{"docker", "kubernetes", "ssh", "sandbox"}
+}
+
 // DefaultInstanceClasses 返回新租户初始化时写入的规格（与 M1a 的内置规格相同）。
 func DefaultInstanceClasses() []SeedInstanceClass {
 	return []SeedInstanceClass{

@@ -5,6 +5,11 @@
   "nodesReady": "{ready} / {total} ready",
   "saved": "Machine updated",
   "deleted": "Machine deleted",
+  "classMismatch": {
+    "title": "No instance class allows some connected target types",
+    "description": "You have connected {types}, but no instance class allows scheduling to them yet. Instances will fail to schedule until you enable those types.",
+    "action": "Update instance classes"
+  },
   "fields": {
     "name": "Name",
     "type": "Type",
@@ -243,6 +248,7 @@
     "verified": "Checked again",
     "replace": "Replace API key",
     "noDriver": "No driver available",
+    "saasPlanDisabled": "SaaS-hosted sandboxes are disabled on this tenant's plan (self-hosted only). To connect E2B Cloud, ask a super admin to enable \"Allow SaaS sandbox platforms\" under Platform → Plans.",
     "templates": "Templates",
     "templatesHelp": "Instances are created from templates built from the Runtime image. After a successful check, the template for the default version and class is built ahead; others are built on first start.",
     "templateResources": "{cpu} vCPU · {memory} MiB",
@@ -262,7 +268,7 @@
     "checkWarnings": {
       "platform_entry_private": {
         "title": "Platform addresses are private",
-        "description": "This E2B or Daytona target connects directly, but the platform's published addresses are private or reserved. E2B Cloud and Daytona sandboxes cannot reach them, so instances will fail to start. Switch the platform entry to the public relay, or expose the platform on public addresses."
+        "description": "This E2B or Daytona target connects directly, but the server's published enrollment / tunnel / credential addresses (OPENGENT_ENROLL_PUBLIC_ADDR, OPENGENT_HUB_PUBLIC_ADDR, OPENGENT_CREDENTIAL_PUBLIC_ADDR) are private or loopback. E2B Cloud and Daytona sandboxes cannot reach them, so instances will fail to start. Expose public addresses in the platform server deployment config (not in target labels), or switch the platform entry to the public relay."
       },
       "daytona_network_tier_unknown": {
         "title": "The Daytona organization's tier is unknown",

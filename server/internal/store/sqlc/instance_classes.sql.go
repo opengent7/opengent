@@ -279,20 +279,21 @@ func (q *Queries) ListInstanceClassesForProject(ctx context.Context, arg ListIns
 }
 
 const seedInstanceClass = `-- name: SeedInstanceClass :exec
-INSERT INTO instance_classes (id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, is_default)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO instance_classes (id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, allowed_target_types, is_default)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT DO NOTHING
 `
 
 type SeedInstanceClassParams struct {
-	ID          string
-	TenantID    string
-	Key         string
-	Name        string
-	CpuMillis   int64
-	MemoryBytes int64
-	DiskBytes   int64
-	IsDefault   bool
+	ID                 string
+	TenantID           string
+	Key                string
+	Name               string
+	CpuMillis          int64
+	MemoryBytes        int64
+	DiskBytes          int64
+	AllowedTargetTypes []string
+	IsDefault          bool
 }
 
 // 补齐默认规格：已存在同名规格时跳过（幂等，可并发调用）。
@@ -305,6 +306,7 @@ func (q *Queries) SeedInstanceClass(ctx context.Context, arg SeedInstanceClassPa
 		arg.CpuMillis,
 		arg.MemoryBytes,
 		arg.DiskBytes,
+		arg.AllowedTargetTypes,
 		arg.IsDefault,
 	)
 	return err

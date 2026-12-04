@@ -71,9 +71,11 @@ function PlanCard({ plan }: PlanCardProps) {
   const [maxProjects, setMaxProjects] = useState(plan.max_projects ?? 0);
   const [quotas, setQuotas] = useState(plan.default_quotas);
   const [selfService, setSelfService] = useState(plan.self_service ?? false);
+  const [allowSaasSandbox, setAllowSaasSandbox] = useState(plan.allow_saas_sandbox ?? false);
   const [allowRelay, setAllowRelay] = useState(plan.allow_relay ?? false);
   const dirty =
     selfService !== (plan.self_service ?? false) ||
+    allowSaasSandbox !== (plan.allow_saas_sandbox ?? false) ||
     allowRelay !== (plan.allow_relay ?? false) ||
     name !== plan.name ||
     maxProjects !== (plan.max_projects ?? 0) ||
@@ -92,6 +94,7 @@ function PlanCard({ plan }: PlanCardProps) {
           max_projects: maxProjects,
           default_quotas: quotas,
           self_service: selfService,
+          allow_saas_sandbox: allowSaasSandbox,
           allow_relay: allowRelay,
         },
       }),
@@ -145,6 +148,17 @@ function PlanCard({ plan }: PlanCardProps) {
               onCheckedChange={setSelfService}
             />
           </Field>
+          <Field orientation="horizontal">
+            <FieldLabel htmlFor={`plan-${plan.id}-allow-saas-sandbox`}>
+              {t("platform:plans.allowSaasSandbox")}
+            </FieldLabel>
+            <Switch
+              id={`plan-${plan.id}-allow-saas-sandbox`}
+              checked={allowSaasSandbox}
+              onCheckedChange={setAllowSaasSandbox}
+            />
+          </Field>
+          <FieldDescription>{t("platform:plans.allowSaasSandboxHelp")}</FieldDescription>
           <Field orientation="horizontal">
             <FieldLabel htmlFor={`plan-${plan.id}-allow-relay`}>
               {t("platform:plans.allowRelay")}

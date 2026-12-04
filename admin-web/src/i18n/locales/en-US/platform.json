@@ -52,6 +52,16 @@
       "today": "{wakes} wake-ups today across tenants · {average}s avg wake ({days}d) · {rate} wake success",
       "hours": "Hours"
     },
+    "setup": {
+      "title": "Platform setup checklist",
+      "description": "{done} of {total} completed. Finish these steps so members can create and open instances.",
+      "runtimeTitle": "Set a default Runtime version",
+      "runtimeDescription": "Register, publish, and set a default Runtime image before members can create instances.",
+      "runtimeAction": "Go to Runtime versions",
+      "envDomainTitle": "Configure a public instance environment domain",
+      "envDomainDescription": "The console is exposed publicly while the instance domain still points to localhost, so remote clients cannot reach instances.",
+      "envDomainAction": "Check domains"
+    },
     "stateBreakdown": {
       "title": "All-tenant instances by state",
       "description": "Share of instances across all tenants.",
@@ -168,6 +178,8 @@
     "maxProjectsHelp": "Leave empty for unlimited",
     "saved": "Plan saved",
     "selfService": "Allow tenants to select this plan",
+    "allowSaasSandbox": "Allow SaaS sandbox platforms",
+    "allowSaasSandboxHelp": "When enabled, administrators of tenants on this plan can connect SaaS-hosted sandboxes such as E2B Cloud, Daytona, and Vercel.",
     "allowRelay": "Allow the public relay",
     "allowRelayHelp": "When the relay setting is \"by plan\", administrators of tenants on this plan can select the public relay for sandbox targets."
   },
@@ -321,6 +333,8 @@
     "domainsDescription": "Set by the deployment configuration; read-only here",
     "publicUrl": "Console URL",
     "envDomain": "Instance environment domain",
+    "localEnvDomainTitle": "Instance environment domain still points to localhost",
+    "localEnvDomain": "The console URL is public, but the instance environment domain (OPENGENT_ENV_DOMAIN) is still localhost. Remote desktop and web clients will fail to connect to *.env.localhost. Configure wildcard DNS and TLS for a dedicated domain and update OPENGENT_ENV_DOMAIN on the server.",
     "sameSiteTitle": "Instance domain overlaps the console domain",
     "sameSite": "The instance environment domain equals or is a parent or subdomain of the console host, so pages inside instances can read or set some console cookies. Use a separate domain for instances (PRD §7.7)",
     "branding": "Platform branding",

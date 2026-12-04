@@ -44,6 +44,7 @@ import {
   type TrendDays,
 } from "~/features/dashboard/api";
 import { DashboardFeeds } from "~/features/dashboard/components/DashboardFeeds";
+import { TenantSetupChecklist } from "~/features/dashboard/components/TenantSetupChecklist";
 import { targetsQuery, useAllNodes } from "~/features/machines/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes, formatNumber } from "~/lib/format";
@@ -180,6 +181,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     <div className="flex flex-col gap-5">
       <PageHeader title={t("nav:items.dashboard")} description={t("nav:descriptions.dashboard")} />
       {error ? <ErrorAlert error={error} /> : null}
+      <TenantSetupChecklist tenant={tenant} targets={targets.data?.items} />
       <div
         className={cn(
           "grid gap-px overflow-hidden rounded-xl bg-border ring-1 ring-border sm:grid-cols-2",

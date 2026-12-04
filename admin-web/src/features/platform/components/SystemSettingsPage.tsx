@@ -25,7 +25,7 @@ import { publicBrandingQuery } from "~/features/auth/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
 import { platformKeys, systemSettingsQuery } from "~/features/platform/api";
-import { sharesSite } from "~/features/platform/sameSite";
+import { envDomainIsLocalOnPublicSite, sharesSite } from "~/features/platform/sameSite";
 import { BrandingFields, brandingValid } from "~/features/settings/components/BrandingFields";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
@@ -98,6 +98,7 @@ function SettingsForm({ settings }: SettingsFormProps) {
     success: t("settings:saved"),
   });
   const risky = sharesSite(settings.public_url, settings.env_domain);
+  const localEnvOnPublic = envDomainIsLocalOnPublicSite(settings.public_url, settings.env_domain);
   return (
     <div className="flex flex-col gap-6">
       <Card>
@@ -115,6 +116,13 @@ function SettingsForm({ settings }: SettingsFormProps) {
               <FieldLabel htmlFor="sys-env">{t("platform:system.envDomain")}</FieldLabel>
               <Input id="sys-env" readOnly className="font-mono" value={settings.env_domain} />
             </Field>
+            {localEnvOnPublic ? (
+              <Alert variant="destructive">
+                <TriangleAlertIcon />
+                <AlertTitle>{t("platform:system.localEnvDomainTitle")}</AlertTitle>
+                <AlertDescription>{t("platform:system.localEnvDomain")}</AlertDescription>
+              </Alert>
+            ) : null}
             {risky ? (
               <Alert variant="destructive">
                 <TriangleAlertIcon />

@@ -239,6 +239,8 @@ export function SandboxTargetFields({
             ))}
           </ToggleGroup>
         </Field>
+      ) : driver && value.driver === "e2b" && !driver.hosting.includes("saas") ? (
+        <FieldDescription>{t("sandbox.saasPlanDisabled")}</FieldDescription>
       ) : null}
       <Field>
         <FieldLabel htmlFor="sandbox-endpoint">{t("sandbox.endpoint")}</FieldLabel>

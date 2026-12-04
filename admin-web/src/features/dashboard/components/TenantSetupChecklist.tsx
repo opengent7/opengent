@@ -1,0 +1,156 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { ArrowRightIcon, CheckCircle2Icon, CircleAlertIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { useCan } from "~/features/access/useCan";
+import { instanceClassesQuery, providersQuery } from "~/features/config/api";
+import { routeGroupsPageQuery } from "~/features/model-gateway/api";
+import { tenantProjectsQuery } from "~/features/tenants/api";
+
+type Target = components["schemas"]["Target"];
+
+type TenantSetupChecklistProps = {
+  tenant: string;
+  targets: readonly Target[] | undefined;
+};
+
+type SetupRoute =
+  | "/t/$tenantSlug/targets"
+  | "/t/$tenantSlug/config/instance-classes"
+  | "/t/$tenantSlug/projects"
+  | "/t/$tenantSlug/config/model-providers";
+
+type CheckItem = {
+  key: string;
+  done: boolean;
+  title: string;
+  description: string;
+  actionLabel: string;
+  to: SetupRoute;
+};
+
+/** 租户冷启动就绪度检查：机器、实例规格匹配、项目成员与模型供应商全部就绪后自动隐藏。 */
+export function TenantSetupChecklist({ tenant, targets }: TenantSetupChecklistProps) {
+  const { t } = useTranslation("dashboard");
+  const canConfig = useCan("config.view");
+  const canGateway = useCan("model_gateway.manage");
+  const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: canConfig });
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: canConfig });
+  const providers = useQuery({ ...providersQuery(tenant), enabled: canConfig });
+  const routeGroups = useQuery({
+    ...routeGroupsPageQuery(tenant),
+    enabled: canConfig && canGateway,
+  });
+
+  if (!canConfig || !targets || !classes.data || !projects.data || !providers.data) {
+    return null;
+  }
+
+  const readyTargets = targets.filter((x) => x.status === "ready");
+  const hasReadyTarget = readyTargets.length > 0;
+  const targetTypes = Array.from(
+    new Set((readyTargets.length > 0 ? readyTargets : targets).map((x) => x.type)),
+  );
+  const hasMatchingClass =
+    targetTypes.length > 0 &&
+    targetTypes.every((type) =>
+      classes.data.items.some((cls) => cls.allowed_target_types.includes(type)),
+    );
+  const hasProjectWithMember = projects.data.some(
+    (p) => p.status === "active" && p.member_count > 0,
+  );
+  const hasPublishedRouteGroup = (routeGroups.data?.items ?? []).some(
+    (g) => g.status === "published",
+  );
+  const hasModel = providers.data.items.length > 0 || hasPublishedRouteGroup;
+
+  const items: CheckItem[] = [
+    {
+      key: "target",
+      done: hasReadyTarget,
+      title: t("setup.targetTitle"),
+      description: t("setup.targetDescription"),
+      actionLabel: t("setup.targetAction"),
+      to: "/t/$tenantSlug/targets",
+    },
+    {
+      key: "class",
+      done: hasMatchingClass,
+      title: t("setup.classTitle"),
+      description: t("setup.classDescription"),
+      actionLabel: t("setup.classAction"),
+      to: "/t/$tenantSlug/config/instance-classes",
+    },
+    {
+      key: "project",
+      done: hasProjectWithMember,
+      title: t("setup.projectTitle"),
+      description: t("setup.projectDescription"),
+      actionLabel: t("setup.projectAction"),
+      to: "/t/$tenantSlug/projects",
+    },
+    {
+      key: "model",
+      done: hasModel,
+      title: t("setup.modelTitle"),
+      description: t("setup.modelDescription"),
+      actionLabel: t("setup.modelAction"),
+      to: "/t/$tenantSlug/config/model-providers",
+    },
+  ];
+
+  const completed = items.filter((i) => i.done).length;
+  if (completed === items.length) return null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("setup.title")}</CardTitle>
+        <CardDescription>
+          {t("setup.description", { done: completed, total: items.length })}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="divide-y divide-border text-xs">
+          {items.map((item) => (
+            <li
+              key={item.key}
+              className="flex items-center justify-between gap-4 py-2.5 first:pt-0 last:pb-0"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                {item.done ? (
+                  <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
+                ) : (
+                  <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
+                )}
+                <div className="min-w-0">
+                  <p
+                    className={
+                      item.done ? "font-medium text-muted-foreground line-through" : "font-medium"
+                    }
+                  >
+                    {item.title}
+                  </p>
+                  <p className="text-muted-foreground">{item.description}</p>
+                </div>
+              </div>
+              {item.done ? null : (
+                <Link
+                  to={item.to}
+                  params={{ tenantSlug: tenant }}
+                  className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  {item.actionLabel}
+                  <ArrowRightIcon className="size-3" />
+                </Link>
+              )}
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
