@@ -6255,6 +6255,58 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/mcp-proxy/servers": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 创建经 Gateway 代理的远程 MCP Server
+     * @description 创建 `kind = remote` 且 `delivery_mode = gateway` 的远程 MCP Server（D-126）：
+     *     专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会静默降级为直连模式。
+     *     错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    post: operations["createGatewayMcpServer"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/mcp-proxy/servers/{mcp_server}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 更新或切换为经 Gateway 代理的远程 MCP Server
+     * @description 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
+     *     专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
+     *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    patch: operations["updateGatewayMcpServer"];
+    trace?: never;
+  };
   "/mcp-proxy/requests": {
     parameters: {
       query?: never;
@@ -14804,6 +14856,23 @@ export interface components {
       description?: string;
       stdio?: components["schemas"]["McpStdio"];
       remote?: components["schemas"]["McpRemote"];
+      applicable_agents?: components["schemas"]["AgentKind"][];
+      /** @enum {string} */
+      status?: "active" | "disabled" | "blocked";
+    };
+    CreateGatewayMcpServerRequest: {
+      /** @enum {string} */
+      scope: "tenant" | "project";
+      project_id?: string;
+      name: string;
+      description?: string;
+      remote: components["schemas"]["McpRemote"];
+      applicable_agents?: components["schemas"]["AgentKind"][];
+      mode?: components["schemas"]["CapabilityMode"];
+    };
+    UpdateGatewayMcpServerRequest: {
+      description?: string;
+      remote: components["schemas"]["McpRemote"];
       applicable_agents?: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status?: "active" | "disabled" | "blocked";
@@ -29990,6 +30059,91 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["McpProxyRequestList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createGatewayMcpServer: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "scope": "tenant",
+         *       "name": "linear",
+         *       "remote": {
+         *         "url": "https://mcp.linear.app/mcp",
+         *         "transport": "streamable_http",
+         *         "delivery_mode": "gateway"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["CreateGatewayMcpServerRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["McpServer"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  updateGatewayMcpServer: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "remote": {
+         *         "url": "https://mcp.linear.app/mcp",
+         *         "transport": "streamable_http",
+         *         "delivery_mode": "gateway"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateGatewayMcpServerRequest"];
+      };
+    };
+    responses: {
+      /** @description 已更新 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["McpServer"];
         };
       };
       400: components["responses"]["Error"];

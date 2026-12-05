@@ -98,6 +98,24 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
           : undefined;
       const remote =
         kind === "remote" ? { url, transport, delivery_mode: deliveryMode, headers } : undefined;
+      if (remote && deliveryMode === "gateway") {
+        return initial
+          ? api.mcpServers.updateGateway({
+              path: { mcp_server: initial.id },
+              body: { description, remote, applicable_agents: agents },
+            })
+          : api.mcpServers.createGateway({
+              body: {
+                scope: projectId ? "project" : "tenant",
+                project_id: projectId,
+                name: name.trim(),
+                description,
+                remote,
+                applicable_agents: agents,
+                mode,
+              },
+            });
+      }
       return initial
         ? api.mcpServers.update({
             path: { mcp_server: initial.id },

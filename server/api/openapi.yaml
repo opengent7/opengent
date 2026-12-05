@@ -12719,6 +12719,92 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /mcp-proxy/servers:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    post:
+      operationId: createGatewayMcpServer
+      tags: [mcp-servers]
+      summary: 创建经 Gateway 代理的远程 MCP Server
+      description: |
+        创建 `kind = remote` 且 `delivery_mode = gateway` 的远程 MCP Server（D-126）：
+        专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会静默降级为直连模式。
+        错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGatewayMcpServerRequest"
+            example:
+              scope: tenant
+              name: linear
+              remote:
+                url: https://mcp.linear.app/mcp
+                transport: streamable_http
+                delivery_mode: gateway
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServer"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /mcp-proxy/servers/{mcp_server}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: mcp_server
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    patch:
+      operationId: updateGatewayMcpServer
+      tags: [mcp-servers]
+      summary: 更新或切换为经 Gateway 代理的远程 MCP Server
+      description: |
+        将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
+        专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
+        错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateGatewayMcpServerRequest"
+            example:
+              remote:
+                url: https://mcp.linear.app/mcp
+                transport: streamable_http
+                delivery_mode: gateway
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServer"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /mcp-proxy/requests:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -27191,6 +27277,47 @@ components:
           maxLength: 500
         stdio:
           $ref: "#/components/schemas/McpStdio"
+        remote:
+          $ref: "#/components/schemas/McpRemote"
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        status:
+          type: string
+          enum: [active, disabled, blocked]
+    CreateGatewayMcpServerRequest:
+      type: object
+      required: [scope, name, remote]
+      properties:
+        scope:
+          type: string
+          enum: [tenant, project]
+        project_id:
+          type: string
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-z0-9][a-z0-9-]*$"
+        description:
+          type: string
+          maxLength: 500
+        remote:
+          $ref: "#/components/schemas/McpRemote"
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        mode:
+          $ref: "#/components/schemas/CapabilityMode"
+    UpdateGatewayMcpServerRequest:
+      type: object
+      required: [remote]
+      properties:
+        description:
+          type: string
+          maxLength: 500
         remote:
           $ref: "#/components/schemas/McpRemote"
         applicable_agents:

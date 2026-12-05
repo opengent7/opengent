@@ -1896,6 +1896,18 @@ func (r *McpServersResource) Create(ctx context.Context, body gen.CreateMcpServe
 	return resp.JSON201, nil
 }
 
+// CreateGateway 调用 createGatewayMcpServer（POST /mcp-proxy/servers）。
+func (r *McpServersResource) CreateGateway(ctx context.Context, body gen.CreateGatewayMcpServerJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
+	resp, err := r.c.raw.CreateGatewayMcpServerWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
 // Delete 调用 deleteMcpServer（DELETE /mcp-servers/{mcp_server}）。
 func (r *McpServersResource) Delete(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) error {
 	resp, err := r.c.raw.DeleteMcpServerWithResponse(ctx, mcpServer, nil, reqEditors...)
@@ -1980,6 +1992,18 @@ func (r *McpServersResource) Test(ctx context.Context, mcpServer string, reqEdit
 // Update 调用 updateMcpServer（PATCH /mcp-servers/{mcp_server}）。
 func (r *McpServersResource) Update(ctx context.Context, mcpServer string, body gen.UpdateMcpServerJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
 	resp, err := r.c.raw.UpdateMcpServerWithResponse(ctx, mcpServer, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateGateway 调用 updateGatewayMcpServer（PATCH /mcp-proxy/servers/{mcp_server}）。
+func (r *McpServersResource) UpdateGateway(ctx context.Context, mcpServer string, body gen.UpdateGatewayMcpServerJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
+	resp, err := r.c.raw.UpdateGatewayMcpServerWithResponse(ctx, mcpServer, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4741,6 +4765,7 @@ var operationTable = map[string]struct {
 	"createDesktopRelease":                     {"POST", "/desktop-releases", true},
 	"createEgressRule":                         {"POST", "/egress-rules", true},
 	"createEgressRuleRequest":                  {"POST", "/egress-rule-requests", true},
+	"createGatewayMcpServer":                   {"POST", "/mcp-proxy/servers", false},
 	"createGatewayTicket":                      {"POST", "/instances/{instance}/gateway-tickets", false},
 	"createInstance":                           {"POST", "/instances", true},
 	"createInstanceClass":                      {"POST", "/instance-classes", true},
@@ -5051,6 +5076,7 @@ var operationTable = map[string]struct {
 	"updateAgentPlugin":                        {"PATCH", "/agent-plugins/{plugin}", true},
 	"updateCustomImage":                        {"PATCH", "/custom-images/{custom_image}", true},
 	"updateDesktopReleasePolicy":               {"PUT", "/desktop-releases/policy/{channel}", true},
+	"updateGatewayMcpServer":                   {"PATCH", "/mcp-proxy/servers/{mcp_server}", false},
 	"updateImageBuildSettings":                 {"PUT", "/platform/image-build-settings", true},
 	"updateInstance":                           {"PATCH", "/instances/{instance}", true},
 	"updateInstanceClass":                      {"PUT", "/instance-classes/{class}", true},

@@ -549,6 +549,11 @@ export const operations = {
       operationId: "allowMcpServerEgress",
     },
     create: { method: "post", path: "/mcp-servers", operationId: "createMcpServer" },
+    createGateway: {
+      method: "post",
+      path: "/mcp-proxy/servers",
+      operationId: "createGatewayMcpServer",
+    },
     delete: { method: "delete", path: "/mcp-servers/{mcp_server}", operationId: "deleteMcpServer" },
     get: { method: "get", path: "/mcp-servers/{mcp_server}", operationId: "getMcpServer" },
     getEgress: {
@@ -569,6 +574,11 @@ export const operations = {
     },
     test: { method: "post", path: "/mcp-servers/{mcp_server}:test", operationId: "testMcpServer" },
     update: { method: "patch", path: "/mcp-servers/{mcp_server}", operationId: "updateMcpServer" },
+    updateGateway: {
+      method: "patch",
+      path: "/mcp-proxy/servers/{mcp_server}",
+      operationId: "updateGatewayMcpServer",
+    },
   },
   me: {
     changeMyPassword: { method: "put", path: "/me/password", operationId: "changeMyPassword" },

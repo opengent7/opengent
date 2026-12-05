@@ -353,24 +353,46 @@ func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, seri
 	if p.MCPUsage == nil {
 		return
 	}
-	var up MCPUpstream
+	// 归属查询与审计入库共用脱离客户端取消的有界审计上下文，防止客户端在收到 429 后立即断开导致审计丢失；
+	// 严禁回退调用会解密密钥的 ResolveMCP（D-126）。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), p.usageTimeout())
+	defer cancel()
+	var (
+		up  MCPUpstream
+		err error
+	)
 	switch {
 	case p.MCPProxy != nil:
 		if ar, ok := p.MCPProxy.(MCPAttributionResolver); ok {
-			up, _ = ar.ResolveMCPAttribution(r.Context(), instanceID, serial, mcpID)
+			up, err = ar.ResolveMCPAttribution(ctx, instanceID, serial, mcpID)
 		} else if p.Resolver != nil {
-			caller, _ := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
+			var caller Upstream
+			caller, err = p.Resolver.ResolveCaller(ctx, instanceID, serial)
 			up = MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}
 		} else {
-			up, _ = p.MCPProxy.ResolveMCP(r.Context(), instanceID, serial, mcpID)
-			up.Headers = nil
-			up.BaseURL = nil
+			p.Logger.WarnContext(ctx, "mcp proxy rate limit skipped audit: no attribution resolver configured",
+				"instance_id", instanceID, "mcp_server_id", mcpID)
+			return
 		}
 	case p.Resolver != nil:
-		caller, _ := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
+		var caller Upstream
+		caller, err = p.Resolver.ResolveCaller(ctx, instanceID, serial)
 		up = MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}
+	default:
+		p.Logger.WarnContext(ctx, "mcp proxy rate limit skipped audit: no attribution resolver configured",
+			"instance_id", instanceID, "mcp_server_id", mcpID)
+		return
 	}
-	p.recordMCPRequest(r, up, instanceID, mcpID, start, http.StatusTooManyRequests, domain.MCPProxyStatusDenied, domain.MCPProxyErrorRateLimited, 0, 0)
+	if err != nil && !errors.Is(err, ErrCredentialDenied) {
+		p.Logger.WarnContext(ctx, "resolve mcp proxy attribution for rate-limited request",
+			"instance_id", instanceID, "mcp_server_id", mcpID, "error", err)
+	}
+	if up.TenantID == "" || up.ProjectID == "" || up.UserID == "" {
+		p.Logger.WarnContext(ctx, "mcp proxy rate limit skipped audit: incomplete caller attribution",
+			"instance_id", instanceID, "mcp_server_id", mcpID)
+		return
+	}
+	p.recordMCPRequestWithContext(ctx, r, up, instanceID, mcpID, start, http.StatusTooManyRequests, domain.MCPProxyStatusDenied, domain.MCPProxyErrorRateLimited, 0, 0)
 }
 
 func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, instanceID, mcpID, subPath string, hasSlash bool) (*url.URL, int, string, bool) {
@@ -462,6 +484,21 @@ func (p *CredentialProxy) recordMCPRequest(
 	outcome, errClass string,
 	bytesIn, bytesOut int64,
 ) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), p.usageTimeout())
+	defer cancel()
+	p.recordMCPRequestWithContext(ctx, r, up, instanceID, mcpID, start, statusCode, outcome, errClass, bytesIn, bytesOut)
+}
+
+func (p *CredentialProxy) recordMCPRequestWithContext(
+	ctx context.Context,
+	r *http.Request,
+	up MCPUpstream,
+	instanceID, mcpID string,
+	start time.Time,
+	statusCode int,
+	outcome, errClass string,
+	bytesIn, bytesOut int64,
+) {
 	if p.MCPUsage == nil || up.TenantID == "" || up.ProjectID == "" || up.UserID == "" {
 		return
 	}
@@ -473,8 +510,6 @@ func (p *CredentialProxy) recordMCPRequest(
 	if serverID == "" {
 		serverID = mcpID
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), p.usageTimeout())
-	defer cancel()
 	ev := MCPProxyEvent{
 		ID:            ids.New(ids.MCPProxyRequest),
 		TenantID:      up.TenantID,

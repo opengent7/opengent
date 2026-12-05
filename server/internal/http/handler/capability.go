@@ -27,8 +27,10 @@ type CapabilityService interface {
 
 	ListMcpServers(ctx context.Context, projectID string) ([]service.McpView, error)
 	CreateMcpServer(ctx context.Context, in service.McpInput) (service.McpView, error)
+	CreateGatewayMcpServer(ctx context.Context, in service.McpInput) (service.McpView, error)
 	GetMcpServer(ctx context.Context, id string) (service.McpView, error)
 	UpdateMcpServer(ctx context.Context, id string, in service.McpInput) (service.McpView, error)
+	UpdateGatewayMcpServer(ctx context.Context, id string, in service.McpInput) (service.McpView, error)
 	DeleteMcpServer(ctx context.Context, id string) error
 	TestMcpServer(ctx context.Context, id string) (gateway.MCPProbeResult, error)
 	ListMcpServerRequests(ctx context.Context, mcpID string, query service.MCPProxyRequestQuery) (service.MCPProxyRequestPage, error)
@@ -355,6 +357,53 @@ func (a *API) UpdateMcpServer(ctx context.Context, req gen.UpdateMcpServerReques
 		return nil, err
 	}
 	return gen.UpdateMcpServer200JSONResponse(d), nil
+}
+
+// CreateGatewayMcpServer 创建经 Gateway 代理的远程 MCP Server（专用端点，旧版控制面返回 404，D-126）。
+func (a *API) CreateGatewayMcpServer(ctx context.Context, req gen.CreateGatewayMcpServerRequestObject) (gen.CreateGatewayMcpServerResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	_, remote, err := mcpConfigIn(nil, &b.Remote)
+	if err != nil {
+		return nil, err
+	}
+	v, err := a.Capabilities.CreateGatewayMcpServer(ctx, service.McpInput{
+		Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Kind: "remote", Mode: deref(strPtr(b.Mode)),
+		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Remote: remote,
+	})
+	if err != nil {
+		return nil, err
+	}
+	d, err := mcpDTO(v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateGatewayMcpServer201JSONResponse(d), nil
+}
+
+// UpdateGatewayMcpServer 更新或切换已有远程 MCP Server 为 Gateway 代理模式（专用端点，旧版控制面返回 404，D-126）。
+func (a *API) UpdateGatewayMcpServer(ctx context.Context, req gen.UpdateGatewayMcpServerRequestObject) (gen.UpdateGatewayMcpServerResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	_, remote, err := mcpConfigIn(nil, &b.Remote)
+	if err != nil {
+		return nil, err
+	}
+	v, err := a.Capabilities.UpdateGatewayMcpServer(ctx, req.McpServer, service.McpInput{
+		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status), Remote: remote,
+	})
+	if err != nil {
+		return nil, err
+	}
+	d, err := mcpDTO(v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateGatewayMcpServer200JSONResponse(d), nil
 }
 
 // DeleteMcpServer 删除 MCP Server。

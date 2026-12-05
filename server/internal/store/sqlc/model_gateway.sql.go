@@ -307,7 +307,7 @@ INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env
                      value_enc, last4, allowed_project_ids, created_by, purpose)
 VALUES ($1, $2, 'tenant', '', '', $3, 'api_key', '', '', $4,
         $5, $6, '{}', $7, $8)
-RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose
+RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version
 `
 
 type CreateModelGatewaySecretParams struct {
@@ -352,6 +352,7 @@ func (q *Queries) CreateModelGatewaySecret(ctx context.Context, arg CreateModelG
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Purpose,
+		&i.ValueVersion,
 	)
 	return i, err
 }
@@ -1389,7 +1390,7 @@ func (q *Queries) RecordModelGatewayProviderSync(ctx context.Context, arg Record
 const rotateModelGatewaySecret = `-- name: RotateModelGatewaySecret :one
 UPDATE secrets SET value_enc = $1, last4 = $2, updated_at = now()
 WHERE tenant_id = $3 AND id = $4 AND purpose = $5
-RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose
+RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version
 `
 
 type RotateModelGatewaySecretParams struct {
@@ -1427,6 +1428,7 @@ func (q *Queries) RotateModelGatewaySecret(ctx context.Context, arg RotateModelG
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Purpose,
+		&i.ValueVersion,
 	)
 	return i, err
 }

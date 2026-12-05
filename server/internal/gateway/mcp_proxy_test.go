@@ -980,18 +980,31 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		}
 	})
 
-	// 4. Gateway 本地限流返回 429 时也必须写入可归属的 rate_limited 代理审计记录。
-	t.Run("local gateway rate limit records rate_limited proxy audit event", func(t *testing.T) {
+	// 4. Gateway 本地限流返回 429 时绝不调用会解密密钥的 ResolveMCP，仅经轻量归属接口写入 rate_limited 审计；
+	// 即使客户端在收到 429 期间取消请求上下文，归属查询与审计入库也必须通过脱离取消的有界上下文完成。
+	t.Run("local gateway rate limit audits via attribution resolver only and survives client cancel", func(t *testing.T) {
 		var sink fakeMCPUsageSink
 		mcpRLID := ids.New(ids.MCPServer)
+		attrCalls := 0
+		cancelCalled := false
 		proxy := &CredentialProxy{
 			Limiter: denyLimiter{retry: 2 * time.Second},
-			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
-				return MCPUpstream{
-					TenantID: "tnt_rl", ProjectID: "prj_rl", UserID: "usr_rl",
-					MCPServerID: mcpID, MCPServerName: "rl-mcp", Transport: "streamable_http",
-				}, nil
-			}},
+			MCPProxy: fakeMCPAttributionResolver{
+				resolveMCP: func(_ context.Context, _, _, _ string) (MCPUpstream, error) {
+					t.Fatal("ResolveMCP must never be called on a rate-limited request")
+					return MCPUpstream{}, nil
+				},
+				resolveAttr: func(ctx context.Context, _, _, mcpID string) (MCPUpstream, error) {
+					attrCalls++
+					if ctx.Err() != nil {
+						t.Fatalf("attribution lookup context must be detached from client cancel, got err=%v", ctx.Err())
+					}
+					return MCPUpstream{
+						TenantID: "tnt_rl", ProjectID: "prj_rl", UserID: "usr_rl",
+						MCPServerID: mcpID, MCPServerName: "rl-mcp", Transport: "streamable_http",
+					}, nil
+				},
+			},
 			MCPUsage: &sink,
 		}
 		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
@@ -1003,13 +1016,24 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		if resp.StatusCode != http.StatusTooManyRequests {
 			t.Fatalf("status = %d, want 429", resp.StatusCode)
 		}
-		if len(sink.events) != 1 {
-			t.Fatalf("expected 1 rate_limited audit event, got %d", len(sink.events))
+		if attrCalls != 1 || len(sink.events) != 1 {
+			t.Fatalf("expected 1 attribution call and 1 rate_limited audit event, got attrCalls=%d events=%d", attrCalls, len(sink.events))
 		}
 		ev := sink.events[0]
 		if ev.TenantID != "tnt_rl" || ev.ProjectID != "prj_rl" || ev.MCPServerID != mcpRLID ||
 			ev.Status != domain.MCPProxyStatusDenied || ev.ErrorClass != domain.MCPProxyErrorRateLimited || ev.StatusCode != http.StatusTooManyRequests {
 			t.Fatalf("unexpected rate-limited audit event: %+v", ev)
+		}
+
+		// 直接用已取消的请求上下文调用 recordMCPRateLimited，确认归属查询与审计入库不受客户端断连影响。
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		cancelCalled = canceledCtx.Err() != nil
+		req := httptest.NewRequest(http.MethodPost, "/mcp/"+mcpRLID, nil).WithContext(canceledCtx)
+		proxy.Logger = slog.New(slog.DiscardHandler)
+		proxy.recordMCPRateLimited(req, "ins_cancel", "serial-1", mcpRLID, time.Now())
+		if !cancelCalled || attrCalls != 2 || len(sink.events) != 2 {
+			t.Fatalf("canceled request must still record rate_limited audit: attrCalls=%d events=%d", attrCalls, len(sink.events))
 		}
 	})
 }
@@ -1017,3 +1041,16 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 type denyLimiter struct{ retry time.Duration }
 
 func (d denyLimiter) Allow(string) (bool, time.Duration) { return false, d.retry }
+
+type fakeMCPAttributionResolver struct {
+	resolveMCP  func(ctx context.Context, instanceID, certSerial, mcpID string) (MCPUpstream, error)
+	resolveAttr func(ctx context.Context, instanceID, certSerial, mcpID string) (MCPUpstream, error)
+}
+
+func (f fakeMCPAttributionResolver) ResolveMCP(ctx context.Context, instanceID, certSerial, mcpID string) (MCPUpstream, error) {
+	return f.resolveMCP(ctx, instanceID, certSerial, mcpID)
+}
+
+func (f fakeMCPAttributionResolver) ResolveMCPAttribution(ctx context.Context, instanceID, certSerial, mcpID string) (MCPUpstream, error) {
+	return f.resolveAttr(ctx, instanceID, certSerial, mcpID)
+}

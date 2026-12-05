@@ -233,18 +233,21 @@ UPDATE agent_instances SET capability_platform_restarted_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: SetInstanceDeliveredDirectMCPEnvKeys :exec
--- 实例启动配置完成后记录本次进程已下发直连密钥请求头的元数据键与跳过的 Gateway MCP 名称，并标记已跟踪（D-126）。
+-- 实例启动配置完成后将本次进程下发的直连密钥请求头元数据键与跳过的 Gateway MCP 集合绑定到本次启动操作 ID（D-126）。
 UPDATE agent_instances
-SET delivered_direct_mcp_tracked = true,
+SET delivered_direct_mcp_run_op_id = sqlc.arg('run_op_id'),
     delivered_direct_mcp_env_keys = sqlc.arg('delivered_direct_mcp_env_keys')::text[],
-    mcp_gateway_unsupported_servers = sqlc.arg('mcp_gateway_unsupported_servers')::text[]
+    mcp_gateway_unsupported_servers = sqlc.arg('mcp_gateway_unsupported_servers')::text[],
+    mcp_gateway_unsupported_revision = greatest(mcp_gateway_unsupported_revision, sqlc.arg('revision')::bigint)
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
--- name: SetInstanceMCPGatewayUnsupportedServers :exec
--- 更新实例已报告过的被跳过 Gateway MCP 名称集合，避免热同步与周期对账重复刷屏告警（D-126）。
+-- name: SetInstanceMCPGatewayUnsupportedServers :execrows
+-- 按同步版本单调更新实例已报告过的被跳过 Gateway MCP 名称集合，拒绝乱序旧响应回写（D-126）。
 UPDATE agent_instances
-SET mcp_gateway_unsupported_servers = sqlc.arg('mcp_gateway_unsupported_servers')::text[]
-WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+SET mcp_gateway_unsupported_servers = sqlc.arg('mcp_gateway_unsupported_servers')::text[],
+    mcp_gateway_unsupported_revision = sqlc.arg('revision')
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+  AND mcp_gateway_unsupported_revision < sqlc.arg('revision');
 
 -- name: InsertMcpProxyRequest :exec
 -- 远程 MCP Gateway 代理请求元数据记录（D-126）：不含请求/响应正文、工具参数与凭据。

@@ -1137,14 +1137,17 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       });
     }
     if (key === "GET /mcp-servers") return json(route, 200, { items: state.mcps });
-    if (key === "POST /mcp-servers") {
+    if (key === "POST /mcp-servers" || key === "POST /mcp-proxy/servers") {
       const b = body();
       const remote = b.remote as { url: string; delivery_mode?: string } | undefined;
-      const isGateway = remote?.delivery_mode === "gateway";
+      const isGateway = key === "POST /mcp-proxy/servers";
       const m = {
         id: `mcp_${b.name}`,
         ...b,
-        remote: remote ? { delivery_mode: "direct", ...remote } : undefined,
+        kind: isGateway ? "remote" : b.kind,
+        remote: remote
+          ? { ...remote, delivery_mode: isGateway ? "gateway" : (remote.delivery_mode ?? "direct") }
+          : undefined,
         applicable_agents: b.applicable_agents ?? [],
         status: "active",
         mode: b.mode ?? "default",
@@ -1157,6 +1160,19 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       };
       state.mcps.push(m);
       return json(route, 201, m);
+    }
+    const gwMcpUpdate = /^PATCH \/mcp-proxy\/servers\/([^/:]+)$/.exec(key);
+    if (gwMcpUpdate) {
+      const m = state.mcps.find((x) => x.id === gwMcpUpdate[1]);
+      if (!m) return json(route, 404, { error: { code: "NOT_FOUND", message: "not found" } });
+      const b = body();
+      const remote = b.remote as Record<string, unknown> | undefined;
+      Object.assign(m, b, {
+        ...(remote ? { remote: { ...remote, delivery_mode: "gateway" } } : {}),
+        uncovered_domains: [],
+        updated_at: now,
+      });
+      return json(route, 200, m);
     }
     const mcpTest = /^POST \/mcp-servers\/([^/:]+):test$/.exec(key);
     if (mcpTest) {

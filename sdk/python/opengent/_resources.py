@@ -38,6 +38,7 @@ from ._gen.models.create_break_glass_grant_request import CreateBreakGlassGrantR
 from ._gen.models.create_custom_image_request import CreateCustomImageRequest
 from ._gen.models.create_custom_image_revision_request import CreateCustomImageRevisionRequest
 from ._gen.models.create_desktop_release_request import CreateDesktopReleaseRequest
+from ._gen.models.create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
 from ._gen.models.create_instance_request import CreateInstanceRequest
 from ._gen.models.create_instance_share_request import CreateInstanceShareRequest
 from ._gen.models.create_mcp_connection_request import CreateMcpConnectionRequest
@@ -331,6 +332,7 @@ from ._gen.models.transfer_instance_request import TransferInstanceRequest
 from ._gen.models.update_agent_plugin_request import UpdateAgentPluginRequest
 from ._gen.models.update_agent_request import UpdateAgentRequest
 from ._gen.models.update_custom_image_request import UpdateCustomImageRequest
+from ._gen.models.update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
 from ._gen.models.update_instance_request import UpdateInstanceRequest
 from ._gen.models.update_mcp_server_request import UpdateMcpServerRequest
 from ._gen.models.update_me_request import UpdateMeRequest
@@ -909,6 +911,10 @@ from ._gen.api.mcp_servers.allow_mcp_server_egress import (
     sync_detailed as _allow_mcp_server_egress_sync,
     asyncio_detailed as _allow_mcp_server_egress_async,
 )
+from ._gen.api.mcp_servers.create_gateway_mcp_server import (
+    sync_detailed as _create_gateway_mcp_server_sync,
+    asyncio_detailed as _create_gateway_mcp_server_async,
+)
 from ._gen.api.mcp_servers.create_mcp_server import (
     sync_detailed as _create_mcp_server_sync,
     asyncio_detailed as _create_mcp_server_async,
@@ -940,6 +946,10 @@ from ._gen.api.mcp_servers.list_mcp_servers import (
 from ._gen.api.mcp_servers.test_mcp_server import (
     sync_detailed as _test_mcp_server_sync,
     asyncio_detailed as _test_mcp_server_async,
+)
+from ._gen.api.mcp_servers.update_gateway_mcp_server import (
+    sync_detailed as _update_gateway_mcp_server_sync,
+    asyncio_detailed as _update_gateway_mcp_server_async,
 )
 from ._gen.api.mcp_servers.update_mcp_server import (
     sync_detailed as _update_mcp_server_sync,
@@ -3596,6 +3606,12 @@ class McpServersResource:
             )
         )  # type: ignore[return-value]
 
+    def create_gateway(self, *, body: CreateGatewayMcpServerRequest) -> McpServer:
+        """createGatewayMcpServer（POST /mcp-proxy/servers）。"""
+        return _ok(
+            _create_gateway_mcp_server_sync(client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
     def delete(self, mcp_server: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
         """deleteMcpServer（DELETE /mcp-servers/{mcp_server}）。"""
         return _ok(
@@ -3689,6 +3705,14 @@ class McpServersResource:
                 body=body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_gateway(self, mcp_server: str, *, body: UpdateGatewayMcpServerRequest) -> McpServer:
+        """updateGatewayMcpServer（PATCH /mcp-proxy/servers/{mcp_server}）。"""
+        return _ok(
+            _update_gateway_mcp_server_sync(
+                mcp_server, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -7672,6 +7696,14 @@ class AsyncMcpServersResource:
             )
         )  # type: ignore[return-value]
 
+    async def create_gateway(self, *, body: CreateGatewayMcpServerRequest) -> McpServer:
+        """createGatewayMcpServer（POST /mcp-proxy/servers）。"""
+        return _ok(
+            await _create_gateway_mcp_server_async(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def delete(self, mcp_server: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
         """deleteMcpServer（DELETE /mcp-servers/{mcp_server}）。"""
         return _ok(
@@ -7769,6 +7801,14 @@ class AsyncMcpServersResource:
                 body=body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update_gateway(self, mcp_server: str, *, body: UpdateGatewayMcpServerRequest) -> McpServer:
+        """updateGatewayMcpServer（PATCH /mcp-proxy/servers/{mcp_server}）。"""
+        return _ok(
+            await _update_gateway_mcp_server_async(
+                mcp_server, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -10306,6 +10346,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "allowMcpServerEgress": ("POST", "/mcp-servers/{mcp_server}/egress:allow"),
     "testMcpServer": ("POST", "/mcp-servers/{mcp_server}:test"),
     "listMcpServerRequests": ("GET", "/mcp-servers/{mcp_server}/requests"),
+    "createGatewayMcpServer": ("POST", "/mcp-proxy/servers"),
+    "updateGatewayMcpServer": ("PATCH", "/mcp-proxy/servers/{mcp_server}"),
     "listMcpProxyRequests": ("GET", "/mcp-proxy/requests"),
     "getAgentPluginEgress": ("GET", "/agent-plugins/{plugin}/egress"),
     "allowAgentPluginEgress": ("POST", "/agent-plugins/{plugin}/egress:allow"),

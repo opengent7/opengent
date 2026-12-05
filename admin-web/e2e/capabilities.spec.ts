@@ -119,7 +119,7 @@ test.describe("skills, MCP and plugins", () => {
     await expect(page.getByText("linear 的远程域名")).toHaveCount(0);
     const row = page.getByRole("row", { name: /linear/ });
     await expect(row.getByText("Gateway 代理")).toBeVisible();
-    expect(state.writes.find((w) => w.key === "POST /mcp-servers")?.body).toMatchObject({
+    expect(state.writes.find((w) => w.key === "POST /mcp-proxy/servers")?.body).toMatchObject({
       remote: {
         url: "https://mcp.linear.app/mcp",
         delivery_mode: "gateway",

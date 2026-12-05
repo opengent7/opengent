@@ -165,9 +165,10 @@ type AgentInstance struct {
 	Revision                      int64
 	CapabilityRestartRequiredAt   pgtype.Timestamptz
 	CapabilityPlatformRestartedAt pgtype.Timestamptz
-	DeliveredDirectMcpTracked     bool
+	DeliveredDirectMcpRunOpID     pgtype.Text
 	DeliveredDirectMcpEnvKeys     []string
 	McpGatewayUnsupportedServers  []string
+	McpGatewayUnsupportedRevision int64
 }
 
 type AgentPlugin struct {
@@ -1476,6 +1477,7 @@ type Secret struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	Purpose           string
+	ValueVersion      int64
 }
 
 type ServiceAccount struct {

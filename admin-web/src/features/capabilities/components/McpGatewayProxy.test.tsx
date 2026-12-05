@@ -67,10 +67,13 @@ const STDIO_MCP: Mcp = {
 };
 
 describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
-  it("submits delivery_mode=gateway when selected in McpDialog", async () => {
+  it("submits delivery_mode=gateway via dedicated /mcp-proxy/servers endpoint in McpDialog", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
-    const createSpy = vi.spyOn(api.mcpServers, "create").mockResolvedValue(GATEWAY_MCP);
+    const createGatewaySpy = vi
+      .spyOn(api.mcpServers, "createGateway")
+      .mockResolvedValue(GATEWAY_MCP);
+    const createLegacySpy = vi.spyOn(api.mcpServers, "create").mockResolvedValue(GATEWAY_MCP);
     const onClose = vi.fn();
 
     wrap(<McpDialog tenant="acme" initial={null} onClose={onClose} />);
@@ -80,11 +83,11 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await user.click(screen.getByRole("button", { name: /Gateway/ }));
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
 
-    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
-    expect(createSpy.mock.calls[0]?.[0]).toMatchObject({
+    await waitFor(() => expect(createGatewaySpy).toHaveBeenCalledTimes(1));
+    expect(createLegacySpy).not.toHaveBeenCalled();
+    expect(createGatewaySpy.mock.calls[0]?.[0]).toMatchObject({
       body: {
         name: "linear",
-        kind: "remote",
         remote: {
           url: "https://mcp.linear.app/mcp",
           transport: "streamable_http",

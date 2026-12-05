@@ -159,7 +159,7 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 }
 
 // secretValue 解密条目引用的密钥：密钥必须仍对实例所在项目可用（租户级密钥的项目范围可能已经收窄）。
-// 同时返回非敏感的元数据引用（secret_id@updated_at），用于控制面跟踪直连密钥头的变更与移除。
+// 同时返回非敏感的元数据引用（secret_id@value_version，仅在密钥值轮换时递增），用于控制面跟踪直连密钥头的变更与移除。
 func (d *delivery) secretValue(ctx context.Context, secretID string) (string, string, bool, error) {
 	sec, err := d.q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: d.inst.TenantID, ID: secretID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -181,7 +181,7 @@ func (d *delivery) secretValue(ctx context.Context, secretID string) (string, st
 		return "", "", false, fmt.Errorf("decrypt secret %s: %w", sec.ID, err)
 	}
 	d.secretIDs = append(d.secretIDs, sec.ID)
-	ref := fmt.Sprintf("%s@%d", sec.ID, sec.UpdatedAt.Time.UTC().UnixNano())
+	ref := fmt.Sprintf("%s@%d", sec.ID, sec.ValueVersion)
 	return string(v), ref, true, nil
 }
 

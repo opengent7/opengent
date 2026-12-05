@@ -205,7 +205,7 @@ func reliabilityInstanceValues(i sqlc.AgentInstance) []any {
 		i.ModelRestartRequiredAt,
 		i.AgentVersions, i.ModelPlatformRestartedAt, i.EnvironmentIDStatus, i.EnvironmentIDRunOpID, i.Revision,
 		i.CapabilityRestartRequiredAt, i.CapabilityPlatformRestartedAt,
-		i.DeliveredDirectMcpTracked, i.DeliveredDirectMcpEnvKeys, i.McpGatewayUnsupportedServers,
+		i.DeliveredDirectMcpRunOpID, i.DeliveredDirectMcpEnvKeys, i.McpGatewayUnsupportedServers, i.McpGatewayUnsupportedRevision,
 	}
 }
 
@@ -298,7 +298,11 @@ func TestSyncCapabilitiesAuditsRemovals(t *testing.T) {
 				return dialer.DialContext(ctx, "tcp", server.Listener.Addr().String())
 			}}
 			c := reliabilityController([]sqlc.AgentInstance{
-				{ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}},
+				{
+					ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true},
+					EnvironmentIDRunOpID:      pgtype.Text{String: "op_boot_1", Valid: true},
+					DeliveredDirectMcpRunOpID: pgtype.Text{String: "op_boot_1", Valid: true},
+				},
 			}, nodes)
 			c.o.PlatformCert = server.TLS.Certificates[0]
 			c.o.Audit = audit.NewRecorder(clock.Real{})
@@ -423,7 +427,11 @@ func TestSyncCapabilitiesPushesGatewayModels(t *testing.T) {
 				return dialer.DialContext(ctx, "tcp", server.Listener.Addr().String())
 			}}
 			c := reliabilityController([]sqlc.AgentInstance{
-				{ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}},
+				{
+					ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true},
+					EnvironmentIDRunOpID:      pgtype.Text{String: "op_boot_1", Valid: true},
+					DeliveredDirectMcpRunOpID: pgtype.Text{String: "op_boot_1", Valid: true},
+				},
 			}, nodes)
 			c.o.PlatformCert = server.TLS.Certificates[0]
 			c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance, ConfigOptions) (*runtimeagent.Capabilities, error) {
@@ -510,30 +518,48 @@ func TestDirectSecretMCPEnvKeysAndStaleDetection(t *testing.T) {
 	if empty := directSecretMCPEnvKeys(nil); empty == nil || len(empty) != 0 {
 		t.Fatalf("directSecretMCPEnvKeys(nil) = %#v, want non-nil empty slice", empty)
 	}
+	// 交付快照绑定具体启动轮次：run_op_id 匹配为已跟踪；升级前 NULL 或回滚后旧控制面重启（run_op_id 不匹配）均为未跟踪。
+	if !directMCPDeliveryTracked(sqlc.AgentInstance{
+		EnvironmentIDRunOpID:      pgtype.Text{String: "op_2", Valid: true},
+		DeliveredDirectMcpRunOpID: pgtype.Text{String: "op_2", Valid: true},
+	}) {
+		t.Fatal("matching run_op_id must be tracked")
+	}
+	if directMCPDeliveryTracked(sqlc.AgentInstance{
+		EnvironmentIDRunOpID: pgtype.Text{String: "op_2", Valid: true},
+	}) {
+		t.Fatal("NULL delivered_direct_mcp_run_op_id (pre-upgrade) must be untracked")
+	}
+	if directMCPDeliveryTracked(sqlc.AgentInstance{
+		EnvironmentIDRunOpID:      pgtype.Text{String: "op_3", Valid: true},
+		DeliveredDirectMcpRunOpID: pgtype.Text{String: "op_2", Valid: true},
+	}) {
+		t.Fatal("mismatched run_op_id (post-rollback restart by old worker) must be untracked")
+	}
 	// 干净旧版实例（tracked=true 且 delivered 为空）即使存在被跳过的 Gateway MCP 也不得触发重启。
 	if hasStaleDirectMCP(true, []string{}, []string{}, true) {
 		t.Fatal("clean tracked legacy instance with no delivered direct MCPs must not report stale direct MCP")
 	}
-	// 升级前已运行的存量旧版实例（tracked=false）在出现被跳过的 Gateway MCP 时必须触发一次性清理。
+	// 升级前已运行或回滚后重启的旧版实例（tracked=false）无论是否存在被跳过的 Gateway MCP，均须触发一次清理（覆盖仅移除单个直连密钥头场景）。
 	if !hasStaleDirectMCP(false, nil, []string{}, true) {
-		t.Fatal("untracked pre-upgrade legacy instance with skipped gateway MCP must require one-time cleanup")
+		t.Fatal("untracked pre-upgrade/rolled-back legacy instance must require one-time cleanup even without skipped gateway MCP")
 	}
-	// 升级前实例若没有任何被跳过的 Gateway MCP，不误触发重启。
+	// 现代 Runtime（legacyRuntime=false）由 og-init 自身精确比对 runEnv 上报 restart_required，不因 untracked 误重启。
 	if hasStaleDirectMCP(false, nil, []string{}, false) {
-		t.Fatal("untracked pre-upgrade instance without skipped gateway MCP must not spuriously restart")
+		t.Fatal("modern runtime must rely on runtimeagent restart_required rather than untracked fallback")
 	}
 	// 仅移除同一 MCP 两个密钥请求头之一时必须识别残留旧凭据。
 	partial := []string{"mcp_direct_secret:OG_MCP_LINEAR_AUTHORIZATION:sec_1@100"}
 	if !hasStaleDirectMCP(true, want, partial, false) {
 		t.Fatal("removing one of two secret headers on the same direct MCP must report stale direct MCP")
 	}
-	// 轮换密钥版本时同样必须识别残留旧凭据。
+	// 轮换密钥值版本号时同样必须识别残留旧凭据。
 	rotated := []string{
 		"mcp_direct_secret:OG_MCP_LINEAR_AUTHORIZATION:sec_1@200",
 		"mcp_direct_secret:OG_MCP_LINEAR_X_TEAM_KEY:sec_2@100",
 	}
 	if !hasStaleDirectMCP(true, want, rotated, false) {
-		t.Fatal("rotating a direct MCP secret must report stale direct MCP")
+		t.Fatal("rotating a direct MCP secret value_version must report stale direct MCP")
 	}
 	// 未变化时不报告残留。
 	if hasStaleDirectMCP(true, want, want, false) {

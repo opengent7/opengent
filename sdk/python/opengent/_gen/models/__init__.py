@@ -78,6 +78,8 @@ from .create_custom_image_request import CreateCustomImageRequest
 from .create_custom_image_revision_request import CreateCustomImageRevisionRequest
 from .create_desktop_release_request import CreateDesktopReleaseRequest
 from .create_desktop_release_request_platform import CreateDesktopReleaseRequestPlatform
+from .create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
+from .create_gateway_mcp_server_request_scope import CreateGatewayMcpServerRequestScope
 from .create_instance_request import CreateInstanceRequest
 from .create_instance_share_request import CreateInstanceShareRequest
 from .create_mcp_connection_request import CreateMcpConnectionRequest
@@ -1064,6 +1066,10 @@ from .update_agent_plugin_request import UpdateAgentPluginRequest
 from .update_agent_plugin_request_status import UpdateAgentPluginRequestStatus
 from .update_agent_request import UpdateAgentRequest
 from .update_custom_image_request import UpdateCustomImageRequest
+from .update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
+from .update_gateway_mcp_server_request_status import (
+    UpdateGatewayMcpServerRequestStatus,
+)
 from .update_instance_request import UpdateInstanceRequest
 from .update_mcp_server_request import UpdateMcpServerRequest
 from .update_mcp_server_request_status import UpdateMcpServerRequestStatus
@@ -1239,6 +1245,8 @@ __all__ = (
     "CreateDesktopReleaseRequest",
     "CreateDesktopReleaseRequestPlatform",
     "CreatedModelVirtualKey",
+    "CreateGatewayMcpServerRequest",
+    "CreateGatewayMcpServerRequestScope",
     "CreateInstanceRequest",
     "CreateInstanceShareRequest",
     "CreateMcpConnectionRequest",
@@ -2031,6 +2039,8 @@ __all__ = (
     "UpdateAgentPluginRequestStatus",
     "UpdateAgentRequest",
     "UpdateCustomImageRequest",
+    "UpdateGatewayMcpServerRequest",
+    "UpdateGatewayMcpServerRequestStatus",
     "UpdateInstanceRequest",
     "UpdateMcpServerRequest",
     "UpdateMcpServerRequestStatus",

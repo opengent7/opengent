@@ -29,24 +29,29 @@ ALTER TABLE mcp_proxy_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mcp_proxy_requests FORCE ROW LEVEL SECURITY;
 CREATE POLICY mcp_proxy_requests_scope ON mcp_proxy_requests USING (app_platform_scope() OR tenant_id = app_tenant_id());
 
+-- 密钥值版本号：仅在修改 value_enc（轮换密钥明文）时递增；只改描述或名称不改变版本号（D-126）。
+ALTER TABLE secrets ADD COLUMN value_version bigint NOT NULL DEFAULT 1;
+
 -- 运行中实例的能力凭据变更（如从直连 MCP 切换为 Gateway 代理后需清理进程环境中的旧明文凭据）需要重启时记下时间，
 -- 空闲时由平台自动重启清理并记录 capability_platform_restarted_at（24 小时至多一次防循环），忙碌时发出 capability_restart_required
 -- 实例警告与站内通知；下一次启动类操作完成或热同步不再需要重启时清空 capability_restart_required_at（D-126）。
--- delivered_direct_mcp_tracked 区分升级前已运行（交付历史未知：false）与本版本 configure 明确记录过交付快照的实例（true）；
--- delivered_direct_mcp_env_keys 记录本次启动已向实例下发过的直连远程 MCP 密钥请求头元数据键（MCP ID + 环境变量名 + 密钥版本引用，不含任何密钥明文），
--- 用于旧版 Runtime（不支持 mcp_gateway / 未上报 restart_required）精确识别旧直连凭据残留（含部分密钥头移除、更换或直连切代理）以及升级前存量实例的一次性清理，
--- 同时避免从未下发过直连凭据的干净旧版实例误触发重启。
--- mcp_gateway_unsupported_servers 记录已向所有者提醒过的被跳过 Gateway MCP 名称，与警告及站内通知在同一事务中原子更新，防止周期对账与自动重启重复刷屏。
+-- delivered_direct_mcp_run_op_id 将交付快照绑定到具体启动轮次（须与 agent_instances.environment_id_run_op_id 一致）；
+-- 升级前已运行（NULL）或回滚后由旧控制面重启（run_op_id 不匹配）的旧版实例视作交付历史未知，触发一次清理重启并重建快照。
+-- delivered_direct_mcp_env_keys 记录本次启动已向实例下发过的直连远程 MCP 密钥请求头元数据键（MCP ID + 环境变量名 + secret_id@value_version，不含任何密钥明文）。
+-- mcp_gateway_unsupported_servers 与 mcp_gateway_unsupported_revision 在同一事务中按 caps.Revision 单调更新，防止乱序成功响应或自动重启重复发通知。
 ALTER TABLE agent_instances ADD COLUMN capability_restart_required_at timestamptz;
 ALTER TABLE agent_instances ADD COLUMN capability_platform_restarted_at timestamptz;
-ALTER TABLE agent_instances ADD COLUMN delivered_direct_mcp_tracked boolean NOT NULL DEFAULT false;
+ALTER TABLE agent_instances ADD COLUMN delivered_direct_mcp_run_op_id text;
 ALTER TABLE agent_instances ADD COLUMN delivered_direct_mcp_env_keys text[] NOT NULL DEFAULT '{}';
 ALTER TABLE agent_instances ADD COLUMN mcp_gateway_unsupported_servers text[] NOT NULL DEFAULT '{}';
+ALTER TABLE agent_instances ADD COLUMN mcp_gateway_unsupported_revision bigint NOT NULL DEFAULT 0;
 
 -- +goose Down
+ALTER TABLE agent_instances DROP COLUMN mcp_gateway_unsupported_revision;
 ALTER TABLE agent_instances DROP COLUMN mcp_gateway_unsupported_servers;
 ALTER TABLE agent_instances DROP COLUMN delivered_direct_mcp_env_keys;
-ALTER TABLE agent_instances DROP COLUMN delivered_direct_mcp_tracked;
+ALTER TABLE agent_instances DROP COLUMN delivered_direct_mcp_run_op_id;
 ALTER TABLE agent_instances DROP COLUMN capability_platform_restarted_at;
 ALTER TABLE agent_instances DROP COLUMN capability_restart_required_at;
+ALTER TABLE secrets DROP COLUMN value_version;
 DROP TABLE mcp_proxy_requests;

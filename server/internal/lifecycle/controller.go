@@ -1882,8 +1882,10 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	c.reportAgentPackages(ctx, inst, cfg.AgentPackageSkips, res.AgentPackages)
 	deliveredDirect := directSecretMCPEnvKeys(cfg.Capabilities)
 	skippedGateway := []string{}
+	var capsRev int64
 	if cfg.Capabilities != nil {
 		skippedGateway = sortedUniqueStrings(cfg.Capabilities.SkippedGatewayMCPs)
+		capsRev = cfg.Capabilities.Revision
 	}
 	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
@@ -1896,8 +1898,10 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		if err := q.SetInstanceDeliveredDirectMCPEnvKeys(ctx, sqlc.SetInstanceDeliveredDirectMCPEnvKeysParams{
 			TenantID:                     cur.TenantID,
 			ID:                           cur.ID,
+			RunOpID:                      pgtype.Text{String: op.ID, Valid: op.ID != ""},
 			DeliveredDirectMcpEnvKeys:    deliveredDirect,
 			McpGatewayUnsupportedServers: skippedGateway,
+			Revision:                     capsRev,
 		}); err != nil {
 			return err
 		}
@@ -2308,7 +2312,7 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 			continue
 		}
 		skippedGateway := sortedUniqueStrings(caps.SkippedGatewayMCPs)
-		if !slices.Equal(skippedGateway, inst.McpGatewayUnsupportedServers) {
+		if len(skippedGateway) > 0 || len(inst.McpGatewayUnsupportedServers) > 0 {
 			if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 				cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 				if errors.Is(err, pgx.ErrNoRows) {
@@ -2317,17 +2321,20 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 				if err != nil {
 					return err
 				}
-				if slices.Equal(skippedGateway, cur.McpGatewayUnsupportedServers) {
+				if caps.Revision <= cur.McpGatewayUnsupportedRevision {
 					return nil
 				}
-				if err := q.SetInstanceMCPGatewayUnsupportedServers(ctx, sqlc.SetInstanceMCPGatewayUnsupportedServersParams{
+				changed := !slices.Equal(skippedGateway, cur.McpGatewayUnsupportedServers)
+				updated, err := q.SetInstanceMCPGatewayUnsupportedServers(ctx, sqlc.SetInstanceMCPGatewayUnsupportedServersParams{
 					TenantID:                     cur.TenantID,
 					ID:                           cur.ID,
 					McpGatewayUnsupportedServers: skippedGateway,
-				}); err != nil {
+					Revision:                     caps.Revision,
+				})
+				if err != nil {
 					return err
 				}
-				if len(skippedGateway) > 0 {
+				if updated > 0 && changed && len(skippedGateway) > 0 {
 					return c.emitMCPGatewayUnsupportedTx(ctx, q, cur, skippedGateway)
 				}
 				return nil
@@ -2335,10 +2342,11 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 				failures = append(failures, fmt.Errorf("record skipped gateway MCPs for %s: %w", inst.ID, err))
 			}
 		}
-		staleDirectMCP := hasStaleDirectMCP(inst.DeliveredDirectMcpTracked, inst.DeliveredDirectMcpEnvKeys, directSecretMCPEnvKeys(caps), !opts.MCPGateway && len(skippedGateway) > 0)
+		tracked := directMCPDeliveryTracked(inst)
+		staleDirectMCP := hasStaleDirectMCP(tracked, inst.DeliveredDirectMcpEnvKeys, directSecretMCPEnvKeys(caps), !opts.MCPGateway)
 		needRestart := res.RestartRequired || staleDirectMCP
 		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", needRestart,
-			"stale_direct_mcp", staleDirectMCP, "skipped_gateway_mcps", len(skippedGateway), "warnings", len(res.Warnings))
+			"stale_direct_mcp", staleDirectMCP, "direct_mcp_tracked", tracked, "skipped_gateway_mcps", len(skippedGateway), "warnings", len(res.Warnings))
 		restarted, err := c.handleCapabilityRestart(ctx, inst, needRestart)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("record capability restart state for %s: %w", inst.ID, err))
@@ -2466,12 +2474,20 @@ func sortedUniqueStrings(in []string) []string {
 	return slices.Compact(out)
 }
 
+// directMCPDeliveryTracked 报告实例当前的交付快照是否精确绑定到本次运行轮次（delivered_direct_mcp_run_op_id == environment_id_run_op_id）。
+// 升级前已运行（NULL）或回滚期间被旧版控制面重新启动（environment_id_run_op_id 已推进但 delivered_direct_mcp_run_op_id 未刷新）的实例均返回 false。
+func directMCPDeliveryTracked(inst sqlc.AgentInstance) bool {
+	return inst.DeliveredDirectMcpRunOpID.Valid && inst.EnvironmentIDRunOpID.Valid &&
+		inst.DeliveredDirectMcpRunOpID.String != "" &&
+		inst.DeliveredDirectMcpRunOpID.String == inst.EnvironmentIDRunOpID.String
+}
+
 // hasStaleDirectMCP 判定运行中实例是否可能残留旧直连 MCP 凭据：
-// - tracked == false 表示该实例在控制面升级到本版本前启动（交付历史未知），当旧版 Runtime 存在被跳过的 Gateway MCP 时需要一次性清理；
-// - tracked == true 时对比启动记录的密钥请求头元数据键集合，只要任意已下发键在当前快照中消失即判定为残留。
-func hasStaleDirectMCP(tracked bool, delivered, current []string, legacyHasSkippedGateway bool) bool {
+// - tracked == false 表示本次启动的交付历史未知（升级前已运行或回滚期间由旧控制面重启），对不会上报移除凭据的旧版 Runtime（legacyRuntime）需要一次性清理重启；
+// - tracked == true 时对比本次启动记录的密钥请求头元数据键集合，只要任意已下发键在当前快照中消失即判定为残留。
+func hasStaleDirectMCP(tracked bool, delivered, current []string, legacyRuntime bool) bool {
 	if !tracked {
-		return legacyHasSkippedGateway
+		return legacyRuntime
 	}
 	for _, key := range delivered {
 		if !slices.Contains(current, key) {

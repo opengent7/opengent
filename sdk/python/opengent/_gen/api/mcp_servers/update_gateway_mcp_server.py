@@ -1,0 +1,248 @@
+from http import HTTPStatus
+from typing import Any, Optional, Union, cast
+
+import httpx
+
+from ... import errors
+from ...client import AuthenticatedClient, Client
+from ...models.error_body import ErrorBody
+from ...models.mcp_server import McpServer
+from ...models.update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
+from ...types import UNSET, Response
+
+
+def _get_kwargs(
+    mcp_server: str,
+    *,
+    body: UpdateGatewayMcpServerRequest,
+    x_open_gent_tenant: str,
+
+) -> dict[str, Any]:
+    headers: dict[str, Any] = {}
+    headers["X-OpenGent-Tenant"] = x_open_gent_tenant
+
+
+
+    
+
+    
+
+    _kwargs: dict[str, Any] = {
+        "method": "patch",
+        "url": "/mcp-proxy/servers/{mcp_server}".format(mcp_server=mcp_server,),
+    }
+
+    _kwargs["json"] = body.to_dict()
+
+
+    headers["Content-Type"] = "application/json"
+
+    _kwargs["headers"] = headers
+    return _kwargs
+
+
+
+def _parse_response(*, client: Union[AuthenticatedClient, Client], response: httpx.Response) -> Optional[Union[ErrorBody, McpServer]]:
+    if response.status_code == 200:
+        response_200 = McpServer.from_dict(response.json())
+
+
+
+        return response_200
+
+    if response.status_code == 400:
+        response_400 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_400
+
+    if response.status_code == 401:
+        response_401 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_401
+
+    if response.status_code == 403:
+        response_403 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_403
+
+    if response.status_code == 404:
+        response_404 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_404
+
+    if client.raise_on_unexpected_status:
+        raise errors.UnexpectedStatus(response.status_code, response.content)
+    else:
+        return None
+
+
+def _build_response(*, client: Union[AuthenticatedClient, Client], response: httpx.Response) -> Response[Union[ErrorBody, McpServer]]:
+    return Response(
+        status_code=HTTPStatus(response.status_code),
+        content=response.content,
+        headers=response.headers,
+        parsed=_parse_response(client=client, response=response),
+    )
+
+
+def sync_detailed(
+    mcp_server: str,
+    *,
+    client: Union[AuthenticatedClient, Client],
+    body: UpdateGatewayMcpServerRequest,
+    x_open_gent_tenant: str,
+
+) -> Response[Union[ErrorBody, McpServer]]:
+    """ 更新或切换为经 Gateway 代理的远程 MCP Server
+
+     将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
+    专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
+    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+
+    Args:
+        mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        x_open_gent_tenant (str):  Example: acme.
+        body (UpdateGatewayMcpServerRequest):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Union[ErrorBody, McpServer]]
+     """
+
+
+    kwargs = _get_kwargs(
+        mcp_server=mcp_server,
+body=body,
+x_open_gent_tenant=x_open_gent_tenant,
+
+    )
+
+    response = client.get_httpx_client().request(
+        **kwargs,
+    )
+
+    return _build_response(client=client, response=response)
+
+def sync(
+    mcp_server: str,
+    *,
+    client: Union[AuthenticatedClient, Client],
+    body: UpdateGatewayMcpServerRequest,
+    x_open_gent_tenant: str,
+
+) -> Optional[Union[ErrorBody, McpServer]]:
+    """ 更新或切换为经 Gateway 代理的远程 MCP Server
+
+     将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
+    专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
+    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+
+    Args:
+        mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        x_open_gent_tenant (str):  Example: acme.
+        body (UpdateGatewayMcpServerRequest):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Union[ErrorBody, McpServer]
+     """
+
+
+    return sync_detailed(
+        mcp_server=mcp_server,
+client=client,
+body=body,
+x_open_gent_tenant=x_open_gent_tenant,
+
+    ).parsed
+
+async def asyncio_detailed(
+    mcp_server: str,
+    *,
+    client: Union[AuthenticatedClient, Client],
+    body: UpdateGatewayMcpServerRequest,
+    x_open_gent_tenant: str,
+
+) -> Response[Union[ErrorBody, McpServer]]:
+    """ 更新或切换为经 Gateway 代理的远程 MCP Server
+
+     将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
+    专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
+    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+
+    Args:
+        mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        x_open_gent_tenant (str):  Example: acme.
+        body (UpdateGatewayMcpServerRequest):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Union[ErrorBody, McpServer]]
+     """
+
+
+    kwargs = _get_kwargs(
+        mcp_server=mcp_server,
+body=body,
+x_open_gent_tenant=x_open_gent_tenant,
+
+    )
+
+    response = await client.get_async_httpx_client().request(
+        **kwargs
+    )
+
+    return _build_response(client=client, response=response)
+
+async def asyncio(
+    mcp_server: str,
+    *,
+    client: Union[AuthenticatedClient, Client],
+    body: UpdateGatewayMcpServerRequest,
+    x_open_gent_tenant: str,
+
+) -> Optional[Union[ErrorBody, McpServer]]:
+    """ 更新或切换为经 Gateway 代理的远程 MCP Server
+
+     将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
+    专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
+    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+
+    Args:
+        mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        x_open_gent_tenant (str):  Example: acme.
+        body (UpdateGatewayMcpServerRequest):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Union[ErrorBody, McpServer]
+     """
+
+
+    return (await asyncio_detailed(
+        mcp_server=mcp_server,
+client=client,
+body=body,
+x_open_gent_tenant=x_open_gent_tenant,
+
+    )).parsed
