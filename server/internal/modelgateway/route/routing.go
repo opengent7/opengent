@@ -72,12 +72,20 @@ func (s *State) failedWithScope(c Candidate, class modelgateway.ErrorClass, stat
 	if !class.Retryable() {
 		return Rest{}
 	}
+	s.rests.mu.Lock()
+	defer s.rests.mu.Unlock()
+	s.clearSlowStart(c)
+	return s.failedWithScopeLocked(c, class, status, retryAfter, modelScoped)
+}
+
+// failedWithScopeLocked writes a retryable cooldown under s.rests.mu (canonical lock order: rests.mu → sunk.mu / slowRuns.mu).
+func (s *State) failedWithScopeLocked(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration, modelScoped bool) Rest {
+	if !class.Retryable() {
+		return Rest{}
+	}
 	now := s.now()
 	who := c.Who()
 	key := who
-	s.clearSlowStart(c)
-	s.rests.mu.Lock()
-	defer s.rests.mu.Unlock()
 	if s.rests.m == nil {
 		s.rests.m, s.rests.failures = map[string]Rest{}, map[string]int{}
 	}

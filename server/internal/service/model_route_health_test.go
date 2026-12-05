@@ -2,14 +2,23 @@ package service
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/route"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pki"
 )
+
+func strValPtr(s string) *string { return &s }
 
 func TestResetCooldownInputValidation(t *testing.T) {
 	clk := clocktest.New(time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
@@ -21,23 +30,39 @@ func TestResetCooldownInputValidation(t *testing.T) {
 	}{
 		{
 			name: "account_id without provider_id or member_id",
-			in:   ResetRouteCooldownInput{AccountID: "mga_1"},
+			in:   ResetRouteCooldownInput{AccountID: strValPtr("mga_1")},
 		},
 		{
 			name: "invalid protocol",
-			in:   ResetRouteCooldownInput{Protocol: "bogus"},
+			in:   ResetRouteCooldownInput{Protocol: strValPtr("bogus")},
+		},
+		{
+			name: "blank member_id must not widen reset",
+			in:   ResetRouteCooldownInput{MemberID: strValPtr("   ")},
+		},
+		{
+			name: "blank provider_id must not widen reset",
+			in:   ResetRouteCooldownInput{ProviderID: strValPtr("")},
+		},
+		{
+			name: "blank expected_revision_id rejected",
+			in:   ResetRouteCooldownInput{ExpectedRevisionID: strValPtr("  ")},
+		},
+		{
+			name: "drain_only combined with whitespace-only member_id",
+			in:   ResetRouteCooldownInput{DrainOnly: true, MemberID: strValPtr("   ")},
 		},
 		{
 			name: "drain_only combined with provider_id",
-			in:   ResetRouteCooldownInput{DrainOnly: true, ProviderID: "mgw_1"},
+			in:   ResetRouteCooldownInput{DrainOnly: true, ProviderID: strValPtr("mgw_1")},
 		},
 		{
 			name: "drain_only combined with member_id",
-			in:   ResetRouteCooldownInput{DrainOnly: true, MemberID: "m_1"},
+			in:   ResetRouteCooldownInput{DrainOnly: true, MemberID: strValPtr("m_1")},
 		},
 		{
 			name: "drain_only combined with protocol",
-			in:   ResetRouteCooldownInput{DrainOnly: true, Protocol: "chat"},
+			in:   ResetRouteCooldownInput{DrainOnly: true, Protocol: strValPtr("chat")},
 		},
 	}
 	for _, tc := range cases {
@@ -77,11 +102,13 @@ func TestReconcileBatchedDrainActive(t *testing.T) {
 type fakeHealthBatchClient struct {
 	healthCalls int
 	resetCalls  int
+	healthReqs  []gateway.RouteHealthRequest
 	resetReqs   []gateway.RouteResetCooldownRequest
 }
 
 func (f *fakeHealthBatchClient) RouteGroupHealth(_ context.Context, req gateway.RouteHealthRequest) (gateway.RouteHealthResponse, error) {
 	f.healthCalls++
+	f.healthReqs = append(f.healthReqs, req)
 	out := make([]gateway.RouteHealthCandidateResult, len(req.Candidates))
 	return gateway.RouteHealthResponse{
 		Candidates:     out,
@@ -100,33 +127,102 @@ func (f *fakeHealthBatchClient) ResetRouteGroupCooldown(_ context.Context, req g
 	}, nil
 }
 
-func TestFetchAndDispatchBatchingOver2000Candidates(t *testing.T) {
+func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 	client := &fakeHealthBatchClient{}
 	s := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).WithHealthClient(client)
 
-	cands := make([]gateway.RouteHealthCandidateQuery, maxRouteHealthBatchSize+5)
-	targets := make([]gateway.RouteResetCooldownTarget, maxRouteHealthBatchSize+5)
+	// 20 members x 100 accounts = 2,000 candidates with max-length 256-rune multibyte model IDs (~2.3+ MB if unsplit).
+	longModel := strings.Repeat("模", 256)
+	cands := make([]gateway.RouteHealthCandidateQuery, 2000)
+	targets := make([]gateway.RouteResetCooldownTarget, 2000)
 	for i := range cands {
-		cands[i] = gateway.RouteHealthCandidateQuery{SnapshotIndex: i, Usable: true, ProviderID: "mgw_p", AccountID: "acct"}
-		targets[i] = gateway.RouteResetCooldownTarget{ProviderID: "mgw_p", AccountID: "acct"}
+		cands[i] = gateway.RouteHealthCandidateQuery{
+			SnapshotIndex: i / 100, Usable: true,
+			ProviderID: "mgw_01JXYZPROVIDER0000000001", AccountID: "mga_01JXYZACCOUNT00000000001",
+			BackendModel: longModel, Protocol: "anthropic",
+		}
+		targets[i] = gateway.RouteResetCooldownTarget{
+			ProviderID: "mgw_01JXYZPROVIDER0000000001", AccountID: "mga_01JXYZACCOUNT00000000001",
+			BackendModel: longModel, Protocol: "anthropic",
+		}
 	}
 
-	snaps, drainKey, _, ok := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
-	if !ok || len(snaps) != len(cands) || client.healthCalls != 2 || drainKey != "2001|mgw_last/acct_last" {
-		t.Fatalf("batched health mismatch: ok=%v len=%d calls=%d key=%q", ok, len(snaps), client.healthCalls, drainKey)
+	snaps, drainKey, _, batches, ok := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
+	if !ok || len(snaps) != len(cands) || batches < 2 || client.healthCalls != batches || drainKey != "2001|mgw_last/acct_last" {
+		t.Fatalf("byte-bounded health batching mismatch: ok=%v len=%d batches=%d calls=%d key=%q", ok, len(snaps), batches, client.healthCalls, drainKey)
+	}
+	const gatewayMaxBody = 2 << 20
+	for i, req := range client.healthReqs {
+		raw, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(raw) >= gatewayMaxBody {
+			t.Fatalf("health batch %d encoded size %d exceeds 2 MiB Gateway limit", i, len(raw))
+		}
 	}
 
 	res, err := s.dispatchResetCooldown(context.Background(), "tnt_1", "mrr_1", "usr_1", "aud_1", targets, true)
 	if err != nil {
 		t.Fatalf("dispatchResetCooldown error: %v", err)
 	}
-	if client.resetCalls != 2 || res.ClearedCooldowns != 2 || !res.DrainReset {
-		t.Fatalf("batched reset mismatch: calls=%d res=%+v", client.resetCalls, res)
+	if client.resetCalls < 2 || int(res.ClearedCooldowns) != client.resetCalls || !res.DrainReset {
+		t.Fatalf("byte-bounded reset batching mismatch: calls=%d res=%+v", client.resetCalls, res)
 	}
-	if !client.resetReqs[0].ResetDrain || client.resetReqs[1].ResetDrain {
-		t.Fatalf("ResetDrain must only be true on first chunk: %v, %v", client.resetReqs[0].ResetDrain, client.resetReqs[1].ResetDrain)
+	for i, req := range client.resetReqs {
+		raw, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(raw) >= gatewayMaxBody {
+			t.Fatalf("reset batch %d encoded size %d exceeds 2 MiB Gateway limit", i, len(raw))
+		}
+		if i == 0 && !req.ResetDrain {
+			t.Fatal("first reset batch must carry ResetDrain=true")
+		}
+		if i > 0 && req.ResetDrain {
+			t.Fatalf("subsequent reset batch %d must carry ResetDrain=false", i)
+		}
+		if req.ActorUserID != "usr_1" || req.CorrelationID != "aud_1" {
+			t.Fatalf("ActorUserID/CorrelationID missing on batch %d: %+v", i, req)
+		}
 	}
-	if client.resetReqs[0].ActorUserID != "usr_1" || client.resetReqs[0].CorrelationID != "aud_1" {
-		t.Fatalf("ActorUserID/CorrelationID missing: %+v", client.resetReqs[0])
+
+	// End-to-end verification through the REAL Gateway mTLS HTTP decoder (2 MiB MaxBytesReader) with 2,000 multibyte 256-rune model IDs.
+	ca, _, _, err := pki.GenerateCA("opengent-test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpCert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvCert, err := ca.IssueServer([]string{"credentials.test"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := &gateway.CredentialProxy{
+		ModelGateway: &gateway.ModelGateway{
+			Registry: route.NewRegistry(route.Options{}),
+		},
+	}
+	srv := httptest.NewUnstartedServer(proxy)
+	srv.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{srvCert},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    ca.Pool(),
+	}
+	srv.StartTLS()
+	defer srv.Close()
+
+	realClient := gateway.NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+	realSvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).WithHealthClient(realClient)
+	realSnaps, _, _, realBatches, realOK := realSvc.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
+	if !realOK || len(realSnaps) != len(cands) || realBatches < 2 {
+		t.Fatalf("real Gateway mTLS multibyte health failed: ok=%v len=%d batches=%d", realOK, len(realSnaps), realBatches)
+	}
+	if _, err := realSvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrr_1", "usr_1", "aud_1", targets, true); err != nil {
+		t.Fatalf("real Gateway mTLS multibyte reset failed: %v", err)
 	}
 }

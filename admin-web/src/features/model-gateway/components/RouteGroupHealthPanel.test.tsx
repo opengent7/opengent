@@ -1,3 +1,4 @@
+import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -147,13 +148,14 @@ describe("RouteGroupHealthPanel", () => {
     expect(within(panel).getAllByText(/410 ms/).length).toBeGreaterThanOrEqual(1);
     expect(within(panel).getAllByText(/64\.2 tok\/s/).length).toBeGreaterThanOrEqual(1);
 
-    // Per-account reset sends exact member_id + provider_id + backend_model + protocol + account_id (P1-3)
+    // Per-account reset sends exact expected_revision_id + member_id + provider_id + backend_model + protocol + account_id (P1-3)
     const alphaRow = within(panel).getByText("key-alpha").closest("tr")!;
     await user.click(within(alphaRow).getByRole("button", { name: "重置冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       path: { route_group: "mrg_health" },
       body: {
+        expected_revision_id: "mrr_2",
         member_id: "mrm_1",
         provider_id: "mgw_a",
         backend_model: "claude-sonnet-5",
@@ -162,12 +164,13 @@ describe("RouteGroupHealthPanel", () => {
       },
     });
 
-    // Per-member reset sends exact member_id + provider_id + backend_model + protocol (P1-3)
+    // Per-member reset sends exact expected_revision_id + member_id + provider_id + backend_model + protocol (P1-3)
     await user.click(within(panel).getByRole("button", { name: "重置成员冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       path: { route_group: "mrg_health" },
       body: {
+        expected_revision_id: "mrr_2",
         member_id: "mrm_1",
         provider_id: "mgw_a",
         backend_model: "claude-sonnet-5",
@@ -175,21 +178,39 @@ describe("RouteGroupHealthPanel", () => {
       },
     });
 
-    // Group-wide reset sends empty body
+    // Group-wide reset sends displayed expected_revision_id precondition
     await user.click(within(panel).getByRole("button", { name: "重置全部冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(3));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       path: { route_group: "mrg_health" },
-      body: {},
+      body: { expected_revision_id: "mrr_2" },
     });
 
-    // Drain cursor reset sends reset_drain: true AND drain_only: true so cooldowns stay intact (P1-2)
+    // Drain cursor reset sends expected_revision_id + reset_drain: true + drain_only: true so cooldowns stay intact (P1-2)
     await user.click(within(panel).getByRole("button", { name: "重置 Drain 游标" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(4));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       path: { route_group: "mrg_health" },
-      body: { reset_drain: true, drain_only: true },
+      body: { expected_revision_id: "mrr_2", reset_drain: true, drain_only: true },
     });
+  });
+
+  it("refreshes health view automatically when reset returns 409 CONFLICT (stale revision)", async () => {
+    const user = userEvent.setup();
+    const { getHealth, resetCooldown } = renderPanel(LIVE_HEALTH);
+    resetCooldown.mockRejectedValueOnce(
+      new OpenGentApiError(409, "CONFLICT", "published revision changed", {
+        expected_revision_id: "mrr_2",
+        current_revision_id: "mrr_3",
+      }),
+    );
+
+    const panel = await screen.findByTestId("route-group-health-panel");
+    expect(getHealth).toHaveBeenCalledTimes(1);
+    await user.click(within(panel).getByRole("button", { name: "重置全部冷却" }));
+
+    await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("alert")).toHaveTextContent("路由组已发布新版本");
   });
 
   it("renders degraded partial-protocol account, unmetered RPM, and clock-skew-immune countdown (P2-10/P2-13/P2-14)", async () => {
@@ -239,7 +260,7 @@ describe("RouteGroupHealthPanel", () => {
     expect(within(panel).getByText("RPM 不限（未计量）")).toBeInTheDocument();
   });
 
-  it("shows offline banner and disables reset controls when Gateway is unreachable", async () => {
+  it("shows offline banner, hides misleading Ready/RPM-unlimited labels, and disables reset controls when Gateway is unreachable", async () => {
     renderPanel({
       ...LIVE_HEALTH,
       gateway_reachable: false,
@@ -251,6 +272,10 @@ describe("RouteGroupHealthPanel", () => {
             {
               ...LIVE_HEALTH.members[0]!.accounts[0]!,
               status: "unknown",
+              inflight: 0,
+              max_concurrency: 0,
+              recent_rpm: undefined,
+              max_rpm: 25,
               cooldown: undefined,
               sunk: false,
               slow_starts: 0,
@@ -260,9 +285,13 @@ describe("RouteGroupHealthPanel", () => {
       ],
     });
 
-    await screen.findByTestId("route-group-health-panel");
+    const panel = await screen.findByTestId("route-group-health-panel");
     expect(screen.getByRole("alert")).toHaveTextContent("当前无法连接 Gateway 运行态端点");
     expect(screen.getByRole("button", { name: "重置全部冷却" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "重置 Drain 游标" })).toBeDisabled();
+    expect(within(panel).queryByText("正常可调度")).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/RPM 不限/)).not.toBeInTheDocument();
+    expect(within(panel).getAllByText("暂不可用").length).toBeGreaterThanOrEqual(2);
+    expect(within(panel).getByText("RPM 上限 25（实时未知）")).toBeInTheDocument();
   });
 });

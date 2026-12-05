@@ -634,6 +634,7 @@
       "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时不能轮换。"
     },
     "routeHealth": {
+      "CONFLICT": "路由组已发布新版本，已自动刷新运行态，请确认后重试。",
       "INVALID_STATE": "该路由组尚未发布，暂不能重置运行态冷却。",
       "NOT_FOUND": "未找到匹配的路由成员或账户，请刷新页面后重试。",
       "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时不能重置冷却。"
@@ -1202,6 +1203,7 @@
       "provider_missing": "所引用的供应商连接已不存在",
       "catalog_disabled": "对应的模型目录条目已停用或已移除",
       "plugin_disabled": "所属模型网关插件已停用",
+      "project_scope_mismatch": "所引用供应商的项目可见范围与该路由组无交集",
       "route_group_disabled": "路由组当前处于停用状态"
     },
     "cooldownScope": {
@@ -1227,6 +1229,10 @@
     "loadRpm": "RPM {rpm}/{max}",
     "loadRpmUnlimited": "RPM 不限（未计量）",
     "loadTokens": "衰减 {tokens} tok",
+    "loadUnknown": "实时负载未知",
+    "limitConcConfigured": "并发上限 {max}（实时未知）",
+    "limitRpmConfigured": "RPM 上限 {max}（实时未知）",
+    "unavailable": "暂不可用",
     "ttftValue": "TTFT {ms} ms",
     "tpsValue": "{tps} tok/s",
     "noSpeed": "暂无测速",

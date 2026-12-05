@@ -634,6 +634,7 @@
       "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; rotation is not possible right now."
     },
     "routeHealth": {
+      "CONFLICT": "A newer revision was published. The health view has been refreshed — review and retry.",
       "INVALID_STATE": "This route group has not been published yet and has no active cooldowns to reset.",
       "NOT_FOUND": "No matching route member or account was found. Refresh the page and try again.",
       "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; cooldown reset is not possible right now."
@@ -1202,6 +1203,7 @@
       "provider_missing": "Referenced provider connection no longer exists",
       "catalog_disabled": "Catalog entry is disabled or removed",
       "plugin_disabled": "Model gateway plugin is disabled",
+      "project_scope_mismatch": "Referenced provider has no project scope overlap with this route group",
       "route_group_disabled": "Route group is currently disabled"
     },
     "cooldownScope": {
@@ -1227,6 +1229,10 @@
     "loadRpm": "RPM {rpm}/{max}",
     "loadRpmUnlimited": "RPM unlimited (unmetered)",
     "loadTokens": "Decayed {tokens} tok",
+    "loadUnknown": "Live load unknown",
+    "limitConcConfigured": "Concurrency cap {max} (live unknown)",
+    "limitRpmConfigured": "RPM cap {max} (live unknown)",
+    "unavailable": "Unavailable",
     "ttftValue": "TTFT {ms} ms",
     "tpsValue": "{tps} tok/s",
     "noSpeed": "No samples",

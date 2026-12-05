@@ -151,8 +151,8 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.lanes.mu.Unlock()
 
-	// 3. 近 60 秒已发往上游的 RPM 计数（只读统计，不含未来预约时间戳 at > now，不修改切片）
-	cutoff := now.Add(-rpmSpan)
+	// 3. 近 60 秒（精确 rpmWindow）已发往上游的 RPM 计数（只读统计，不含未来预约时间戳 at > now，不修改切片）
+	cutoff := now.Add(-rpmWindow)
 	s.rpms.mu.Lock()
 	if s.rpms.m != nil {
 		for i, sp := range specs {
@@ -319,7 +319,7 @@ func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, now time.Ti
 
 // ResetCooldowns 清除给定目标集合在租户 State 中的冷却（账户级、对应模型级与外部连接协议级）、沉底记录与慢启动计数；
 // resetDrain 为 true 且 group 非空时同时清除该发布版本的 drain 游标。
-// 清理 rests 与 sunk 时沿用 failedWithScope 的锁顺序（rests.mu → sunk.mu）保持原子性，避免与并发 429 交错留下无沉底的冷却状态（D-125）。
+// 遵循 rests.mu → sunk.mu / slowRuns.mu 固定锁序保持原子性，避免与并发 429 或第二次慢启动升级交错留下残留冷却或缺失沉底（D-125）。
 func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain bool) ResetResult {
 	var res ResetResult
 	if s == nil {
@@ -327,7 +327,7 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 	}
 	now := s.now()
 
-	// 1 & 2. 原子清除冷却、连续失败计数与限流沉底（遵循 rests.mu → sunk.mu 锁顺序，与 failedWithScope 一致）
+	// 1, 2 & 3. 原子清除冷却、连续失败计数、限流沉底与连续慢启动计数（遵循 rests.mu → sunk.mu / slowRuns.mu 锁序）
 	if len(targets) > 0 {
 		s.rests.mu.Lock()
 		if s.rests.m != nil {
@@ -371,9 +371,7 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 			}
 		}
 		s.sunk.mu.Unlock()
-		s.rests.mu.Unlock()
 
-		// 3. 清除连续慢启动计数
 		s.slowRuns.mu.Lock()
 		if s.slowRuns.m != nil {
 			for _, t := range targets {
@@ -388,6 +386,7 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 			}
 		}
 		s.slowRuns.mu.Unlock()
+		s.rests.mu.Unlock()
 	}
 
 	// 4. 可选重置 drain 游标

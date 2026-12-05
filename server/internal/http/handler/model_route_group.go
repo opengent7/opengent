@@ -155,13 +155,14 @@ func (a *API) ResetModelRouteGroupCooldown(ctx context.Context, req gen.ResetMod
 	var in service.ResetRouteCooldownInput
 	if req.Body != nil {
 		in = service.ResetRouteCooldownInput{
-			MemberID:     deref(req.Body.MemberId),
-			ProviderID:   deref(req.Body.ProviderId),
-			AccountID:    deref(req.Body.AccountId),
-			BackendModel: deref(req.Body.BackendModel),
-			Protocol:     deref(strPtr(req.Body.Protocol)),
-			ResetDrain:   deref(req.Body.ResetDrain),
-			DrainOnly:    deref(req.Body.DrainOnly),
+			ExpectedRevisionID: req.Body.ExpectedRevisionId,
+			MemberID:           req.Body.MemberId,
+			ProviderID:         req.Body.ProviderId,
+			AccountID:          req.Body.AccountId,
+			BackendModel:       req.Body.BackendModel,
+			Protocol:           strPtr(req.Body.Protocol),
+			ResetDrain:         deref(req.Body.ResetDrain),
+			DrainOnly:          deref(req.Body.DrainOnly),
 		}
 	}
 	res, err := a.ModelRouteGroups.ResetCooldown(ctx, req.RouteGroup, in)

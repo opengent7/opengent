@@ -294,19 +294,63 @@ func TestSnapshotPartialCooldownDrainStabilityUnlimitedInflightAndFutureRPM(t *t
 		t.Fatal("unlimited lane leaked in map after all releases")
 	}
 
-	// 4. P2-14: RecentRPM excludes future reserved timestamps (at > now).
+	// 4. P2-14 & P3-14: RecentRPM uses exact 60s rpmWindow and excludes future reserved timestamps (at > now).
 	s.rpms.mu.Lock()
 	s.rpms.m = map[string][]time.Time{
 		unlim.Who(): {
-			clk.Now().Add(-70 * time.Second), // expired (< cutoff)
-			clk.Now().Add(-10 * time.Second), // sent
-			clk.Now(),                        // sent right now
-			clk.Now().Add(15 * time.Second),  // future reservation waiting in queue
+			clk.Now().Add(-60500 * time.Millisecond), // 60.5s old (> 60s rpmWindow, must be excluded)
+			clk.Now().Add(-59500 * time.Millisecond), // 59.5s old (within 60s rpmWindow)
+			clk.Now().Add(-10 * time.Second),         // sent
+			clk.Now(),                                // sent right now
+			clk.Now().Add(15 * time.Second),          // future reservation waiting in queue
 		},
 	}
 	s.rpms.mu.Unlock()
 	rpmSnap := s.SnapshotCandidates("mrr_u", StrategyOrder, uSpecs)
-	if rpmSnap[0].RecentRPM != 2 {
-		t.Fatalf("RecentRPM = %d, want 2 (must exclude expired and future reservations)", rpmSnap[0].RecentRPM)
+	if rpmSnap[0].RecentRPM != 3 {
+		t.Fatalf("RecentRPM = %d, want 3 (exact 60s rpmWindow, excluding 60.5s old and future reservations)", rpmSnap[0].RecentRPM)
+	}
+}
+
+func TestResetCooldownAtomicWithSecondSlowStartPromotion(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)}
+	reg := NewRegistry(Options{Clock: clk})
+	s := reg.Tenant("tnt_slow_atomic")
+
+	c := Candidate{Member: 0, ProviderID: "mgw_s", AccountID: "mga_s", BackendModel: "claude-sonnet", Protocol: wire.Anthropic}
+	specs := []CandidateHealthSpec{{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_s", AccountID: "mga_s", BackendModel: "claude-sonnet", Protocol: wire.Anthropic}}
+	targets := []ResetTarget{{ProviderID: "mgw_s", AccountID: "mga_s", BackendModel: "claude-sonnet", Protocol: wire.Anthropic}}
+
+	// First slow start leaves streak=1 and no cooldown.
+	s.recordSlowStart(c)
+
+	// Deterministic interleaving: pause right after streak deletion and before cooldown install inside recordSlowStart,
+	// start ResetCooldowns concurrently, and verify ResetCooldowns MUST block on rests.mu until promotion finishes
+	// and then clear the installed cooldown (so neither serial order can leave a surviving cooldown with 0 cleared).
+	resetStarted := make(chan struct{})
+	resetDone := make(chan ResetResult, 1)
+	s.onSlowStartPromote = func() {
+		go func() {
+			close(resetStarted)
+			resetDone <- s.ResetCooldowns("mrr_slow", targets, false)
+		}()
+		<-resetStarted
+		// Give the concurrent ResetCooldowns goroutine time to attempt acquiring rests.mu.
+		time.Sleep(15 * time.Millisecond)
+		select {
+		case res := <-resetDone:
+			t.Errorf("ResetCooldowns completed mid-promotion without waiting for rests.mu: %+v", res)
+		default:
+		}
+	}
+
+	s.recordSlowStart(c)
+	res := <-resetDone
+	if res.ClearedCooldowns != 1 {
+		t.Fatalf("ResetCooldowns after atomic promotion = %+v, want ClearedCooldowns=1", res)
+	}
+	after := s.SnapshotCandidates("mrr_slow", StrategyOrder, specs)
+	if after[0].Cooldown != nil || after[0].SlowStarts != 0 {
+		t.Fatalf("after atomic slow-start/reset, expected clean candidate, got %+v", after[0])
 	}
 }

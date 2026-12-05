@@ -301,4 +301,80 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       }),
     });
   });
+
+  it("clears draft API key on Models-URL-first origin change, clear-and-replace, and multi-origin fallback exposure (P1-1)", async () => {
+    const user = userEvent.setup();
+    setup();
+    await screen.findByTestId("provider-preset-picker");
+
+    // 1. Fresh editor: fill Models URL BEFORE any protocol URL, enter dummy key, then replace Models URL with another origin
+    await user.click(screen.getByRole("button", { name: /更多端点/ }));
+    const modelsInput = screen.getByLabelText("模型列表地址");
+    await user.type(modelsInput, "https://alpha.example.com/v1/models");
+    const keyInput = screen.getByLabelText("API Key 1");
+    await user.type(keyInput, "sk-models-first-dummy");
+    expect(keyInput).toHaveValue("sk-models-first-dummy");
+
+    await user.clear(modelsInput);
+    await user.type(modelsInput, "https://beta.example.com/v1/models");
+    expect(keyInput).toHaveValue("");
+
+    // 2. Multiple configured origins: Chat on gamma.example + Models URL on beta.example -> enter dummy key -> clear Models URL exposing fallback -> key cleared
+    const baseUrlInput = screen.getByLabelText("Base URL");
+    await user.type(baseUrlInput, "https://gamma.example.com/v1");
+    await user.type(keyInput, "sk-multi-origin-dummy");
+    expect(keyInput).toHaveValue("sk-multi-origin-dummy");
+
+    await user.clear(modelsInput);
+    expect(keyInput).toHaveValue("");
+  });
+
+  it("drops stale fetchUpstreamModels success and error responses after switching protocol tabs (P2-5)", async () => {
+    const user = userEvent.setup();
+    let resolveChatFetch!: (val: {
+      items: { id: string; display_name?: string }[];
+      truncated: boolean;
+      checked_at: string;
+    }) => void;
+    let rejectAnthFetch!: (err: Error) => void;
+    let callCount = 0;
+    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockImplementation(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise((resolve) => {
+          resolveChatFetch = resolve;
+        });
+      }
+      return new Promise((_, reject) => {
+        rejectAnthFetch = reject;
+      });
+    });
+    setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    // OpenRouter configures both Chat and Anthropic tabs independently
+    await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+
+    // Switch to Anthropic protocol tab while Chat fetch is still pending
+    await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
+
+    // Late Chat success must be ignored
+    resolveChatFetch({
+      items: [{ id: "chat-only-stale-model" }],
+      truncated: false,
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("chat-only-stale-model")).not.toBeInTheDocument();
+    });
+
+    // Start fetch on Anthropic tab, switch back to Chat tab, then reject Anthropic fetch -> no error alert shown on Chat tab
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await user.click(screen.getByRole("button", { name: "OpenAI 兼容" }));
+    rejectAnthFetch(new Error("stale anthropic failure"));
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
 });

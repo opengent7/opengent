@@ -1470,12 +1470,60 @@ export async function mockModelGateway(
         });
       }
       const b = body();
+      const badArg = (field: string) =>
+        json(400, {
+          error: {
+            code: "INVALID_ARGUMENT",
+            message: `invalid ${field}`,
+            details: { field },
+            request_id: "req_test",
+          },
+        });
+      const optFilter = (key: string): { present: boolean; value: string } | "blank" => {
+        if (!(key in b) || b[key] === undefined) return { present: false, value: "" };
+        if (typeof b[key] !== "string" || !b[key].trim()) return "blank";
+        return { present: true, value: b[key].trim() };
+      };
+      const expectedRev = optFilter("expected_revision_id");
+      const memberF = optFilter("member_id");
+      const acctF = optFilter("account_id");
+      const provF = optFilter("provider_id");
+      const modelF = optFilter("backend_model");
+      const protoF = optFilter("protocol");
+      if (
+        expectedRev === "blank" ||
+        memberF === "blank" ||
+        acctF === "blank" ||
+        provF === "blank" ||
+        modelF === "blank" ||
+        protoF === "blank"
+      ) {
+        return badArg("filter");
+      }
       const drainOnly = Boolean(b.drain_only);
-      const memberFilter = typeof b.member_id === "string" ? b.member_id : "";
-      const acctFilter = typeof b.account_id === "string" ? b.account_id : "";
-      const provFilter = typeof b.provider_id === "string" ? b.provider_id : "";
-      const modelFilter = typeof b.backend_model === "string" ? b.backend_model : "";
-      const protoFilter = typeof b.protocol === "string" ? b.protocol : "";
+      const hasFilter =
+        memberF.present || acctF.present || provF.present || modelF.present || protoF.present;
+      if (drainOnly && hasFilter) {
+        return badArg("drain_only");
+      }
+      if (!drainOnly && acctF.present && !provF.present && !memberF.present) {
+        return badArg("provider_id");
+      }
+      if (expectedRev.present && expectedRev.value !== rev.id) {
+        return json(409, {
+          error: {
+            code: "CONFLICT",
+            message: "published revision changed",
+            details: { expected_revision_id: expectedRev.value, current_revision_id: rev.id },
+            request_id: "req_test",
+          },
+        });
+      }
+      const memberFilter = memberF.value;
+      const acctFilter = acctF.value;
+      const provFilter = provF.value;
+      const modelFilter = modelF.value;
+      const protoFilter = protoF.value;
       let cleared = 0;
       let clearedSunk = 0;
       if (!drainOnly) {

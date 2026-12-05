@@ -127,17 +127,20 @@ def sync_detailed(
     """ 重置路由组成员或账户的运行态冷却
 
      租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-    可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-    筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+    可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol`
+    缩小清理范围（已提供的筛选字段不可为空白）；
+    筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+    可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+    写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
     未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当
-            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
+            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 防止在并发发布新版本时误清其他版本。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -174,17 +177,20 @@ def sync(
     """ 重置路由组成员或账户的运行态冷却
 
      租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-    可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-    筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+    可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol`
+    缩小清理范围（已提供的筛选字段不可为空白）；
+    筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+    可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+    写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
     未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当
-            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
+            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 防止在并发发布新版本时误清其他版本。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -216,17 +222,20 @@ async def asyncio_detailed(
     """ 重置路由组成员或账户的运行态冷却
 
      租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-    可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-    筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+    可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol`
+    缩小清理范围（已提供的筛选字段不可为空白）；
+    筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+    可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+    写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
     未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当
-            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
+            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 防止在并发发布新版本时误清其他版本。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -263,17 +272,20 @@ async def asyncio(
     """ 重置路由组成员或账户的运行态冷却
 
      租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-    可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-    筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+    可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol`
+    缩小清理范围（已提供的筛选字段不可为空白）；
+    筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+    可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+    写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
     未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当
-            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
+            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 防止在并发发布新版本时误清其他版本。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

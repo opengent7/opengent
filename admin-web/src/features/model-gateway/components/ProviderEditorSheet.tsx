@@ -173,6 +173,30 @@ function urlOrigin(raw: string): string | null {
   }
 }
 
+type DraftUrls = {
+  chat: string;
+  responses: string;
+  anthropic: string;
+  models: string;
+};
+
+function effectiveDestinationOrigins(urls: DraftUrls): Set<string> {
+  const out = new Set<string>();
+  for (const raw of [urls.chat, urls.responses, urls.anthropic, urls.models]) {
+    const origin = urlOrigin(raw);
+    if (origin) out.add(origin);
+  }
+  return out;
+}
+
+function originSetsEqual(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const v of a) {
+    if (!b.has(v)) return false;
+  }
+  return true;
+}
+
 export function ProviderEditorSheet({
   tenant,
   initial,
@@ -357,22 +381,36 @@ function NativeProviderEditor({
         ? responsesBaseUrl
         : anthropicBaseUrl;
 
-  // Monotonic context epoch to drop stale async fetch/detect responses after preset or endpoint switches (D-125).
+  // Monotonic context epoch to drop stale async fetch/detect responses after preset, tab, or endpoint switches (D-125).
   const contextEpochRef = useRef(0);
-  // Last destination origin in create mode so switching providers/endpoints clears unsaved API keys (D-125).
-  const lastDestinationOriginRef = useRef<string | null>(
-    urlOrigin(
-      initUrls.chat ||
-        initUrls.responses ||
-        initUrls.anthropic ||
-        duplicateFrom?.modelsUrl ||
-        initial?.models_url ||
-        "",
-    ),
-  );
+  // Destination origins & preset/plan bound to unsaved draft API keys in create mode (D-125).
+  const keyBoundOriginsRef = useRef<Set<string> | null>(null);
+  const keyBoundPresetPlanRef = useRef<string | null>(null);
+
+  const currentDraftUrls = (): DraftUrls => ({
+    chat: chatBaseUrl,
+    responses: responsesBaseUrl,
+    anthropic: anthropicBaseUrl,
+    models: modelsUrl,
+  });
+
+  const bindDraftKeyDestinations = (
+    urls: DraftUrls,
+    presetId: string | null,
+    regionId: string | null,
+  ) => {
+    if (editing) return;
+    const origins = effectiveDestinationOrigins(urls);
+    if (origins.size > 0) {
+      keyBoundOriginsRef.current = origins;
+    }
+    keyBoundPresetPlanRef.current = presetId ? `${presetId}:${regionId ?? ""}` : null;
+  };
 
   const clearDraftKeysIfPresent = () => {
     if (editing) return;
+    keyBoundOriginsRef.current = null;
+    keyBoundPresetPlanRef.current = null;
     if (!draftAccounts.some((a) => a.apiKey.trim() !== "")) return;
     setDraftAccounts((prev) => prev.map((a) => (a.apiKey ? { ...a, apiKey: "" } : a)));
     toast.add({
@@ -381,21 +419,64 @@ function NativeProviderEditor({
     });
   };
 
-  const setProtocolUrl = (proto: Protocol, val: string) => {
+  const reconcileDraftKeysForUrls = (
+    nextUrls: DraftUrls,
+    opts?: { nextPresetPlan?: string | null; presetOrPlanSwitched?: boolean },
+  ) => {
+    if (editing) return;
+    if (!draftAccounts.some((a) => a.apiKey.trim() !== "")) {
+      keyBoundOriginsRef.current = null;
+      keyBoundPresetPlanRef.current = null;
+      return;
+    }
+    const nextOrigins = effectiveDestinationOrigins(nextUrls);
+    const boundOrigins = keyBoundOriginsRef.current;
+    const planChanged =
+      opts?.presetOrPlanSwitched === true &&
+      opts.nextPresetPlan !== undefined &&
+      keyBoundPresetPlanRef.current !== null &&
+      opts.nextPresetPlan !== keyBoundPresetPlanRef.current;
+    const originsChanged =
+      boundOrigins !== null && nextOrigins.size > 0 && !originSetsEqual(nextOrigins, boundOrigins);
+    if (planChanged || originsChanged) {
+      clearDraftKeysIfPresent();
+      return;
+    }
+    // If key was typed while all URLs were empty and a preset is now applied, bind it to that preset.
+    if (boundOrigins === null && opts?.nextPresetPlan !== undefined && nextOrigins.size > 0) {
+      keyBoundOriginsRef.current = nextOrigins;
+      keyBoundPresetPlanRef.current = opts.nextPresetPlan;
+    }
+  };
+
+  const invalidateAsyncProbes = () => {
     contextEpochRef.current += 1;
+    detectMutation.reset();
+    fetchModelsMutation.reset();
+  };
+
+  const handleUrlInputBlur = () => {
+    if (editing) return;
+    if (draftAccounts.some((a) => a.apiKey.trim() !== "") && keyBoundOriginsRef.current === null) {
+      bindDraftKeyDestinations(currentDraftUrls(), selectedPresetId, selectedRegionId);
+    }
+  };
+
+  const setProtocolUrl = (proto: Protocol, val: string) => {
+    invalidateAsyncProbes();
     setUrlsTouched(true);
     if (selectedPresetId) {
       setSelectedPresetId(null);
       setSelectedRegionId(null);
       setPresetUpstreamProvider(undefined);
     }
-    const nextOrig = urlOrigin(val);
-    if (!editing && nextOrig) {
-      if (lastDestinationOriginRef.current && nextOrig !== lastDestinationOriginRef.current) {
-        clearDraftKeysIfPresent();
-      }
-      lastDestinationOriginRef.current = nextOrig;
-    }
+    const nextUrls: DraftUrls = {
+      chat: proto === "chat" ? val : chatBaseUrl,
+      responses: proto === "responses" ? val : responsesBaseUrl,
+      anthropic: proto === "anthropic" ? val : anthropicBaseUrl,
+      models: modelsUrl,
+    };
+    reconcileDraftKeysForUrls(nextUrls);
     if (proto === "chat") setChatBaseUrl(val);
     else if (proto === "responses") setResponsesBaseUrl(val);
     else setAnthropicBaseUrl(val);
@@ -419,26 +500,18 @@ function NativeProviderEditor({
       ? (region.recommended_models ?? [])
       : (preset.recommended_models ?? []);
 
-    const hadDestination = Boolean(
-      lastDestinationOriginRef.current ||
-      chatBaseUrl.trim() ||
-      responsesBaseUrl.trim() ||
-      anthropicBaseUrl.trim() ||
-      modelsUrl.trim(),
-    );
+    const nextPresetPlan = `${preset.id}:${region?.id ?? ""}`;
     const destinationChanged =
       switchingPreset ||
       chat !== chatBaseUrl ||
       responses !== responsesBaseUrl ||
       anthropic !== anthropicBaseUrl ||
       mUrl !== modelsUrl;
-    if (hadDestination && destinationChanged) {
-      clearDraftKeysIfPresent();
-    }
-    lastDestinationOriginRef.current = urlOrigin(chat || responses || anthropic || mUrl);
-    contextEpochRef.current += 1;
-    detectMutation.reset();
-    fetchModelsMutation.reset();
+    reconcileDraftKeysForUrls(
+      { chat, responses, anthropic, models: mUrl },
+      { nextPresetPlan, presetOrPlanSwitched: destinationChanged },
+    );
+    invalidateAsyncProbes();
 
     const configuredProtos: Protocol[] = [];
     if (chat) configuredProtos.push("chat");
@@ -497,7 +570,7 @@ function NativeProviderEditor({
   };
 
   const handleClearPreset = () => {
-    contextEpochRef.current += 1;
+    invalidateAsyncProbes();
     setSelectedPresetId(null);
     setSelectedRegionId(null);
     setPresetUpstreamProvider(undefined);
@@ -507,6 +580,9 @@ function NativeProviderEditor({
 
   const handleProtocolTabChange = (nextApi: Protocol) => {
     if (nextApi === baseApi) return;
+    invalidateAsyncProbes();
+    setFetchError(null);
+    setProbeError(null);
     const targetCurrent =
       nextApi === "chat"
         ? chatBaseUrl
@@ -753,6 +829,13 @@ function NativeProviderEditor({
       nextApi = firstWorking;
     }
     setUrlsTouched(true);
+    invalidateAsyncProbes();
+    reconcileDraftKeysForUrls({
+      chat: nextChat,
+      responses: nextResponses,
+      anthropic: nextAnthropic,
+      models: modelsUrl,
+    });
     setChatBaseUrl(nextChat);
     setResponsesBaseUrl(nextResponses);
     setAnthropicBaseUrl(nextAnthropic);
@@ -1246,8 +1329,12 @@ function NativeProviderEditor({
   };
 
   const handleDraftKeyChange = (tempId: string, raw: string) => {
+    invalidateAsyncProbes();
     const keys = parseBulkApiKeys(raw);
     if (keys.length > 1) {
+      if (keyBoundOriginsRef.current === null) {
+        bindDraftKeyDestinations(currentDraftUrls(), selectedPresetId, selectedRegionId);
+      }
       setDraftAccounts((prev) => {
         const idx = prev.findIndex((a) => a.tempId === tempId);
         if (idx < 0) return prev;
@@ -1278,7 +1365,18 @@ function NativeProviderEditor({
       });
       return;
     }
-    setDraftAccounts((prev) => prev.map((a) => (a.tempId === tempId ? { ...a, apiKey: raw } : a)));
+    const nextAccounts = draftAccounts.map((a) =>
+      a.tempId === tempId ? { ...a, apiKey: raw } : a,
+    );
+    if (raw.trim() !== "") {
+      if (keyBoundOriginsRef.current === null) {
+        bindDraftKeyDestinations(currentDraftUrls(), selectedPresetId, selectedRegionId);
+      }
+    } else if (!nextAccounts.some((a) => a.apiKey.trim() !== "")) {
+      keyBoundOriginsRef.current = null;
+      keyBoundPresetPlanRef.current = null;
+    }
+    setDraftAccounts(nextAccounts);
   };
 
   const handleDuplicateClick = () => {
@@ -1436,6 +1534,7 @@ function NativeProviderEditor({
                   placeholder={defaultPlaceholderForProtocol(baseApi)}
                   value={activeBaseUrl}
                   onChange={(e) => setActiveBaseUrl(e.target.value)}
+                  onBlur={handleUrlInputBlur}
                 />
 
                 {/* Probe toolbar */}
@@ -2263,7 +2362,10 @@ function NativeProviderEditor({
                   <label className="inline-flex w-fit cursor-pointer items-center gap-2 text-xs">
                     <Checkbox
                       checked={fetchModels}
-                      onCheckedChange={(v) => setFetchModels(Boolean(v))}
+                      onCheckedChange={(v) => {
+                        invalidateAsyncProbes();
+                        setFetchModels(Boolean(v));
+                      }}
                     />
                     <span>{t("modelGateway:providerEditor.fetchModelsToggle")}</span>
                   </label>
@@ -2298,7 +2400,8 @@ function NativeProviderEditor({
                         <ToggleGroup
                           value={[authHeader]}
                           onValueChange={(vals) => {
-                            if (vals[0] !== undefined) {
+                            if (vals[0] !== undefined && vals[0] !== authHeader) {
+                              invalidateAsyncProbes();
                               setAuthHeader(vals[0] as ProviderAuthHeader);
                             }
                           }}
@@ -2427,6 +2530,7 @@ function NativeProviderEditor({
                               placeholder={defaultPlaceholderForProtocol(proto)}
                               value={val}
                               onChange={(e) => setProtocolUrl(proto, e.target.value)}
+                              onBlur={handleUrlInputBlur}
                             />
                           </div>
                         );
@@ -2444,24 +2548,22 @@ function NativeProviderEditor({
                           placeholder="https://.../v1/models"
                           value={modelsUrl}
                           onChange={(e) => {
-                            contextEpochRef.current += 1;
+                            const nextVal = e.target.value;
+                            invalidateAsyncProbes();
                             if (selectedPresetId) {
                               setSelectedPresetId(null);
                               setSelectedRegionId(null);
                               setPresetUpstreamProvider(undefined);
                             }
-                            const nextOrig = urlOrigin(e.target.value);
-                            if (
-                              !editing &&
-                              nextOrig &&
-                              lastDestinationOriginRef.current &&
-                              nextOrig !== lastDestinationOriginRef.current
-                            ) {
-                              clearDraftKeysIfPresent();
-                              lastDestinationOriginRef.current = nextOrig;
-                            }
-                            setModelsUrl(e.target.value);
+                            reconcileDraftKeysForUrls({
+                              chat: chatBaseUrl,
+                              responses: responsesBaseUrl,
+                              anthropic: anthropicBaseUrl,
+                              models: nextVal,
+                            });
+                            setModelsUrl(nextVal);
                           }}
+                          onBlur={handleUrlInputBlur}
                         />
                       </div>
                     </div>

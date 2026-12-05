@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActivityIcon,
   AlertTriangleIcon,
@@ -44,7 +44,7 @@ import {
   type RouteMemberHealth,
   routeGroupHealthQuery,
 } from "~/features/model-gateway/api";
-import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import { gatewayErrorMessage, isVersionConflict } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { cn } from "~/lib/utils";
 
@@ -119,6 +119,7 @@ function accountHasResettableState(ac: RouteAccountHealth): boolean {
  */
 export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
+  const queryClient = useQueryClient();
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [resetError, setResetError] = useState<unknown>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -207,7 +208,19 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   const anyResettable = data.members.some((m) => m.accounts.some(accountHasResettableState));
   const triggerReset = (body: ResetRouteCooldownRequest) => {
     setResetError(null);
-    resetMutation.mutate(body, { onError: setResetError });
+    const payload: ResetRouteCooldownRequest = data.revision_id
+      ? { expected_revision_id: data.revision_id, ...body }
+      : body;
+    resetMutation.mutate(payload, {
+      onError: (err) => {
+        setResetError(err);
+        if (isVersionConflict(err)) {
+          void queryClient.invalidateQueries({
+            queryKey: modelGatewayKeys.routeGroupHealth(tenant, group.id),
+          });
+        }
+      },
+    });
   };
 
   return (
@@ -530,33 +543,39 @@ function AccountHealthRow({
       </TableCell>
       <TableCell className="align-top">
         <div className="flex flex-col gap-1">
-          {ac.cooldown ? (
+          {!gatewayReachable ? (
+            <span className="text-xs text-muted-foreground">{t("routeHealth.unavailable")}</span>
+          ) : ac.cooldown ? (
             <CooldownSummary cooldown={ac.cooldown} elapsedSec={elapsedSec} />
           ) : !ac.sunk && ac.slow_starts === 0 ? (
             <span className="text-xs text-muted-foreground">{t("routeHealth.noCooldown")}</span>
           ) : null}
-          <div className="flex flex-wrap gap-1.5">
-            {ac.sunk ? (
-              <Badge
-                variant="outline"
-                className="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]"
-              >
-                {t("routeHealth.sunkTag")}
-              </Badge>
-            ) : null}
-            {ac.slow_starts > 0 ? (
-              <Badge
-                variant="outline"
-                className="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]"
-              >
-                {t("routeHealth.slowStarts", { count: ac.slow_starts })}
-              </Badge>
-            ) : null}
-          </div>
+          {gatewayReachable ? (
+            <div className="flex flex-wrap gap-1.5">
+              {ac.sunk ? (
+                <Badge
+                  variant="outline"
+                  className="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]"
+                >
+                  {t("routeHealth.sunkTag")}
+                </Badge>
+              ) : null}
+              {ac.slow_starts > 0 ? (
+                <Badge
+                  variant="outline"
+                  className="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]"
+                >
+                  {t("routeHealth.slowStarts", { count: ac.slow_starts })}
+                </Badge>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </TableCell>
       <TableCell className="align-top text-xs tabular-nums">
-        {ac.ttft_ms !== undefined ? (
+        {!gatewayReachable ? (
+          <span className="text-muted-foreground">{t("routeHealth.unavailable")}</span>
+        ) : ac.ttft_ms !== undefined ? (
           <div className="flex flex-col gap-0.5">
             <span>{t("routeHealth.ttftValue", { ms: ac.ttft_ms })}</span>
             {ac.tps !== undefined ? (
@@ -570,25 +589,39 @@ function AccountHealthRow({
         )}
       </TableCell>
       <TableCell className="align-top text-xs tabular-nums">
-        <div className="flex flex-col gap-0.5 text-muted-foreground">
-          <span>
-            {ac.max_concurrency > 0
-              ? t("routeHealth.loadInflight", {
-                  inflight: ac.inflight,
-                  max: ac.max_concurrency,
-                })
-              : t("routeHealth.loadInflightUnlimited", { inflight: ac.inflight })}
-            {ac.queued > 0 ? ` · ${t("routeHealth.loadQueued", { queued: ac.queued })}` : ""}
-          </span>
-          <span>
-            {ac.max_rpm > 0 && ac.recent_rpm !== undefined
-              ? t("routeHealth.loadRpm", { rpm: ac.recent_rpm, max: ac.max_rpm })
-              : t("routeHealth.loadRpmUnlimited")}
-            {ac.decayed_tokens > 0
-              ? ` · ${t("routeHealth.loadTokens", { tokens: formatCompactTokens(ac.decayed_tokens) })}`
-              : ""}
-          </span>
-        </div>
+        {!gatewayReachable ? (
+          <div className="flex flex-col gap-0.5 text-muted-foreground">
+            {ac.max_concurrency > 0 ? (
+              <span>{t("routeHealth.limitConcConfigured", { max: ac.max_concurrency })}</span>
+            ) : null}
+            {ac.max_rpm > 0 ? (
+              <span>{t("routeHealth.limitRpmConfigured", { max: ac.max_rpm })}</span>
+            ) : null}
+            {ac.max_concurrency === 0 && ac.max_rpm === 0 ? (
+              <span>{t("routeHealth.loadUnknown")}</span>
+            ) : null}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-0.5 text-muted-foreground">
+            <span>
+              {ac.max_concurrency > 0
+                ? t("routeHealth.loadInflight", {
+                    inflight: ac.inflight,
+                    max: ac.max_concurrency,
+                  })
+                : t("routeHealth.loadInflightUnlimited", { inflight: ac.inflight })}
+              {ac.queued > 0 ? ` · ${t("routeHealth.loadQueued", { queued: ac.queued })}` : ""}
+            </span>
+            <span>
+              {ac.max_rpm > 0 && ac.recent_rpm !== undefined
+                ? t("routeHealth.loadRpm", { rpm: ac.recent_rpm, max: ac.max_rpm })
+                : t("routeHealth.loadRpmUnlimited")}
+              {ac.decayed_tokens > 0
+                ? ` · ${t("routeHealth.loadTokens", { tokens: formatCompactTokens(ac.decayed_tokens) })}`
+                : ""}
+            </span>
+          </div>
+        )}
       </TableCell>
       <TableCell className="text-right align-top">
         {canReset ? (

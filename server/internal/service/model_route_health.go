@@ -26,8 +26,14 @@ import (
 )
 
 const (
-	// maxRouteHealthBatchSize 是控制面单次向 Gateway 发送健康查询或冷却重置的候选分片上限（与 Gateway maxRouteHealthCandidates 对齐，D-125）。
+	// maxRouteHealthBatchSize 是控制面单次向 Gateway 发送健康查询或冷却重置的候选数分片上限（与 Gateway maxRouteHealthCandidates 对齐，D-125）。
 	maxRouteHealthBatchSize = 2000
+	// maxRouteHealthBatchBytes 是单个分片编码为 JSON 后的体积上限（1.5 MiB，低于 Gateway 2 MiB 解码上限，避免超长模型名超限，D-125）。
+	maxRouteHealthBatchBytes = 1536 << 10
+	// routeHealthBatchEnvelopeBytes 为每批请求的固定外层 JSON 字段（tenant_id、revision_id、actor_user_id 等）预留字节。
+	routeHealthBatchEnvelopeBytes = 512
+	// resetCooldownDispatchTimeout 是派发前审计提交后调用 Gateway 执行清理的有界超时（脱离客户端断连取消，避免已完成变更却误记失败审计，D-125）。
+	resetCooldownDispatchTimeout = 15 * time.Second
 	// resetCooldownAuditTimeout 是 Gateway 变更后追记终态审计的独立超时（脱离客户端取消，防止断连丢结果审计，D-125）。
 	resetCooldownAuditTimeout = 5 * time.Second
 )
@@ -105,14 +111,16 @@ type RouteGroupHealthView struct {
 }
 
 // ResetRouteCooldownInput 是手动重置路由组冷却或 Drain 游标的可选筛选参数。
+// 筛选字段使用指针保留“未提供”与“显式提供空白”的区分，防止空白筛选误扩展为整组重置（D-125）。
 type ResetRouteCooldownInput struct {
-	MemberID     string
-	ProviderID   string
-	AccountID    string
-	BackendModel string
-	Protocol     string
-	ResetDrain   bool
-	DrainOnly    bool
+	ExpectedRevisionID *string
+	MemberID           *string
+	ProviderID         *string
+	AccountID          *string
+	BackendModel       *string
+	Protocol           *string
+	ResetDrain         bool
+	DrainOnly          bool
 }
 
 // ResetRouteCooldownView 是重置路由组冷却的结果。
@@ -214,13 +222,28 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 
 	now := s.clock.Now().UTC()
 	if !hasRev {
+		gatewayReachable := false
+		checkedAt := now
+		if s.healthClient != nil {
+			if gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
+				TenantID:   sc.TenantID,
+				RevisionID: group.ID,
+				Strategy:   group.Strategy,
+				Candidates: nil,
+			}); gwErr == nil {
+				gatewayReachable = true
+				if !gwResp.CheckedAt.IsZero() {
+					checkedAt = gwResp.CheckedAt.UTC()
+				}
+			}
+		}
 		return &RouteGroupHealthView{
 			RouteGroupID:     group.ID,
 			Published:        false,
 			RouteGroupStatus: group.Status,
 			Strategy:         group.Strategy,
-			GatewayReachable: s.healthClient != nil,
-			CheckedAt:        now,
+			GatewayReachable: gatewayReachable,
+			CheckedAt:        checkedAt,
 			Members:          []RouteMemberHealthView{},
 		}, nil
 	}
@@ -269,6 +292,7 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 
 		// 与 buildModelRoute 对齐计算成员是否参与实际路由及停用原因；SnapshotIndex 始终使用发布快照下标 i，
 		// 即使其他成员因项目可见范围被过滤，drain 游标键仍与运行时 Candidate.key() 一一对应（D-125）。
+		// 须在构造 Gateway 候选之前先完成所有停用判定（含项目可见交集与路由组停用），避免停用成员或无交集供应商命中/回退为 drain_active。
 		switch {
 		case !m.IsEnabled():
 			mv.DisabledReason = "member_disabled"
@@ -276,6 +300,8 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 			mv.DisabledReason = "provider_missing"
 		case pr.Status != domain.GatewayStatusActive:
 			mv.DisabledReason = "provider_disabled"
+		case !projectScopesOverlap(group.AllowedProjectIds, pr.AllowedProjectIds):
+			mv.DisabledReason = "project_scope_mismatch"
 		case gatewayPluginReason(plugins, pr.PluginKey) != "":
 			mv.DisabledReason = "plugin_disabled"
 		default:
@@ -283,10 +309,10 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 				mv.DisabledReason = "catalog_disabled"
 			}
 		}
-		memberUsable := mv.DisabledReason == ""
 		if mv.DisabledReason == "" && group.Status == domain.RouteGroupDisabled {
 			mv.DisabledReason = "route_group_disabled"
 		}
+		memberUsable := mv.DisabledReason == ""
 
 		if foundProvider && pr.ProviderKind == domain.GatewayKindExternal {
 			acctView := RouteAccountHealthView{
@@ -358,14 +384,14 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 	gatewayReachable := false
 	checkedAt := now
 	if s.healthClient != nil {
-		snaps, drainActiveKey, gwCheckedAt, gwOK := s.fetchHealthSnapshots(ctx, sc.TenantID, rev.ID, strategy.Strategy, queryCands)
+		snaps, drainActiveKey, gwCheckedAt, batchCount, gwOK := s.fetchHealthSnapshots(ctx, sc.TenantID, rev.ID, strategy.Strategy, queryCands)
 		if gwOK && len(snaps) == len(refs) {
 			gatewayReachable = true
 			if !gwCheckedAt.IsZero() {
 				checkedAt = gwCheckedAt.UTC()
 			}
-			// 若发生分片查询（> 2000 候选）且策略为 drain，跨分片统一计算唯一的 DrainActive 候选，避免多分片重复回退。
-			if len(queryCands) > maxRouteHealthBatchSize && strategy.Strategy == domain.RouteStrategyDrain {
+			// 无论因候选数还是 JSON 字节体积触发分片（batchCount > 1），在 drain 策略下跨分片统一计算唯一的 DrainActive 候选。
+			if batchCount > 1 && strategy.Strategy == domain.RouteStrategyDrain {
 				reconcileBatchedDrainActive(queryCands, snaps, drainActiveKey)
 			}
 			for i, ref := range refs {
@@ -514,7 +540,7 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 	ctx context.Context,
 	tenantID, revisionID, execStrategy string,
 	queryCands []gateway.RouteHealthCandidateQuery,
-) ([]gateway.RouteHealthCandidateResult, string, time.Time, bool) {
+) ([]gateway.RouteHealthCandidateResult, string, time.Time, int, bool) {
 	if len(queryCands) == 0 {
 		gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
 			TenantID:   tenantID,
@@ -523,18 +549,17 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 			Candidates: nil,
 		})
 		if gwErr != nil {
-			return nil, "", time.Time{}, false
+			return nil, "", time.Time{}, 0, false
 		}
-		return []gateway.RouteHealthCandidateResult{}, gwResp.DrainActiveKey, gwResp.CheckedAt, true
+		return []gateway.RouteHealthCandidateResult{}, gwResp.DrainActiveKey, gwResp.CheckedAt, 1, true
 	}
+	chunks := splitByCountAndJSONBytes(queryCands, maxRouteHealthBatchSize, maxRouteHealthBatchBytes)
 	all := make([]gateway.RouteHealthCandidateResult, 0, len(queryCands))
 	var (
 		drainKey  string
 		checkedAt time.Time
 	)
-	for start := 0; start < len(queryCands); start += maxRouteHealthBatchSize {
-		end := min(start+maxRouteHealthBatchSize, len(queryCands))
-		chunk := queryCands[start:end]
+	for i, chunk := range chunks {
 		gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
 			TenantID:   tenantID,
 			RevisionID: revisionID,
@@ -542,9 +567,9 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 			Candidates: chunk,
 		})
 		if gwErr != nil || len(gwResp.Candidates) != len(chunk) {
-			return nil, "", time.Time{}, false
+			return nil, "", time.Time{}, 0, false
 		}
-		if start == 0 {
+		if i == 0 {
 			drainKey = gwResp.DrainActiveKey
 		}
 		if !gwResp.CheckedAt.IsZero() {
@@ -552,7 +577,56 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 		}
 		all = append(all, gwResp.Candidates...)
 	}
-	return all, drainKey, checkedAt, true
+	return all, drainKey, checkedAt, len(chunks), true
+}
+
+func splitByCountAndJSONBytes[T any](items []T, maxCount, maxBytes int) [][]T {
+	if len(items) == 0 {
+		return nil
+	}
+	if maxCount < 1 {
+		maxCount = 1
+	}
+	var (
+		chunks     [][]T
+		start      int
+		chunkBytes = routeHealthBatchEnvelopeBytes
+	)
+	for i := range items {
+		raw, err := json.Marshal(items[i])
+		itemBytes := len(raw) + 1 // comma separator
+		if err != nil {
+			itemBytes = 256
+		}
+		if i > start && (i-start >= maxCount || chunkBytes+itemBytes > maxBytes) {
+			chunks = append(chunks, items[start:i])
+			start = i
+			chunkBytes = routeHealthBatchEnvelopeBytes
+		}
+		chunkBytes += itemBytes
+	}
+	chunks = append(chunks, items[start:])
+	return chunks
+}
+
+func parseOptionalFilter(field string, raw *string) (val string, provided bool, err error) {
+	if raw == nil {
+		return "", false, nil
+	}
+	v := strings.TrimSpace(*raw)
+	if v == "" {
+		return "", true, errs.New(errs.CodeInvalidArgument, field+" must not be blank").
+			WithDetails(map[string]any{"field": field})
+	}
+	return v, true, nil
+}
+
+func isOutcomeUnknownGatewayErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	// Gateway 明确返回 4xx 拒绝时在校验阶段即中止，未施加内存副作用；其余（超时、连接中断、5xx 等）视为结果不确定。
+	return !strings.Contains(err.Error(), "gateway status 4")
 }
 
 func reconcileBatchedDrainActive(queryCands []gateway.RouteHealthCandidateQuery, snaps []gateway.RouteHealthCandidateResult, activeKey string) {
@@ -594,25 +668,44 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
 	}
 
-	in.MemberID = strings.TrimSpace(in.MemberID)
-	in.ProviderID = strings.TrimSpace(in.ProviderID)
-	in.AccountID = strings.TrimSpace(in.AccountID)
-	in.BackendModel = strings.TrimSpace(in.BackendModel)
-	in.Protocol = strings.TrimSpace(in.Protocol)
-	if in.Protocol != "" {
-		if _, ok := wire.ParseProtocol(in.Protocol); !ok {
+	expectedRevID, _, err := parseOptionalFilter("expected_revision_id", in.ExpectedRevisionID)
+	if err != nil {
+		return nil, err
+	}
+	memberID, hasMemberID, err := parseOptionalFilter("member_id", in.MemberID)
+	if err != nil {
+		return nil, err
+	}
+	providerID, hasProviderID, err := parseOptionalFilter("provider_id", in.ProviderID)
+	if err != nil {
+		return nil, err
+	}
+	accountID, hasAccountID, err := parseOptionalFilter("account_id", in.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	backendModel, hasBackendModel, err := parseOptionalFilter("backend_model", in.BackendModel)
+	if err != nil {
+		return nil, err
+	}
+	protocol, hasProtocol, err := parseOptionalFilter("protocol", in.Protocol)
+	if err != nil {
+		return nil, err
+	}
+	if hasProtocol {
+		if _, ok := wire.ParseProtocol(protocol); !ok {
 			return nil, errs.New(errs.CodeInvalidArgument, "invalid protocol").
 				WithDetails(map[string]any{"field": "protocol"})
 		}
 	}
-	hasFilter := in.MemberID != "" || in.ProviderID != "" || in.AccountID != "" || in.BackendModel != "" || in.Protocol != ""
+	hasFilter := hasMemberID || hasProviderID || hasAccountID || hasBackendModel || hasProtocol
 	if in.DrainOnly {
 		if hasFilter {
 			return nil, errs.New(errs.CodeInvalidArgument, "drain_only cannot be combined with member or account filters").
 				WithDetails(map[string]any{"field": "drain_only"})
 		}
 		in.ResetDrain = true
-	} else if in.AccountID != "" && in.ProviderID == "" && in.MemberID == "" {
+	} else if hasAccountID && !hasProviderID && !hasMemberID {
 		return nil, errs.New(errs.CodeInvalidArgument, "provider_id or member_id is required when account_id is specified").
 			WithDetails(map[string]any{"field": "provider_id"})
 	}
@@ -641,6 +734,13 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		}
 		if loadErr != nil {
 			return loadErr
+		}
+		if expectedRevID != "" && rev.ID != expectedRevID {
+			return errs.New(errs.CodeConflict, "published revision changed; refresh health view and retry").
+				WithDetails(map[string]any{
+					"expected_revision_id": expectedRevID,
+					"current_revision_id":  rev.ID,
+				})
 		}
 		if err := json.Unmarshal(rev.MembersSnapshot, &members); err != nil {
 			return fmt.Errorf("decode members of %s: %w", rev.ID, err)
@@ -689,16 +789,16 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		}
 
 		for _, m := range members {
-			if in.MemberID != "" && m.ID != in.MemberID {
+			if hasMemberID && m.ID != memberID {
 				continue
 			}
-			if in.ProviderID != "" && m.ProviderID != in.ProviderID {
+			if hasProviderID && m.ProviderID != providerID {
 				continue
 			}
-			if in.BackendModel != "" && m.BackendModel != in.BackendModel {
+			if hasBackendModel && m.BackendModel != backendModel {
 				continue
 			}
-			if in.Protocol != "" && m.Protocol != in.Protocol {
+			if hasProtocol && m.Protocol != protocol {
 				continue
 			}
 			pr, found := providerByID[m.ProviderID]
@@ -706,7 +806,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				continue
 			}
 			if pr.ProviderKind == domain.GatewayKindExternal {
-				if in.AccountID != "" {
+				if hasAccountID {
 					continue
 				}
 				addTarget(gateway.RouteResetCooldownTarget{
@@ -720,7 +820,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				continue
 			}
 			for _, ac := range acctsByProvider[m.ProviderID] {
-				if in.AccountID != "" && ac.ID != in.AccountID {
+				if hasAccountID && ac.ID != accountID {
 					continue
 				}
 				addTarget(gateway.RouteResetCooldownTarget{
@@ -750,20 +850,23 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			"reset_drain":    in.ResetDrain,
 			"targets":        len(targets),
 		}
-		if in.MemberID != "" {
-			pMap["member_id"] = in.MemberID
+		if expectedRevID != "" {
+			pMap["expected_revision_id"] = expectedRevID
 		}
-		if in.ProviderID != "" {
-			pMap["provider_id"] = in.ProviderID
+		if hasMemberID {
+			pMap["member_id"] = memberID
 		}
-		if in.AccountID != "" {
-			pMap["account_id"] = in.AccountID
+		if hasProviderID {
+			pMap["provider_id"] = providerID
 		}
-		if in.BackendModel != "" {
-			pMap["backend_model"] = in.BackendModel
+		if hasAccountID {
+			pMap["account_id"] = accountID
 		}
-		if in.Protocol != "" {
-			pMap["protocol"] = in.Protocol
+		if hasBackendModel {
+			pMap["backend_model"] = backendModel
+		}
+		if hasProtocol {
+			pMap["protocol"] = protocol
 		}
 		return pMap
 	}
@@ -783,11 +886,16 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			return nil, fmt.Errorf("reset model route group cooldown dispatch audit: %w", err)
 		}
 
+		// 派发前审计已落库：脱离客户端断连取消、使用独立有界超时执行 Gateway 变更与响应采集，
+		// 避免客户端在中途断开时 Gateway 已完成清理却被误记为失败审计（D-125）。
+		dispatchCtx, dispatchCancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownDispatchTimeout)
 		var gwErr error
-		gwResp, gwErr = s.dispatchResetCooldown(ctx, sc.TenantID, rev.ID, p.UserID, correlationID, targets, in.ResetDrain)
+		gwResp, gwErr = s.dispatchResetCooldown(dispatchCtx, sc.TenantID, rev.ID, p.UserID, correlationID, targets, in.ResetDrain)
+		dispatchCancel()
 		if mapped := gatewayCallError(gwErr); mapped != nil {
 			failParams := baseAuditParams()
 			failParams["code"] = errs.From(mapped).Code
+			failParams["outcome_unknown"] = isOutcomeUnknownGatewayErr(gwErr)
 			failParams["cleared_cooldowns"] = gwResp.ClearedCooldowns
 			failParams["cleared_sunk"] = gwResp.ClearedSunk
 			failParams["cleared_slow_starts"] = gwResp.ClearedSlowStarts
@@ -809,7 +917,21 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			return nil, fmt.Errorf("reset model route group cooldown: %w", mapped)
 		}
 	} else {
-		gwResp.ResetAt = s.clock.Now().UTC()
+		// 零目标已发布组（例如尚未添加账户）：仍探测 Gateway 可达性，保证 Gateway 离线时一致返回 503 UNAVAILABLE（D-125）。
+		pingResp, pingErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
+			TenantID:   sc.TenantID,
+			RevisionID: rev.ID,
+			Strategy:   domain.RouteStrategyOrder,
+			Candidates: nil,
+		})
+		if mapped := gatewayCallError(pingErr); mapped != nil {
+			return nil, fmt.Errorf("reset model route group cooldown: %w", mapped)
+		}
+		if !pingResp.CheckedAt.IsZero() {
+			gwResp.ResetAt = pingResp.CheckedAt.UTC()
+		} else {
+			gwResp.ResetAt = s.clock.Now().UTC()
+		}
 	}
 
 	params := baseAuditParams()
@@ -867,15 +989,15 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 		})
 	}
 	var total gateway.RouteResetCooldownResponse
-	for start := 0; start < len(targets); start += maxRouteHealthBatchSize {
-		end := min(start+maxRouteHealthBatchSize, len(targets))
+	chunks := splitByCountAndJSONBytes(targets, maxRouteHealthBatchSize, maxRouteHealthBatchBytes)
+	for i, chunk := range chunks {
 		resp, err := s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
 			TenantID:      tenantID,
 			RevisionID:    revisionID,
 			ActorUserID:   actorUserID,
 			CorrelationID: correlationID,
-			Targets:       targets[start:end],
-			ResetDrain:    resetDrain && start == 0,
+			Targets:       chunk,
+			ResetDrain:    resetDrain && i == 0,
 		})
 		if err != nil {
 			return total, err

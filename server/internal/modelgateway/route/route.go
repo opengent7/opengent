@@ -216,18 +216,19 @@ func (r *Registry) Tenant(tenantID string) *State {
 
 // State 是一个租户的路由状态：冷却、加权轮转、沉底顺序、并发与每分钟请求数、会话粘连、轮询、用量衰减、测速、耗尽游标与慢启动计数。并发安全。
 type State struct {
-	opt      Options
-	rests    rests
-	rounds   rounds
-	sunk     sinks
-	lanes    lanes
-	rpms     rpms
-	sticky   stickies
-	turns    turnCursors
-	usage    usageTrack
-	speeds   speedTrack
-	drains   drainCursors
-	slowRuns slowRunTrack
+	opt                Options
+	rests              rests
+	rounds             rounds
+	sunk               sinks
+	lanes              lanes
+	rpms               rpms
+	sticky             stickies
+	turns              turnCursors
+	usage              usageTrack
+	speeds             speedTrack
+	drains             drainCursors
+	slowRuns           slowRunTrack
+	onSlowStartPromote func() // 仅单测注入：在慢启动计数清零后、写入冷却前触发（仍持 rests.mu），用于验证原子性。
 }
 
 func newState(opt Options) *State {

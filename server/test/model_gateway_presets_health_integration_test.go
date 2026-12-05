@@ -26,13 +26,18 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
@@ -292,17 +297,24 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("acctB should be healthy with gateway defaults (12/60): %v", bView)
 	}
 
-	// 4. 重置冷却参数校验与越权防护（含 P1-2 drain_only 与筛选冲突校验）。
+	// 4. 重置冷却参数校验、空白筛选拒绝、版本前置校验（expected_revision_id）与越权防护。
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"account_id": acctA}, bearer(w.adminA), hA),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"member_id": "   "}, bearer(w.adminA), hA),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"drain_only": true, "member_id": "   "}, bearer(w.adminA), hA),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"drain_only": true, "provider_id": pMain}, bearer(w.adminA), hA),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"expected_revision_id": "mrr_stale_version"}, bearer(w.adminA), hA),
+		http.StatusConflict, "CONFLICT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"provider_id": pUnrelated, "account_id": acctUnrelated}, bearer(w.adminA), hA),
 		http.StatusNotFound, "NOT_FOUND")
 
-	// 4b. P1-2: drain_only=true 仅重置游标，绝不能清除 acctA 正在生效的 429 冷却与沉底。
+	// 4b. P1-2: drain_only=true（携带当前 revision_id）仅重置游标，绝不能清除 acctA 正在生效的 429 冷却与沉底。
+	pubRevID := hResp.str("revision_id")
 	drainOnlyResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{
-		"reset_drain": true, "drain_only": true,
+		"expected_revision_id": pubRevID, "reset_drain": true, "drain_only": true,
 	}, bearer(w.adminA), hA)
 	expect(t, drainOnlyResp, http.StatusOK, "")
 	if drainOnlyResp.body["cleared_cooldowns"] != float64(0) || drainOnlyResp.body["cleared_sunk"] != float64(0) {
@@ -335,10 +347,10 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pMain+"/accounts/"+acctA, map[string]any{"status": "active"}, bearer(w.adminA), hA), http.StatusOK, "")
 
-	// 5. 局部重置 acctA 冷却（附带 member_id + protocol），验证清除计数、健康恢复、派发前与终态双审计及 Gateway 日志操作者。
+	// 5. 局部重置 acctA 冷却（附带 expected_revision_id + member_id + protocol），验证清除计数、健康恢复、派发前与终态双审计及 Gateway 日志操作者。
 	m0ID, _ := m0["member_id"].(string)
 	resetResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{
-		"member_id": m0ID, "provider_id": pMain, "account_id": acctA, "backend_model": "claude-health-5", "protocol": "anthropic",
+		"expected_revision_id": pubRevID, "member_id": m0ID, "provider_id": pMain, "account_id": acctA, "backend_model": "claude-health-5", "protocol": "anthropic",
 	}, bearer(w.adminA), hA)
 	expect(t, resetResp, http.StatusOK, "")
 	if resetResp.body["cleared_cooldowns"] != float64(1) || resetResp.body["cleared_sunk"] != float64(1) {
@@ -406,9 +418,123 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		"member_id": chatMemberID, "protocol": "chat",
 	}, bearer(w.adminA), hA), http.StatusOK, "")
 
-	// 6. 停止 Gateway：健康读接口优雅降级为 gateway_reachable=false + status=unknown；重置接口返回 503 UNAVAILABLE。
+	// 5d. P2-11: 项目范围不重叠与停用路由组绝不可标注 drain_active=true。
+	scopeProv := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
+		"plugin_key": "opengent", "name": "Scope Drain Provider", "upstream_provider": "anthropic",
+		"upstream_base_url": "https://scope-drain.example.com", "allowed_project_ids": []string{w.p1},
+	}, bearer(w.adminA), hA)
+	expect(t, scopeProv, http.StatusCreated, "")
+	pScope := scopeProv.str("id")
+	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+pScope+"/accounts",
+		map[string]any{"account_label": "scope-acct", "auth_kind": "api_key", "api_key": "sk-scope-drain-key"}, bearer(w.adminA), hA), http.StatusCreated, "")
+	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+pScope+"/models", map[string]any{
+		"backend_model": "claude-scope-5", "model_slug": "claude-scope", "protocols": []string{"anthropic"},
+	}, bearer(w.adminA), hA), http.StatusCreated, "")
+	drainCreate := c.do(http.MethodPost, "/model-route-groups", map[string]any{
+		"name": "Drain Scope Group", "model_slug": "claude-drain-scope", "strategy": "drain",
+		"allowed_project_ids": []string{w.p1},
+		"members":             []any{map[string]any{"provider_id": pScope, "backend_model": "claude-scope-5", "protocol": "anthropic"}},
+		"publish":             true,
+	}, bearer(w.adminA), hA)
+	expect(t, drainCreate, http.StatusCreated, "")
+	drainGID := drainCreate.str("id")
+	// 停用路由组后 drain_active 必须为 false，disabled_reason 为 route_group_disabled。
+	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+drainGID, map[string]any{"status": "disabled"}, bearer(w.adminA), hA), http.StatusOK, "")
+	disabledGroupHealth := c.do(http.MethodGet, "/model-route-groups/"+drainGID+"/health", nil, bearer(w.adminA), hA)
+	expect(t, disabledGroupHealth, http.StatusOK, "")
+	dm := disabledGroupHealth.body["members"].([]any)[0].(map[string]any)
+	if dm["status"] != "disabled" || dm["disabled_reason"] != "route_group_disabled" || dm["drain_active"] == true {
+		t.Fatalf("disabled drain group must not be drain_active: %v", dm)
+	}
+	// 恢复路由组但将供应商可见项目改为仅 p2（与路由组 p1 无交集）-> project_scope_mismatch 且不可为 drain_active。
+	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+drainGID, map[string]any{"status": "published"}, bearer(w.adminA), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pScope, map[string]any{"allowed_project_ids": []string{w.p2}}, bearer(w.adminA), hA), http.StatusOK, "")
+	mismatchHealth := c.do(http.MethodGet, "/model-route-groups/"+drainGID+"/health", nil, bearer(w.adminA), hA)
+	expect(t, mismatchHealth, http.StatusOK, "")
+	mm := mismatchHealth.body["members"].([]any)[0].(map[string]any)
+	if mm["status"] != "disabled" || mm["disabled_reason"] != "project_scope_mismatch" || mm["drain_active"] == true {
+		t.Fatalf("project-scope-mismatched provider must be disabled & not drain_active: %v", mm)
+	}
+
+	// 5e. 准备一个草稿组和一个零账户已发布组，用于验证 Gateway 停止后的空态可达性契约。
+	draftOnlyCreate := c.do(http.MethodPost, "/model-route-groups", map[string]any{
+		"name": "Draft Reachability Group", "model_slug": "claude-draft-reach", "strategy": "order",
+		"allowed_project_ids": []string{w.p1},
+		"members":             []any{map[string]any{"provider_id": pMain, "backend_model": "claude-health-5", "protocol": "anthropic"}},
+	}, bearer(w.adminA), hA)
+	expect(t, draftOnlyCreate, http.StatusCreated, "")
+	draftOnlyGID := draftOnlyCreate.str("id")
+
+	zeroAcctProv := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
+		"plugin_key": "opengent", "name": "Zero Account Provider", "upstream_provider": "anthropic",
+		"upstream_base_url": "https://zero.example.com", "allowed_project_ids": []string{w.p1},
+	}, bearer(w.adminA), hA)
+	expect(t, zeroAcctProv, http.StatusCreated, "")
+	pZero := zeroAcctProv.str("id")
+	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+pZero+"/models", map[string]any{
+		"backend_model": "claude-zero-5", "model_slug": "claude-zero", "protocols": []string{"anthropic"},
+	}, bearer(w.adminA), hA), http.StatusCreated, "")
+	zeroGroupCreate := c.do(http.MethodPost, "/model-route-groups", map[string]any{
+		"name": "Zero Acct Group", "model_slug": "claude-zero", "strategy": "order",
+		"allowed_project_ids": []string{w.p1},
+		"members":             []any{map[string]any{"provider_id": pZero, "backend_model": "claude-zero-5", "protocol": "anthropic"}},
+		"publish":             true,
+	}, bearer(w.adminA), hA)
+	expect(t, zeroGroupCreate, http.StatusCreated, "")
+	zeroGID := zeroGroupCreate.str("id")
+
+	// 5f. P1-4: 客户端在预派发审计提交后、Gateway 执行期间断开连接，仍必须完成 Gateway 清理并在 PG 记下 result=success 且 cleared_cooldowns=1 的终态审计。
+	reqBody2 := `{"model":"claude-health","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"fresh-session-for-disconnect-test"}]}`
+	mReq2, _ := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/anthropic/v1/messages", strings.NewReader(reqBody2))
+	mReq2.Header.Set("X-Api-Key", "og-ph-placeholder")
+	mResp2, err := instClient.Do(mReq2)
+	if err != nil {
+		t.Fatalf("second gateway inference call failed: %v", err)
+	}
+	_, _ = io.ReadAll(mResp2.Body)
+	_ = mResp2.Body.Close()
+	if mResp2.StatusCode != http.StatusOK {
+		t.Fatalf("expected failover 200 on second call, got %d", mResp2.StatusCode)
+	}
+	cpCert, err := lp.built.CA.IssuePlatformClient(gateway.ControlPlaneComponent, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realHealthClient := gateway.NewConnectionTestClient(credAddr, "localhost", cpCert, lp.built.CA)
+	reqCtx, cancelCaller := context.WithCancel(ctx)
+	adminUID := mustUserID(t, c, w.adminA)
+	reqCtx = auth.WithIdentity(reqCtx, auth.Identity{UserID: adminUID})
+	reqCtx = tenant.With(reqCtx, tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
+	disconnectSvc := service.NewModelRouteGroupService(db, audit.NewRecorder(clock.Real{}), clock.Real{}).
+		WithHealthClient(&cancelMidResetHealthClient{inner: realHealthClient, cancel: cancelCaller})
+	failBefore := auditCount(t, "resetModelRouteGroupCooldown", gid, "failure")
+	disRes, err := disconnectSvc.ResetCooldown(reqCtx, gid, service.ResetRouteCooldownInput{
+		ExpectedRevisionID: &pubRevID,
+		ProviderID:         &pMain,
+		AccountID:          &acctA,
+	})
+	if err != nil {
+		t.Fatalf("ResetCooldown with mid-dispatch client cancel failed: %v", err)
+	}
+	if disRes.ClearedCooldowns != 1 {
+		t.Fatalf("expected ClearedCooldowns=1 despite client disconnect, got %+v", disRes)
+	}
+	if gotFail := auditCount(t, "resetModelRouteGroupCooldown", gid, "failure"); gotFail != failBefore {
+		t.Fatalf("expected no new failure audit after mid-dispatch client disconnect: before=%d after=%d", failBefore, gotFail)
+	}
+	if auditCount(t, "resetModelRouteGroupCooldown", gid, "success") != 3 {
+		t.Fatalf("expected 3 success terminal audits (drain_only + acctA + disconnect-surviving acctA), got %d", auditCount(t, "resetModelRouteGroupCooldown", gid, "success"))
+	}
+
+	// 6. 停止 Gateway：草稿与已发布组健康读接口均返回 gateway_reachable=false；含零账户组在内重置接口均返回 503 UNAVAILABLE。
 	stopGW()
 	gwStopped = true
+
+	offlineDraftHealth := c.do(http.MethodGet, "/model-route-groups/"+draftOnlyGID+"/health", nil, bearer(w.adminA), hA)
+	expect(t, offlineDraftHealth, http.StatusOK, "")
+	if offlineDraftHealth.body["gateway_reachable"] != false {
+		t.Fatalf("draft group must report gateway_reachable=false when gateway stopped: %s", offlineDraftHealth.raw())
+	}
 
 	offlineHealth := c.do(http.MethodGet, "/model-route-groups/"+gid+"/health", nil, bearer(w.adminA), hA)
 	expect(t, offlineHealth, http.StatusOK, "")
@@ -421,4 +547,22 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{}, bearer(w.adminA), hA),
 		http.StatusServiceUnavailable, "UNAVAILABLE")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+zeroGID+":reset-cooldown", map[string]any{}, bearer(w.adminA), hA),
+		http.StatusServiceUnavailable, "UNAVAILABLE")
+}
+
+// cancelMidResetHealthClient simulates a browser/client disconnect right as the Gateway reset executes,
+// proving ResetCooldown detaches Gateway dispatch & terminal audit from client cancellation (D-125).
+type cancelMidResetHealthClient struct {
+	inner  service.ModelRouteHealthClient
+	cancel context.CancelFunc
+}
+
+func (c *cancelMidResetHealthClient) RouteGroupHealth(ctx context.Context, req gateway.RouteHealthRequest) (gateway.RouteHealthResponse, error) {
+	return c.inner.RouteGroupHealth(ctx, req)
+}
+
+func (c *cancelMidResetHealthClient) ResetRouteGroupCooldown(ctx context.Context, req gateway.RouteResetCooldownRequest) (gateway.RouteResetCooldownResponse, error) {
+	c.cancel()
+	return c.inner.ResetRouteGroupCooldown(ctx, req)
 }

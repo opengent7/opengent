@@ -5213,12 +5213,13 @@ func (e ModelRouteMemberReasoningEffort) Valid() bool {
 
 // Defines values for ModelRouteMemberHealthDisabledReason.
 const (
-	ModelRouteMemberHealthDisabledReasonCatalogDisabled    ModelRouteMemberHealthDisabledReason = "catalog_disabled"
-	ModelRouteMemberHealthDisabledReasonMemberDisabled     ModelRouteMemberHealthDisabledReason = "member_disabled"
-	ModelRouteMemberHealthDisabledReasonPluginDisabled     ModelRouteMemberHealthDisabledReason = "plugin_disabled"
-	ModelRouteMemberHealthDisabledReasonProviderDisabled   ModelRouteMemberHealthDisabledReason = "provider_disabled"
-	ModelRouteMemberHealthDisabledReasonProviderMissing    ModelRouteMemberHealthDisabledReason = "provider_missing"
-	ModelRouteMemberHealthDisabledReasonRouteGroupDisabled ModelRouteMemberHealthDisabledReason = "route_group_disabled"
+	ModelRouteMemberHealthDisabledReasonCatalogDisabled      ModelRouteMemberHealthDisabledReason = "catalog_disabled"
+	ModelRouteMemberHealthDisabledReasonMemberDisabled       ModelRouteMemberHealthDisabledReason = "member_disabled"
+	ModelRouteMemberHealthDisabledReasonPluginDisabled       ModelRouteMemberHealthDisabledReason = "plugin_disabled"
+	ModelRouteMemberHealthDisabledReasonProjectScopeMismatch ModelRouteMemberHealthDisabledReason = "project_scope_mismatch"
+	ModelRouteMemberHealthDisabledReasonProviderDisabled     ModelRouteMemberHealthDisabledReason = "provider_disabled"
+	ModelRouteMemberHealthDisabledReasonProviderMissing      ModelRouteMemberHealthDisabledReason = "provider_missing"
+	ModelRouteMemberHealthDisabledReasonRouteGroupDisabled   ModelRouteMemberHealthDisabledReason = "route_group_disabled"
 )
 
 // Valid indicates whether the value is a known member of the ModelRouteMemberHealthDisabledReason enum.
@@ -5229,6 +5230,8 @@ func (e ModelRouteMemberHealthDisabledReason) Valid() bool {
 	case ModelRouteMemberHealthDisabledReasonMemberDisabled:
 		return true
 	case ModelRouteMemberHealthDisabledReasonPluginDisabled:
+		return true
+	case ModelRouteMemberHealthDisabledReasonProjectScopeMismatch:
 		return true
 	case ModelRouteMemberHealthDisabledReasonProviderDisabled:
 		return true
@@ -15665,7 +15668,7 @@ type RenderCustomImageSpecResult struct {
 	Violations    []CustomImageSpecViolation `json:"violations"`
 }
 
-// ResetModelRouteGroupCooldownRequest 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
+// ResetModelRouteGroupCooldownRequest 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 防止在并发发布新版本时误清其他版本。
 type ResetModelRouteGroupCooldownRequest struct {
 	// AccountId 指定账户时必须同时传入 `provider_id` 或 `member_id`
 	AccountId    *string `json:"account_id,omitempty"`
@@ -15674,7 +15677,10 @@ type ResetModelRouteGroupCooldownRequest struct {
 	// DrainOnly 为 true 时仅重置该发布版本的 `drain` 游标，不清除任何冷却、沉底或慢启动状态；不得与成员/账户筛选条件同时传入
 	DrainOnly *bool `json:"drain_only,omitempty"`
 
-	// MemberId 可选：发布快照中的稳定成员 ID，精确限定单个路由成员
+	// ExpectedRevisionId 可选前置条件：期望操作的当前已发布版本 ID；若发布版本已变更则返回 `409 CONFLICT`
+	ExpectedRevisionId *string `json:"expected_revision_id,omitempty"`
+
+	// MemberId 可选：发布快照中的稳定成员 ID，精确限定单个路由成员（不可为空白）
 	MemberId *string `json:"member_id,omitempty"`
 
 	// Protocol 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
@@ -24765,10 +24771,12 @@ type ClientInterface interface {
 	// ResetModelRouteGroupCooldownWithBody 重置路由组成员或账户的运行态冷却
 	//
 	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
 	// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -24778,10 +24786,12 @@ type ClientInterface interface {
 	// ResetModelRouteGroupCooldown 重置路由组成员或账户的运行态冷却
 	//
 	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
 	// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -33144,10 +33154,12 @@ func (c *Client) PublishModelRouteGroup(ctx context.Context, routeGroup ModelRou
 // ResetModelRouteGroupCooldownWithBody 重置路由组成员或账户的运行态冷却
 //
 // 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
 // 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -33167,10 +33179,12 @@ func (c *Client) ResetModelRouteGroupCooldownWithBody(ctx context.Context, route
 // ResetModelRouteGroupCooldown 重置路由组成员或账户的运行态冷却
 //
 // 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
 // 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -64811,10 +64825,12 @@ type ClientWithResponsesInterface interface {
 	// ResetModelRouteGroupCooldownWithBodyWithResponse 重置路由组成员或账户的运行态冷却
 	//
 	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
 	// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -64824,10 +64840,12 @@ type ClientWithResponsesInterface interface {
 	// ResetModelRouteGroupCooldownWithResponse 重置路由组成员或账户的运行态冷却
 	//
 	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
 	// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -98585,10 +98603,12 @@ func (c *ClientWithResponses) PublishModelRouteGroupWithResponse(ctx context.Con
 // ResetModelRouteGroupCooldownWithBodyWithResponse 重置路由组成员或账户的运行态冷却
 //
 // 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
 // 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -98604,10 +98624,12 @@ func (c *ClientWithResponses) ResetModelRouteGroupCooldownWithBodyWithResponse(c
 // ResetModelRouteGroupCooldownWithResponse 重置路由组成员或账户的运行态冷却
 //
 // 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
-// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
 // 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
