@@ -10,6 +10,10 @@ ORDER BY created_at, id LIMIT sqlc.arg('page_limit');
 -- name: GetModelRouteGroup :one
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2;
 
+-- name: LockModelRouteGroup :exec
+-- 串行化同一路由组的发布、修改、删除与冷却重置（与 store.WithAdvisoryLock 共享同一锁键）。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_group:' || sqlc.arg('tenant_id')::text || ':' || sqlc.arg('id')::text, 0));
+
 -- name: GetModelRouteGroupForUpdate :one
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 

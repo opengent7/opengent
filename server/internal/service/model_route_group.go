@@ -124,10 +124,18 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 // SetInstanceSyncer 设置运行中实例的模型列表推送（应用组装时注入；为 nil 时只在实例启动时生效）。
 func (s *ModelRouteGroupService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
 
+// routeGroupLockKey 与 sqlc 查询 LockModelRouteGroup 使用同一锁键，串行化同一路由组的修改、删除、发布与冷却重置。
+func routeGroupLockKey(tenantID, id string) string {
+	return "opengent.model_route_group:" + tenantID + ":" + id
+}
+
 func loadRouteGroup(ctx context.Context, q *sqlc.Queries, tenantID, id string, forUpdate bool) (sqlc.ModelRouteGroup, error) {
 	var g sqlc.ModelRouteGroup
 	var err error
 	if forUpdate {
+		if err = q.LockModelRouteGroup(ctx, sqlc.LockModelRouteGroupParams{TenantID: tenantID, ID: id}); err != nil {
+			return g, err
+		}
 		g, err = q.GetModelRouteGroupForUpdate(ctx, sqlc.GetModelRouteGroupForUpdateParams{TenantID: tenantID, ID: id})
 	} else {
 		g, err = q.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: tenantID, ID: id})

@@ -851,6 +851,21 @@ func (q *Queries) ListModelRouteRevisions(ctx context.Context, arg ListModelRout
 	return items, nil
 }
 
+const lockModelRouteGroup = `-- name: LockModelRouteGroup :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_group:' || $1::text || ':' || $2::text, 0))
+`
+
+type LockModelRouteGroupParams struct {
+	TenantID string
+	ID       string
+}
+
+// 串行化同一路由组的发布、修改、删除与冷却重置（与 store.WithAdvisoryLock 共享同一锁键）。
+func (q *Queries) LockModelRouteGroup(ctx context.Context, arg LockModelRouteGroupParams) error {
+	_, err := q.db.Exec(ctx, lockModelRouteGroup, arg.TenantID, arg.ID)
+	return err
+}
+
 const nextModelRouteRevisionNo = `-- name: NextModelRouteRevisionNo :one
 SELECT (coalesce(max(revision_no), 0) + 1)::integer FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2
 `

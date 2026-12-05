@@ -26329,6 +26329,7 @@ components:
             $ref: "#/components/schemas/ModelRouteMemberHealth"
     ResetModelRouteGroupCooldownRequest:
       type: object
+      additionalProperties: false
       description: 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 防止在并发发布新版本时误清其他版本。
       properties:
         expected_revision_id:

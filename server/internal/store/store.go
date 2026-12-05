@@ -143,8 +143,65 @@ func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Quer
 	return s.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
 }
 
+// SessionTxRunner 在已租借的单条会话连接上按顺序开启独立作用域事务。
+// 每次调用 WithScope 都复用同一条物理连接（BEGIN → set_config → fn → COMMIT/ROLLBACK），
+// 不向连接池申请额外连接，避免在持有会话级 advisory lock 期间因连接池耗尽（例如 max_conns=1）而自锁。
+type SessionTxRunner interface {
+	WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error
+}
+
+type txBeginner interface {
+	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
+}
+
+type sessionTxRunner struct {
+	conn *pgxpool.Conn
+}
+
+func (r *sessionTxRunner) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error {
+	return runScopeTx(ctx, r.conn, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
+}
+
+// WithAdvisoryLock 从连接池租借一条连接并获取会话级 PostgreSQL advisory lock
+// （键为 hashtextextended(lockKey, 0)），随后执行 fn(runner)；返回或 panic 时解锁并归还连接。
+// 若加锁或解锁阶段出错，会强制关闭底层物理连接再归还，绝不将可能持有会话锁的连接放回池中。
+func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(runner SessionTxRunner) error) error {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire advisory lock conn: %w", err)
+	}
+	closeOnRelease := false
+	defer func() {
+		if closeOnRelease {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = conn.Conn().Close(cctx)
+			cancel()
+		}
+		conn.Release()
+	}()
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended($1::text, 0))", lockKey); err != nil {
+		// 请求取消与服务端授锁可能竞态：出错时一律关闭物理连接，让服务端会话结束时释放任何可能已获得的锁。
+		closeOnRelease = true
+		return fmt.Errorf("acquire advisory lock: %w", err)
+	}
+	defer func() {
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var unlocked bool
+		uerr := conn.QueryRow(uctx, "SELECT pg_advisory_unlock(hashtextextended($1::text, 0))", lockKey).Scan(&unlocked)
+		if uerr != nil || !unlocked {
+			closeOnRelease = true
+		}
+	}()
+	return fn(&sessionTxRunner{conn: conn})
+}
+
 // WithScopeTx 同 WithScope，同时把事务交给 fn，用于在同一事务中写入任务队列（River 的 InsertTx）。
-func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
+func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
+	return runScopeTx(ctx, s.pool, scope, fn)
+}
+
+func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
 	opts := pgx.TxOptions{}
 	if scope.ReadOnly {
 		opts.AccessMode = pgx.ReadOnly
@@ -152,18 +209,28 @@ func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Qu
 	if scope.RepeatableRead {
 		opts.IsoLevel = pgx.RepeatableRead
 	}
-	tx, err := s.pool.BeginTx(ctx, opts)
+	tx, err := beginner.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			_ = tx.Rollback(ctx)
+			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = tx.Rollback(rbCtx)
+			cancel()
 			panic(p)
 		}
 		if err != nil {
-			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			rbCtx := ctx
+			var cancel context.CancelFunc
+			if rbCtx.Err() != nil {
+				rbCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			}
+			if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
 				err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
+			}
+			if cancel != nil {
+				cancel()
 			}
 		}
 	}()

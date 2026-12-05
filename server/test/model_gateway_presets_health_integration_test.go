@@ -11,6 +11,7 @@ package test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -32,6 +33,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -297,21 +299,28 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("acctB should be healthy with gateway defaults (12/60): %v", bView)
 	}
 
-	// 4. 重置冷却参数校验、显式 JSON null 拒绝、空白筛选拒绝、版本前置校验（expected_revision_id）与越权防护。
-	for _, rawNullBody := range []string{
+	// 4. 重置冷却参数校验、显式 JSON null / 未知字段 / 重复键 / 类型错误拒绝、空白筛选拒绝、版本前置校验（expected_revision_id）与越权防护。
+	for _, rawBadBody := range []string{
 		`null`,
+		`[]`,
 		`{"member_id":null}`,
 		`{"expected_revision_id":null}`,
 		`{"drain_only":true,"provider_id":null}`,
+		`{"providre_id":"mgw_unintended"}`,
+		`{"Provider_ID":"mgw_unintended"}`,
+		`{"member_id":"mrm_a","member_id":"mrm_b"}`,
+		`{"member_id":"mrm_a","member_id":null}`,
+		`{"drain_only":"false"}`,
+		`{} {}`,
 	} {
-		nullReq := httptest.NewRequest(http.MethodPost, "/api/v1/model-route-groups/"+gid+":reset-cooldown", strings.NewReader(rawNullBody))
-		nullReq.Header.Set("Content-Type", "application/json")
-		nullReq.Header.Set("Authorization", "Bearer "+w.adminA)
-		nullReq.Header.Set("X-OpenGent-Tenant", w.slugA)
+		badReq := httptest.NewRequest(http.MethodPost, "/api/v1/model-route-groups/"+gid+":reset-cooldown", strings.NewReader(rawBadBody))
+		badReq.Header.Set("Content-Type", "application/json")
+		badReq.Header.Set("Authorization", "Bearer "+w.adminA)
+		badReq.Header.Set("X-OpenGent-Tenant", w.slugA)
 		rec := httptest.NewRecorder()
-		c.h.ServeHTTP(rec, nullReq)
+		c.h.ServeHTTP(rec, badReq)
 		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("raw null body %s returned %d (%s), want 400", rawNullBody, rec.Code, rec.Body.String())
+			t.Fatalf("raw invalid body %s returned %d (%s), want 400", rawBadBody, rec.Code, rec.Body.String())
 		}
 	}
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"account_id": acctA}, bearer(w.adminA), hA),
@@ -618,6 +627,64 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("stale R1 reset must preserve R2 cooldown, got: %v", r2AcctA)
 	}
 
+	// 5h. P1: database.max_conns=1 连接池约束下，ResetCooldown（成功路径 + Gateway 失败路径）不得因嵌套事务耗尽连接池而自锁，
+	// 且退出后不得残留任何已授予的 PostgreSQL advisory lock。
+	oneConnDB, err := store.Open(ctx, db.Pool().Config().ConnString(), 1, "opengent_app")
+	if err != nil {
+		t.Fatalf("open max_conns=1 store: %v", err)
+	}
+	defer oneConnDB.Close()
+
+	r2RevID := r2Health.str("revision_id")
+	oneConnCtx, oneConnCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer oneConnCancel()
+	oneConnCtx = auth.WithIdentity(oneConnCtx, auth.Identity{UserID: adminUID})
+	oneConnCtx = tenant.With(oneConnCtx, tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
+
+	dispBeforeOne := auditCount(t, "resetModelRouteGroupCooldownDispatch", gid, "success")
+	succBeforeOne := auditCount(t, "resetModelRouteGroupCooldown", gid, "success")
+	failBeforeOne := auditCount(t, "resetModelRouteGroupCooldown", gid, "failure")
+
+	oneConnSvc := service.NewModelRouteGroupService(oneConnDB, audit.NewRecorder(clock.Real{}), clock.Real{}).
+		WithHealthClient(realHealthClient)
+	oneView, err := oneConnSvc.ResetCooldown(oneConnCtx, gid, service.ResetRouteCooldownInput{
+		ExpectedRevisionID: &r2RevID,
+		ProviderID:         &pMain,
+		AccountID:          &acctA,
+	})
+	if err != nil {
+		t.Fatalf("max_conns=1 ResetCooldown (success path) failed: %v", err)
+	}
+	if oneView.ClearedCooldowns != 1 || oneView.RevisionID != r2RevID {
+		t.Fatalf("max_conns=1 ResetCooldown unexpected view: %+v", oneView)
+	}
+	if auditCount(t, "resetModelRouteGroupCooldownDispatch", gid, "success") != dispBeforeOne+1 ||
+		auditCount(t, "resetModelRouteGroupCooldown", gid, "success") != succBeforeOne+1 {
+		t.Fatalf("max_conns=1 success path must persist both dispatch and terminal audits")
+	}
+
+	oneConnFailSvc := service.NewModelRouteGroupService(oneConnDB, audit.NewRecorder(clock.Real{}), clock.Real{}).
+		WithHealthClient(&failingResetHealthClient{err: errors.New("simulated gateway outage")})
+	_, err = oneConnFailSvc.ResetCooldown(oneConnCtx, gid, service.ResetRouteCooldownInput{
+		ExpectedRevisionID: &r2RevID,
+		ProviderID:         &pMain,
+		AccountID:          &acctA,
+	})
+	if err == nil || errs.From(err).Code != errs.CodeUnavailable {
+		t.Fatalf("max_conns=1 ResetCooldown (failure path) err = %v, want UNAVAILABLE", err)
+	}
+	if auditCount(t, "resetModelRouteGroupCooldownDispatch", gid, "success") != dispBeforeOne+2 ||
+		auditCount(t, "resetModelRouteGroupCooldown", gid, "failure") != failBeforeOne+1 {
+		t.Fatalf("max_conns=1 failure path must persist both dispatch and terminal failure audits")
+	}
+	var heldAdvisory int64
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted`).Scan(&heldAdvisory); err != nil {
+		t.Fatalf("check pg_locks advisory: %v", err)
+	}
+	if heldAdvisory != 0 {
+		t.Fatalf("expected 0 leaked advisory locks after ResetCooldown, got %d", heldAdvisory)
+	}
+
 	// 6. 停止 Gateway：草稿与已发布组健康读接口均返回 gateway_reachable=false；含零账户组在内重置接口均返回 503 UNAVAILABLE。
 	stopGW()
 	gwStopped = true
@@ -673,4 +740,16 @@ func (c *pausingResetHealthClient) ResetRouteGroupCooldown(ctx context.Context, 
 	close(c.entered)
 	<-c.release
 	return c.inner.ResetRouteGroupCooldown(ctx, req)
+}
+
+type failingResetHealthClient struct {
+	err error
+}
+
+func (c *failingResetHealthClient) RouteGroupHealth(context.Context, gateway.RouteHealthRequest) (gateway.RouteHealthResponse, error) {
+	return gateway.RouteHealthResponse{}, c.err
+}
+
+func (c *failingResetHealthClient) ResetRouteGroupCooldown(context.Context, gateway.RouteResetCooldownRequest) (gateway.RouteResetCooldownResponse, error) {
+	return gateway.RouteResetCooldownResponse{}, c.err
 }

@@ -657,6 +657,17 @@ func reconcileBatchedDrainActive(queryCands []gateway.RouteHealthCandidateQuery,
 	}
 }
 
+type advisoryLockStore interface {
+	WithAdvisoryLock(ctx context.Context, lockKey string, fn func(runner store.SessionTxRunner) error) error
+}
+
+func (s *ModelRouteGroupService) withRouteGroupLock(ctx context.Context, lockKey string, fn func(runner store.SessionTxRunner) error) error {
+	if ls, ok := s.store.(advisoryLockStore); ok {
+		return ls.WithAdvisoryLock(ctx, lockKey, fn)
+	}
+	return fn(s.store)
+}
+
 // ResetCooldown 手动清除路由组当前发布版本中成员与账户的内存冷却、慢启动与沉底状态（租户管理员，写审计，D-125）。
 // 筛选条件必须命中当前路由组已发布版本的成员与账户，禁止借道清理未引用连接或其他租户的运行态。
 func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, in ResetRouteCooldownInput) (*ResetRouteCooldownView, error) {
@@ -714,149 +725,22 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
 	}
 
-	// 外层事务在 model_route_groups 行上持 FOR UPDATE 锁并跨越版本校验、预派发审计与 Gateway 清理，
-	// 与并发 Publish / Update(publish=true) 严格串行化，防止旧版本重置落到新发布版本刚产生的冷却上（D-125）。
-	// 审计写入在独立事务提交，保证派发前审计即使后续失败也不回滚；外层上下文脱离客户端断连（有界超时），
-	// 使已派发到 Gateway 的清理在客户端中途断开时仍持有行锁直至 Gateway 返回并落库终态审计。
-	lockCtx, lockCancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownDispatchTimeout+resetCooldownAuditTimeout+5*time.Second)
-	defer lockCancel()
-
-	var resultView *ResetRouteCooldownView
-	if err := s.store.WithScope(lockCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		group, loadErr := loadRouteGroup(ctx, q, sc.TenantID, id, true)
-		if loadErr != nil {
-			return loadErr
-		}
-		if !group.PublishedRevisionID.Valid || group.PublishedRevisionID.String == "" {
-			return errs.New(errs.CodeInvalidState, "route group has no published revision")
-		}
-		rev, loadErr := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
-			TenantID: sc.TenantID, RouteGroupID: group.ID, ID: group.PublishedRevisionID.String,
-		})
-		if errors.Is(loadErr, pgx.ErrNoRows) {
-			return errs.New(errs.CodeInvalidState, "route group has no published revision")
-		}
-		if loadErr != nil {
-			return loadErr
-		}
-		if expectedRevID != "" && rev.ID != expectedRevID {
-			return errs.New(errs.CodeConflict, "published revision changed; refresh health view and retry").
-				WithDetails(map[string]any{
-					"expected_revision_id": expectedRevID,
-					"current_revision_id":  rev.ID,
-				})
-		}
-		var members []domain.RouteMember
-		if err := json.Unmarshal(rev.MembersSnapshot, &members); err != nil {
-			return fmt.Errorf("decode members of %s: %w", rev.ID, err)
-		}
+	// 单连接会话级 advisory lock 跨越“版本校验+预派发审计事务 → Gateway 派发（无未提交事务）→ 终态审计事务”：
+	// 1. 与并发 Publish / Update / Delete（使用同一锁键的 pg_advisory_xact_lock）严格串行化，防止旧版本重置落到新版本冷却上；
+	// 2. 两次短事务均复用同一物理连接顺序提交，绝不向连接池申请第二条连接，即使 max_conns=1 或并发打满连接池也绝不自锁（D-125）。
+	var (
+		resultView       *ResetRouteCooldownView
+		deferredAudit    *audit.Entry
+		terminalAuditErr error
+	)
+	runErr := s.withRouteGroupLock(ctx, routeGroupLockKey(sc.TenantID, id), func(runner store.SessionTxRunner) error {
 		var (
-			pids      []string
-			providers []sqlc.ListModelRouteProvidersRow
-			accounts  []sqlc.ListModelRouteAccountsForHealthRow
+			group         sqlc.ModelRouteGroup
+			rev           sqlc.ModelRouteRevision
+			targets       []gateway.RouteResetCooldownTarget
+			needDispatch  bool
+			correlationID = ids.New(ids.AuditLog)
 		)
-		for _, m := range members {
-			if !slices.Contains(pids, m.ProviderID) {
-				pids = append(pids, m.ProviderID)
-			}
-		}
-		if len(pids) > 0 {
-			providers, loadErr = q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: sc.TenantID, ProviderIds: pids})
-			if loadErr != nil {
-				return loadErr
-			}
-			accounts, loadErr = q.ListModelRouteAccountsForHealth(ctx, sqlc.ListModelRouteAccountsForHealthParams{TenantID: sc.TenantID, ProviderIds: pids})
-			if loadErr != nil {
-				return loadErr
-			}
-		}
-
-		providerByID := make(map[string]sqlc.ListModelRouteProvidersRow, len(providers))
-		for _, pr := range providers {
-			providerByID[pr.ID] = pr
-		}
-		acctsByProvider := make(map[string][]sqlc.ListModelRouteAccountsForHealthRow, len(providers))
-		for _, ac := range accounts {
-			acctsByProvider[ac.ProviderID] = append(acctsByProvider[ac.ProviderID], ac)
-		}
-
-		var targets []gateway.RouteResetCooldownTarget
-		if !in.DrainOnly {
-			type targetKey struct {
-				providerID, accountID, backendModel, protocol string
-				protocolExplicit                              bool
-			}
-			seen := map[targetKey]bool{}
-			addTarget := func(t gateway.RouteResetCooldownTarget) {
-				k := targetKey{t.ProviderID, t.AccountID, t.BackendModel, t.Protocol, t.ProtocolExplicit}
-				if seen[k] {
-					return
-				}
-				seen[k] = true
-				targets = append(targets, t)
-			}
-
-			for _, m := range members {
-				if hasMemberID && m.ID != memberID {
-					continue
-				}
-				if hasProviderID && m.ProviderID != providerID {
-					continue
-				}
-				if hasBackendModel && m.BackendModel != backendModel {
-					continue
-				}
-				pr, found := providerByID[m.ProviderID]
-				if !found {
-					continue
-				}
-				isBackendExt := pr.ProviderKind == domain.GatewayKindExternal && pr.Conversion == "backend"
-				if hasProtocol && !isBackendExt && m.Protocol != protocol {
-					continue
-				}
-				if pr.ProviderKind == domain.GatewayKindExternal {
-					if hasAccountID {
-						continue
-					}
-					targetProto := m.Protocol
-					if hasProtocol && isBackendExt {
-						targetProto = protocol
-					}
-					addTarget(gateway.RouteResetCooldownTarget{
-						ProviderID:        m.ProviderID,
-						AccountID:         "",
-						BackendModel:      m.BackendModel,
-						Protocol:          targetProto,
-						ExternalConnector: true,
-						Conversion:        pr.Conversion,
-						ProtocolExplicit:  hasProtocol,
-					})
-					continue
-				}
-				for _, ac := range acctsByProvider[m.ProviderID] {
-					if hasAccountID && ac.ID != accountID {
-						continue
-					}
-					addTarget(gateway.RouteResetCooldownTarget{
-						ProviderID:       m.ProviderID,
-						AccountID:        ac.ID,
-						BackendModel:     m.BackendModel,
-						Protocol:         m.Protocol,
-						ProtocolExplicit: hasProtocol,
-					})
-				}
-			}
-
-			if hasFilter && len(targets) == 0 {
-				return errs.NotFound("route group target")
-			}
-		}
-
-		if s.healthClient == nil {
-			return errGatewayTestUnavailable
-		}
-
-		correlationID := ids.New(ids.AuditLog)
 		baseAuditParams := func() map[string]any {
 			pMap := map[string]any{
 				"correlation_id": correlationID,
@@ -886,22 +770,160 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			return pMap
 		}
 
-		var gwResp gateway.RouteResetCooldownResponse
-		if len(targets) > 0 || in.ResetDrain {
-			// 在独立事务先持久化派发前审计（fail-closed）：数据库不可用或请求已取消时绝不向 Gateway 施加内存副作用（D-125）。
-			if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
-				return s.audit.Record(ctx, aq, audit.Entry{
-					Action:       "resetModelRouteGroupCooldownDispatch",
-					ResourceType: "model_route_group",
-					ResourceID:   group.ID,
-					Result:       audit.ResultSuccess,
-					Params:       baseAuditParams(),
-				})
-			}); err != nil {
-				return fmt.Errorf("dispatch audit: %w", err)
+		// 事务 1：校验已发布版本、expected_revision_id、筛选目标，并在实际派发到 Gateway 之前提交派发前审计（fail-closed）。
+		if err := runner.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+			var loadErr error
+			group, loadErr = loadRouteGroup(ctx, q, sc.TenantID, id, false)
+			if loadErr != nil {
+				return loadErr
+			}
+			if !group.PublishedRevisionID.Valid || group.PublishedRevisionID.String == "" {
+				return errs.New(errs.CodeInvalidState, "route group has no published revision")
+			}
+			rev, loadErr = q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
+				TenantID: sc.TenantID, RouteGroupID: group.ID, ID: group.PublishedRevisionID.String,
+			})
+			if errors.Is(loadErr, pgx.ErrNoRows) {
+				return errs.New(errs.CodeInvalidState, "route group has no published revision")
+			}
+			if loadErr != nil {
+				return loadErr
+			}
+			if expectedRevID != "" && rev.ID != expectedRevID {
+				return errs.New(errs.CodeConflict, "published revision changed; refresh health view and retry").
+					WithDetails(map[string]any{
+						"expected_revision_id": expectedRevID,
+						"current_revision_id":  rev.ID,
+					})
+			}
+			var members []domain.RouteMember
+			if err := json.Unmarshal(rev.MembersSnapshot, &members); err != nil {
+				return fmt.Errorf("decode members of %s: %w", rev.ID, err)
+			}
+			var (
+				pids      []string
+				providers []sqlc.ListModelRouteProvidersRow
+				accounts  []sqlc.ListModelRouteAccountsForHealthRow
+			)
+			for _, m := range members {
+				if !slices.Contains(pids, m.ProviderID) {
+					pids = append(pids, m.ProviderID)
+				}
+			}
+			if len(pids) > 0 {
+				providers, loadErr = q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: sc.TenantID, ProviderIds: pids})
+				if loadErr != nil {
+					return loadErr
+				}
+				accounts, loadErr = q.ListModelRouteAccountsForHealth(ctx, sqlc.ListModelRouteAccountsForHealthParams{TenantID: sc.TenantID, ProviderIds: pids})
+				if loadErr != nil {
+					return loadErr
+				}
 			}
 
-			// 派发前审计已落库且仍持有 model_route_groups 行锁：脱离客户端断连取消、使用独立有界超时执行 Gateway 变更与响应采集（D-125）。
+			providerByID := make(map[string]sqlc.ListModelRouteProvidersRow, len(providers))
+			for _, pr := range providers {
+				providerByID[pr.ID] = pr
+			}
+			acctsByProvider := make(map[string][]sqlc.ListModelRouteAccountsForHealthRow, len(providers))
+			for _, ac := range accounts {
+				acctsByProvider[ac.ProviderID] = append(acctsByProvider[ac.ProviderID], ac)
+			}
+
+			if !in.DrainOnly {
+				type targetKey struct {
+					providerID, accountID, backendModel, protocol string
+					protocolExplicit                              bool
+				}
+				seen := map[targetKey]bool{}
+				addTarget := func(t gateway.RouteResetCooldownTarget) {
+					k := targetKey{t.ProviderID, t.AccountID, t.BackendModel, t.Protocol, t.ProtocolExplicit}
+					if seen[k] {
+						return
+					}
+					seen[k] = true
+					targets = append(targets, t)
+				}
+
+				for _, m := range members {
+					if hasMemberID && m.ID != memberID {
+						continue
+					}
+					if hasProviderID && m.ProviderID != providerID {
+						continue
+					}
+					if hasBackendModel && m.BackendModel != backendModel {
+						continue
+					}
+					pr, found := providerByID[m.ProviderID]
+					if !found {
+						continue
+					}
+					isBackendExt := pr.ProviderKind == domain.GatewayKindExternal && pr.Conversion == "backend"
+					if hasProtocol && !isBackendExt && m.Protocol != protocol {
+						continue
+					}
+					if pr.ProviderKind == domain.GatewayKindExternal {
+						if hasAccountID {
+							continue
+						}
+						targetProto := m.Protocol
+						if hasProtocol && isBackendExt {
+							targetProto = protocol
+						}
+						addTarget(gateway.RouteResetCooldownTarget{
+							ProviderID:        m.ProviderID,
+							AccountID:         "",
+							BackendModel:      m.BackendModel,
+							Protocol:          targetProto,
+							ExternalConnector: true,
+							Conversion:        pr.Conversion,
+							ProtocolExplicit:  hasProtocol,
+						})
+						continue
+					}
+					for _, ac := range acctsByProvider[m.ProviderID] {
+						if hasAccountID && ac.ID != accountID {
+							continue
+						}
+						addTarget(gateway.RouteResetCooldownTarget{
+							ProviderID:       m.ProviderID,
+							AccountID:        ac.ID,
+							BackendModel:     m.BackendModel,
+							Protocol:         m.Protocol,
+							ProtocolExplicit: hasProtocol,
+						})
+					}
+				}
+
+				if hasFilter && len(targets) == 0 {
+					return errs.NotFound("route group target")
+				}
+			}
+
+			if s.healthClient == nil {
+				return errGatewayTestUnavailable
+			}
+
+			needDispatch = len(targets) > 0 || in.ResetDrain
+			if !needDispatch {
+				return nil
+			}
+			// 派发前审计随事务 1 提交：若数据库不可用或请求已取消则直接回滚，绝不向 Gateway 施加内存副作用（D-125）。
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action:       "resetModelRouteGroupCooldownDispatch",
+				ResourceType: "model_route_group",
+				ResourceID:   group.ID,
+				Result:       audit.ResultSuccess,
+				Params:       baseAuditParams(),
+			})
+		}); err != nil {
+			return err
+		}
+
+		// 事务 1 已提交且仍持有会话级 advisory lock（无未提交事务）：脱离客户端断连取消、使用独立有界超时执行 Gateway 变更（D-125）。
+		var gwResp gateway.RouteResetCooldownResponse
+		if needDispatch {
 			dispatchCtx, dispatchCancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownDispatchTimeout)
 			var gwErr error
 			gwResp, gwErr = s.dispatchResetCooldown(dispatchCtx, sc.TenantID, rev.ID, p.UserID, correlationID, targets, in.ResetDrain)
@@ -914,20 +936,22 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				failParams["cleared_sunk"] = gwResp.ClearedSunk
 				failParams["cleared_slow_starts"] = gwResp.ClearedSlowStarts
 				failParams["drain_reset"] = gwResp.DrainReset
-				auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
-				if aErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
-					return s.audit.Record(auditCtx, aq, audit.Entry{
-						Action:       "resetModelRouteGroupCooldown",
-						ResourceType: "model_route_group",
-						ResourceID:   group.ID,
-						Result:       audit.ResultFailure,
-						Params:       failParams,
-					})
-				}); aErr != nil {
-					slog.ErrorContext(auditCtx, "record failed route cooldown reset audit",
-						"correlation_id", correlationID, "route_group_id", group.ID, "error", aErr)
+				entry := audit.Entry{
+					Action:       "resetModelRouteGroupCooldown",
+					ResourceType: "model_route_group",
+					ResourceID:   group.ID,
+					Result:       audit.ResultFailure,
+					Params:       failParams,
 				}
+				auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
+				aErr := runner.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
+					return s.audit.Record(auditCtx, aq, entry)
+				})
 				cancel()
+				if aErr != nil {
+					// 持锁连接可能在 Gateway RPC 期间异常断开：留待锁连接关闭释放后以单连接补记一次终态审计。
+					deferredAudit = &entry
+				}
 				return mapped
 			}
 		} else {
@@ -953,23 +977,19 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		params["cleared_sunk"] = gwResp.ClearedSunk
 		params["cleared_slow_starts"] = gwResp.ClearedSlowStarts
 		params["drain_reset"] = gwResp.DrainReset
-		// Gateway 已完成内存变更：脱离客户端断连取消在独立事务追记终态成功审计，确保执行结果与派发记录可关联闭环（D-125）。
+		entry := audit.Entry{
+			Action:       "resetModelRouteGroupCooldown",
+			ResourceType: "model_route_group",
+			ResourceID:   group.ID,
+			Result:       audit.ResultSuccess,
+			Params:       params,
+		}
+		// 事务 2：仍在同一条物理连接上提交终态成功审计，确保执行结果与派发记录可关联闭环（D-125）。
 		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
-		auditErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
-			return s.audit.Record(auditCtx, aq, audit.Entry{
-				Action:       "resetModelRouteGroupCooldown",
-				ResourceType: "model_route_group",
-				ResourceID:   group.ID,
-				Result:       audit.ResultSuccess,
-				Params:       params,
-			})
+		auditErr := runner.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
+			return s.audit.Record(auditCtx, aq, entry)
 		})
 		cancel()
-		if auditErr != nil {
-			slog.ErrorContext(auditCtx, "record succeeded route cooldown reset audit",
-				"correlation_id", correlationID, "route_group_id", group.ID, "error", auditErr)
-			return auditErr
-		}
 
 		resetAt := gwResp.ResetAt.UTC()
 		if resetAt.IsZero() {
@@ -984,9 +1004,29 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			DrainReset:        gwResp.DrainReset,
 			ResetAt:           resetAt,
 		}
+		if auditErr != nil {
+			deferredAudit = &entry
+			terminalAuditErr = auditErr
+			return auditErr
+		}
 		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
+	})
+	if deferredAudit != nil {
+		// 此时 advisory lock 连接已释放（若断连已关闭），在连接池空闲后以单连接补记一次终态审计。
+		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
+		retryErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
+			return s.audit.Record(auditCtx, aq, *deferredAudit)
+		})
+		cancel()
+		if retryErr != nil {
+			slog.ErrorContext(ctx, "record route cooldown reset audit",
+				"route_group_id", deferredAudit.ResourceID, "result", deferredAudit.Result, "error", retryErr)
+		} else if terminalAuditErr != nil && errors.Is(runErr, terminalAuditErr) && resultView != nil {
+			return resultView, nil
+		}
+	}
+	if runErr != nil {
+		return nil, fmt.Errorf("reset model route group cooldown: %w", runErr)
 	}
 	return resultView, nil
 }

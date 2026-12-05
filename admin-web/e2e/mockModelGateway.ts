@@ -1456,19 +1456,25 @@ export async function mockModelGateway(
       return json(200, health);
     }
     if ((m = /^POST \/model-route-groups\/([^/:]+):reset-cooldown$/.exec(key))) {
-      const g = state.groups.find((x) => x.id === m![1]);
-      if (!g) return notFound();
-      const rev = state.revisions[g.id]?.find((r) => r.id === g.published_revision_id);
-      if (!rev) {
-        return json(409, {
-          error: { code: "INVALID_STATE", message: "unpublished", request_id: "req_test" },
+      const badArg = (field: string, message = `invalid ${field}`) =>
+        json(400, {
+          error: {
+            code: "INVALID_ARGUMENT",
+            message,
+            details: { field },
+            request_id: "req_test",
+          },
         });
-      }
-      if (!state.gatewayReachable) {
-        return json(503, {
-          error: { code: "UNAVAILABLE", message: "offline", request_id: "req_test" },
-        });
-      }
+      const allowedResetFields = new Set([
+        "expected_revision_id",
+        "member_id",
+        "provider_id",
+        "account_id",
+        "backend_model",
+        "protocol",
+        "reset_drain",
+        "drain_only",
+      ]);
       const rawText = req.postData()?.trim() ?? "";
       let b: Record<string, unknown> = {};
       if (rawText.length > 0) {
@@ -1495,31 +1501,23 @@ export async function mockModelGateway(
         }
         b = parsed as Record<string, unknown>;
         for (const [k, v] of Object.entries(b)) {
+          if (!allowedResetFields.has(k)) {
+            return badArg(k, `unknown field: ${k}`);
+          }
           if (v === null) {
-            return json(400, {
-              error: {
-                code: "INVALID_ARGUMENT",
-                message: `${k} must not be null`,
-                details: { field: k },
-                request_id: "req_test",
-              },
-            });
+            return badArg(k, `${k} must not be null`);
           }
         }
       }
-      const badArg = (field: string) =>
-        json(400, {
-          error: {
-            code: "INVALID_ARGUMENT",
-            message: `invalid ${field}`,
-            details: { field },
-            request_id: "req_test",
-          },
-        });
-      const optFilter = (key: string): { present: boolean; value: string } | "blank" => {
-        if (!(key in b) || b[key] === undefined) return { present: false, value: "" };
-        if (typeof b[key] !== "string" || !b[key].trim()) return "blank";
-        return { present: true, value: b[key].trim() };
+      const optFilter = (field: string): { present: boolean; value: string } | "invalid" => {
+        if (!(field in b) || b[field] === undefined) return { present: false, value: "" };
+        if (typeof b[field] !== "string" || !b[field].trim()) return "invalid";
+        return { present: true, value: b[field].trim() };
+      };
+      const optBool = (field: string): boolean | "invalid" => {
+        if (!(field in b) || b[field] === undefined) return false;
+        if (typeof b[field] !== "boolean") return "invalid";
+        return b[field];
       };
       const expectedRev = optFilter("expected_revision_id");
       const memberF = optFilter("member_id");
@@ -1527,20 +1525,19 @@ export async function mockModelGateway(
       const provF = optFilter("provider_id");
       const modelF = optFilter("backend_model");
       const protoF = optFilter("protocol");
-      if (
-        expectedRev === "blank" ||
-        memberF === "blank" ||
-        acctF === "blank" ||
-        provF === "blank" ||
-        modelF === "blank" ||
-        protoF === "blank"
-      ) {
-        return badArg("filter");
-      }
+      if (expectedRev === "invalid") return badArg("expected_revision_id");
+      if (memberF === "invalid") return badArg("member_id");
+      if (acctF === "invalid") return badArg("account_id");
+      if (provF === "invalid") return badArg("provider_id");
+      if (modelF === "invalid") return badArg("backend_model");
+      if (protoF === "invalid") return badArg("protocol");
       if (protoF.present && !["chat", "responses", "anthropic"].includes(protoF.value)) {
         return badArg("protocol");
       }
-      const drainOnly = Boolean(b.drain_only);
+      const drainOnly = optBool("drain_only");
+      if (drainOnly === "invalid") return badArg("drain_only");
+      const resetDrain = optBool("reset_drain");
+      if (resetDrain === "invalid") return badArg("reset_drain");
       const hasFilter =
         memberF.present || acctF.present || provF.present || modelF.present || protoF.present;
       if (drainOnly && hasFilter) {
@@ -1548,6 +1545,15 @@ export async function mockModelGateway(
       }
       if (!drainOnly && acctF.present && !provF.present && !memberF.present) {
         return badArg("provider_id");
+      }
+
+      const g = state.groups.find((x) => x.id === m![1]);
+      if (!g) return notFound();
+      const rev = state.revisions[g.id]?.find((r) => r.id === g.published_revision_id);
+      if (!rev) {
+        return json(409, {
+          error: { code: "INVALID_STATE", message: "unpublished", request_id: "req_test" },
+        });
       }
       if (expectedRev.present && expectedRev.value !== rev.id) {
         return json(409, {
@@ -1565,8 +1571,7 @@ export async function mockModelGateway(
       const modelFilter = modelF.value;
       const protoFilter = protoF.value;
       let matchedTargets = 0;
-      let cleared = 0;
-      let clearedSunk = 0;
+      const matchedAccountIds = new Set<string>();
       if (!drainOnly) {
         for (const mem of rev.members) {
           if (memberFilter && mem.id !== memberFilter) continue;
@@ -1585,16 +1590,26 @@ export async function mockModelGateway(
           for (const a of state.accounts[mem.provider_id] ?? []) {
             if (acctFilter && a.id !== acctFilter) continue;
             matchedTargets += 1;
-            const cd = state.routeCooldowns[a.id];
-            if (cd) {
-              cleared += 1;
-              if (cd.sunk) clearedSunk += 1;
-              delete state.routeCooldowns[a.id];
-            }
+            matchedAccountIds.add(a.id);
           }
         }
         if (hasFilter && matchedTargets === 0) {
           return notFound();
+        }
+      }
+      if (!state.gatewayReachable) {
+        return json(503, {
+          error: { code: "UNAVAILABLE", message: "offline", request_id: "req_test" },
+        });
+      }
+      let cleared = 0;
+      let clearedSunk = 0;
+      for (const accountId of matchedAccountIds) {
+        const cd = state.routeCooldowns[accountId];
+        if (cd) {
+          cleared += 1;
+          if (cd.sunk) clearedSunk += 1;
+          delete state.routeCooldowns[accountId];
         }
       }
       return json(200, {
@@ -1603,7 +1618,7 @@ export async function mockModelGateway(
         cleared_cooldowns: cleared,
         cleared_sunk: clearedSunk,
         cleared_slow_starts: 0,
-        drain_reset: Boolean(b.reset_drain) || drainOnly,
+        drain_reset: resetDrain || drainOnly,
         reset_at: new Date().toISOString(),
       });
     }

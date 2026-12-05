@@ -46,7 +46,6 @@ class ResetModelRouteGroupCooldownRequest:
     protocol: Union[Unset, ResetModelRouteGroupCooldownRequestProtocol] = UNSET
     reset_drain: Union[Unset, bool] = UNSET
     drain_only: Union[Unset, bool] = UNSET
-    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
 
@@ -74,7 +73,7 @@ class ResetModelRouteGroupCooldownRequest:
 
 
         field_dict: dict[str, Any] = {}
-        field_dict.update(self.additional_properties)
+
         field_dict.update({
         })
         if expected_revision_id is not UNSET:
@@ -136,22 +135,5 @@ class ResetModelRouteGroupCooldownRequest:
             drain_only=drain_only,
         )
 
-
-        reset_model_route_group_cooldown_request.additional_properties = d
         return reset_model_route_group_cooldown_request
 
-    @property
-    def additional_keys(self) -> list[str]:
-        return list(self.additional_properties.keys())
-
-    def __getitem__(self, key: str) -> Any:
-        return self.additional_properties[key]
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        self.additional_properties[key] = value
-
-    def __delitem__(self, key: str) -> None:
-        del self.additional_properties[key]
-
-    def __contains__(self, key: str) -> bool:
-        return key in self.additional_properties
