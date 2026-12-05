@@ -14500,14 +14500,17 @@ type ModelRouteGroupStatus string
 
 // ModelRouteGroupHealth 路由组实时健康快照（D-125）。
 type ModelRouteGroupHealth struct {
-	CheckedAt        time.Time                             `json:"checked_at"`
-	GatewayReachable bool                                  `json:"gateway_reachable"`
-	Members          []ModelRouteMemberHealth              `json:"members"`
-	Published        bool                                  `json:"published"`
-	RevisionId       *string                               `json:"revision_id,omitempty"`
-	RevisionNo       *int32                                `json:"revision_no,omitempty"`
-	RouteGroupId     string                                `json:"route_group_id"`
-	RouteGroupStatus ModelRouteGroupHealthRouteGroupStatus `json:"route_group_status"`
+	CheckedAt time.Time `json:"checked_at"`
+
+	// GatewayInstanceId 本次健康采样命中的 Gateway 副本标识；多副本部署下可透传给重置接口的 `expected_gateway_instance_id` 作为前置条件，避免清理命中其他副本
+	GatewayInstanceId *string                               `json:"gateway_instance_id,omitempty"`
+	GatewayReachable  bool                                  `json:"gateway_reachable"`
+	Members           []ModelRouteMemberHealth              `json:"members"`
+	Published         bool                                  `json:"published"`
+	RevisionId        *string                               `json:"revision_id,omitempty"`
+	RevisionNo        *int32                                `json:"revision_no,omitempty"`
+	RouteGroupId      string                                `json:"route_group_id"`
+	RouteGroupStatus  ModelRouteGroupHealthRouteGroupStatus `json:"route_group_status"`
 
 	// Strategy 路由模式（D-124，与 Magpie 对齐）：
 	// - `order`：按顺序依次尝试
@@ -15668,7 +15671,7 @@ type RenderCustomImageSpecResult struct {
 	Violations    []CustomImageSpecViolation `json:"violations"`
 }
 
-// ResetModelRouteGroupCooldownRequest 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 防止在并发发布新版本时误清其他版本。
+// ResetModelRouteGroupCooldownRequest 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 与 `expected_gateway_instance_id` 防止并发发布或命中其他 Gateway 副本时产生误判。
 type ResetModelRouteGroupCooldownRequest struct {
 	// AccountId 指定账户时必须同时传入 `provider_id` 或 `member_id`
 	AccountId    *string `json:"account_id,omitempty"`
@@ -15676,6 +15679,9 @@ type ResetModelRouteGroupCooldownRequest struct {
 
 	// DrainOnly 为 true 时仅重置该发布版本的 `drain` 游标，不清除任何冷却、沉底或慢启动状态；不得与成员/账户筛选条件同时传入
 	DrainOnly *bool `json:"drain_only,omitempty"`
+
+	// ExpectedGatewayInstanceId 可选前置条件：期望命中的 Gateway 副本标识（取自健康接口 `gateway_instance_id`）；若请求落到其他副本则在变更前返回 `409 CONFLICT`
+	ExpectedGatewayInstanceId *string `json:"expected_gateway_instance_id,omitempty"`
 
 	// ExpectedRevisionId 可选前置条件：期望操作的当前已发布版本 ID；若发布版本已变更则返回 `409 CONFLICT`
 	ExpectedRevisionId *string `json:"expected_revision_id,omitempty"`
@@ -24685,7 +24691,7 @@ type ClientInterface interface {
 
 	// DeleteModelRouteGroup 删除路由组
 	//
-	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Corresponds with DELETE /model-route-groups/{route_group} (the `DeleteModelRouteGroup` operationId).
 	DeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -24701,7 +24707,7 @@ type ClientInterface interface {
 	//
 	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -24712,7 +24718,7 @@ type ClientInterface interface {
 	//
 	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -24749,7 +24755,7 @@ type ClientInterface interface {
 	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -24761,7 +24767,7 @@ type ClientInterface interface {
 	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -32978,7 +32984,7 @@ func (c *Client) CreateModelRouteGroup(ctx context.Context, params *CreateModelR
 
 // DeleteModelRouteGroup 删除路由组
 //
-// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Corresponds with DELETE /model-route-groups/{route_group} (the `DeleteModelRouteGroup` operationId).
 func (c *Client) DeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -33014,7 +33020,7 @@ func (c *Client) GetModelRouteGroup(ctx context.Context, routeGroup ModelRouteGr
 //
 // 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 // `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -33035,7 +33041,7 @@ func (c *Client) UpdateModelRouteGroupWithBody(ctx context.Context, routeGroup M
 //
 // 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 // `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -33112,7 +33118,7 @@ func (c *Client) GetModelRouteGroupRevision(ctx context.Context, routeGroup Mode
 // 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 // 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 // 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -33134,7 +33140,7 @@ func (c *Client) PublishModelRouteGroupWithBody(ctx context.Context, routeGroup 
 // 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 // 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 // 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -64729,7 +64735,7 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteModelRouteGroupWithResponse 删除路由组
 	//
-	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -64749,7 +64755,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -64760,7 +64766,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -64803,7 +64809,7 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -64815,7 +64821,7 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -81648,6 +81654,8 @@ type DeleteModelRouteGroupResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
 }
 
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
@@ -81668,6 +81676,11 @@ func (r DeleteModelRouteGroupResp) GetJSON404() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r DeleteModelRouteGroupResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DeleteModelRouteGroupResp) GetJSON503() *Error {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -81776,6 +81789,8 @@ type UpdateModelRouteGroupResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -81806,6 +81821,11 @@ func (r UpdateModelRouteGroupResp) GetJSON404() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r UpdateModelRouteGroupResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r UpdateModelRouteGroupResp) GetJSON503() *Error {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -82045,6 +82065,8 @@ type PublishModelRouteGroupResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -82075,6 +82097,11 @@ func (r PublishModelRouteGroupResp) GetJSON404() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r PublishModelRouteGroupResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PublishModelRouteGroupResp) GetJSON503() *Error {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -98453,7 +98480,7 @@ func (c *ClientWithResponses) CreateModelRouteGroupWithResponse(ctx context.Cont
 
 // DeleteModelRouteGroupWithResponse 删除路由组
 //
-// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -98485,7 +98512,7 @@ func (c *ClientWithResponses) GetModelRouteGroupWithResponse(ctx context.Context
 //
 // 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 // `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -98502,7 +98529,7 @@ func (c *ClientWithResponses) UpdateModelRouteGroupWithBodyWithResponse(ctx cont
 //
 // 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 // `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -98569,7 +98596,7 @@ func (c *ClientWithResponses) GetModelRouteGroupRevisionWithResponse(ctx context
 // 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 // 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 // 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -98587,7 +98614,7 @@ func (c *ClientWithResponses) PublishModelRouteGroupWithBodyWithResponse(ctx con
 // 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 // 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 // 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -113761,6 +113788,13 @@ func ParseDeleteModelRouteGroupResp(rsp *http.Response) (*DeleteModelRouteGroupR
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -113868,6 +113902,13 @@ func ParseUpdateModelRouteGroupResp(rsp *http.Response) (*UpdateModelRouteGroupR
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -114077,6 +114118,13 @@ func ParsePublishModelRouteGroupResp(rsp *http.Response) (*PublishModelRouteGrou
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

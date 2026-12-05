@@ -412,6 +412,8 @@ type Querier interface {
 	// 实例最近一份可用快照（任何类型）的完成时间；没有时为 NULL。
 	GetLatestSnapshotCompletedAt(ctx context.Context, arg GetLatestSnapshotCompletedAtParams) (pgtype.Timestamptz, error)
 	GetLifecyclePolicy(ctx context.Context, arg GetLifecyclePolicyParams) (LifecyclePolicy, error)
+	// 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125）。
+	GetLocalLockTimeout(ctx context.Context) (string, error)
 	GetMcpServer(ctx context.Context, arg GetMcpServerParams) (McpServer, error)
 	GetMcpServerForUpdate(ctx context.Context, arg GetMcpServerForUpdateParams) (McpServer, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error)
@@ -1338,8 +1340,8 @@ type Querier interface {
 	// 首次 v2 快照时保存实例的快照密钥（被封装）；已有密钥时保持不变，返回当前密钥。
 	SetInstanceSnapshotKey(ctx context.Context, arg SetInstanceSnapshotKeyParams) ([]byte, error)
 	SetInstanceTunnelCertSerial(ctx context.Context, arg SetInstanceTunnelCertSerialParams) error
-	// 在当前事务内设置事务级 PostgreSQL lock_timeout（0 表示恢复无限制），用于给写方的锁等待施加服务端时限（D-125）。
-	SetLocalLockTimeout(ctx context.Context, timeoutMs int32) error
+	// 在当前事务内设置事务级 PostgreSQL lock_timeout（接受如 '80ms'、'0' 等配置值，D-125）。
+	SetLocalLockTimeout(ctx context.Context, setting string) error
 	// 三级配额的管理（M1b 任务 G3）。
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)

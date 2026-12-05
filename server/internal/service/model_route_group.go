@@ -153,12 +153,22 @@ func (s *ModelRouteGroupService) lockTimeoutMS(ctx context.Context) int32 {
 	return int32(ms) //nolint:gosec // bounded to [1, 300000]
 }
 
-// loadRouteGroupForUpdate 在事务内施加有界事务级 lock_timeout，按固定锁序先取 advisory lock 再取 FOR UPDATE 行锁，
-// 取锁完成后立即恢复 lock_timeout=0，锁等待超时（55P03）映射为 503 UNAVAILABLE（D-125）。
+// loadRouteGroupForUpdate 在事务内读取并保留已有的 PostgreSQL lock_timeout（若原值更短则遵循原值），
+// 按固定锁序先取 advisory lock 再取 FOR UPDATE 行锁，取锁完成后精确恢复原有 lock_timeout，锁等待超时（55P03）映射为 503 UNAVAILABLE（D-125）。
 func (s *ModelRouteGroupService) loadRouteGroupForUpdate(ctx context.Context, q *sqlc.Queries, tenantID, id string) (sqlc.ModelRouteGroup, error) {
 	var g sqlc.ModelRouteGroup
-	if err := q.SetLocalLockTimeout(ctx, s.lockTimeoutMS(ctx)); err != nil {
+	prevSetting, err := q.GetLocalLockTimeout(ctx)
+	if err != nil {
 		return g, err
+	}
+	prevMS := store.ParsePGLockTimeoutMS(prevSetting)
+	wantMS := int64(s.lockTimeoutMS(ctx))
+	changed := false
+	if prevMS == 0 || wantMS < prevMS {
+		if err := q.SetLocalLockTimeout(ctx, fmt.Sprintf("%dms", wantMS)); err != nil {
+			return g, err
+		}
+		changed = true
 	}
 	if err := q.LockModelRouteGroup(ctx, sqlc.LockModelRouteGroupParams{TenantID: tenantID, ID: id}); err != nil {
 		if isLockNotAvailable(err) {
@@ -166,7 +176,7 @@ func (s *ModelRouteGroupService) loadRouteGroupForUpdate(ctx context.Context, q 
 		}
 		return g, err
 	}
-	g, err := q.GetModelRouteGroupForUpdate(ctx, sqlc.GetModelRouteGroupForUpdateParams{TenantID: tenantID, ID: id})
+	g, err = q.GetModelRouteGroupForUpdate(ctx, sqlc.GetModelRouteGroupForUpdateParams{TenantID: tenantID, ID: id})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return g, errs.NotFound("model route group")
@@ -176,8 +186,10 @@ func (s *ModelRouteGroupService) loadRouteGroupForUpdate(ctx context.Context, q 
 		}
 		return g, err
 	}
-	if err := q.SetLocalLockTimeout(ctx, 0); err != nil {
-		return g, err
+	if changed {
+		if err := q.SetLocalLockTimeout(ctx, prevSetting); err != nil {
+			return g, err
+		}
 	}
 	return g, nil
 }

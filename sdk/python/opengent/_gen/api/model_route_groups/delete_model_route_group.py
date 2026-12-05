@@ -72,6 +72,13 @@ def _parse_response(*, client: Union[AuthenticatedClient, Client], response: htt
 
         return response_409
 
+    if response.status_code == 503:
+        response_503 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_503
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -97,7 +104,8 @@ def sync_detailed(
 ) -> Response[Union[Any, ErrorBody]]:
     """ 删除路由组
 
-     租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+    `UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -136,7 +144,8 @@ def sync(
 ) -> Optional[Union[Any, ErrorBody]]:
     """ 删除路由组
 
-     租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+    `UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -170,7 +179,8 @@ async def asyncio_detailed(
 ) -> Response[Union[Any, ErrorBody]]:
     """ 删除路由组
 
-     租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+    `UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -209,7 +219,8 @@ async def asyncio(
 ) -> Optional[Union[Any, ErrorBody]]:
     """ 删除路由组
 
-     租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+    `UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.

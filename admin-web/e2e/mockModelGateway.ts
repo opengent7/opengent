@@ -65,6 +65,8 @@ export type GatewayMockState = {
   routeDrainCursors: Record<string, string>;
   /** 模拟 Gateway 在线状态（默认 true）。 */
   gatewayReachable: boolean;
+  /** 模拟当前 Gateway 副本标识（用于 expected_gateway_instance_id 前置校验）。 */
+  gatewayInstanceId: string;
 };
 
 const PLUGIN_IDS: Record<PluginKey, string> = {
@@ -819,6 +821,7 @@ export async function mockModelGateway(
     routeCooldowns: {},
     routeDrainCursors: {},
     gatewayReachable: true,
+    gatewayInstanceId: "mgwinst_e2e_primary",
     plugins: {
       opengent: { status: "enabled", status_source: "default", platform_status: "allowed" },
       cliproxyapi: { status: "disabled", status_source: "default", platform_status: "allowed" },
@@ -1453,6 +1456,7 @@ export async function mockModelGateway(
         revision_no: rev.revision_no,
         strategy: rev.strategy,
         gateway_reachable: state.gatewayReachable,
+        gateway_instance_id: state.gatewayReachable ? state.gatewayInstanceId : undefined,
         checked_at: new Date().toISOString(),
         members,
       };
@@ -1470,6 +1474,7 @@ export async function mockModelGateway(
         });
       const allowedResetFields = new Set([
         "expected_revision_id",
+        "expected_gateway_instance_id",
         "member_id",
         "provider_id",
         "account_id",
@@ -1542,12 +1547,14 @@ export async function mockModelGateway(
         return b[field];
       };
       const expectedRev = optFilter("expected_revision_id", 64);
+      const expectedGw = optFilter("expected_gateway_instance_id", 64);
       const memberF = optFilter("member_id", 64);
       const acctF = optFilter("account_id", 64);
       const provF = optFilter("provider_id", 64);
       const modelF = optFilter("backend_model", 256);
       const protoF = optFilter("protocol", 32);
       if (expectedRev === "invalid") return badArg("expected_revision_id");
+      if (expectedGw === "invalid") return badArg("expected_gateway_instance_id");
       if (memberF === "invalid") return badArg("member_id");
       if (acctF === "invalid") return badArg("account_id");
       if (provF === "invalid") return badArg("provider_id");
@@ -1622,6 +1629,15 @@ export async function mockModelGateway(
       if (!state.gatewayReachable) {
         return json(503, {
           error: { code: "UNAVAILABLE", message: "offline", request_id: "req_test" },
+        });
+      }
+      if (expectedGw.present && expectedGw.value !== state.gatewayInstanceId) {
+        return json(409, {
+          error: {
+            code: "CONFLICT",
+            message: "gateway replica changed",
+            request_id: "req_test",
+          },
         });
       }
       let cleared = 0;

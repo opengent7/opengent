@@ -89,6 +89,13 @@ def _parse_response(*, client: Union[AuthenticatedClient, Client], response: htt
 
         return response_409
 
+    if response.status_code == 503:
+        response_503 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_503
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -117,7 +124,8 @@ def sync_detailed(
 
      租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
     `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-    （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+    （有发布版本时为 `published`，否则为
+    `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -161,7 +169,8 @@ def sync(
 
      租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
     `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-    （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+    （有发布版本时为 `published`，否则为
+    `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -200,7 +209,8 @@ async def asyncio_detailed(
 
      租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
     `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-    （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+    （有发布版本时为 `published`，否则为
+    `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -244,7 +254,8 @@ async def asyncio(
 
      租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
     `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-    （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+    （有发布版本时为 `published`，否则为
+    `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.

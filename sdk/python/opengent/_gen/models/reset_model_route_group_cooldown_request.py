@@ -24,11 +24,13 @@ T = TypeVar("T", bound="ResetModelRouteGroupCooldownRequest")
 
 @_attrs_define
 class ResetModelRouteGroupCooldownRequest:
-    """ 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id`
-    防止在并发发布新版本时误清其他版本。
+    """ 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 与
+    `expected_gateway_instance_id` 防止并发发布或命中其他 Gateway 副本时产生误判。
 
         Attributes:
             expected_revision_id (Union[Unset, str]): 可选前置条件：期望操作的当前已发布版本 ID；若发布版本已变更则返回 `409 CONFLICT`
+            expected_gateway_instance_id (Union[Unset, str]): 可选前置条件：期望命中的 Gateway 副本标识（取自健康接口
+                `gateway_instance_id`）；若请求落到其他副本则在变更前返回 `409 CONFLICT`
             member_id (Union[Unset, str]): 可选：发布快照中的稳定成员 ID，精确限定单个路由成员（不可为空白）
             provider_id (Union[Unset, str]):
             account_id (Union[Unset, str]): 指定账户时必须同时传入 `provider_id` 或 `member_id`
@@ -39,6 +41,7 @@ class ResetModelRouteGroupCooldownRequest:
      """
 
     expected_revision_id: Union[Unset, str] = UNSET
+    expected_gateway_instance_id: Union[Unset, str] = UNSET
     member_id: Union[Unset, str] = UNSET
     provider_id: Union[Unset, str] = UNSET
     account_id: Union[Unset, str] = UNSET
@@ -53,6 +56,8 @@ class ResetModelRouteGroupCooldownRequest:
 
     def to_dict(self) -> dict[str, Any]:
         expected_revision_id = self.expected_revision_id
+
+        expected_gateway_instance_id = self.expected_gateway_instance_id
 
         member_id = self.member_id
 
@@ -78,6 +83,8 @@ class ResetModelRouteGroupCooldownRequest:
         })
         if expected_revision_id is not UNSET:
             field_dict["expected_revision_id"] = expected_revision_id
+        if expected_gateway_instance_id is not UNSET:
+            field_dict["expected_gateway_instance_id"] = expected_gateway_instance_id
         if member_id is not UNSET:
             field_dict["member_id"] = member_id
         if provider_id is not UNSET:
@@ -101,6 +108,8 @@ class ResetModelRouteGroupCooldownRequest:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         expected_revision_id = d.pop("expected_revision_id", UNSET)
+
+        expected_gateway_instance_id = d.pop("expected_gateway_instance_id", UNSET)
 
         member_id = d.pop("member_id", UNSET)
 
@@ -129,6 +138,7 @@ class ResetModelRouteGroupCooldownRequest:
 
         reset_model_route_group_cooldown_request = cls(
             expected_revision_id=expected_revision_id,
+            expected_gateway_instance_id=expected_gateway_instance_id,
             member_id=member_id,
             provider_id=provider_id,
             account_id=account_id,

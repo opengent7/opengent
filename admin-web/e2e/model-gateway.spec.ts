@@ -625,7 +625,8 @@ test.describe("model gateway administration", () => {
     await sheet.getByLabel("API Key 1").fill("sk-volc-e2e-secret-9999");
     await sheet.getByRole("button", { name: "添加", exact: true }).click();
 
-    await expect(page.getByRole("heading", { name: "Volcengine Ark" })).toBeVisible();
+    await expect(page.getByTestId("provider-preset-picker")).not.toBeVisible();
+    await expect(page.getByRole("link", { name: "Volcengine Ark" })).toBeVisible();
     expect(gw.providers).toHaveLength(1);
     expect(gw.providers[0]?.fetch_models).toBe(false);
   });

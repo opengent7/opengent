@@ -155,14 +155,15 @@ func (a *API) ResetModelRouteGroupCooldown(ctx context.Context, req gen.ResetMod
 	var in service.ResetRouteCooldownInput
 	if req.Body != nil {
 		in = service.ResetRouteCooldownInput{
-			ExpectedRevisionID: req.Body.ExpectedRevisionId,
-			MemberID:           req.Body.MemberId,
-			ProviderID:         req.Body.ProviderId,
-			AccountID:          req.Body.AccountId,
-			BackendModel:       req.Body.BackendModel,
-			Protocol:           strPtr(req.Body.Protocol),
-			ResetDrain:         deref(req.Body.ResetDrain),
-			DrainOnly:          deref(req.Body.DrainOnly),
+			ExpectedRevisionID:        req.Body.ExpectedRevisionId,
+			ExpectedGatewayInstanceID: req.Body.ExpectedGatewayInstanceId,
+			MemberID:                  req.Body.MemberId,
+			ProviderID:                req.Body.ProviderId,
+			AccountID:                 req.Body.AccountId,
+			BackendModel:              req.Body.BackendModel,
+			Protocol:                  strPtr(req.Body.Protocol),
+			ResetDrain:                deref(req.Body.ResetDrain),
+			DrainOnly:                 deref(req.Body.DrainOnly),
 		}
 	}
 	res, err := a.ModelRouteGroups.ResetCooldown(ctx, req.RouteGroup, in)
@@ -251,15 +252,16 @@ func routeGroupHealthDTO(h *service.RouteGroupHealthView) gen.ModelRouteGroupHea
 		members = append(members, gm)
 	}
 	return gen.ModelRouteGroupHealth{
-		RouteGroupId:     h.RouteGroupID,
-		Published:        h.Published,
-		RouteGroupStatus: gen.ModelRouteGroupHealthRouteGroupStatus(h.RouteGroupStatus),
-		RevisionId:       optStr(h.RevisionID),
-		RevisionNo:       h.RevisionNo,
-		Strategy:         gen.ModelRouteStrategy(h.Strategy),
-		GatewayReachable: h.GatewayReachable,
-		CheckedAt:        h.CheckedAt.UTC(),
-		Members:          members,
+		RouteGroupId:      h.RouteGroupID,
+		Published:         h.Published,
+		RouteGroupStatus:  gen.ModelRouteGroupHealthRouteGroupStatus(h.RouteGroupStatus),
+		RevisionId:        optStr(h.RevisionID),
+		RevisionNo:        h.RevisionNo,
+		Strategy:          gen.ModelRouteStrategy(h.Strategy),
+		GatewayReachable:  h.GatewayReachable,
+		GatewayInstanceId: optStr(h.GatewayInstanceID),
+		CheckedAt:         h.CheckedAt.UTC(),
+		Members:           members,
 	}
 }
 

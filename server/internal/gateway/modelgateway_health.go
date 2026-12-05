@@ -19,7 +19,13 @@ var ErrRouteRevisionConflict = errors.New("route revision conflict")
 // ErrGatewayReplicaMismatch 表示同一次分片健康查询或分片冷却重置在不同批次落到了不同的 Gateway 副本（D-125）。
 var ErrGatewayReplicaMismatch = errors.New("gateway replica changed mid-operation")
 
-const routeRevisionConflictBody = "route revision conflict"
+// ErrGatewayInstanceConflict 表示冷却重置请求携带了 expected_gateway_instance_id，但命中的不是对应 Gateway 副本（变更前拒绝，D-125）。
+var ErrGatewayInstanceConflict = errors.New("gateway instance conflict")
+
+const (
+	routeRevisionConflictBody   = "route revision conflict"
+	gatewayInstanceConflictBody = "gateway instance conflict"
+)
 
 // RouteRevisionFencer 在 Gateway 真正修改内存冷却状态的瞬间校验并持行级共享锁锁定目标路由组的当前已发布版本（D-125）。
 type RouteRevisionFencer interface {
@@ -31,8 +37,8 @@ type RouteRevisionFencer interface {
 const RouteHealthPath = "/internal/model-gateway/route-health"
 
 // RouteResetCooldownPath 是控制面手动清除路由组成员/账户冷却与沉底状态（`POST /model-route-groups/{route_group}:reset-cooldown`，
-// D-125）时调用的带版本护栏的 Gateway 内部 mTLS 端点（v2 路径确保只命中支持 FOR SHARE 版本校验的 Gateway 副本，旧版副本直接 404 拒绝）。
-// 只接受控制面平台证书。
+// D-125）时调用的带版本护栏的 Gateway 内部 mTLS 端点（v2 路径确保只命中支持 FOR SHARE 版本校验的 Gateway 副本，
+// 未实现 v2 的旧版副本会在实例证书校验阶段以 403 拒绝，绝不施加内存变更）。只接受控制面平台证书。
 const RouteResetCooldownPath = "/internal/model-gateway/v2/route-cooldown/reset"
 
 const (
@@ -116,13 +122,14 @@ type RouteResetCooldownTarget struct {
 
 // RouteResetCooldownRequest 是 RouteResetCooldownPath 的内部请求体。
 type RouteResetCooldownRequest struct {
-	TenantID      string                     `json:"tenant_id"`
-	RouteGroupID  string                     `json:"route_group_id,omitempty"`
-	RevisionID    string                     `json:"revision_id"`
-	ActorUserID   string                     `json:"actor_user_id,omitempty"`
-	CorrelationID string                     `json:"correlation_id,omitempty"`
-	Targets       []RouteResetCooldownTarget `json:"targets"`
-	ResetDrain    bool                       `json:"reset_drain,omitempty"`
+	TenantID                  string                     `json:"tenant_id"`
+	RouteGroupID              string                     `json:"route_group_id,omitempty"`
+	RevisionID                string                     `json:"revision_id"`
+	ExpectedGatewayInstanceID string                     `json:"expected_gateway_instance_id,omitempty"`
+	ActorUserID               string                     `json:"actor_user_id,omitempty"`
+	CorrelationID             string                     `json:"correlation_id,omitempty"`
+	Targets                   []RouteResetCooldownTarget `json:"targets"`
+	ResetDrain                bool                       `json:"reset_drain,omitempty"`
 }
 
 // RouteResetCooldownResponse 是 RouteResetCooldownPath 的内部响应体。
@@ -279,6 +286,11 @@ func (p *CredentialProxy) serveRouteResetCooldown(w http.ResponseWriter, r *http
 			Conversion:        t.Conversion,
 			ProtocolExplicit:  t.ProtocolExplicit,
 		}
+	}
+
+	if req.ExpectedGatewayInstanceID != "" && req.ExpectedGatewayInstanceID != g.instanceID() {
+		http.Error(w, gatewayInstanceConflictBody, http.StatusConflict)
+		return
 	}
 
 	var state *route.State

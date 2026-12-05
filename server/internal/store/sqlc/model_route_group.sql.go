@@ -193,6 +193,18 @@ func (q *Queries) DeleteModelRouteMembers(ctx context.Context, arg DeleteModelRo
 	return err
 }
 
+const getLocalLockTimeout = `-- name: GetLocalLockTimeout :one
+SELECT current_setting('lock_timeout')::text AS raw_setting
+`
+
+// 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125）。
+func (q *Queries) GetLocalLockTimeout(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, getLocalLockTimeout)
+	var raw_setting string
+	err := row.Scan(&raw_setting)
+	return raw_setting, err
+}
+
 const getModelGatewayAccountCredential = `-- name: GetModelGatewayAccountCredential :one
 SELECT s.id AS secret_id, s.value_enc, p.updated_at
 FROM model_gateway_accounts a
@@ -957,12 +969,12 @@ func (q *Queries) PublishModelRouteGroup(ctx context.Context, arg PublishModelRo
 }
 
 const setLocalLockTimeout = `-- name: SetLocalLockTimeout :exec
-SELECT set_config('lock_timeout', $1::integer || 'ms', true)
+SELECT set_config('lock_timeout', $1::text, true)
 `
 
-// 在当前事务内设置事务级 PostgreSQL lock_timeout（0 表示恢复无限制），用于给写方的锁等待施加服务端时限（D-125）。
-func (q *Queries) SetLocalLockTimeout(ctx context.Context, timeoutMs int32) error {
-	_, err := q.db.Exec(ctx, setLocalLockTimeout, timeoutMs)
+// 在当前事务内设置事务级 PostgreSQL lock_timeout（接受如 '80ms'、'0' 等配置值，D-125）。
+func (q *Queries) SetLocalLockTimeout(ctx context.Context, setting string) error {
+	_, err := q.db.Exec(ctx, setLocalLockTimeout, setting)
 	return err
 }
 

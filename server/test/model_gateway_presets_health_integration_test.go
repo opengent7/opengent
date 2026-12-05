@@ -32,6 +32,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -340,13 +341,21 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"expected_revision_id": "mrr_stale_version"}, bearer(w.adminA), hA),
 		http.StatusConflict, "CONFLICT")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"expected_gateway_instance_id": strings.Repeat("g", 65)}, bearer(w.adminA), hA),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
+	sampledGWInstanceID := hResp.str("gateway_instance_id")
+	if sampledGWInstanceID == "" {
+		t.Fatalf("published health response must return non-empty gateway_instance_id: %s", hResp.raw())
+	}
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"expected_gateway_instance_id": "mgwinst_wrong_replica"}, bearer(w.adminA), hA),
+		http.StatusConflict, "CONFLICT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"provider_id": pUnrelated, "account_id": acctUnrelated}, bearer(w.adminA), hA),
 		http.StatusNotFound, "NOT_FOUND")
 
-	// 4b. P1-2: drain_only=true（携带当前 revision_id）仅重置游标，绝不能清除 acctA 正在生效的 429 冷却与沉底。
+	// 4b. P1-2: drain_only=true（携带当前 revision_id 与 gateway_instance_id）仅重置游标，绝不能清除 acctA 正在生效的 429 冷却与沉底。
 	pubRevID := hResp.str("revision_id")
 	drainOnlyResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{
-		"expected_revision_id": pubRevID, "reset_drain": true, "drain_only": true,
+		"expected_revision_id": pubRevID, "expected_gateway_instance_id": sampledGWInstanceID, "reset_drain": true, "drain_only": true,
 	}, bearer(w.adminA), hA)
 	expect(t, drainOnlyResp, http.StatusOK, "")
 	if drainOnlyResp.body["cleared_cooldowns"] != float64(0) || drainOnlyResp.body["cleared_sunk"] != float64(0) {
@@ -388,8 +397,8 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	if resetResp.body["cleared_cooldowns"] != float64(1) || resetResp.body["cleared_sunk"] != float64(1) {
 		t.Fatalf("unexpected reset counts: %s", resetResp.raw())
 	}
-	if auditCount(t, "resetModelRouteGroupCooldownDispatch", gid, "success") != 2 {
-		t.Fatalf("expected 2 pre-dispatch audits (drain_only + acctA), got %d", auditCount(t, "resetModelRouteGroupCooldownDispatch", gid, "success"))
+	if auditCount(t, "resetModelRouteGroupCooldownDispatch", gid, "success") != 3 {
+		t.Fatalf("expected 3 pre-dispatch audits (wrong_replica + drain_only + acctA), got %d", auditCount(t, "resetModelRouteGroupCooldownDispatch", gid, "success"))
 	}
 	if auditCount(t, "resetModelRouteGroupCooldown", gid, "success") != 2 {
 		t.Fatalf("expected 2 terminal reset audits, got %d", auditCount(t, "resetModelRouteGroupCooldown", gid, "success"))
@@ -879,6 +888,63 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}
 	if heldAdvisory != 0 {
 		t.Fatalf("expected 0 leaked advisory locks after lock wait timeout, got %d", heldAdvisory)
+	}
+
+	// 5k. P2-3: 当连接/会话配置了更短的 PostgreSQL lock_timeout（例如 80ms）时，loadRouteGroupForUpdate 不得在取锁后将其清零，
+	// 事务内后续语句仍遵守原 80ms 超时（不会退化为无限等待或等待调用方 900ms 截止时间）。
+	shortTimeoutDSN := db.Pool().Config().ConnString()
+	sep := "?"
+	if strings.Contains(shortTimeoutDSN, "?") {
+		sep = "&"
+	}
+	shortTimeoutDB, err := store.Open(ctx, shortTimeoutDSN+sep+"lock_timeout=80ms", 2, "opengent_app")
+	if err != nil {
+		t.Fatalf("open lock_timeout=80ms store: %v", err)
+	}
+	defer shortTimeoutDB.Close()
+
+	// 在独立事务中锁住 model_route_members 表（ACCESS EXCLUSIVE / SHARE ROW EXCLUSIVE 会阻塞 DELETE FROM model_route_members），
+	// 使 Update 在成功拿到 model_route_groups 锁之后、执行 replaceMembers 的 DELETE 时触发锁竞争。
+	memberBlocker, err := db.Pool().Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire memberBlocker: %v", err)
+	}
+	blockerTx, err := memberBlocker.Begin(ctx)
+	if err != nil {
+		memberBlocker.Release()
+		t.Fatalf("begin memberBlocker tx: %v", err)
+	}
+	if _, err := blockerTx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, w.tenantA); err != nil {
+		_ = blockerTx.Rollback(ctx)
+		memberBlocker.Release()
+		t.Fatalf("set scope on memberBlocker: %v", err)
+	}
+	// 锁住本路由组的现有成员行（FOR UPDATE），阻塞 Update 中 replaceMembers 的 DELETE FROM model_route_members。
+	if _, err := blockerTx.Exec(ctx, `SELECT id FROM model_route_members WHERE tenant_id = $1 AND route_group_id = $2 FOR UPDATE`, w.tenantA, gid); err != nil {
+		_ = blockerTx.Rollback(ctx)
+		memberBlocker.Release()
+		t.Fatalf("lock model_route_members row: %v", err)
+	}
+
+	shortSvc := service.NewModelRouteGroupService(shortTimeoutDB, audit.NewRecorder(clock.Real{}), clock.Real{})
+	updCtx, updCancel := context.WithTimeout(ctx, 2*time.Second)
+	updCtx = auth.WithIdentity(updCtx, auth.Identity{UserID: adminUID})
+	updCtx = tenant.With(updCtx, tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
+	updStart := time.Now()
+	_, updErr := shortSvc.Update(updCtx, gid, service.RouteGroupInput{
+		Members: &[]domain.RouteMember{
+			{ProviderID: pMain, BackendModel: "claude-health-5", Protocol: "anthropic", Weight: 2},
+		},
+	})
+	updElapsed := time.Since(updStart)
+	updCancel()
+	_ = blockerTx.Rollback(ctx)
+	memberBlocker.Release()
+	if updErr == nil {
+		t.Fatal("expected Update to fail on locked model_route_members under 80ms session lock_timeout")
+	}
+	if updElapsed >= 600*time.Millisecond {
+		t.Fatalf("Update disabled session 80ms lock_timeout after acquiring route group lock: took %v (err=%v)", updElapsed, updErr)
 	}
 
 	// 6. 停止 Gateway：草稿与已发布组健康读接口均返回 gateway_reachable=false；含零账户组在内重置接口均返回 503 UNAVAILABLE。

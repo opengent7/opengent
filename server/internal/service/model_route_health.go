@@ -107,28 +107,30 @@ type RouteMemberHealthView struct {
 
 // RouteGroupHealthView 是路由组实时健康快照。
 type RouteGroupHealthView struct {
-	RouteGroupID     string
-	Published        bool
-	RouteGroupStatus string
-	RevisionID       string
-	RevisionNo       *int32
-	Strategy         string
-	GatewayReachable bool
-	CheckedAt        time.Time
-	Members          []RouteMemberHealthView
+	RouteGroupID      string
+	Published         bool
+	RouteGroupStatus  string
+	RevisionID        string
+	RevisionNo        *int32
+	Strategy          string
+	GatewayReachable  bool
+	GatewayInstanceID string
+	CheckedAt         time.Time
+	Members           []RouteMemberHealthView
 }
 
 // ResetRouteCooldownInput 是手动重置路由组冷却或 Drain 游标的可选筛选参数。
 // 筛选字段使用指针保留“未提供”与“显式提供空白”的区分，防止空白筛选误扩展为整组重置（D-125）。
 type ResetRouteCooldownInput struct {
-	ExpectedRevisionID *string
-	MemberID           *string
-	ProviderID         *string
-	AccountID          *string
-	BackendModel       *string
-	Protocol           *string
-	ResetDrain         bool
-	DrainOnly          bool
+	ExpectedRevisionID        *string
+	ExpectedGatewayInstanceID *string
+	MemberID                  *string
+	ProviderID                *string
+	AccountID                 *string
+	BackendModel              *string
+	Protocol                  *string
+	ResetDrain                bool
+	DrainOnly                 bool
 }
 
 // ResetRouteCooldownView 是重置路由组冷却的结果。
@@ -231,6 +233,7 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 	now := s.clock.Now().UTC()
 	if !hasRev {
 		gatewayReachable := false
+		gatewayInstanceID := ""
 		checkedAt := now
 		if s.healthClient != nil {
 			if gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
@@ -240,19 +243,21 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 				Candidates: nil,
 			}); gwErr == nil {
 				gatewayReachable = true
+				gatewayInstanceID = gwResp.GatewayInstanceID
 				if !gwResp.CheckedAt.IsZero() {
 					checkedAt = gwResp.CheckedAt.UTC()
 				}
 			}
 		}
 		return &RouteGroupHealthView{
-			RouteGroupID:     group.ID,
-			Published:        false,
-			RouteGroupStatus: group.Status,
-			Strategy:         group.Strategy,
-			GatewayReachable: gatewayReachable,
-			CheckedAt:        checkedAt,
-			Members:          []RouteMemberHealthView{},
+			RouteGroupID:      group.ID,
+			Published:         false,
+			RouteGroupStatus:  group.Status,
+			Strategy:          group.Strategy,
+			GatewayReachable:  gatewayReachable,
+			GatewayInstanceID: gatewayInstanceID,
+			CheckedAt:         checkedAt,
+			Members:           []RouteMemberHealthView{},
 		}, nil
 	}
 
@@ -390,11 +395,13 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 	}
 
 	gatewayReachable := false
+	gatewayInstanceID := ""
 	checkedAt := now
 	if s.healthClient != nil {
-		snaps, drainActiveKey, gwCheckedAt, batchCount, gwOK := s.fetchHealthSnapshots(ctx, sc.TenantID, rev.ID, strategy.Strategy, queryCands)
+		snaps, drainActiveKey, gwInstanceID, gwCheckedAt, batchCount, gwOK := s.fetchHealthSnapshots(ctx, sc.TenantID, rev.ID, strategy.Strategy, queryCands)
 		if gwOK && len(snaps) == len(refs) {
 			gatewayReachable = true
+			gatewayInstanceID = gwInstanceID
 			if !gwCheckedAt.IsZero() {
 				checkedAt = gwCheckedAt.UTC()
 			}
@@ -532,15 +539,16 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 
 	revNo := rev.RevisionNo
 	return &RouteGroupHealthView{
-		RouteGroupID:     group.ID,
-		Published:        true,
-		RouteGroupStatus: group.Status,
-		RevisionID:       rev.ID,
-		RevisionNo:       &revNo,
-		Strategy:         strategy.EffectiveStrategy(),
-		GatewayReachable: gatewayReachable,
-		CheckedAt:        checkedAt,
-		Members:          outMembers,
+		RouteGroupID:      group.ID,
+		Published:         true,
+		RouteGroupStatus:  group.Status,
+		RevisionID:        rev.ID,
+		RevisionNo:        &revNo,
+		Strategy:          strategy.EffectiveStrategy(),
+		GatewayReachable:  gatewayReachable,
+		GatewayInstanceID: gatewayInstanceID,
+		CheckedAt:         checkedAt,
+		Members:           outMembers,
 	}, nil
 }
 
@@ -548,7 +556,7 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 	ctx context.Context,
 	tenantID, revisionID, execStrategy string,
 	queryCands []gateway.RouteHealthCandidateQuery,
-) ([]gateway.RouteHealthCandidateResult, string, time.Time, int, bool) {
+) ([]gateway.RouteHealthCandidateResult, string, string, time.Time, int, bool) {
 	if len(queryCands) == 0 {
 		gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
 			TenantID:   tenantID,
@@ -557,9 +565,9 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 			Candidates: nil,
 		})
 		if gwErr != nil {
-			return nil, "", time.Time{}, 0, false
+			return nil, "", "", time.Time{}, 0, false
 		}
-		return []gateway.RouteHealthCandidateResult{}, gwResp.DrainActiveKey, gwResp.CheckedAt, 1, true
+		return []gateway.RouteHealthCandidateResult{}, gwResp.DrainActiveKey, gwResp.GatewayInstanceID, gwResp.CheckedAt, 1, true
 	}
 	chunks := splitByCountAndJSONBytes(queryCands, maxRouteHealthBatchSize, maxRouteHealthBatchBytes)
 	all := make([]gateway.RouteHealthCandidateResult, 0, len(queryCands))
@@ -567,6 +575,7 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 		drainKey        string
 		checkedAt       time.Time
 		firstInstanceID string
+		multiBatch      = len(chunks) > 1
 	)
 	for i, chunk := range chunks {
 		gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
@@ -576,17 +585,25 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 			Candidates: chunk,
 		})
 		if gwErr != nil || len(gwResp.Candidates) != len(chunk) {
-			return nil, "", time.Time{}, 0, false
+			return nil, "", "", time.Time{}, 0, false
 		}
-		if gwResp.GatewayInstanceID != "" {
+		if multiBatch {
+			// 多批次读取必须每批都返回非空且一致的 gateway_instance_id，防止滚动升级期间把旧版与新版或不同副本快照混拼。
+			if gwResp.GatewayInstanceID == "" {
+				slog.WarnContext(ctx, "multi-batch route group health response missing gateway_instance_id; refusing to splice unidentified replicas",
+					"tenant_id", tenantID, "revision_id", revisionID, "batch", i)
+				return nil, "", "", time.Time{}, 0, false
+			}
 			if firstInstanceID == "" {
 				firstInstanceID = gwResp.GatewayInstanceID
 			} else if gwResp.GatewayInstanceID != firstInstanceID {
 				slog.WarnContext(ctx, "route group health batch hit different gateway replica; refusing to splice mixed snapshots",
 					"tenant_id", tenantID, "revision_id", revisionID, "batch", i,
 					"first_gateway_instance_id", firstInstanceID, "gateway_instance_id", gwResp.GatewayInstanceID)
-				return nil, "", time.Time{}, 0, false
+				return nil, "", "", time.Time{}, 0, false
 			}
+		} else if gwResp.GatewayInstanceID != "" {
+			firstInstanceID = gwResp.GatewayInstanceID
 		}
 		if i == 0 {
 			drainKey = gwResp.DrainActiveKey
@@ -596,7 +613,7 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 		}
 		all = append(all, gwResp.Candidates...)
 	}
-	return all, drainKey, checkedAt, len(chunks), true
+	return all, drainKey, firstInstanceID, checkedAt, len(chunks), true
 }
 
 func splitByCountAndJSONBytes[T any](items []T, maxCount, maxBytes int) [][]T {
@@ -645,7 +662,13 @@ func parseOptionalFilter(field string, raw *string, maxLen int) (val string, pro
 }
 
 func isOutcomeUnknownGatewayErr(err error) bool {
-	if err == nil || errors.Is(err, gateway.ErrRouteRevisionConflict) {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gateway.ErrGatewayReplicaMismatch) {
+		return true
+	}
+	if errors.Is(err, gateway.ErrRouteRevisionConflict) || errors.Is(err, gateway.ErrGatewayInstanceConflict) {
 		return false
 	}
 	// Gateway 明确返回 4xx 拒绝时在校验阶段即中止，未施加内存副作用；其余（超时、连接中断、5xx 等）视为结果不确定。
@@ -716,6 +739,10 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 	}
 
 	expectedRevID, _, err := parseOptionalFilter("expected_revision_id", in.ExpectedRevisionID, maxResetFilterIDLength)
+	if err != nil {
+		return nil, err
+	}
+	expectedGWInstanceID, _, err := parseOptionalFilter("expected_gateway_instance_id", in.ExpectedGatewayInstanceID, maxResetFilterIDLength)
 	if err != nil {
 		return nil, err
 	}
@@ -793,6 +820,9 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			}
 			if expectedRevID != "" {
 				pMap["expected_revision_id"] = expectedRevID
+			}
+			if expectedGWInstanceID != "" {
+				pMap["expected_gateway_instance_id"] = expectedGWInstanceID
 			}
 			if hasMemberID {
 				pMap["member_id"] = memberID
@@ -969,7 +999,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		if needDispatch {
 			dispatchCtx, dispatchCancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownDispatchTimeout)
 			var gwErr error
-			gwResp, gwErr = s.dispatchResetCooldown(dispatchCtx, sc.TenantID, group.ID, rev.ID, p.UserID, correlationID, targets, in.ResetDrain)
+			gwResp, gwErr = s.dispatchResetCooldown(dispatchCtx, sc.TenantID, group.ID, rev.ID, expectedGWInstanceID, p.UserID, correlationID, targets, in.ResetDrain)
 			dispatchCancel()
 			if mapped := gatewayCallError(gwErr); mapped != nil {
 				failParams := baseAuditParams()
@@ -1008,6 +1038,9 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			})
 			if mapped := gatewayCallError(pingErr); mapped != nil {
 				return mapped
+			}
+			if expectedGWInstanceID != "" && pingResp.GatewayInstanceID != expectedGWInstanceID {
+				return errs.New(errs.CodeConflict, "gateway replica changed; refresh health view and retry")
 			}
 			if !pingResp.CheckedAt.IsZero() {
 				gwResp.ResetAt = pingResp.CheckedAt.UTC()
@@ -1082,37 +1115,44 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 
 func (s *ModelRouteGroupService) dispatchResetCooldown(
 	ctx context.Context,
-	tenantID, routeGroupID, revisionID, actorUserID, correlationID string,
+	tenantID, routeGroupID, revisionID, expectedGWInstanceID, actorUserID, correlationID string,
 	targets []gateway.RouteResetCooldownTarget,
 	resetDrain bool,
 ) (gateway.RouteResetCooldownResponse, error) {
 	if len(targets) == 0 {
 		return s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
-			TenantID:      tenantID,
-			RouteGroupID:  routeGroupID,
-			RevisionID:    revisionID,
-			ActorUserID:   actorUserID,
-			CorrelationID: correlationID,
-			Targets:       nil,
-			ResetDrain:    resetDrain,
+			TenantID:                  tenantID,
+			RouteGroupID:              routeGroupID,
+			RevisionID:                revisionID,
+			ExpectedGatewayInstanceID: expectedGWInstanceID,
+			ActorUserID:               actorUserID,
+			CorrelationID:             correlationID,
+			Targets:                   nil,
+			ResetDrain:                resetDrain,
 		})
 	}
 	var (
 		total           gateway.RouteResetCooldownResponse
-		firstInstanceID string
+		firstInstanceID = expectedGWInstanceID
+		chunks          = splitByCountAndJSONBytes(targets, maxRouteHealthBatchSize, maxRouteHealthBatchBytes)
+		multiBatch      = len(chunks) > 1
 	)
-	chunks := splitByCountAndJSONBytes(targets, maxRouteHealthBatchSize, maxRouteHealthBatchBytes)
 	for i, chunk := range chunks {
 		resp, err := s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
-			TenantID:      tenantID,
-			RouteGroupID:  routeGroupID,
-			RevisionID:    revisionID,
-			ActorUserID:   actorUserID,
-			CorrelationID: correlationID,
-			Targets:       chunk,
-			ResetDrain:    resetDrain && i == 0,
+			TenantID:                  tenantID,
+			RouteGroupID:              routeGroupID,
+			RevisionID:                revisionID,
+			ExpectedGatewayInstanceID: firstInstanceID,
+			ActorUserID:               actorUserID,
+			CorrelationID:             correlationID,
+			Targets:                   chunk,
+			ResetDrain:                resetDrain && i == 0,
 		})
 		if err != nil {
+			// 若第 0 批已成功变更且后续批次命中其他副本而被拒，标记为副本漂移（503 + outcome_unknown=true + 保留部分计数）。
+			if i > 0 && errors.Is(err, gateway.ErrGatewayInstanceConflict) {
+				return total, fmt.Errorf("%w: batch %d rejected by different gateway replica", gateway.ErrGatewayReplicaMismatch, i)
+			}
 			return total, err
 		}
 		total.ClearedCooldowns += resp.ClearedCooldowns
@@ -1121,6 +1161,9 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 		total.DrainReset = total.DrainReset || resp.DrainReset
 		if !resp.ResetAt.IsZero() {
 			total.ResetAt = resp.ResetAt
+		}
+		if multiBatch && resp.GatewayInstanceID == "" {
+			return total, fmt.Errorf("%w: batch %d missing gateway_instance_id", gateway.ErrGatewayReplicaMismatch, i)
 		}
 		if resp.GatewayInstanceID != "" {
 			if firstInstanceID == "" {

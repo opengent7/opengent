@@ -113,9 +113,10 @@ func (f *fakeHealthBatchClient) RouteGroupHealth(_ context.Context, req gateway.
 	f.healthReqs = append(f.healthReqs, req)
 	out := make([]gateway.RouteHealthCandidateResult, len(req.Candidates))
 	return gateway.RouteHealthResponse{
-		Candidates:     out,
-		DrainActiveKey: "2001|mgw_last/acct_last",
-		CheckedAt:      time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
+		GatewayInstanceID: "mgwinst_fake_batch",
+		Candidates:        out,
+		DrainActiveKey:    "2001|mgw_last/acct_last",
+		CheckedAt:         time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
 	}, nil
 }
 
@@ -123,9 +124,10 @@ func (f *fakeHealthBatchClient) ResetRouteGroupCooldown(_ context.Context, req g
 	f.resetCalls++
 	f.resetReqs = append(f.resetReqs, req)
 	return gateway.RouteResetCooldownResponse{
-		ClearedCooldowns: 1,
-		DrainReset:       req.ResetDrain,
-		ResetAt:          time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
+		GatewayInstanceID: "mgwinst_fake_batch",
+		ClearedCooldowns:  1,
+		DrainReset:        req.ResetDrain,
+		ResetAt:           time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
 	}, nil
 }
 
@@ -149,9 +151,9 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 		}
 	}
 
-	snaps, drainKey, _, batches, ok := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
-	if !ok || len(snaps) != len(cands) || batches < 2 || client.healthCalls != batches || drainKey != "2001|mgw_last/acct_last" {
-		t.Fatalf("byte-bounded health batching mismatch: ok=%v len=%d batches=%d calls=%d key=%q", ok, len(snaps), batches, client.healthCalls, drainKey)
+	snaps, drainKey, gwInstID, _, batches, ok := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
+	if !ok || len(snaps) != len(cands) || batches < 2 || client.healthCalls != batches || drainKey != "2001|mgw_last/acct_last" || gwInstID != "mgwinst_fake_batch" {
+		t.Fatalf("byte-bounded health batching mismatch: ok=%v len=%d batches=%d calls=%d key=%q inst=%q", ok, len(snaps), batches, client.healthCalls, drainKey, gwInstID)
 	}
 	const gatewayMaxBody = 2 << 20
 	for i, req := range client.healthReqs {
@@ -164,7 +166,7 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 		}
 	}
 
-	res, err := s.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "usr_1", "aud_1", targets, true)
+	res, err := s.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "", "usr_1", "aud_1", targets, true)
 	if err != nil {
 		t.Fatalf("dispatchResetCooldown error: %v", err)
 	}
@@ -184,6 +186,9 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 		}
 		if i > 0 && req.ResetDrain {
 			t.Fatalf("subsequent reset batch %d must carry ResetDrain=false", i)
+		}
+		if i > 0 && req.ExpectedGatewayInstanceID != "mgwinst_fake_batch" {
+			t.Fatalf("subsequent reset batch %d must pin ExpectedGatewayInstanceID to batch 0 replica, got %q", i, req.ExpectedGatewayInstanceID)
 		}
 		if req.RouteGroupID != "mrg_1" || req.ActorUserID != "usr_1" || req.CorrelationID != "aud_1" {
 			t.Fatalf("RouteGroupID/ActorUserID/CorrelationID missing on batch %d: %+v", i, req)
@@ -220,26 +225,30 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 
 	realClient := gateway.NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 	realSvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).WithHealthClient(realClient)
-	realSnaps, _, _, realBatches, realOK := realSvc.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
-	if !realOK || len(realSnaps) != len(cands) || realBatches < 2 {
-		t.Fatalf("real Gateway mTLS multibyte health failed: ok=%v len=%d batches=%d", realOK, len(realSnaps), realBatches)
+	realSnaps, _, realInstID, _, realBatches, realOK := realSvc.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
+	if !realOK || len(realSnaps) != len(cands) || realBatches < 2 || realInstID == "" {
+		t.Fatalf("real Gateway mTLS multibyte health failed: ok=%v len=%d batches=%d inst=%q", realOK, len(realSnaps), realBatches, realInstID)
 	}
-	if _, err := realSvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "usr_1", "aud_1", targets, true); err != nil {
+	if _, err := realSvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", realInstID, "usr_1", "aud_1", targets, true); err != nil {
 		t.Fatalf("real Gateway mTLS multibyte reset failed: %v", err)
 	}
 }
 
-type replicaDriftHealthClient struct {
-	healthCall int
-	resetCall  int
+type sequenceHealthClient struct {
+	healthIDs []string
+	resetIDs  []string
+	healthIdx int
+	resetIdx  int
 }
 
-func (f *replicaDriftHealthClient) RouteGroupHealth(_ context.Context, req gateway.RouteHealthRequest) (gateway.RouteHealthResponse, error) {
-	f.healthCall++
-	id := "gw-pod-a"
-	if f.healthCall > 1 {
-		id = "gw-pod-b"
+func (f *sequenceHealthClient) RouteGroupHealth(_ context.Context, req gateway.RouteHealthRequest) (gateway.RouteHealthResponse, error) {
+	id := ""
+	if f.healthIdx < len(f.healthIDs) {
+		id = f.healthIDs[f.healthIdx]
+	} else if len(f.healthIDs) > 0 {
+		id = f.healthIDs[len(f.healthIDs)-1]
 	}
+	f.healthIdx++
 	return gateway.RouteHealthResponse{
 		GatewayInstanceID: id,
 		Candidates:        make([]gateway.RouteHealthCandidateResult, len(req.Candidates)),
@@ -247,11 +256,16 @@ func (f *replicaDriftHealthClient) RouteGroupHealth(_ context.Context, req gatew
 	}, nil
 }
 
-func (f *replicaDriftHealthClient) ResetRouteGroupCooldown(_ context.Context, _ gateway.RouteResetCooldownRequest) (gateway.RouteResetCooldownResponse, error) {
-	f.resetCall++
-	id := "gw-pod-a"
-	if f.resetCall > 1 {
-		id = "gw-pod-b"
+func (f *sequenceHealthClient) ResetRouteGroupCooldown(_ context.Context, req gateway.RouteResetCooldownRequest) (gateway.RouteResetCooldownResponse, error) {
+	id := ""
+	if f.resetIdx < len(f.resetIDs) {
+		id = f.resetIDs[f.resetIdx]
+	} else if len(f.resetIDs) > 0 {
+		id = f.resetIDs[len(f.resetIDs)-1]
+	}
+	f.resetIdx++
+	if req.ExpectedGatewayInstanceID != "" && id != "" && req.ExpectedGatewayInstanceID != id {
+		return gateway.RouteResetCooldownResponse{}, gateway.ErrGatewayInstanceConflict
 	}
 	return gateway.RouteResetCooldownResponse{
 		GatewayInstanceID: id,
@@ -276,22 +290,59 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 		}
 	}
 
-	s := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
-		WithHealthClient(&replicaDriftHealthClient{})
-
-	_, _, _, _, ok := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "order", cands)
-	if ok {
-		t.Fatal("fetchHealthSnapshots must refuse to splice snapshots from different Gateway replicas")
+	// P2-2: multi-batch health must degrade on distinct IDs AND on mixed [legacy(""), current] / [current, legacy("")].
+	for _, tc := range []struct {
+		name string
+		ids  []string
+	}{
+		{"distinct pods", []string{"gw-pod-a", "gw-pod-b"}},
+		{"legacy then current", []string{"", "gw-pod-b"}},
+		{"current then legacy", []string{"gw-pod-a", ""}},
+		{"all legacy multi-batch", []string{"", ""}},
+	} {
+		t.Run("multi-batch-health/"+tc.name, func(t *testing.T) {
+			s := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
+				WithHealthClient(&sequenceHealthClient{healthIDs: tc.ids})
+			_, _, _, _, _, ok := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "order", cands)
+			if ok {
+				t.Fatalf("%s: fetchHealthSnapshots must refuse to splice unidentified/mismatched replicas", tc.name)
+			}
+		})
 	}
 
-	res, err := s.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "usr_1", "aud_1", targets, true)
+	// Single-batch legacy read (empty gateway_instance_id) remains compatible.
+	singleSvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
+		WithHealthClient(&sequenceHealthClient{healthIDs: []string{""}})
+	snaps, _, instID, _, batches, ok := singleSvc.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "order", cands[:1])
+	if !ok || len(snaps) != 1 || batches != 1 || instID != "" {
+		t.Fatalf("single-batch legacy read should remain compatible: ok=%v len=%d batches=%d inst=%q", ok, len(snaps), batches, instID)
+	}
+
+	// Multi-batch reset: batch 0 succeeds on gw-pod-a, batch 1 pins ExpectedGatewayInstanceID=gw-pod-a and is rejected by gw-pod-b BEFORE mutating pod-b.
+	s := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
+		WithHealthClient(&sequenceHealthClient{resetIDs: []string{"gw-pod-a", "gw-pod-b"}})
+	res, err := s.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "", "usr_1", "aud_1", targets, true)
 	if !errors.Is(err, gateway.ErrGatewayReplicaMismatch) {
 		t.Fatalf("dispatchResetCooldown err = %v, want ErrGatewayReplicaMismatch", err)
 	}
-	if res.ClearedCooldowns != 2 {
-		t.Fatalf("dispatchResetCooldown must preserve partial cleared count across mismatched batches, got %+v", res)
+	if res.ClearedCooldowns != 1 {
+		t.Fatalf("batch 1 must be rejected BEFORE mutating pod-b, leaving partial count=1 from batch 0, got %+v", res)
 	}
 	if !isOutcomeUnknownGatewayErr(err) {
-		t.Fatal("replica mismatch must be recorded with outcome_unknown=true")
+		t.Fatal("replica mismatch after partial batch 0 must be recorded with outcome_unknown=true")
+	}
+
+	// Single-batch reset with explicit expected_gateway_instance_id hitting wrong pod rejects cleanly with ErrGatewayInstanceConflict (409, outcome_unknown=false).
+	s2 := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
+		WithHealthClient(&sequenceHealthClient{resetIDs: []string{"gw-pod-b"}})
+	res2, err2 := s2.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "gw-pod-a", "usr_1", "aud_1", targets[:1], false)
+	if !errors.Is(err2, gateway.ErrGatewayInstanceConflict) {
+		t.Fatalf("wrong expected_gateway_instance_id err = %v, want ErrGatewayInstanceConflict", err2)
+	}
+	if res2.ClearedCooldowns != 0 {
+		t.Fatalf("wrong expected_gateway_instance_id must clear 0, got %+v", res2)
+	}
+	if isOutcomeUnknownGatewayErr(err2) {
+		t.Fatal("batch-0 gateway instance conflict must have outcome_unknown=false")
 	}
 }

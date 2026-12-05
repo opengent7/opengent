@@ -58,6 +58,8 @@ class ModelRouteGroupHealth:
             members (list['ModelRouteMemberHealth']):
             revision_id (Union[Unset, str]):
             revision_no (Union[Unset, int]):
+            gateway_instance_id (Union[Unset, str]): 本次健康采样命中的 Gateway 副本标识；多副本部署下可透传给重置接口的 `expected_gateway_instance_id`
+                作为前置条件，避免清理命中其他副本
      """
 
     route_group_id: str
@@ -69,6 +71,7 @@ class ModelRouteGroupHealth:
     members: list['ModelRouteMemberHealth']
     revision_id: Union[Unset, str] = UNSET
     revision_no: Union[Unset, int] = UNSET
+    gateway_instance_id: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -100,6 +103,8 @@ class ModelRouteGroupHealth:
 
         revision_no = self.revision_no
 
+        gateway_instance_id = self.gateway_instance_id
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -116,6 +121,8 @@ class ModelRouteGroupHealth:
             field_dict["revision_id"] = revision_id
         if revision_no is not UNSET:
             field_dict["revision_no"] = revision_no
+        if gateway_instance_id is not UNSET:
+            field_dict["gateway_instance_id"] = gateway_instance_id
 
         return field_dict
 
@@ -160,6 +167,8 @@ class ModelRouteGroupHealth:
 
         revision_no = d.pop("revision_no", UNSET)
 
+        gateway_instance_id = d.pop("gateway_instance_id", UNSET)
+
         model_route_group_health = cls(
             route_group_id=route_group_id,
             published=published,
@@ -170,6 +179,7 @@ class ModelRouteGroupHealth:
             members=members,
             revision_id=revision_id,
             revision_no=revision_no,
+            gateway_instance_id=gateway_instance_id,
         )
 
 

@@ -208,9 +208,13 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   const anyResettable = data.members.some((m) => m.accounts.some(accountHasResettableState));
   const triggerReset = (body: ResetRouteCooldownRequest) => {
     setResetError(null);
-    const payload: ResetRouteCooldownRequest = data.revision_id
-      ? { expected_revision_id: data.revision_id, ...body }
-      : body;
+    const payload: ResetRouteCooldownRequest = {
+      ...(data.revision_id ? { expected_revision_id: data.revision_id } : {}),
+      ...(data.gateway_instance_id
+        ? { expected_gateway_instance_id: data.gateway_instance_id }
+        : {}),
+      ...body,
+    };
     resetMutation.mutate(payload, {
       onError: (err) => {
         setResetError(err);

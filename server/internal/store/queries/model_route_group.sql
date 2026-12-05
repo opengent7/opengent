@@ -10,9 +10,13 @@ ORDER BY created_at, id LIMIT sqlc.arg('page_limit');
 -- name: GetModelRouteGroup :one
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2;
 
+-- name: GetLocalLockTimeout :one
+-- 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125）。
+SELECT current_setting('lock_timeout')::text AS raw_setting;
+
 -- name: SetLocalLockTimeout :exec
--- 在当前事务内设置事务级 PostgreSQL lock_timeout（0 表示恢复无限制），用于给写方的锁等待施加服务端时限（D-125）。
-SELECT set_config('lock_timeout', sqlc.arg('timeout_ms')::integer || 'ms', true);
+-- 在当前事务内设置事务级 PostgreSQL lock_timeout（接受如 '80ms'、'0' 等配置值，D-125）。
+SELECT set_config('lock_timeout', sqlc.arg('setting')::text, true);
 
 -- name: LockModelRouteGroup :exec
 -- 串行化同一路由组的发布、修改、删除与冷却重置（与 store.WithAdvisoryLock 共享同一锁键）。

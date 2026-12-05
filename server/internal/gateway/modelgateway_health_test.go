@@ -281,8 +281,34 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		TenantID: "tnt_1", RouteGroupID: "mrg_1", RevisionID: "mrr_2",
 		Targets: []RouteResetCooldownTarget{{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
 	})
-	if err != nil || fencedResp.ClearedCooldowns != 1 {
+	if err != nil || fencedResp.ClearedCooldowns != 1 || fencedResp.GatewayInstanceID == "" {
 		t.Fatalf("matching fenced reset failed: err=%v resp=%+v", err, fencedResp)
+	}
+
+	// 5c. P2-1 ExpectedGatewayInstanceID: mismatch rejects with 409 (ErrGatewayInstanceConflict) before mutating state.
+	st1.Failed(cand, modelgateway.ErrorRateLimited, 90*time.Second)
+	_, err = client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
+		TenantID: "tnt_1", RouteGroupID: "mrg_1", RevisionID: "mrr_2",
+		ExpectedGatewayInstanceID: "mgwinst_other_replica",
+		Targets:                   []RouteResetCooldownTarget{{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
+	})
+	if !errors.Is(err, ErrGatewayInstanceConflict) {
+		t.Fatalf("mismatched gateway instance reset err = %v, want ErrGatewayInstanceConflict", err)
+	}
+	stillCoolingInst, err := client.RouteGroupHealth(context.Background(), RouteHealthRequest{
+		TenantID: "tnt_1", RevisionID: "mrr_2", Strategy: route.StrategyOrder,
+		Candidates: []RouteHealthCandidateQuery{{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
+	})
+	if err != nil || stillCoolingInst.Candidates[0].Cooldown == nil || stillCoolingInst.GatewayInstanceID != fencedResp.GatewayInstanceID {
+		t.Fatalf("mismatched gateway instance reset unexpectedly mutated state: err=%v resp=%+v", err, stillCoolingInst)
+	}
+	instMatchedResp, err := client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
+		TenantID: "tnt_1", RouteGroupID: "mrg_1", RevisionID: "mrr_2",
+		ExpectedGatewayInstanceID: stillCoolingInst.GatewayInstanceID,
+		Targets:                   []RouteResetCooldownTarget{{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
+	})
+	if err != nil || instMatchedResp.ClearedCooldowns != 1 {
+		t.Fatalf("matching gateway instance reset failed: err=%v resp=%+v", err, instMatchedResp)
 	}
 
 	// 6. Disabled model gateway returns 404.

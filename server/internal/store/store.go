@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -163,6 +165,37 @@ func (r *sessionTxRunner) WithScope(ctx context.Context, scope Scope, fn func(q 
 	return runScopeTx(ctx, r.conn, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
 }
 
+// ParsePGLockTimeoutMS 解析 PostgreSQL current_setting('lock_timeout') 返回值（如 "0"、"80ms"、"5s"、"2min"）为毫秒数；
+// "0" 或无法识别的非正值返回 0（表示未限制）。
+func ParsePGLockTimeoutMS(raw string) int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == "0" {
+		return 0
+	}
+	mult := int64(1)
+	switch {
+	case strings.HasSuffix(s, "ms"):
+		s = strings.TrimSuffix(s, "ms")
+	case strings.HasSuffix(s, "min"):
+		s = strings.TrimSuffix(s, "min")
+		mult = 60_000
+	case strings.HasSuffix(s, "s"):
+		s = strings.TrimSuffix(s, "s")
+		mult = 1000
+	case strings.HasSuffix(s, "h"):
+		s = strings.TrimSuffix(s, "h")
+		mult = 3_600_000
+	case strings.HasSuffix(s, "d"):
+		s = strings.TrimSuffix(s, "d")
+		mult = 86_400_000
+	}
+	v, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v * mult
+}
+
 // WithAdvisoryLock 从连接池租借一条连接并获取会话级 PostgreSQL advisory lock
 // （键为 hashtextextended(lockKey, 0)），随后执行 fn(runner)；返回或 panic 时解锁并归还连接。
 // 若加锁或解锁阶段出错，会强制关闭底层物理连接再归还，绝不将可能持有会话锁的连接放回池中。
@@ -180,33 +213,43 @@ func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(ru
 		}
 		conn.Release()
 	}()
-	hasDeadline := false
+	var (
+		prevLockTimeout    string
+		changedLockTimeout bool
+	)
 	if deadline, ok := ctx.Deadline(); ok {
-		hasDeadline = true
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			return fmt.Errorf("acquire advisory lock: %w", context.DeadlineExceeded)
 		}
+		if err := conn.QueryRow(ctx, "SELECT current_setting('lock_timeout')::text").Scan(&prevLockTimeout); err != nil {
+			closeOnRelease = true
+			return fmt.Errorf("read advisory lock timeout: %w", err)
+		}
 		// 将剩余时间透传给 PostgreSQL lock_timeout（留少量裕度使服务端先于客户端断连同步中止等待），
-		// 避免客户端超时关闭连接后服务端后端仍残留在锁队列中导致幽灵获锁或销毁健康连接。
+		// 若会话原有 lock_timeout 更短则保留原值，并在加锁后恢复原会话设置。
 		ms := max(remaining.Milliseconds(), 1)
 		if ms > 50 {
 			ms -= 10
 		}
-		if _, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', $1, false)", fmt.Sprintf("%dms", ms)); err != nil {
-			closeOnRelease = true
-			return fmt.Errorf("set advisory lock timeout: %w", err)
-		}
-		defer func() {
-			if closeOnRelease {
-				return
-			}
-			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			if _, rerr := conn.Exec(rctx, "RESET lock_timeout"); rerr != nil {
+		prevMS := ParsePGLockTimeoutMS(prevLockTimeout)
+		if prevMS == 0 || ms < prevMS {
+			if _, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', $1, false)", fmt.Sprintf("%dms", ms)); err != nil {
 				closeOnRelease = true
+				return fmt.Errorf("set advisory lock timeout: %w", err)
 			}
-			cancel()
-		}()
+			changedLockTimeout = true
+			defer func() {
+				if closeOnRelease {
+					return
+				}
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				if _, rerr := conn.Exec(rctx, "SELECT set_config('lock_timeout', $1, false)", prevLockTimeout); rerr != nil {
+					closeOnRelease = true
+				}
+				cancel()
+			}()
+		}
 	}
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended($1::text, 0))", lockKey); err != nil {
 		var pgErr *pgconn.PgError
@@ -227,11 +270,11 @@ func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(ru
 			closeOnRelease = true
 		}
 	}()
-	// 加锁成功后立即恢复默认 lock_timeout，避免影响后续事务内正常 SQL。
-	if hasDeadline {
-		if _, err := conn.Exec(ctx, "RESET lock_timeout"); err != nil {
+	// 加锁成功后立即恢复原会话 lock_timeout，避免影响后续事务内正常 SQL。
+	if changedLockTimeout {
+		if _, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', $1, false)", prevLockTimeout); err != nil {
 			closeOnRelease = true
-			return fmt.Errorf("reset advisory lock timeout: %w", err)
+			return fmt.Errorf("restore advisory lock timeout: %w", err)
 		}
 	}
 	return fn(&sessionTxRunner{conn: conn})

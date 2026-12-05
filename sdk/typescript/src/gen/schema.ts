@@ -5536,7 +5536,7 @@ export interface paths {
     post?: never;
     /**
      * 删除路由组
-     * @description 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     * @description 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
      */
     delete: operations["deleteModelRouteGroup"];
     options?: never;
@@ -5545,7 +5545,7 @@ export interface paths {
      * 修改路由组草稿或状态
      * @description 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
      *     `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-     *     （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     *     （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
      */
     patch: operations["updateModelRouteGroup"];
     trace?: never;
@@ -5569,7 +5569,7 @@ export interface paths {
      * @description 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
      *     项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
      *     生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
      */
     post: operations["publishModelRouteGroup"];
     delete?: never;
@@ -14342,14 +14342,18 @@ export interface components {
       revision_no?: number;
       strategy: components["schemas"]["ModelRouteStrategy"];
       gateway_reachable: boolean;
+      /** @description 本次健康采样命中的 Gateway 副本标识；多副本部署下可透传给重置接口的 `expected_gateway_instance_id` 作为前置条件，避免清理命中其他副本 */
+      gateway_instance_id?: string;
       /** Format: date-time */
       checked_at: string;
       members: components["schemas"]["ModelRouteMemberHealth"][];
     };
-    /** @description 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 防止在并发发布新版本时误清其他版本。 */
+    /** @description 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 与 `expected_gateway_instance_id` 防止并发发布或命中其他 Gateway 副本时产生误判。 */
     ResetModelRouteGroupCooldownRequest: {
       /** @description 可选前置条件：期望操作的当前已发布版本 ID；若发布版本已变更则返回 `409 CONFLICT` */
       expected_revision_id?: string;
+      /** @description 可选前置条件：期望命中的 Gateway 副本标识（取自健康接口 `gateway_instance_id`）；若请求落到其他副本则在变更前返回 `409 CONFLICT` */
+      expected_gateway_instance_id?: string;
       /** @description 可选：发布快照中的稳定成员 ID，精确限定单个路由成员（不可为空白） */
       member_id?: string;
       provider_id?: string;
@@ -27588,6 +27592,7 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   updateModelRouteGroup: {
@@ -27660,6 +27665,7 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   publishModelRouteGroup: {
@@ -27748,6 +27754,7 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   listModelRouteGroupRevisions: {
