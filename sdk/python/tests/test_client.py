@@ -489,9 +489,7 @@ def test_reset_model_route_group_cooldown_request_rejects_unknown_keys() -> None
             },
         )
 
-    body = ResetModelRouteGroupCooldownRequest.from_dict(
-        {"expected_revision_id": "mrr_1", "member_id": "mrm_1"}
-    )
+    body = ResetModelRouteGroupCooldownRequest.from_dict({"expected_revision_id": "mrr_1", "member_id": "mrm_1"})
     resp = client(handler).model_route_groups.reset_cooldown("mrg_1", body=body)
     assert resp.cleared_cooldowns == 1
     assert captured == [{"expected_revision_id": "mrr_1", "member_id": "mrm_1"}]

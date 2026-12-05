@@ -188,7 +188,7 @@ def _enforce_strict_request_models(spec: dict) -> None:
             raise RuntimeError(f"strict request model patch anchor missing in {path}")
         guard = (
             "        if d:\n"
-            '            raise ValueError(f"Unexpected properties for {cls.__name__}: {\', \'.join(sorted(d))}")\n\n'
+            "            raise ValueError(f\"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}\")\n\n"
         )
         path.write_text(text.replace(anchor, guard + anchor, 1))
 
