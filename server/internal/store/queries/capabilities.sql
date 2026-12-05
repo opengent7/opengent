@@ -232,6 +232,19 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND capability_r
 UPDATE agent_instances SET capability_platform_restarted_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
+-- name: SetInstanceDeliveredDirectMCPIDs :exec
+-- 实例启动配置完成后记录本次进程已下发直连密钥请求头的远程 MCP ID 与跳过的 Gateway MCP 名称（D-126）。
+UPDATE agent_instances
+SET delivered_direct_mcp_ids = sqlc.arg('delivered_direct_mcp_ids')::text[],
+    mcp_gateway_unsupported_servers = sqlc.arg('mcp_gateway_unsupported_servers')::text[]
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: SetInstanceMCPGatewayUnsupportedServers :exec
+-- 更新实例已报告过的被跳过 Gateway MCP 名称集合，避免热同步与周期对账重复刷屏告警（D-126）。
+UPDATE agent_instances
+SET mcp_gateway_unsupported_servers = sqlc.arg('mcp_gateway_unsupported_servers')::text[]
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
 -- name: InsertMcpProxyRequest :exec
 -- 远程 MCP Gateway 代理请求元数据记录（D-126）：不含请求/响应正文、工具参数与凭据。
 INSERT INTO mcp_proxy_requests (

@@ -1329,6 +1329,8 @@ type Querier interface {
 	// 成员为自己的实例选择的 Agent 版本（第 249 项，{"claude-code": "2.1.300"}）。
 	SetInstanceAgentVersions(ctx context.Context, arg SetInstanceAgentVersionsParams) (AgentInstance, error)
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
+	// 实例启动配置完成后记录本次进程已下发直连密钥请求头的远程 MCP ID 与跳过的 Gateway MCP 名称（D-126）。
+	SetInstanceDeliveredDirectMCPIDs(ctx context.Context, arg SetInstanceDeliveredDirectMCPIDsParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
 	// 保存最近一次出站策略警告（第 117 项，domain.InstanceEgressWarning）。
 	SetInstanceEgressWarning(ctx context.Context, arg SetInstanceEgressWarningParams) error
@@ -1342,6 +1344,8 @@ type Querier interface {
 	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
 	// 实例日志返回前是否替换格式已知的 Key 与令牌（第 228 项），整体替换，由 domain.InstanceLogSettings 校验。
 	SetInstanceLogSettings(ctx context.Context, instanceLogs []byte) (PlatformSetting, error)
+	// 更新实例已报告过的被跳过 Gateway MCP 名称集合，避免热同步与周期对账重复刷屏告警（D-126）。
+	SetInstanceMCPGatewayUnsupportedServers(ctx context.Context, arg SetInstanceMCPGatewayUnsupportedServersParams) error
 	// 记下（或清除）实例内 T3 定时任务的最早下次运行时间（M6 J）。
 	SetInstanceNextScheduledRun(ctx context.Context, arg SetInstanceNextScheduledRunParams) error
 	SetInstancePinned(ctx context.Context, arg SetInstancePinnedParams) (AgentInstance, error)

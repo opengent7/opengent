@@ -1150,7 +1150,7 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 }
 
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_ids, mcp_gateway_unsupported_servers FROM agent_instances
 WHERE tenant_id = $1 AND state = 'running' AND node_id IS NOT NULL
   AND ($2::text IS NULL OR id = $2)
 `
@@ -1233,6 +1233,8 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 			&i.Revision,
 			&i.CapabilityRestartRequiredAt,
 			&i.CapabilityPlatformRestartedAt,
+			&i.DeliveredDirectMcpIds,
+			&i.McpGatewayUnsupportedServers,
 		); err != nil {
 			return nil, err
 		}
@@ -1538,6 +1540,49 @@ type RecordInstanceModelPlatformRestartParams struct {
 // 平台为模型变更重启实例（idle_restart）时记下时间，用于重启上限（第 327 项）。
 func (q *Queries) RecordInstanceModelPlatformRestart(ctx context.Context, arg RecordInstanceModelPlatformRestartParams) error {
 	_, err := q.db.Exec(ctx, recordInstanceModelPlatformRestart, arg.TenantID, arg.ID)
+	return err
+}
+
+const setInstanceDeliveredDirectMCPIDs = `-- name: SetInstanceDeliveredDirectMCPIDs :exec
+UPDATE agent_instances
+SET delivered_direct_mcp_ids = $1::text[],
+    mcp_gateway_unsupported_servers = $2::text[]
+WHERE tenant_id = $3 AND id = $4
+`
+
+type SetInstanceDeliveredDirectMCPIDsParams struct {
+	DeliveredDirectMcpIds        []string
+	McpGatewayUnsupportedServers []string
+	TenantID                     string
+	ID                           string
+}
+
+// 实例启动配置完成后记录本次进程已下发直连密钥请求头的远程 MCP ID 与跳过的 Gateway MCP 名称（D-126）。
+func (q *Queries) SetInstanceDeliveredDirectMCPIDs(ctx context.Context, arg SetInstanceDeliveredDirectMCPIDsParams) error {
+	_, err := q.db.Exec(ctx, setInstanceDeliveredDirectMCPIDs,
+		arg.DeliveredDirectMcpIds,
+		arg.McpGatewayUnsupportedServers,
+		arg.TenantID,
+		arg.ID,
+	)
+	return err
+}
+
+const setInstanceMCPGatewayUnsupportedServers = `-- name: SetInstanceMCPGatewayUnsupportedServers :exec
+UPDATE agent_instances
+SET mcp_gateway_unsupported_servers = $1::text[]
+WHERE tenant_id = $2 AND id = $3
+`
+
+type SetInstanceMCPGatewayUnsupportedServersParams struct {
+	McpGatewayUnsupportedServers []string
+	TenantID                     string
+	ID                           string
+}
+
+// 更新实例已报告过的被跳过 Gateway MCP 名称集合，避免热同步与周期对账重复刷屏告警（D-126）。
+func (q *Queries) SetInstanceMCPGatewayUnsupportedServers(ctx context.Context, arg SetInstanceMCPGatewayUnsupportedServersParams) error {
+	_, err := q.db.Exec(ctx, setInstanceMCPGatewayUnsupportedServers, arg.McpGatewayUnsupportedServers, arg.TenantID, arg.ID)
 	return err
 }
 

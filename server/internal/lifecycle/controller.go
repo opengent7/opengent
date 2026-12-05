@@ -1880,8 +1880,23 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	}
 	c.reportACPAgents(ctx, inst, res.ACPAgents)
 	c.reportAgentPackages(ctx, inst, cfg.AgentPackageSkips, res.AgentPackages)
-	if cfg.Capabilities != nil && len(cfg.Capabilities.SkippedGatewayMCPs) > 0 {
-		c.reportMCPGatewayUnsupported(ctx, inst, cfg.Capabilities.SkippedGatewayMCPs, true)
+	deliveredDirect := directSecretMCPIDs(cfg.Capabilities)
+	skippedGateway := []string{}
+	if cfg.Capabilities != nil {
+		skippedGateway = sortedUniqueStrings(cfg.Capabilities.SkippedGatewayMCPs)
+	}
+	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		return q.SetInstanceDeliveredDirectMCPIDs(ctx, sqlc.SetInstanceDeliveredDirectMCPIDsParams{
+			TenantID:                     inst.TenantID,
+			ID:                           inst.ID,
+			DeliveredDirectMcpIds:        deliveredDirect,
+			McpGatewayUnsupportedServers: skippedGateway,
+		})
+	}); err != nil {
+		return next{}, fmt.Errorf("record delivered direct MCP state for %s: %w", inst.ID, err)
+	}
+	if len(skippedGateway) > 0 {
+		c.reportMCPGatewayUnsupported(ctx, inst, skippedGateway, true)
 	}
 	next, err := c.setPhase(ctx, op, phaseAwaitReady, 0)
 	if err == nil {
@@ -2279,12 +2294,24 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 			failures = append(failures, fmt.Errorf("push capabilities to %s: %w", inst.ID, err))
 			continue
 		}
-		if len(caps.SkippedGatewayMCPs) > 0 {
-			c.reportMCPGatewayUnsupported(ctx, inst, caps.SkippedGatewayMCPs, !inst.CapabilityRestartRequiredAt.Valid)
+		skippedGateway := sortedUniqueStrings(caps.SkippedGatewayMCPs)
+		if !slices.Equal(skippedGateway, inst.McpGatewayUnsupportedServers) {
+			if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+				return q.SetInstanceMCPGatewayUnsupportedServers(ctx, sqlc.SetInstanceMCPGatewayUnsupportedServersParams{
+					TenantID:                     inst.TenantID,
+					ID:                           inst.ID,
+					McpGatewayUnsupportedServers: skippedGateway,
+				})
+			}); err != nil {
+				failures = append(failures, fmt.Errorf("record skipped gateway MCPs for %s: %w", inst.ID, err))
+			} else if len(skippedGateway) > 0 {
+				c.reportMCPGatewayUnsupported(ctx, inst, skippedGateway, true)
+			}
 		}
-		needRestart := res.RestartRequired || len(caps.SkippedGatewayMCPs) > 0
+		staleDirectMCP := hasStaleDirectMCP(inst.DeliveredDirectMcpIds, directSecretMCPIDs(caps))
+		needRestart := res.RestartRequired || staleDirectMCP
 		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", needRestart,
-			"skipped_gateway_mcps", len(caps.SkippedGatewayMCPs), "warnings", len(res.Warnings))
+			"stale_direct_mcp", staleDirectMCP, "skipped_gateway_mcps", len(skippedGateway), "warnings", len(res.Warnings))
 		restarted, err := c.handleCapabilityRestart(ctx, inst, needRestart)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("record capability restart state for %s: %w", inst.ID, err))
@@ -2374,6 +2401,47 @@ func (c *Controller) handleCapabilityRestart(ctx context.Context, inst sqlc.Agen
 		return nil
 	})
 	return restarted, err
+}
+
+// directSecretMCPIDs 返回能力快照中通过直连模式向实例下发了密钥请求头的远程 MCP ID（排序去重，永不返回 nil）。
+// 控制面在启动配置完成时持久化该集合，用于在旧版 Runtime（不支持 mcp_gateway、不会主动上报 restart_required）
+// 热同步时精确判定进程环境中是否残留已被切走或移除的直连凭据，同时避免干净旧版实例因跳过 Gateway MCP 而误触发重启（D-126）。
+func directSecretMCPIDs(caps *runtimeagent.Capabilities) []string {
+	out := []string{}
+	if caps == nil {
+		return out
+	}
+	for _, m := range caps.MCP {
+		if m.Kind != "remote" || m.GatewayProxy || m.ID == "" {
+			continue
+		}
+		for _, h := range m.Headers {
+			if h.Secret {
+				out = append(out, m.ID)
+				break
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func sortedUniqueStrings(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func hasStaleDirectMCP(delivered, current []string) bool {
+	for _, id := range delivered {
+		if !slices.Contains(current, id) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Controller) reportMCPGatewayUnsupported(ctx context.Context, inst sqlc.AgentInstance, skipped []string, notifyOwner bool) {

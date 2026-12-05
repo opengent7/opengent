@@ -165,6 +165,8 @@ type AgentInstance struct {
 	Revision                      int64
 	CapabilityRestartRequiredAt   pgtype.Timestamptz
 	CapabilityPlatformRestartedAt pgtype.Timestamptz
+	DeliveredDirectMcpIds         []string
+	McpGatewayUnsupportedServers  []string
 }
 
 type AgentPlugin struct {

@@ -483,16 +483,17 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	instID := instOf(inst)["id"].(string)
 	lp.waitState(t, instID, "running")
 
-	marker := func() bool {
+	markerFor := func(id string) bool {
 		t.Helper()
 		var marked bool
 		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT capability_restart_required_at IS NOT NULL FROM agent_instances WHERE id = $1`, instID).Scan(&marked)
+			return tx.QueryRow(ctx, `SELECT capability_restart_required_at IS NOT NULL FROM agent_instances WHERE id = $1`, id).Scan(&marked)
 		}); err != nil {
 			t.Fatal(err)
 		}
 		return marked
 	}
+	marker := func() bool { return markerFor(instID) }
 	warnings := func(id, code string) int {
 		t.Helper()
 		var n int
@@ -558,9 +559,29 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	lp.waitState(t, instID, "running")
 	eventually(t, "capability_restart_required_at cleared after auto-restart", func() bool { return !marker() })
 
-	// 5. 混合版本部署：旧版 Runtime（mcp_gateway=false）启动时自动跳过 Gateway 代理型 MCP（不下发空 URL 也不下发明文密钥），
-	// 并向所有者发出 mcp_gateway_unsupported 实例警告与站内通知。
+	// 5. 混合版本部署（干净旧版 Runtime）：mcp_gateway=false 且从未下发过直连凭据的实例启动时跳过 Gateway MCP，
+	// 仅发出一次 mcp_gateway_unsupported 实例警告与站内通知；后续元数据热同步（即便 25 小时后）绝不误触发重启，
+	// 也不误标 capability_restart_required_at 或重复刷屏通知。
+	waitCapabilitySyncSettled := func(beforePushes int32) {
+		t.Helper()
+		eventually(t, "capability_sync job settled", func() bool {
+			if f.rt.pushes.Load() <= beforePushes {
+				return false
+			}
+			var pending int
+			if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'capability_sync' AND args->>'tenant_id' = $1 AND state NOT IN ('completed', 'discarded', 'cancelled')`, w.tenantA).Scan(&pending)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return pending == 0
+		})
+	}
+	expect(t, c.do(http.MethodPost, "/instances/"+instID+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	lp.waitState(t, instID, "stopped")
+
 	f.rt.mcpGateway.Store(false)
+	f.rt.capsRestart.Store(false)
 	oldInst := c.do(http.MethodPost, "/instances", map[string]any{"name": "legacy-runtime", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, oldInst, http.StatusAccepted, "")
 	oldInstID := instOf(oldInst)["id"].(string)
@@ -570,6 +591,99 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		t.Fatalf("legacy runtime without mcp_gateway must not receive gateway MCP entries, got: %+v", lastCfg.Capabilities.MCP)
 	}
 	eventually(t, "mcp_gateway_unsupported warning and owner notification emitted", func() bool {
-		return warnings(oldInstID, "mcp_gateway_unsupported") >= 1 && notifs("instance.mcp_gateway_unsupported") >= 1
+		return warnings(oldInstID, "mcp_gateway_unsupported") == 1 && notifs("instance.mcp_gateway_unsupported") == 1
 	})
+	beforeCleanPush1 := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "clean-legacy-sync-1"}, bearer(w.adminA), h), http.StatusOK, "")
+	waitCapabilitySyncSettled(beforeCleanPush1)
+	if n := auditCount(t, "restartInstanceForCapabilityChange", oldInstID, "success"); n != 0 {
+		t.Fatalf("clean legacy instance must not auto-restart on unchanged gateway MCP, got %d restarts", n)
+	}
+	if markerFor(oldInstID) {
+		t.Fatalf("clean legacy instance must not set capability_restart_required_at")
+	}
+	// 再模拟 25 小时后再次触发热同步，确认干净旧版实例依然 0 重启、0 误标、不重复发通知。
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET capability_platform_restarted_at = now() - interval '25 hours' WHERE id = $1`, oldInstID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforeCleanPush2 := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "clean-legacy-sync-2"}, bearer(w.adminA), h), http.StatusOK, "")
+	waitCapabilitySyncSettled(beforeCleanPush2)
+	if n := auditCount(t, "restartInstanceForCapabilityChange", oldInstID, "success"); n != 0 {
+		t.Fatalf("clean legacy instance must still not auto-restart after 25h, got %d restarts", n)
+	}
+	if markerFor(oldInstID) {
+		t.Fatalf("clean legacy instance must still not set capability_restart_required_at after 25h")
+	}
+	if got := warnings(oldInstID, "mcp_gateway_unsupported"); got != 1 {
+		t.Fatalf("clean legacy instance must not spam mcp_gateway_unsupported warnings, got %d", got)
+	}
+	if got := notifs("instance.mcp_gateway_unsupported"); got != 1 {
+		t.Fatalf("clean legacy instance must not spam mcp_gateway_unsupported notifications, got %d", got)
+	}
+
+	// 6. 混合版本部署（曾下发过直连凭据的旧版 Runtime）：即便旧版 Runtime 不会主动上报 restart_required=true，
+	// 控制面仍依据持久化的 delivered_direct_mcp_ids 检测到该实例残留旧直连密钥，在空闲时自动重启清理一次；
+	// 重启完成后 delivered_direct_mcp_ids 清空，25 小时后再热同步不再重复重启。
+	expect(t, c.do(http.MethodPost, "/instances/"+oldInstID+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	lp.waitState(t, oldInstID, "stopped")
+
+	legacyMcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "legacy-direct-mcp", "kind": "remote", "mode": "default",
+		"remote": map[string]any{
+			"url":           "https://legacy-switch.example.com/mcp",
+			"transport":     "streamable_http",
+			"delivery_mode": "direct",
+			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h)
+	expect(t, legacyMcp, http.StatusCreated, "")
+	legacyMcpID := legacyMcp.str("id")
+
+	legacyDirectInst := c.do(http.MethodPost, "/instances", map[string]any{"name": "legacy-direct-runtime", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, legacyDirectInst, http.StatusAccepted, "")
+	legacyDirectInstID := instOf(legacyDirectInst)["id"].(string)
+	lp.waitState(t, legacyDirectInstID, "running")
+	legacyCfg := f.rt.lastConfig()
+	if legacyCfg.Capabilities == nil || len(legacyCfg.Capabilities.MCP) != 1 || legacyCfg.Capabilities.MCP[0].ID != legacyMcpID {
+		t.Fatalf("expected legacy runtime to receive direct MCP at boot, got: %+v", legacyCfg.Capabilities)
+	}
+
+	beforeLegacyRestartConfigs := f.rt.configs.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+legacyMcpID, map[string]any{
+		"remote": map[string]any{
+			"url":           "https://legacy-switch.example.com/mcp",
+			"transport":     "streamable_http",
+			"delivery_mode": "gateway",
+			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "legacy runtime with stale direct credentials auto-restarts once", func() bool {
+		return auditCount(t, "restartInstanceForCapabilityChange", legacyDirectInstID, "success") == 1
+	})
+	eventually(t, "legacy direct instance reconfigured after auto-restart", func() bool {
+		return f.rt.configs.Load() > beforeLegacyRestartConfigs
+	})
+	lp.waitState(t, legacyDirectInstID, "running")
+	eventually(t, "legacy direct instance restart marker cleared after reboot", func() bool { return !markerFor(legacyDirectInstID) })
+
+	// 重启后 delivered_direct_mcp_ids 已清空：25 小时后再次更新元数据不得再次重启。
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET capability_platform_restarted_at = now() - interval '25 hours' WHERE id = $1`, legacyDirectInstID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforeLegacyPostPush := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+legacyMcpID, map[string]any{"description": "post-cleanup-sync"}, bearer(w.adminA), h), http.StatusOK, "")
+	waitCapabilitySyncSettled(beforeLegacyPostPush)
+	if n := auditCount(t, "restartInstanceForCapabilityChange", legacyDirectInstID, "success"); n != 1 {
+		t.Fatalf("legacy instance after cleanup must not restart again, got %d restarts", n)
+	}
+	if markerFor(legacyDirectInstID) {
+		t.Fatalf("legacy instance after cleanup must not set capability_restart_required_at")
+	}
 }

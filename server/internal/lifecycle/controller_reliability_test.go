@@ -205,6 +205,7 @@ func reliabilityInstanceValues(i sqlc.AgentInstance) []any {
 		i.ModelRestartRequiredAt,
 		i.AgentVersions, i.ModelPlatformRestartedAt, i.EnvironmentIDStatus, i.EnvironmentIDRunOpID, i.Revision,
 		i.CapabilityRestartRequiredAt, i.CapabilityPlatformRestartedAt,
+		i.DeliveredDirectMcpIds, i.McpGatewayUnsupportedServers,
 	}
 }
 
@@ -480,5 +481,36 @@ func TestSyncCapabilitiesIgnoresStaleSyncAndPreservesRestartMarker(t *testing.T)
 	})
 	if err := c.syncCapabilities(context.Background(), "tnt_test", "ins_stale"); err != nil {
 		t.Fatalf("stale capability sync must be ignored cleanly without clearing restart marker, got: %v", err)
+	}
+}
+
+func TestDirectSecretMCPIDsAndStaleDetection(t *testing.T) {
+	caps := &runtimeagent.Capabilities{
+		MCP: []runtimeagent.MCPPayload{
+			{ID: "mcp_direct_secret", Kind: "remote", Headers: []runtimeagent.MCPValue{{Name: "Authorization", Value: "secret", Secret: true}}},
+			{ID: "mcp_direct_literal", Kind: "remote", Headers: []runtimeagent.MCPValue{{Name: "X-Mode", Value: "plain", Secret: false}}},
+			{ID: "mcp_gateway", Kind: "remote", GatewayProxy: true, Headers: []runtimeagent.MCPValue{{Name: "Authorization", Value: "ignored", Secret: true}}},
+			{ID: "mcp_stdio", Kind: "stdio", Env: []runtimeagent.MCPValue{{Name: "TOK", Value: "secret", Secret: true}}},
+		},
+	}
+	got := directSecretMCPIDs(caps)
+	want := []string{"mcp_direct_secret"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("directSecretMCPIDs = %v, want %v", got, want)
+	}
+	if empty := directSecretMCPIDs(nil); empty == nil || len(empty) != 0 {
+		t.Fatalf("directSecretMCPIDs(nil) = %#v, want non-nil empty slice", empty)
+	}
+	// 干净旧版实例（delivered 为空）即使存在被跳过的 Gateway MCP 也不得触发重启。
+	if hasStaleDirectMCP(nil, []string{}) || hasStaleDirectMCP([]string{}, []string{}) {
+		t.Fatal("clean legacy instance with no delivered direct MCPs must not report stale direct MCP")
+	}
+	// 曾下发过直连密钥的旧版实例在被切走为 Gateway 后必须判定为残留旧直连凭据。
+	if !hasStaleDirectMCP([]string{"mcp_direct_secret"}, []string{}) {
+		t.Fatal("legacy instance with previously delivered direct MCP switched to gateway must report stale direct MCP")
+	}
+	// 仍在直连下发中时不判定为残留。
+	if hasStaleDirectMCP([]string{"mcp_direct_secret"}, []string{"mcp_direct_secret", "mcp_other"}) {
+		t.Fatal("still-delivered direct MCP must not report stale")
 	}
 }
