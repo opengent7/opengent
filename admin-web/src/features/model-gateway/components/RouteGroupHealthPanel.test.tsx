@@ -514,6 +514,7 @@ describe("RouteGroupHealthPanel", () => {
       body: {
         expected_revision_id: "mrr_2",
         expected_gateway_instance_id: "mgwinst_test_primary",
+        member_index: 0,
         provider_id: "mgw_a",
         backend_model: "claude-sonnet-5",
       },
@@ -526,9 +527,36 @@ describe("RouteGroupHealthPanel", () => {
       body: {
         expected_revision_id: "mrr_2",
         expected_gateway_instance_id: "mgwinst_test_primary",
+        member_index: 0,
         provider_id: "mgw_a",
         backend_model: "claude-sonnet-5",
       },
     });
+  });
+
+  it("keeps Refresh and Retry controls visible after a failed manual health refresh and recovers on Retry (v15 P3-4)", async () => {
+    const user = userEvent.setup();
+    const { getHealth } = renderPanel(LIVE_HEALTH);
+
+    const panel = await screen.findByTestId("route-group-health-panel");
+    expect(getHealth).toHaveBeenCalledTimes(1);
+
+    // Fail the next manual refresh
+    getHealth.mockRejectedValueOnce(new Error("transient gateway blip"));
+    await user.click(within(panel).getByRole("button", { name: "刷新" }));
+
+    const retryBtn = await screen.findByRole("button", { name: "重试" });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "刷新" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "重置全部冷却" })).toBeDisabled();
+
+    // Retry succeeds and clears the error banner
+    getHealth.mockResolvedValueOnce(LIVE_HEALTH);
+    await user.click(retryBtn);
+    await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument(),
+    );
+    expect(within(panel).getByRole("button", { name: "重置全部冷却" })).toBeEnabled();
   });
 });

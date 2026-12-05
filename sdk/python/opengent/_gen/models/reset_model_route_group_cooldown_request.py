@@ -32,8 +32,9 @@ class ResetModelRouteGroupCooldownRequest:
             expected_gateway_instance_id (Union[Unset, str]): 可选前置条件：期望命中的 Gateway 副本标识（取自健康接口
                 `gateway_instance_id`）；若请求落到其他副本则在变更前返回 `409 CONFLICT`
             member_id (Union[Unset, str]): 可选：发布快照中的稳定成员 ID，精确限定单个路由成员（不可为空白）
+            member_index (Union[Unset, int]): 可选：发布快照中的 0-based 成员下标，用于精确定位缺少 `member_id` 的旧版快照成员，独立于 `protocol` 冷却范围筛选
             provider_id (Union[Unset, str]):
-            account_id (Union[Unset, str]): 指定账户时必须同时传入 `provider_id` 或 `member_id`
+            account_id (Union[Unset, str]): 指定账户时必须同时传入 `provider_id`、`member_id` 或 `member_index`
             backend_model (Union[Unset, str]):
             protocol (Union[Unset, ResetModelRouteGroupCooldownRequestProtocol]): 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
             reset_drain (Union[Unset, bool]): 为 true 时同时重置该发布版本的 `drain` 游标
@@ -43,6 +44,7 @@ class ResetModelRouteGroupCooldownRequest:
     expected_revision_id: Union[Unset, str] = UNSET
     expected_gateway_instance_id: Union[Unset, str] = UNSET
     member_id: Union[Unset, str] = UNSET
+    member_index: Union[Unset, int] = UNSET
     provider_id: Union[Unset, str] = UNSET
     account_id: Union[Unset, str] = UNSET
     backend_model: Union[Unset, str] = UNSET
@@ -60,6 +62,8 @@ class ResetModelRouteGroupCooldownRequest:
         expected_gateway_instance_id = self.expected_gateway_instance_id
 
         member_id = self.member_id
+
+        member_index = self.member_index
 
         provider_id = self.provider_id
 
@@ -87,6 +91,8 @@ class ResetModelRouteGroupCooldownRequest:
             field_dict["expected_gateway_instance_id"] = expected_gateway_instance_id
         if member_id is not UNSET:
             field_dict["member_id"] = member_id
+        if member_index is not UNSET:
+            field_dict["member_index"] = member_index
         if provider_id is not UNSET:
             field_dict["provider_id"] = provider_id
         if account_id is not UNSET:
@@ -112,6 +118,8 @@ class ResetModelRouteGroupCooldownRequest:
         expected_gateway_instance_id = d.pop("expected_gateway_instance_id", UNSET)
 
         member_id = d.pop("member_id", UNSET)
+
+        member_index = d.pop("member_index", UNSET)
 
         provider_id = d.pop("provider_id", UNSET)
 
@@ -140,6 +148,7 @@ class ResetModelRouteGroupCooldownRequest:
             expected_revision_id=expected_revision_id,
             expected_gateway_instance_id=expected_gateway_instance_id,
             member_id=member_id,
+            member_index=member_index,
             provider_id=provider_id,
             account_id=account_id,
             backend_model=backend_model,

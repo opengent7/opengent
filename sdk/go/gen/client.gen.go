@@ -15673,7 +15673,7 @@ type RenderCustomImageSpecResult struct {
 
 // ResetModelRouteGroupCooldownRequest 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 与 `expected_gateway_instance_id` 防止并发发布或命中其他 Gateway 副本时产生误判。
 type ResetModelRouteGroupCooldownRequest struct {
-	// AccountId 指定账户时必须同时传入 `provider_id` 或 `member_id`
+	// AccountId 指定账户时必须同时传入 `provider_id`、`member_id` 或 `member_index`
 	AccountId    *string `json:"account_id,omitempty"`
 	BackendModel *string `json:"backend_model,omitempty"`
 
@@ -15688,6 +15688,9 @@ type ResetModelRouteGroupCooldownRequest struct {
 
 	// MemberId 可选：发布快照中的稳定成员 ID，精确限定单个路由成员（不可为空白）
 	MemberId *string `json:"member_id,omitempty"`
+
+	// MemberIndex 可选：发布快照中的 0-based 成员下标，用于精确定位缺少 `member_id` 的旧版快照成员，独立于 `protocol` 冷却范围筛选
+	MemberIndex *int32 `json:"member_index,omitempty"`
 
 	// Protocol 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
 	Protocol   *ResetModelRouteGroupCooldownRequestProtocol `json:"protocol,omitempty"`

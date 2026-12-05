@@ -186,13 +186,31 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
     );
   }
 
-  if (query.isError) {
+  if (query.isError && !query.data) {
     return (
-      <ErrorAlert error={query.error} message={gatewayErrorMessage(query.error, "routeHealth")} />
+      <div className="flex flex-col gap-3">
+        <ErrorAlert error={query.error} message={gatewayErrorMessage(query.error, "routeHealth")} />
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            {query.isFetching ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RefreshCwIcon data-icon="inline-start" />
+            )}
+            {t("common:actions.retry")}
+          </Button>
+        </div>
+      </div>
     );
   }
 
-  const data = query.data;
+  const data = query.data!;
   // Clock-skew-immune elapsed seconds since the browser received this sample (D-125).
   const elapsedSec =
     query.dataUpdatedAt > 0 ? Math.max(0, Math.floor((nowMs - query.dataUpdatedAt) / 1_000)) : 0;
@@ -214,7 +232,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
 
   const anyResettable = data.members.some((m) => m.accounts.some(accountHasResettableState));
   const hasReplicaId = Boolean(data.gateway_instance_id);
-  const canReset = data.gateway_reachable && hasReplicaId;
+  const canReset = data.gateway_reachable && hasReplicaId && !query.isError;
   const triggerReset = (body: ResetRouteCooldownRequest) => {
     if (!canReset) return;
     setResetError(null);
@@ -344,6 +362,31 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
         </div>
       ) : null}
 
+      {query.isError ? (
+        <div className="flex flex-col gap-2">
+          <ErrorAlert
+            error={query.error}
+            message={gatewayErrorMessage(query.error, "routeHealth")}
+          />
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              {query.isFetching ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <RefreshCwIcon data-icon="inline-start" />
+              )}
+              {t("common:actions.retry")}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {resetError ? (
         <ErrorAlert error={resetError} message={gatewayErrorMessage(resetError, "routeHealth")} />
       ) : null}
@@ -411,12 +454,14 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                       disabled={resetMutation.isPending}
                       onClick={() =>
                         triggerReset({
-                          ...(member.member_id ? { member_id: member.member_id } : {}),
+                          ...(member.member_id
+                            ? { member_id: member.member_id }
+                            : { member_index: member.member_index }),
                           provider_id: member.provider_id,
                           backend_model: member.backend_model,
                           // For external connectors, always omit `protocol` on whole-member reset so
-                          // conversion=backend clears account-wide and all protocol-level cooldowns
-                          // (even on older snapshots that lack `member_id`).
+                          // conversion=backend clears account-wide and all protocol-level cooldowns;
+                          // legacy snapshots without `member_id` identify the exact member via `member_index`.
                           ...(member.provider_kind !== "external_connector"
                             ? { protocol: member.protocol }
                             : {}),
@@ -472,7 +517,9 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                                   : undefined
                                 : member.protocol;
                             triggerReset({
-                              ...(member.member_id ? { member_id: member.member_id } : {}),
+                              ...(member.member_id
+                                ? { member_id: member.member_id }
+                                : { member_index: member.member_index }),
                               provider_id: member.provider_id,
                               backend_model: member.backend_model,
                               ...(explicitProto ? { protocol: explicitProto } : {}),

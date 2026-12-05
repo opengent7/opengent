@@ -469,6 +469,35 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
 		"member_id": chatMemberID, "protocol": "chat",
 	}, bearer(w.adminA), hA), http.StatusOK, "")
+	// v15 P2-1: member_index 独立于 protocol 冷却范围精确定位旧版无 member_id 快照中的单个成员。
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
+		"member_index": -1,
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
+		"member_index": 99,
+	}, bearer(w.adminA), hA), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
+		"member_index": 0, "protocol": "anthropic",
+	}, bearer(w.adminA), hA), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
+		"member_index": 0, "drain_only": true,
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
+		"member_index": 0, "provider_id": pMain, "account_id": acctA, "backend_model": "dual-proto-model",
+	}, bearer(w.adminA), hA), http.StatusOK, "")
+	// 验证按 member_index=0 + account_id 重置时只派发了 1 个目标（未误伤同供应商同模型的 Anthropic 兄弟成员）。
+	var dualTargets int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT COALESCE((params_digest->>'targets')::int, -1)
+			FROM audit_logs
+			WHERE tenant_id = $1 AND action = 'resetModelRouteGroupCooldownDispatch'
+			  AND resource_id = $2 AND (params_digest->>'member_index') = '0'
+			ORDER BY created_at DESC LIMIT 1
+		`, w.tenantA, dualGID).Scan(&dualTargets)
+	}); err != nil || dualTargets != 1 {
+		t.Fatalf("member_index=0 dispatch targets = %d (err=%v), want 1", dualTargets, err)
+	}
 
 	// 5d. P2-11: 项目范围不重叠与停用路由组绝不可标注 drain_active=true。
 	scopeProv := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{

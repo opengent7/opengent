@@ -14356,8 +14356,13 @@ export interface components {
       expected_gateway_instance_id?: string;
       /** @description 可选：发布快照中的稳定成员 ID，精确限定单个路由成员（不可为空白） */
       member_id?: string;
+      /**
+       * Format: int32
+       * @description 可选：发布快照中的 0-based 成员下标，用于精确定位缺少 `member_id` 的旧版快照成员，独立于 `protocol` 冷却范围筛选
+       */
+      member_index?: number;
       provider_id?: string;
-      /** @description 指定账户时必须同时传入 `provider_id` 或 `member_id` */
+      /** @description 指定账户时必须同时传入 `provider_id`、`member_id` 或 `member_index` */
       account_id?: string;
       backend_model?: string;
       /**

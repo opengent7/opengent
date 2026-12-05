@@ -26354,13 +26354,18 @@ components:
           type: string
           maxLength: 64
           description: 可选：发布快照中的稳定成员 ID，精确限定单个路由成员（不可为空白）
+        member_index:
+          type: integer
+          format: int32
+          minimum: 0
+          description: 可选：发布快照中的 0-based 成员下标，用于精确定位缺少 `member_id` 的旧版快照成员，独立于 `protocol` 冷却范围筛选
         provider_id:
           type: string
           maxLength: 64
         account_id:
           type: string
           maxLength: 64
-          description: 指定账户时必须同时传入 `provider_id` 或 `member_id`
+          description: 指定账户时必须同时传入 `provider_id`、`member_id` 或 `member_index`
         backend_model:
           type: string
           maxLength: 256

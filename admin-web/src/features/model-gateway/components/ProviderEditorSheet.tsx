@@ -18,7 +18,7 @@ import {
   XCircleIcon,
   XIcon,
 } from "lucide-react";
-import { type FocusEvent, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -239,6 +239,19 @@ function configuredProtocolsForUrls(urls: DraftUrls): Protocol[] {
   if (urls.responses.trim()) out.push("responses");
   if (urls.anthropic.trim()) out.push("anthropic");
   return out;
+}
+
+// Mirrors domain.OfficialProviderURL: when no custom per-protocol URLs are configured, official
+// Gemini only resolves the OpenAI-compatible Chat endpoint so manual models & saves never emit
+// unpublishable Responses/Anthropic entries (v15 P2-2).
+function effectiveConfiguredProtocols(
+  urls: DraftUrls,
+  upstreamProvider?: GatewayPreset["upstream_provider"],
+): Protocol[] {
+  const explicit = configuredProtocolsForUrls(urls);
+  if (explicit.length > 0) return explicit;
+  if (upstreamProvider === "gemini") return ["chat"];
+  return [];
 }
 
 function protocolUrlFromDraft(urls: DraftUrls, proto: Protocol): string {
@@ -487,10 +500,12 @@ function NativeProviderEditor({
   // Destination origins & preset/plan bound to unsaved draft API keys in create mode (D-125).
   const keyBoundOriginsRef = useRef<Set<string> | null>(null);
   const keyBoundPresetPlanRef = useRef<string | null>(null);
-  // Set when a URL input blur immediately cleared a mismatched draft API key (e.g. clicking Save/Detect
-  // directly from an incomplete `/api/v` URL), so only the click that caused that blur aborts.
+  // Set when a URL input blur triggered by a pointer click onto a button immediately cleared a
+  // mismatched draft API key (e.g. clicking Save/Detect directly from `/api/v`), so only that
+  // pointer click aborts while keyboard Tab + Enter stays deliberate (v15 P3-3).
   const blurClearedKeysRef = useRef(false);
   const blurClearedTargetRef = useRef<HTMLButtonElement | null>(null);
+  const pointerDownButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const resetBlurKeyGuard = () => {
     blurClearedKeysRef.current = false;
@@ -583,7 +598,9 @@ function NativeProviderEditor({
     fetchModelsMutation.reset();
   };
 
-  const handleUrlInputBlur = (e: FocusEvent<HTMLInputElement>) => {
+  const handleUrlInputBlur = () => {
+    const clickedBtn = pointerDownButtonRef.current;
+    pointerDownButtonRef.current = null;
     if (editing) return;
     if (!draftAccounts.some((a) => a.apiKey.trim() !== "")) return;
     if (keyBoundOriginsRef.current === null) {
@@ -598,18 +615,14 @@ function NativeProviderEditor({
         upstreamProvider: presetUpstreamProvider,
       })
     ) {
-      const related = e.relatedTarget;
-      if (related instanceof HTMLElement) {
-        const btn = related.closest("button");
-        if (btn) {
-          blurClearedTargetRef.current = btn;
-          blurClearedKeysRef.current = true;
-        } else {
-          resetBlurKeyGuard();
-        }
-      } else {
-        blurClearedTargetRef.current = null;
+      // Only arm the one-shot click guard when a pointer press on a button caused this blur
+      // (direct mouse/touch click from `/api/v` -> button). Keyboard Tab blurs clear the key
+      // immediately without swallowing a subsequent deliberate Enter/Space press (v15 P3-3).
+      if (clickedBtn) {
+        blurClearedTargetRef.current = clickedBtn;
         blurClearedKeysRef.current = true;
+      } else {
+        resetBlurKeyGuard();
       }
     }
   };
@@ -1519,7 +1532,17 @@ function NativeProviderEditor({
       }
       const workingProtosFromProbe =
         probeResult?.results.filter((r) => r.ok).map((r) => r.protocol as Protocol) ?? [];
-      const configuredProtos = configuredProtocolsForUrls(currentDraftUrls());
+      const officialUpstreamForProtos: GatewayPreset["upstream_provider"] | undefined = editing
+        ? !initialAnyBaseUrl
+          ? ((initial.upstream_provider || undefined) as
+              | GatewayPreset["upstream_provider"]
+              | undefined)
+          : undefined
+        : presetUpstreamProvider;
+      const configuredProtos = effectiveConfiguredProtocols(
+        currentDraftUrls(),
+        officialUpstreamForProtos,
+      );
       const effectiveBaseApi: Protocol =
         configuredProtos.length > 0 && !configuredProtos.includes(baseApi)
           ? configuredProtos[0]!
@@ -1747,7 +1770,14 @@ function NativeProviderEditor({
   const handleAddManualModel = () => {
     const id = manualModelInput.trim();
     if (!id || !BACKEND_MODEL_RE.test(id)) return;
-    const configured = configuredProtocolsForUrls(currentDraftUrls());
+    const officialUpstream: GatewayPreset["upstream_provider"] | undefined = editing
+      ? !initialAnyBaseUrl
+        ? ((initial.upstream_provider || undefined) as
+            | GatewayPreset["upstream_provider"]
+            | undefined)
+        : undefined
+      : presetUpstreamProvider;
+    const configured = effectiveConfiguredProtocols(currentDraftUrls(), officialUpstream);
     const defaultProto =
       configured.length > 0 && !configured.includes(baseApi) ? configured[0]! : baseApi;
     setManualModels((prev) =>
@@ -1883,6 +1913,19 @@ function NativeProviderEditor({
       <SheetContent
         showCloseButton={false}
         className="flex h-full w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-3xl"
+        onPointerDownCapture={(e) => {
+          const btn = e.target instanceof HTMLElement ? e.target.closest("button") : null;
+          pointerDownButtonRef.current = btn;
+          if (!btn) resetBlurKeyGuard();
+        }}
+        onMouseDownCapture={(e) => {
+          const btn = e.target instanceof HTMLElement ? e.target.closest("button") : null;
+          if (btn) pointerDownButtonRef.current = btn;
+        }}
+        onKeyDownCapture={() => {
+          pointerDownButtonRef.current = null;
+          resetBlurKeyGuard();
+        }}
         onFocusCapture={(e) => {
           if (!(e.target instanceof HTMLElement) || !e.target.closest("button")) {
             resetBlurKeyGuard();

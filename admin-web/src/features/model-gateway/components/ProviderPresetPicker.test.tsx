@@ -1543,4 +1543,84 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     expect(create.mock.calls[0]?.[0]?.body?.name).toBe("Relay v");
     expect(create.mock.calls[0]?.[0]?.body?.accounts).toBeUndefined();
   });
+
+  it("assigns publishable chat protocol to manually added models on an official Gemini duplicate even on the Responses tab (v15 P2-2)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listPresets").mockResolvedValue({ items: SAMPLE_PRESETS });
+    const create = vi.spyOn(api.modelGateway, "createProvider").mockResolvedValue(CREATED_PROVIDER);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={null}
+          duplicateFrom={{
+            name: "Gemini (copy)",
+            upstreamProvider: "gemini",
+            baseApi: "chat",
+            chatBaseUrl: "",
+            responsesBaseUrl: "",
+            anthropicBaseUrl: "",
+            modelsUrl: "",
+            authHeader: "",
+            fetchModels: true,
+            allowedProjectIds: [],
+            effortRounding: "inherit",
+            models: [],
+          }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Switch tab to Responses and manually add a model without entering any custom URL
+    await user.click(screen.getByRole("button", { name: "OpenAI Responses" }));
+    await user.type(screen.getByPlaceholderText("添加模型 ID..."), "gemini-2.5-pro");
+    await user.click(screen.getByRole("button", { name: "添加模型" }));
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body).toEqual(
+      expect.objectContaining({
+        upstream_provider: "gemini",
+        base_api: "chat",
+        models: [
+          expect.objectContaining({
+            backend_model: "gemini-2.5-pro",
+            protocols: ["chat"],
+          }),
+        ],
+      }),
+    );
+  });
+
+  it("allows deliberate keyboard Tab + Enter on Detect immediately after blur clears key on /api/v (v15 P3-3)", async () => {
+    const user = userEvent.setup();
+    const detectSpy = vi.spyOn(api.modelGateway, "detectProtocols").mockResolvedValue({
+      results: [
+        { protocol: "chat", base_url: "https://relay.example.com/api/v", ok: true, latency_ms: 10 },
+      ],
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    setup();
+
+    const baseUrlInput = screen.getByLabelText("Base URL");
+    const keyInput = screen.getByLabelText("API Key 1");
+    await user.type(baseUrlInput, "https://relay.example.com/api");
+    await user.type(keyInput, "sk-tab-enter-key");
+    await user.type(baseUrlInput, "/v");
+
+    // Keyboard Tab blurs URL input (clearing draft key) and focuses Detect button
+    await user.tab();
+    expect(keyInput).toHaveValue("");
+    expect(screen.getByRole("button", { name: "检测协议" })).toHaveFocus();
+
+    // Deliberate Enter must trigger Detect on the first try (without sending cleared key)
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(detectSpy).toHaveBeenCalledTimes(1));
+    expect(detectSpy.mock.calls[0]?.[0]?.body?.api_key).toBeUndefined();
+  });
 });

@@ -158,6 +158,7 @@ func (a *API) ResetModelRouteGroupCooldown(ctx context.Context, req gen.ResetMod
 			ExpectedRevisionID:        req.Body.ExpectedRevisionId,
 			ExpectedGatewayInstanceID: req.Body.ExpectedGatewayInstanceId,
 			MemberID:                  req.Body.MemberId,
+			MemberIndex:               req.Body.MemberIndex,
 			ProviderID:                req.Body.ProviderId,
 			AccountID:                 req.Body.AccountId,
 			BackendModel:              req.Body.BackendModel,

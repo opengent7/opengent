@@ -125,6 +125,7 @@ type ResetRouteCooldownInput struct {
 	ExpectedRevisionID        *string
 	ExpectedGatewayInstanceID *string
 	MemberID                  *string
+	MemberIndex               *int32
 	ProviderID                *string
 	AccountID                 *string
 	BackendModel              *string
@@ -770,6 +771,15 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 	if err != nil {
 		return nil, err
 	}
+	var memberIndex int32
+	hasMemberIndex := in.MemberIndex != nil
+	if hasMemberIndex {
+		memberIndex = *in.MemberIndex
+		if memberIndex < 0 {
+			return nil, errs.New(errs.CodeInvalidArgument, "member_index must be >= 0").
+				WithDetails(map[string]any{"field": "member_index"})
+		}
+	}
 	providerID, hasProviderID, err := parseOptionalFilter("provider_id", in.ProviderID, maxResetFilterIDLength)
 	if err != nil {
 		return nil, err
@@ -792,15 +802,15 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				WithDetails(map[string]any{"field": "protocol"})
 		}
 	}
-	hasFilter := hasMemberID || hasProviderID || hasAccountID || hasBackendModel || hasProtocol
+	hasFilter := hasMemberID || hasMemberIndex || hasProviderID || hasAccountID || hasBackendModel || hasProtocol
 	if in.DrainOnly {
 		if hasFilter {
 			return nil, errs.New(errs.CodeInvalidArgument, "drain_only cannot be combined with member or account filters").
 				WithDetails(map[string]any{"field": "drain_only"})
 		}
 		in.ResetDrain = true
-	} else if hasAccountID && !hasProviderID && !hasMemberID {
-		return nil, errs.New(errs.CodeInvalidArgument, "provider_id or member_id is required when account_id is specified").
+	} else if hasAccountID && !hasProviderID && !hasMemberID && !hasMemberIndex {
+		return nil, errs.New(errs.CodeInvalidArgument, "provider_id, member_id or member_index is required when account_id is specified").
 			WithDetails(map[string]any{"field": "provider_id"})
 	}
 
@@ -846,6 +856,9 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			}
 			if hasMemberID {
 				pMap["member_id"] = memberID
+			}
+			if hasMemberIndex {
+				pMap["member_index"] = memberIndex
 			}
 			if hasProviderID {
 				pMap["provider_id"] = providerID
@@ -938,7 +951,10 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 					targets = append(targets, t)
 				}
 
-				for _, m := range members {
+				for i, m := range members {
+					if hasMemberIndex && i != int(memberIndex) {
+						continue
+					}
 					if hasMemberID && m.ID != memberID {
 						continue
 					}
