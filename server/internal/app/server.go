@@ -441,7 +441,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	// 实例主动隧道（M2 U3）：为 access=instance-tunnel 的目标签发引导令牌，注册服务兑换令牌签发实例证书。
 	instanceTunnels := service.NewInstanceTunnelService(db, clk, install, logger.With("component", "instance-tunnel"))
-	modelGateway, err := buildModelGateway(cfg, db, ca, rec, box, logger)
+	modelGateway, gwClient, err := buildModelGateway(cfg, db, ca, rec, box, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -626,7 +626,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	quotas := service.NewQuotaService(db, rec)
 	quotas.SetClock(clk)
 	// 连接、账户、目录与路由组的变更经能力同步任务把模型列表推送给运行中的实例（不重启 T3）。
-	routeGroups := service.NewModelRouteGroupService(db, rec, clk)
+	routeGroups := service.NewModelRouteGroupService(db, rec, clk).
+		WithPluginIntegrityFailures(pluginIntegrityFailures)
+	if gwClient != nil {
+		routeGroups.WithHealthClient(gwClient)
+	}
 	routeGroups.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetInstanceSyncer(lc.Queue)
 	api := &handler.API{
@@ -773,22 +777,22 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 
 // buildModelGateway 组装模型网关管理服务。部署开启模型网关、配置了 tunnel.credential_addr 与平台 CA 时，连接测试（`:test`）
 // 以控制面的平台组件证书经 Gateway 代换监听的内部端点执行；否则返回 UNAVAILABLE。
-func buildModelGateway(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, error) {
+func buildModelGateway(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, *gateway.ConnectionTestClient, error) {
 	s := service.NewModelGatewayService(db, rec, box).WithProbeLimiter(service.NewPGProbeLimiter(db, clock.Real{}))
 	if !cfg.ModelGateway.Enabled {
-		return s, nil
+		return s, nil, nil
 	}
-	if cfg.Tunnel.CredentialAddr == "" || ca == nil {
-		logger.Warn("model gateway connection tests are unavailable: tunnel.credential_addr or the platform CA is not configured")
-		return s, nil
+	if cfg.Tunnel.CredentialAddr != "" && ca != nil {
+		cert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, 90*24*time.Hour)
+		if err != nil {
+			return nil, nil, err
+		}
+		client := gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca)
+		// 管理读取（plan §6.1.1）、连接测试与路由组实时健康面板经同一个 Gateway 内部监听
+		return s.WithConnectionTester(client).WithManagementReader(client), client, nil
 	}
-	cert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, 90*24*time.Hour)
-	if err != nil {
-		return nil, err
-	}
-	client := gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca)
-	// 管理读取（plan §6.1.1）与连接测试经同一个 Gateway 内部监听
-	return s.WithConnectionTester(client).WithManagementReader(client), nil
+	logger.Warn("model gateway connection tests are unavailable: tunnel.credential_addr or the platform CA is not configured")
+	return s, nil, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

@@ -4387,6 +4387,32 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/presets": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 内置模型供应商与中转站预设模板列表
+     * @description 租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
+     *     HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+     *     管理员仍可自由修改任意端点或手动添加模型。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+     */
+    get: operations["listModelGatewayPresets"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers": {
     parameters: {
       query?: never;
@@ -5597,6 +5623,64 @@ export interface paths {
     get: operations["getModelRouteGroupRevision"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-route-groups/{route_group}/health": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 路由组成员与账户实时健康状态
+     * @description 租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
+     *     Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+     *     近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
+     *     会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["getModelRouteGroupHealth"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-route-groups/{route_group}:reset-cooldown": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 重置路由组成员或账户的运行态冷却
+     * @description 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
+     *     可选重置 `drain` 策略游标（D-125）。可通过请求体按 `provider_id`、`account_id` 或 `backend_model` 缩小清理范围；
+     *     筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。写审计 `resetModelRouteGroupCooldown`。
+     *     未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+     */
+    post: operations["resetModelRouteGroupCooldown"];
     delete?: never;
     options?: never;
     head?: never;
@@ -13621,6 +13705,50 @@ export interface components {
        */
       single_upstream_account?: boolean;
     };
+    /** @description 预设模板的地区或套餐端点选项（如 Coding Plan / Pay as you go、中国区 / 国际区，D-125）。 */
+    ModelGatewayPresetRegion: {
+      id: string;
+      name: string;
+      chat_base_url?: string;
+      responses_base_url?: string;
+      anthropic_base_url?: string;
+      models_url?: string;
+      /** @enum {string} */
+      auth_header?: "" | "x-api-key" | "bearer" | "both";
+      fetch_models: boolean;
+      website_url?: string;
+      keys_url?: string;
+      recommended_models?: string[];
+    };
+    /** @description 内置自有供应商或聚合中转站预设模板（D-125）；全部端点均经 HTTPS 与非回环红线校验，不含推广参数。 */
+    ModelGatewayPreset: {
+      id: string;
+      name: string;
+      short_name?: string;
+      /** @enum {string} */
+      category: "vendor" | "relay";
+      /** @enum {string} */
+      upstream_provider: "anthropic" | "openai" | "gemini" | "openai_compatible";
+      /** @enum {string} */
+      base_api: "chat" | "responses" | "anthropic";
+      chat_base_url?: string;
+      responses_base_url?: string;
+      anthropic_base_url?: string;
+      models_url?: string;
+      /** @enum {string} */
+      auth_header?: "" | "x-api-key" | "bearer" | "both";
+      fetch_models: boolean;
+      note?: string;
+      website_url?: string;
+      keys_url?: string;
+      /** @enum {string} */
+      region_label?: "region" | "plan";
+      regions?: components["schemas"]["ModelGatewayPresetRegion"][];
+      recommended_models?: string[];
+    };
+    ModelGatewayPresetList: {
+      items: components["schemas"]["ModelGatewayPreset"][];
+    };
     /** @description 探测上游支持的协议（可选对已选模型逐个探测，D-124）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。 */
     DetectModelGatewayProtocolsRequest: {
       /** @description 可选：已保存的自有供应商 ID；省略 `api_key` 或对应地址时复用已保存配置 */
@@ -14069,6 +14197,167 @@ export interface components {
     ModelRouteRevisionList: {
       items: components["schemas"]["ModelRouteRevision"][];
       next_page_token?: string;
+    };
+    /** @description 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125）。 */
+    ModelRouteCooldown: {
+      /**
+       * @description 冷却粒度：整个账户、单后端模型或单协议（外部连接 403）
+       * @enum {string}
+       */
+      scope: "account" | "model" | "protocol";
+      /**
+       * @description 固定枚举错误类别
+       * @enum {string}
+       */
+      reason: "auth" | "rate_limited" | "upstream_http" | "upstream_unreachable";
+      /**
+       * @description 冷却时长来源
+       * @enum {string}
+       */
+      by: "cooldown" | "backoff" | "retry-after" | "auth";
+      /**
+       * @description `scope=protocol` 时受影响的协议
+       * @enum {string}
+       */
+      protocol?: "chat" | "responses" | "anthropic";
+      /** Format: date-time */
+      until: string;
+      /** Format: int64 */
+      remaining_seconds: number;
+      /** Format: int32 */
+      failures: number;
+    };
+    /** @description 路由成员下单个账户（或外部连接级推理凭据）的实时运行态与静态状态（D-125）。 */
+    ModelRouteAccountHealth: {
+      /** @description 账户 ID；外部连接级推理凭据为空字符串 */
+      account_id: string;
+      account_label: string;
+      /** @enum {string} */
+      account_status:
+        | "active"
+        | "disabled"
+        | "pending_authorization"
+        | "error"
+        | "no_credential"
+        | "connection";
+      /** @enum {string} */
+      status: "healthy" | "cooling" | "busy" | "disabled" | "unknown";
+      /** Format: int32 */
+      inflight: number;
+      /** Format: int32 */
+      queued: number;
+      /**
+       * Format: int32
+       * @description 生效中的并发上限（账户覆盖优先于网关默认值；0 表示不限）
+       */
+      max_concurrency: number;
+      /** Format: int32 */
+      recent_rpm: number;
+      /**
+       * Format: int32
+       * @description 生效中的每分钟请求数上限（账户覆盖优先于网关默认值；0 表示不限）
+       */
+      max_rpm: number;
+      /**
+       * Format: int64
+       * @description `least_used` 使用的 1 小时半衰期衰减 Token 计数
+       */
+      decayed_tokens: number;
+      /** @description 是否处于限流沉底状态 */
+      sunk: boolean;
+      /**
+       * Format: int32
+       * @description 连续首内容慢启动次数（达到 2 次触发模型级冷却并清零）
+       */
+      slow_starts: number;
+      /** @description `drain` 策略下该账户是否为当前消耗位 */
+      drain_active?: boolean;
+      /**
+       * Format: int64
+       * @description 近期首内容耗时 EMA（毫秒，超过半衰期无样本时省略）
+       */
+      ttft_ms?: number;
+      /**
+       * Format: double
+       * @description 近期输出速率 EMA（tokens/s，无样本时省略）
+       */
+      tps?: number;
+      cooldown?: components["schemas"]["ModelRouteCooldown"];
+    };
+    /** @description 已发布路由组单个成员的汇总健康状态与账户明细（D-125）。 */
+    ModelRouteMemberHealth: {
+      /** Format: int32 */
+      member_index: number;
+      member_id?: string;
+      provider_id: string;
+      provider_name: string;
+      /** @enum {string} */
+      provider_kind: "native" | "external_connector";
+      /** @enum {string} */
+      provider_status: "active" | "disabled" | "missing";
+      backend_model: string;
+      /** @enum {string} */
+      protocol: "chat" | "responses" | "anthropic";
+      /** Format: int32 */
+      priority: number;
+      /** Format: int32 */
+      weight: number;
+      enabled: boolean;
+      /** @enum {string} */
+      status: "healthy" | "degraded" | "cooling" | "disabled" | "no_accounts" | "unknown";
+      /** @enum {string} */
+      disabled_reason?:
+        | "member_disabled"
+        | "provider_disabled"
+        | "provider_missing"
+        | "catalog_disabled"
+        | "plugin_disabled"
+        | "route_group_disabled";
+      drain_active?: boolean;
+      /** Format: int64 */
+      ttft_ms?: number;
+      /** Format: double */
+      tps?: number;
+      /** Format: date-time */
+      active_cooldown_until?: string;
+      accounts: components["schemas"]["ModelRouteAccountHealth"][];
+    };
+    /** @description 路由组实时健康快照（D-125）。 */
+    ModelRouteGroupHealth: {
+      route_group_id: string;
+      published: boolean;
+      /** @enum {string} */
+      route_group_status: "draft" | "published" | "disabled";
+      revision_id?: string;
+      /** Format: int32 */
+      revision_no?: number;
+      strategy: components["schemas"]["ModelRouteStrategy"];
+      gateway_reachable: boolean;
+      /** Format: date-time */
+      checked_at: string;
+      members: components["schemas"]["ModelRouteMemberHealth"][];
+    };
+    /** @description 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。 */
+    ResetModelRouteGroupCooldownRequest: {
+      provider_id?: string;
+      /** @description 指定账户时必须同时传入 `provider_id` */
+      account_id?: string;
+      backend_model?: string;
+      /** @description 为 true 时同时重置该发布版本的 `drain` 游标 */
+      reset_drain?: boolean;
+    };
+    ResetModelRouteGroupCooldownResponse: {
+      route_group_id: string;
+      revision_id: string;
+      /** Format: int32 */
+      cleared_cooldowns: number;
+      /** Format: int32 */
+      cleared_sunk: number;
+      /** Format: int32 */
+      cleared_slow_starts: number;
+      drain_reset: boolean;
+      /** Format: date-time */
+      reset_at: string;
     };
     /** @description `api_key` 与 `secret_id` 二选一：提供 `api_key` 时自动创建租户级 `api_key` 密钥并引用它 */
     CreateModelProviderRequest: {
@@ -24633,6 +24922,86 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  listModelGatewayPresets: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 预设模板列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "anthropic",
+           *           "name": "Anthropic",
+           *           "category": "vendor",
+           *           "upstream_provider": "anthropic",
+           *           "base_api": "anthropic",
+           *           "anthropic_base_url": "https://api.anthropic.com",
+           *           "fetch_models": true,
+           *           "website_url": "https://console.anthropic.com",
+           *           "keys_url": "https://console.anthropic.com/settings/keys"
+           *         },
+           *         {
+           *           "id": "volcengine",
+           *           "name": "Volcengine Ark",
+           *           "short_name": "火山方舟",
+           *           "category": "vendor",
+           *           "upstream_provider": "openai_compatible",
+           *           "base_api": "chat",
+           *           "chat_base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+           *           "responses_base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+           *           "anthropic_base_url": "https://ark.cn-beijing.volces.com/api/coding",
+           *           "fetch_models": false,
+           *           "note": "火山方舟 · Coding / Agent Plan",
+           *           "website_url": "https://www.volcengine.com/docs/82379/1925114",
+           *           "keys_url": "https://ark.volcengine.com/region:cn-beijing/apikey",
+           *           "region_label": "plan",
+           *           "regions": [
+           *             {
+           *               "id": "coding",
+           *               "name": "Coding Plan",
+           *               "chat_base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+           *               "responses_base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+           *               "anthropic_base_url": "https://ark.cn-beijing.volces.com/api/coding",
+           *               "fetch_models": false,
+           *               "recommended_models": [
+           *                 "ark-code-latest",
+           *                 "doubao-seed-2.1-pro"
+           *               ]
+           *             },
+           *             {
+           *               "id": "api",
+           *               "name": "Pay as you go",
+           *               "chat_base_url": "https://ark.cn-beijing.volces.com/api/v3",
+           *               "responses_base_url": "https://ark.cn-beijing.volces.com/api/v3",
+           *               "fetch_models": true
+           *             }
+           *           ]
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayPresetList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
   listModelGatewayProviders: {
     parameters: {
       query?: {
@@ -27456,6 +27825,145 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+    };
+  };
+  getModelRouteGroupHealth: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 路由组实时健康状态 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "route_group_id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "published": true,
+           *       "route_group_status": "published",
+           *       "revision_id": "mrr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision_no": 2,
+           *       "strategy": "order",
+           *       "gateway_reachable": true,
+           *       "checked_at": "2026-12-05T10:00:00Z",
+           *       "members": [
+           *         {
+           *           "member_index": 0,
+           *           "member_id": "mrm_01j9z3k6x8q2w5e7r9t1y3u5i9",
+           *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *           "provider_name": "Anthropic Primary",
+           *           "provider_kind": "native",
+           *           "provider_status": "active",
+           *           "backend_model": "claude-sonnet-5",
+           *           "protocol": "anthropic",
+           *           "priority": 0,
+           *           "weight": 1,
+           *           "enabled": true,
+           *           "status": "cooling",
+           *           "ttft_ms": 420,
+           *           "tps": 68.5,
+           *           "active_cooldown_until": "2026-12-05T10:02:00Z",
+           *           "accounts": [
+           *             {
+           *               "account_id": "mga_01j9z3k6x8q2w5e7r9t1y3u5i0",
+           *               "account_label": "key-primary",
+           *               "account_status": "active",
+           *               "status": "cooling",
+           *               "inflight": 0,
+           *               "queued": 0,
+           *               "max_concurrency": 10,
+           *               "recent_rpm": 12,
+           *               "max_rpm": 60,
+           *               "decayed_tokens": 48200,
+           *               "sunk": true,
+           *               "slow_starts": 0,
+           *               "ttft_ms": 420,
+           *               "tps": 68.5,
+           *               "cooldown": {
+           *                 "scope": "model",
+           *                 "reason": "rate_limited",
+           *                 "by": "retry-after",
+           *                 "until": "2026-12-05T10:02:00Z",
+           *                 "remaining_seconds": 120,
+           *                 "failures": 2
+           *               }
+           *             }
+           *           ]
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelRouteGroupHealth"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  resetModelRouteGroupCooldown: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+         *       "account_id": "mga_01j9z3k6x8q2w5e7r9t1y3u5i0"
+         *     }
+         */
+        "application/json": components["schemas"]["ResetModelRouteGroupCooldownRequest"];
+      };
+    };
+    responses: {
+      /** @description 重置结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "route_group_id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision_id": "mrr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "cleared_cooldowns": 1,
+           *       "cleared_sunk": 1,
+           *       "cleared_slow_starts": 0,
+           *       "drain_reset": false,
+           *       "reset_at": "2026-12-05T10:00:05Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ResetModelRouteGroupCooldownResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   listSecrets: {

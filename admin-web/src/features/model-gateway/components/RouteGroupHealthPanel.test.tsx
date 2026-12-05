@@ -1,0 +1,206 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { RouteGroup, RouteGroupHealth } from "~/features/model-gateway/api";
+import { RouteGroupHealthPanel } from "~/features/model-gateway/components/RouteGroupHealthPanel";
+
+afterEach(() => vi.restoreAllMocks());
+
+const BASE_GROUP: RouteGroup = {
+  id: "mrg_health",
+  name: "Claude 主路由",
+  model_slug: "claude-sonnet",
+  description: "",
+  strategy: "drain",
+  status: "published",
+  draft_version: 2,
+  published_revision_id: "mrr_2",
+  members: [],
+  allowed_project_ids: [],
+  created_at: "2026-12-05T08:00:00Z",
+  updated_at: "2026-12-05T08:00:00Z",
+};
+
+const LIVE_HEALTH: RouteGroupHealth = {
+  route_group_id: "mrg_health",
+  published: true,
+  route_group_status: "published",
+  revision_id: "mrr_2",
+  revision_no: 2,
+  strategy: "drain",
+  gateway_reachable: true,
+  checked_at: "2026-12-05T10:00:00Z",
+  members: [
+    {
+      member_index: 0,
+      member_id: "mrm_1",
+      provider_id: "mgw_a",
+      provider_name: "Anthropic Primary",
+      provider_kind: "native",
+      provider_status: "active",
+      backend_model: "claude-sonnet-5",
+      protocol: "anthropic",
+      priority: 0,
+      weight: 1,
+      enabled: true,
+      status: "degraded",
+      drain_active: true,
+      ttft_ms: 410,
+      tps: 64.2,
+      accounts: [
+        {
+          account_id: "mga_1",
+          account_label: "key-alpha",
+          account_status: "active",
+          status: "cooling",
+          inflight: 0,
+          queued: 0,
+          max_concurrency: 10,
+          recent_rpm: 15,
+          max_rpm: 60,
+          decayed_tokens: 42000,
+          sunk: true,
+          slow_starts: 1,
+          cooldown: {
+            scope: "model",
+            reason: "rate_limited",
+            by: "retry-after",
+            until: new Date(Date.now() + 95_000).toISOString(),
+            remaining_seconds: 95,
+            failures: 2,
+          },
+        },
+        {
+          account_id: "mga_2",
+          account_label: "key-beta",
+          account_status: "active",
+          status: "healthy",
+          inflight: 2,
+          queued: 0,
+          max_concurrency: 10,
+          recent_rpm: 8,
+          max_rpm: 60,
+          decayed_tokens: 18500,
+          sunk: false,
+          slow_starts: 0,
+          drain_active: true,
+          ttft_ms: 410,
+          tps: 64.2,
+        },
+      ],
+    },
+  ],
+};
+
+function renderPanel(health: RouteGroupHealth) {
+  const getHealth = vi.spyOn(api.modelRouteGroups, "getHealth").mockResolvedValue(health);
+  const resetCooldown = vi.spyOn(api.modelRouteGroups, "resetCooldown").mockResolvedValue({
+    route_group_id: BASE_GROUP.id,
+    revision_id: "mrr_2",
+    cleared_cooldowns: 1,
+    cleared_sunk: 1,
+    cleared_slow_starts: 1,
+    drain_reset: false,
+    reset_at: "2026-12-05T10:00:05Z",
+  });
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const res = render(
+    <QueryClientProvider client={qc}>
+      <RouteGroupHealthPanel tenant="acme" group={BASE_GROUP} />
+    </QueryClientProvider>,
+  );
+  return { ...res, getHealth, resetCooldown };
+}
+
+describe("RouteGroupHealthPanel", () => {
+  it("shows empty state when route group is unpublished", async () => {
+    renderPanel({
+      route_group_id: BASE_GROUP.id,
+      published: false,
+      route_group_status: "draft",
+      strategy: "order",
+      gateway_reachable: true,
+      checked_at: "2026-12-05T10:00:00Z",
+      members: [],
+    });
+
+    expect(await screen.findByText("尚未发布，暂无运行态健康数据")).toBeInTheDocument();
+  });
+
+  it("renders live cooldown, sunk, slow-start, drain, TTFT/TPS and triggers scoped & group resets", async () => {
+    const user = userEvent.setup();
+    const { resetCooldown } = renderPanel(LIVE_HEALTH);
+
+    const panel = await screen.findByTestId("route-group-health-panel");
+    expect(within(panel).getByText("Gateway 在线")).toBeInTheDocument();
+    expect(within(panel).getByText("Anthropic Primary")).toBeInTheDocument();
+    expect(within(panel).getByText("部分降级")).toBeInTheDocument();
+    expect(within(panel).getByText("触发限流")).toBeInTheDocument();
+    expect(within(panel).getByText("限流沉底")).toBeInTheDocument();
+    expect(within(panel).getByText("慢启动 1/2")).toBeInTheDocument();
+    expect(within(panel).getAllByText("Drain 当前位").length).toBeGreaterThanOrEqual(1);
+    expect(within(panel).getAllByText(/410 ms/).length).toBeGreaterThanOrEqual(1);
+    expect(within(panel).getAllByText(/64\.2 tok\/s/).length).toBeGreaterThanOrEqual(1);
+
+    // Per-account reset sends exact provider_id + backend_model + account_id
+    const alphaRow = within(panel).getByText("key-alpha").closest("tr")!;
+    await user.click(within(alphaRow).getByRole("button", { name: "重置冷却" }));
+    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
+    expect(resetCooldown).toHaveBeenLastCalledWith({
+      path: { route_group: "mrg_health" },
+      body: {
+        provider_id: "mgw_a",
+        backend_model: "claude-sonnet-5",
+        account_id: "mga_1",
+      },
+    });
+
+    // Group-wide reset sends empty body
+    await user.click(within(panel).getByRole("button", { name: "重置全部冷却" }));
+    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
+    expect(resetCooldown).toHaveBeenLastCalledWith({
+      path: { route_group: "mrg_health" },
+      body: {},
+    });
+
+    // Drain cursor reset sends reset_drain: true
+    await user.click(within(panel).getByRole("button", { name: "重置 Drain 游标" }));
+    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(3));
+    expect(resetCooldown).toHaveBeenLastCalledWith({
+      path: { route_group: "mrg_health" },
+      body: { reset_drain: true },
+    });
+  });
+
+  it("shows offline banner and disables reset controls when Gateway is unreachable", async () => {
+    renderPanel({
+      ...LIVE_HEALTH,
+      gateway_reachable: false,
+      members: [
+        {
+          ...LIVE_HEALTH.members[0]!,
+          status: "unknown",
+          accounts: [
+            {
+              ...LIVE_HEALTH.members[0]!.accounts[0]!,
+              status: "unknown",
+              cooldown: undefined,
+              sunk: false,
+              slow_starts: 0,
+            },
+          ],
+        },
+      ],
+    });
+
+    await screen.findByTestId("route-group-health-panel");
+    expect(screen.getByRole("alert")).toHaveTextContent("当前无法连接 Gateway 运行态端点");
+    expect(screen.getByRole("button", { name: "重置全部冷却" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "重置 Drain 游标" })).toBeDisabled();
+  });
+});

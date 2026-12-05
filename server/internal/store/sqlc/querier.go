@@ -799,6 +799,8 @@ type Querier interface {
 	ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error)
 	// 路由成员连接下启用的、有上游凭据的账户及其调度限制（为空时用配置的默认值），按连接中的创建顺序。
 	ListModelRouteAccounts(ctx context.Context, arg ListModelRouteAccountsParams) ([]ListModelRouteAccountsRow, error)
+	// 路由组实时健康面板读取引用连接下全部账户的标签、状态、是否已配置凭据与调度限制（不含密钥，仅按租户过滤，D-125）。
+	ListModelRouteAccountsForHealth(ctx context.Context, arg ListModelRouteAccountsForHealthParams) ([]ListModelRouteAccountsForHealthRow, error)
 	// 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 与 context_tokens 用于计价与策略调度。
 	ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error)
 	// 模型网关路由组：草稿、有序成员与不可变发布版本（M6 L 阶段 1，plan-model-gateway-plugins.md §5.2）。

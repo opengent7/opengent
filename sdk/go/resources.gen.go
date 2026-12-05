@@ -2421,6 +2421,18 @@ func (r *ModelGatewayResource) ListModelCatalogEntries(ctx context.Context, prov
 	return resp.JSON200, nil
 }
 
+// ListPresets 调用 listModelGatewayPresets（GET /model-gateway/presets）。
+func (r *ModelGatewayResource) ListPresets(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPresetList, error) {
+	resp, err := r.c.raw.ListModelGatewayPresetsWithResponse(ctx, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListProviderOperations 调用 listModelGatewayProviderOperations（GET /model-gateway/providers/{provider}/operations）。
 func (r *ModelGatewayResource) ListProviderOperations(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.ListModelGatewayProviderOperationsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayOperationList, error) {
 	resp, err := r.c.raw.ListModelGatewayProviderOperationsWithResponse(ctx, provider, params, reqEditors...)
@@ -2772,6 +2784,18 @@ func (r *ModelRouteGroupsResource) Get(ctx context.Context, routeGroup gen.Model
 	return resp.JSON200, nil
 }
 
+// GetHealth 调用 getModelRouteGroupHealth（GET /model-route-groups/{route_group}/health）。
+func (r *ModelRouteGroupsResource) GetHealth(ctx context.Context, routeGroup gen.ModelRouteGroupPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroupHealth, error) {
+	resp, err := r.c.raw.GetModelRouteGroupHealthWithResponse(ctx, routeGroup, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetRevision 调用 getModelRouteGroupRevision（GET /model-route-groups/{route_group}/revisions/{revision}）。
 func (r *ModelRouteGroupsResource) GetRevision(ctx context.Context, routeGroup gen.ModelRouteGroupPath, revision string, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteRevision, error) {
 	resp, err := r.c.raw.GetModelRouteGroupRevisionWithResponse(ctx, routeGroup, revision, nil, reqEditors...)
@@ -2811,6 +2835,18 @@ func (r *ModelRouteGroupsResource) ListRevisions(ctx context.Context, routeGroup
 // Publish 调用 publishModelRouteGroup（POST /model-route-groups/{route_group}:publish）。
 func (r *ModelRouteGroupsResource) Publish(ctx context.Context, routeGroup gen.ModelRouteGroupPath, body gen.PublishModelRouteGroupJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.PublishModelRouteGroupResponse, error) {
 	resp, err := r.c.raw.PublishModelRouteGroupWithResponse(ctx, routeGroup, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ResetCooldown 调用 resetModelRouteGroupCooldown（POST /model-route-groups/{route_group}:reset-cooldown）。
+func (r *ModelRouteGroupsResource) ResetCooldown(ctx context.Context, routeGroup gen.ModelRouteGroupPath, body gen.ResetModelRouteGroupCooldownJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ResetModelRouteGroupCooldownResponse, error) {
+	resp, err := r.c.raw.ResetModelRouteGroupCooldownWithResponse(ctx, routeGroup, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4782,6 +4818,7 @@ var operationTable = map[string]struct {
 	"getModelProvider":                         {"GET", "/model-providers/{provider}", false},
 	"getModelProviderSettings":                 {"GET", "/model-provider-settings", false},
 	"getModelRouteGroup":                       {"GET", "/model-route-groups/{route_group}", false},
+	"getModelRouteGroupHealth":                 {"GET", "/model-route-groups/{route_group}/health", false},
 	"getModelRouteGroupRevision":               {"GET", "/model-route-groups/{route_group}/revisions/{revision}", false},
 	"getMyLlmUsage":                            {"GET", "/me/llm-usage", false},
 	"getOIDCVerificationInfo":                  {"POST", "/auth/oidc:verification-info", false},
@@ -4849,6 +4886,7 @@ var operationTable = map[string]struct {
 	"listModelCatalogEntries":                  {"GET", "/model-gateway/providers/{provider}/models", false},
 	"listModelGatewayAccounts":                 {"GET", "/model-gateway/providers/{provider}/accounts", false},
 	"listModelGatewayPlugins":                  {"GET", "/model-gateway/plugins", false},
+	"listModelGatewayPresets":                  {"GET", "/model-gateway/presets", false},
 	"listModelGatewayProviderOperations":       {"GET", "/model-gateway/providers/{provider}/operations", false},
 	"listModelGatewayProviderUpstreamModels":   {"GET", "/model-gateway/providers/{provider}/upstream-models", false},
 	"listModelGatewayProviders":                {"GET", "/model-gateway/providers", false},
@@ -4917,6 +4955,7 @@ var operationTable = map[string]struct {
 	"removeProjectMember":                      {"DELETE", "/projects/{project}/members/{user}", true},
 	"renderCustomImageSpec":                    {"POST", "/custom-images:render", true},
 	"rescanCustomImageBuild":                   {"POST", "/custom-image-builds/{build}:rescan", true},
+	"resetModelRouteGroupCooldown":             {"POST", "/model-route-groups/{route_group}:reset-cooldown", true},
 	"restartInstance":                          {"POST", "/instances/{instance}:restart", true},
 	"restoreInstance":                          {"POST", "/instances/{instance}:restore", true},
 	"restoreTenant":                            {"POST", "/tenants/{tenant}:restore", true},

@@ -4,11 +4,13 @@ import type { components } from "@opengent/sdk";
 import type { Persona } from "./mockApi";
 
 type Provider = components["schemas"]["ModelGatewayProvider"];
+type Preset = components["schemas"]["ModelGatewayPreset"];
 type Account = components["schemas"]["ModelGatewayAccount"];
 type Entry = components["schemas"]["ModelCatalogEntry"];
 type Group = components["schemas"]["ModelRouteGroup"];
 type Member = components["schemas"]["ModelRouteMember"];
 type Revision = components["schemas"]["ModelRouteRevision"];
+type RouteGroupHealth = components["schemas"]["ModelRouteGroupHealth"];
 type Metrics = components["schemas"]["LlmUsageMetrics"];
 type Cost = components["schemas"]["LlmUsageCost"];
 type TenantPlugin = components["schemas"]["ModelGatewayTenantPlugin"];
@@ -47,6 +49,20 @@ export type GatewayMockState = {
   externalReads: string[];
   /** 推理 Key 轮换（PR E.7），新的在前；每个操作被查询两次后结束（成功，推理凭据末 4 位变为 rot<n>）。 */
   operations: Operation[];
+  /** 内置供应商预设模板（D-125）。 */
+  presets: Preset[];
+  /** 可选覆盖某路由组的模拟冷却状态（按 account_id 记录冷却），供健康面板与冷却重置 E2E 断言（D-125）。 */
+  routeCooldowns: Record<
+    string,
+    {
+      reason: "rate_limited" | "auth";
+      scope: "account" | "model";
+      remainingSeconds: number;
+      sunk: boolean;
+    }
+  >;
+  /** 模拟 Gateway 在线状态（默认 true）。 */
+  gatewayReachable: boolean;
 };
 
 const PLUGIN_IDS: Record<PluginKey, string> = {
@@ -736,6 +752,70 @@ export async function mockModelGateway(
     llmRequests: [],
     externalReads: [],
     operations: [],
+    presets: [
+      {
+        id: "anthropic",
+        name: "Anthropic",
+        category: "vendor",
+        upstream_provider: "anthropic",
+        base_api: "anthropic",
+        anthropic_base_url: "https://api.anthropic.com",
+        fetch_models: true,
+        note: "Claude Messages API",
+        website_url: "https://console.anthropic.com",
+        keys_url: "https://console.anthropic.com/settings/keys",
+      },
+      {
+        id: "volcengine",
+        name: "Volcengine Ark",
+        short_name: "火山方舟",
+        category: "vendor",
+        upstream_provider: "openai_compatible",
+        base_api: "chat",
+        chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
+        fetch_models: false,
+        note: "Coding Plan · Pay as you go",
+        website_url: "https://www.volcengine.com/docs/82379/1925114",
+        keys_url: "https://ark.volcengine.com/region:cn-beijing/apikey",
+        region_label: "plan",
+        recommended_models: ["ark-code-latest", "doubao-seed-2.1-pro"],
+        regions: [
+          {
+            id: "coding",
+            name: "Coding Plan",
+            chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+            responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+            anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
+            fetch_models: false,
+            recommended_models: ["ark-code-latest", "doubao-seed-2.1-pro"],
+          },
+          {
+            id: "api",
+            name: "Pay as you go",
+            chat_base_url: "https://ark.cn-beijing.volces.com/api/v3",
+            responses_base_url: "https://ark.cn-beijing.volces.com/api/v3",
+            fetch_models: true,
+          },
+        ],
+      },
+      {
+        id: "openrouter",
+        name: "OpenRouter",
+        category: "relay",
+        upstream_provider: "openai_compatible",
+        base_api: "chat",
+        chat_base_url: "https://openrouter.ai/api/v1",
+        anthropic_base_url: "https://openrouter.ai/api",
+        fetch_models: true,
+        note: "Multi-vendor aggregator",
+        website_url: "https://openrouter.ai",
+        keys_url: "https://openrouter.ai/keys",
+      },
+    ],
+    routeCooldowns: {},
+    gatewayReachable: true,
     plugins: {
       opengent: { status: "enabled", status_source: "default", platform_status: "allowed" },
       cliproxyapi: { status: "disabled", status_source: "default", platform_status: "allowed" },
@@ -939,6 +1019,9 @@ export async function mockModelGateway(
       });
       return json(200, tenantPlugin(k));
     }
+
+    // 内置预设模板列表（D-125）。
+    if (key === "GET /model-gateway/presets") return json(200, { items: state.presets });
 
     // 供应商配置与外部连接。
     if (key === "GET /model-gateway/providers") return list(state.providers);
@@ -1256,6 +1339,163 @@ export async function mockModelGateway(
         draft_version: g.draft_version + 1,
       });
       return json(200, { route_group: g, revision: r });
+    }
+    if ((m = /^GET \/model-route-groups\/([^/]+)\/health$/.exec(key))) {
+      const g = state.groups.find((x) => x.id === m![1]);
+      if (!g) return notFound();
+      const rev = state.revisions[g.id]?.find((r) => r.id === g.published_revision_id);
+      if (!rev) {
+        const emptyHealth: RouteGroupHealth = {
+          route_group_id: g.id,
+          published: false,
+          route_group_status: g.status,
+          strategy: g.strategy,
+          gateway_reachable: state.gatewayReachable,
+          checked_at: new Date().toISOString(),
+          members: [],
+        };
+        return json(200, emptyHealth);
+      }
+      const members = rev.members.map((mem, idx) => {
+        const prov = state.providers.find((p) => p.id === mem.provider_id);
+        const accts =
+          prov?.provider_kind === "external_connector"
+            ? [
+                {
+                  account_id: "",
+                  account_label: prov.name,
+                  account_status: "connection" as const,
+                  status: state.gatewayReachable ? ("healthy" as const) : ("unknown" as const),
+                  inflight: 0,
+                  queued: 0,
+                  max_concurrency: 0,
+                  recent_rpm: 0,
+                  max_rpm: 0,
+                  decayed_tokens: 0,
+                  sunk: false,
+                  slow_starts: 0,
+                },
+              ]
+            : (state.accounts[mem.provider_id] ?? []).map((a) => {
+                const cd = state.gatewayReachable ? state.routeCooldowns[a.id] : undefined;
+                return {
+                  account_id: a.id,
+                  account_label: a.account_label,
+                  account_status: a.status,
+                  status: !state.gatewayReachable
+                    ? ("unknown" as const)
+                    : a.status !== "active"
+                      ? ("disabled" as const)
+                      : cd
+                        ? ("cooling" as const)
+                        : ("healthy" as const),
+                  inflight: 0,
+                  queued: 0,
+                  max_concurrency: a.limits?.max_concurrency ?? 10,
+                  recent_rpm: cd ? 18 : 4,
+                  max_rpm: a.limits?.max_rpm ?? 60,
+                  decayed_tokens: cd ? 42000 : 12000,
+                  sunk: Boolean(cd?.sunk),
+                  slow_starts: 0,
+                  ttft_ms: state.gatewayReachable ? 380 : undefined,
+                  tps: state.gatewayReachable ? 62.5 : undefined,
+                  cooldown: cd
+                    ? {
+                        scope: cd.scope,
+                        reason: cd.reason,
+                        by: "retry-after" as const,
+                        until: new Date(Date.now() + cd.remainingSeconds * 1000).toISOString(),
+                        remaining_seconds: cd.remainingSeconds,
+                        failures: 2,
+                      }
+                    : undefined,
+                };
+              });
+        const active = accts.filter(
+          (a) => a.account_status === "active" || a.account_status === "connection",
+        );
+        const cooling = active.filter((a) => a.status === "cooling");
+        const memberStatus =
+          active.length === 0
+            ? ("no_accounts" as const)
+            : !state.gatewayReachable
+              ? ("unknown" as const)
+              : cooling.length === active.length
+                ? ("cooling" as const)
+                : cooling.length > 0
+                  ? ("degraded" as const)
+                  : ("healthy" as const);
+        return {
+          member_index: idx,
+          member_id: mem.id,
+          provider_id: mem.provider_id,
+          provider_name: prov?.name ?? mem.provider_id,
+          provider_kind: prov?.provider_kind ?? ("native" as const),
+          provider_status: prov?.status ?? ("missing" as const),
+          backend_model: mem.backend_model,
+          protocol: mem.protocol,
+          priority: mem.priority,
+          weight: mem.weight,
+          enabled: mem.enabled !== false,
+          status: memberStatus,
+          ttft_ms: state.gatewayReachable && active.length > 0 ? 380 : undefined,
+          tps: state.gatewayReachable && active.length > 0 ? 62.5 : undefined,
+          accounts: accts,
+        };
+      });
+      const health: RouteGroupHealth = {
+        route_group_id: g.id,
+        published: true,
+        route_group_status: g.status,
+        revision_id: rev.id,
+        revision_no: rev.revision_no,
+        strategy: rev.strategy,
+        gateway_reachable: state.gatewayReachable,
+        checked_at: new Date().toISOString(),
+        members,
+      };
+      return json(200, health);
+    }
+    if ((m = /^POST \/model-route-groups\/([^/:]+):reset-cooldown$/.exec(key))) {
+      const g = state.groups.find((x) => x.id === m![1]);
+      if (!g) return notFound();
+      const rev = state.revisions[g.id]?.find((r) => r.id === g.published_revision_id);
+      if (!rev) {
+        return json(409, {
+          error: { code: "INVALID_STATE", message: "unpublished", request_id: "req_test" },
+        });
+      }
+      if (!state.gatewayReachable) {
+        return json(503, {
+          error: { code: "UNAVAILABLE", message: "offline", request_id: "req_test" },
+        });
+      }
+      const b = body();
+      const acctFilter = typeof b.account_id === "string" ? b.account_id : "";
+      const provFilter = typeof b.provider_id === "string" ? b.provider_id : "";
+      let cleared = 0;
+      let clearedSunk = 0;
+      for (const mem of rev.members) {
+        if (provFilter && mem.provider_id !== provFilter) continue;
+        for (const a of state.accounts[mem.provider_id] ?? []) {
+          if (acctFilter && a.id !== acctFilter) continue;
+          const cd = state.routeCooldowns[a.id];
+          if (cd) {
+            cleared += 1;
+            if (cd.sunk) clearedSunk += 1;
+            delete state.routeCooldowns[a.id];
+          }
+        }
+      }
+      return json(200, {
+        route_group_id: g.id,
+        revision_id: rev.id,
+        cleared_cooldowns: cleared,
+        cleared_sunk: clearedSunk,
+        cleared_slow_starts: 0,
+        drain_reset: Boolean(b.reset_drain),
+        reset_at: new Date().toISOString(),
+      });
     }
     if ((m = /^GET \/model-route-groups\/([^/]+)\/revisions$/.exec(key))) {
       return list(state.revisions[m[1]!] ?? []);

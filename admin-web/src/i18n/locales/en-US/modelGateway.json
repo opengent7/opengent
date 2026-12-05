@@ -244,6 +244,7 @@
   },
   "routeGroupTabs": {
     "members": "Members",
+    "health": "Live health",
     "projects": "Projects",
     "revisions": "Revisions"
   },
@@ -630,6 +631,11 @@
     "keyRotation": {
       "OPERATION_IN_PROGRESS": "A rotation of this connection is already in progress; wait for it to finish.",
       "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; rotation is not possible right now."
+    },
+    "routeHealth": {
+      "INVALID_STATE": "This route group has not been published yet and has no active cooldowns to reset.",
+      "NOT_FOUND": "No matching route member or account was found. Refresh the page and try again.",
+      "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; cooldown reset is not possible right now."
     },
     "capability": {
       "reason": "This connection lacks the capability: {reason}",
@@ -1107,5 +1113,118 @@
     "invalidRange": "Choose a range of at most {days} days within the last {retention} days (UTC).",
     "result": "Recorded {recorded} backend costs (unit: {unit}); {unmatched} backend records had no matching request; {records} read in total.",
     "truncated": "The backend had more records than the read limit; only the most recent were synced."
+  },
+  "providerPresets": {
+    "title": "Quick presets",
+    "description": "Pick an official vendor or popular aggregator to pre-fill multi-protocol endpoints. Paste an API key and save — every field stays editable.",
+    "searchPlaceholder": "Search vendors or relays…",
+    "categories": {
+      "all": "All",
+      "vendor": "Official vendors",
+      "relay": "Relays & aggregators"
+    },
+    "custom": "Custom",
+    "selected": "Preset applied: {name}",
+    "clear": "Clear preset",
+    "empty": "No matching presets",
+    "regionLabel": {
+      "region": "Region",
+      "plan": "Plan"
+    },
+    "officialDocs": "Docs",
+    "getApiKey": "Get API key",
+    "recommendedLoaded": "Loaded {count} recommended plan models — toggle or add more below."
+  },
+  "routeHealth": {
+    "unpublishedTitle": "Not published yet",
+    "unpublishedDescription": "Publish this route group to inspect live per-member and per-account cooldowns, TTFT/TPS latency, concurrency, and RPM load in the Gateway.",
+    "gatewayOnline": "Gateway online",
+    "gatewayOffline": "Gateway unreachable",
+    "gatewayOfflineBanner": "Cannot reach the Gateway runtime endpoint right now. Showing published static topology and disabled diagnostics only — live cooldowns and metrics are unavailable.",
+    "checkedAt": "Checked {time}",
+    "revisionTag": "Revision v{n}",
+    "autoRefresh": "Auto-refresh 10s",
+    "refresh": "Refresh",
+    "resetAll": "Reset all cooldowns",
+    "resetDrain": "Reset drain cursor",
+    "resetMember": "Reset member",
+    "resetAccount": "Reset",
+    "resetDone": "Cleared {cooldowns} cooldown(s) and {sunk} sunk marker(s).",
+    "resetDoneWithDrain": "Cleared {cooldowns} cooldown(s) and reset the drain cursor.",
+    "resetNoop": "No active cooldowns or sunk markers to clear.",
+    "inMemoryNotice": "Runtime cooldowns and speed metrics live in memory on the active Gateway instance and are not persisted.",
+    "drainActive": "Drain active",
+    "sunkTag": "Rate-limit sunk",
+    "slowStarts": "Slow start {count}/2",
+    "recovering": "Recovering",
+    "failures": "{count} failure(s)",
+    "unlimited": "Unlimited",
+    "noAccounts": "No active credentialed accounts on this provider.",
+    "columns": {
+      "account": "Account",
+      "status": "Status",
+      "cooldown": "Cooldown / flags",
+      "speed": "Recent speed",
+      "load": "Concurrency / RPM / usage",
+      "actions": "Actions"
+    },
+    "memberStatus": {
+      "healthy": "Healthy",
+      "degraded": "Degraded",
+      "cooling": "Cooling",
+      "disabled": "Disabled",
+      "no_accounts": "No accounts",
+      "unknown": "Unknown"
+    },
+    "accountStatus": {
+      "healthy": "Healthy",
+      "cooling": "Cooling",
+      "busy": "Busy",
+      "disabled": "Disabled",
+      "unknown": "Unknown"
+    },
+    "accountKind": {
+      "active": "Active",
+      "disabled": "Disabled",
+      "pending_authorization": "Pending auth",
+      "error": "Error",
+      "no_credential": "No key",
+      "connection": "Connection key"
+    },
+    "disabledReasons": {
+      "member_disabled": "Member is disabled in the published snapshot",
+      "provider_disabled": "Referenced provider connection is disabled",
+      "provider_missing": "Referenced provider connection no longer exists",
+      "catalog_disabled": "Catalog entry is disabled or removed",
+      "plugin_disabled": "Model gateway plugin is disabled",
+      "route_group_disabled": "Route group is currently disabled"
+    },
+    "cooldownScope": {
+      "account": "Account",
+      "model": "Model",
+      "protocol": "Protocol ({protocol})"
+    },
+    "cooldownReason": {
+      "auth": "Auth rejected",
+      "rate_limited": "Rate limited",
+      "upstream_http": "Upstream HTTP error",
+      "upstream_unreachable": "Upstream unreachable"
+    },
+    "cooldownBy": {
+      "cooldown": "Default cooldown",
+      "backoff": "Backoff",
+      "retry-after": "Retry-After",
+      "auth": "Auth circuit"
+    },
+    "loadInflight": "In-flight {inflight}/{max}",
+    "loadInflightUnlimited": "In-flight {inflight} (unlimited)",
+    "loadQueued": "Queued {queued}",
+    "loadRpm": "RPM {rpm}/{max}",
+    "loadRpmUnlimited": "RPM unlimited",
+    "loadTokens": "Decayed {tokens} tok",
+    "ttftValue": "TTFT {ms} ms",
+    "tpsValue": "{tps} tok/s",
+    "noSpeed": "No samples",
+    "noCooldown": "Ready"
   }
 }

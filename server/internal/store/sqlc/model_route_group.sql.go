@@ -501,6 +501,57 @@ func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRoute
 	return items, nil
 }
 
+const listModelRouteAccountsForHealth = `-- name: ListModelRouteAccountsForHealth :many
+SELECT id, provider_id, account_label, status, (secret_id IS NOT NULL)::boolean AS has_credential, max_concurrency, max_rpm
+FROM model_gateway_accounts
+WHERE tenant_id = $1 AND provider_id = ANY($2::text[])
+ORDER BY provider_id, created_at, id
+`
+
+type ListModelRouteAccountsForHealthParams struct {
+	TenantID    string
+	ProviderIds []string
+}
+
+type ListModelRouteAccountsForHealthRow struct {
+	ID             string
+	ProviderID     string
+	AccountLabel   string
+	Status         string
+	HasCredential  bool
+	MaxConcurrency pgtype.Int4
+	MaxRpm         pgtype.Int4
+}
+
+// 路由组实时健康面板读取引用连接下全部账户的标签、状态、是否已配置凭据与调度限制（不含密钥，仅按租户过滤，D-125）。
+func (q *Queries) ListModelRouteAccountsForHealth(ctx context.Context, arg ListModelRouteAccountsForHealthParams) ([]ListModelRouteAccountsForHealthRow, error) {
+	rows, err := q.db.Query(ctx, listModelRouteAccountsForHealth, arg.TenantID, arg.ProviderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelRouteAccountsForHealthRow{}
+	for rows.Next() {
+		var i ListModelRouteAccountsForHealthRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProviderID,
+			&i.AccountLabel,
+			&i.Status,
+			&i.HasCredential,
+			&i.MaxConcurrency,
+			&i.MaxRpm,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listModelRouteCatalogEntries = `-- name: ListModelRouteCatalogEntries :many
 SELECT id, provider_id, backend_model, backend_route_ref, protocols, context_tokens, price_snapshot
 FROM model_catalog_entries
@@ -660,7 +711,7 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 }
 
 const listModelRouteProviders = `-- name: ListModelRouteProviders :many
-SELECT p.id, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
+SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
        p.inference_base_url, p.status, p.updated_at,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
@@ -678,6 +729,7 @@ type ListModelRouteProvidersParams struct {
 
 type ListModelRouteProvidersRow struct {
 	ID                    string
+	Name                  string
 	PluginKey             string
 	ProviderKind          string
 	Conversion            string
@@ -714,6 +766,7 @@ func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRout
 		var i ListModelRouteProvidersRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Name,
 			&i.PluginKey,
 			&i.ProviderKind,
 			&i.Conversion,

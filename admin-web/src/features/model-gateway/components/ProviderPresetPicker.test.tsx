@@ -1,0 +1,213 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { GatewayPreset, GatewayProvider } from "~/features/model-gateway/api";
+import { ProviderEditorSheet } from "~/features/model-gateway/components/ProviderEditorSheet";
+
+afterEach(() => vi.restoreAllMocks());
+
+const SAMPLE_PRESETS: GatewayPreset[] = [
+  {
+    id: "anthropic",
+    name: "Anthropic",
+    category: "vendor",
+    upstream_provider: "anthropic",
+    base_api: "anthropic",
+    anthropic_base_url: "https://api.anthropic.com",
+    fetch_models: true,
+    note: "Claude Messages API",
+    website_url: "https://console.anthropic.com",
+    keys_url: "https://console.anthropic.com/settings/keys",
+  },
+  {
+    id: "volcengine",
+    name: "Volcengine Ark",
+    short_name: "火山方舟",
+    category: "vendor",
+    upstream_provider: "openai_compatible",
+    base_api: "chat",
+    chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+    responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+    anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
+    fetch_models: false,
+    note: "Coding Plan · Pay as you go",
+    website_url: "https://www.volcengine.com/docs/82379/1925114",
+    keys_url: "https://ark.volcengine.com/region:cn-beijing/apikey",
+    region_label: "plan",
+    recommended_models: ["ark-code-latest", "doubao-seed-2.1-pro"],
+    regions: [
+      {
+        id: "coding",
+        name: "Coding Plan",
+        chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
+        fetch_models: false,
+        recommended_models: ["ark-code-latest", "doubao-seed-2.1-pro"],
+      },
+      {
+        id: "api",
+        name: "Pay as you go",
+        chat_base_url: "https://ark.cn-beijing.volces.com/api/v3",
+        responses_base_url: "https://ark.cn-beijing.volces.com/api/v3",
+        fetch_models: true,
+      },
+    ],
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    category: "relay",
+    upstream_provider: "openai_compatible",
+    base_api: "chat",
+    chat_base_url: "https://openrouter.ai/api/v1",
+    anthropic_base_url: "https://openrouter.ai/api",
+    fetch_models: true,
+    note: "Multi-vendor aggregator",
+    website_url: "https://openrouter.ai",
+    keys_url: "https://openrouter.ai/keys",
+  },
+];
+
+const CREATED_PROVIDER: GatewayProvider = {
+  id: "mgw_preset",
+  plugin_key: "opengent",
+  conversion: "opengent",
+  provider_kind: "native",
+  plugin_version: "",
+  name: "Volcengine Ark",
+  upstream_provider: "openai_compatible",
+  upstream_base_url: "",
+  base_api: "chat",
+  chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+  responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+  anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
+  backend_version: "",
+  inference_base_url: "",
+  inference_key_last4: "",
+  management_base_url: "",
+  management_key_last4: "",
+  external_scope_ref: "",
+  management_scope: "none",
+  management_identity: "",
+  management_result: "",
+  status: "active",
+  allowed_project_ids: [],
+  model_sync: "off",
+  fetch_models: false,
+  auto_disable_missing: false,
+  disable_on_empty_list: false,
+  notify_email: false,
+  created_at: "2026-12-05T10:00:00Z",
+  updated_at: "2026-12-05T10:00:00Z",
+};
+
+function setup() {
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.modelGateway, "listPresets").mockResolvedValue({ items: SAMPLE_PRESETS });
+  const create = vi.spyOn(api.modelGateway, "createProvider").mockResolvedValue(CREATED_PROVIDER);
+  const onClose = vi.fn();
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const renderResult = render(
+    <QueryClientProvider client={qc}>
+      <ProviderEditorSheet tenant="acme" initial={null} onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  return { ...renderResult, create, onClose };
+}
+
+describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
+  it("filters presets by category/search, pre-fills plan URLs & recommended models, and switches regions cleanly", async () => {
+    const user = userEvent.setup();
+    const { create } = setup();
+
+    // Wait for presets gallery to render
+    const picker = await screen.findByTestId("provider-preset-picker");
+    expect(within(picker).getByRole("button", { name: /Anthropic/ })).toBeInTheDocument();
+    expect(within(picker).getByRole("button", { name: /火山方舟/ })).toBeInTheDocument();
+    expect(within(picker).getByRole("button", { name: /OpenRouter/ })).toBeInTheDocument();
+
+    // Filter to relays only
+    await user.click(within(picker).getByRole("button", { name: "聚合中转" }));
+    expect(within(picker).queryByRole("button", { name: /Anthropic/ })).not.toBeInTheDocument();
+    expect(within(picker).getByRole("button", { name: /OpenRouter/ })).toBeInTheDocument();
+
+    // Switch back to all and search for volcengine
+    await user.click(within(picker).getByRole("button", { name: "全部" }));
+    await user.type(within(picker).getByPlaceholderText("搜索厂商或中转站…"), "volc");
+    expect(within(picker).getByRole("button", { name: /火山方舟/ })).toBeInTheDocument();
+    expect(within(picker).queryByRole("button", { name: /OpenRouter/ })).not.toBeInTheDocument();
+
+    // Select Volcengine Ark (default plan: Coding Plan, fetch_models: false, pre-selected recommended models)
+    await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
+    expect(screen.getByLabelText("名称")).toHaveValue("Volcengine Ark");
+    expect(screen.getByLabelText("Base URL")).toHaveValue(
+      "https://ark.cn-beijing.volces.com/api/coding/v3",
+    );
+    expect(within(picker).getByText(/已预填 2 个套餐推荐模型/)).toBeInTheDocument();
+    expect(within(picker).getByRole("link", { name: /获取 API Key/ })).toHaveAttribute(
+      "href",
+      "https://ark.volcengine.com/region:cn-beijing/apikey",
+    );
+
+    // Switch plan to Pay as you go -> updates URL & enables fetch_models & clears Coding Plan recommended models
+    await user.click(within(picker).getByRole("button", { name: "Pay as you go" }));
+    expect(screen.getByLabelText("Base URL")).toHaveValue(
+      "https://ark.cn-beijing.volces.com/api/v3",
+    );
+    expect(within(picker).queryByText(/已预填 2 个套餐推荐模型/)).not.toBeInTheDocument();
+
+    // Switch back to Coding Plan, paste key, and submit -> payload carries all 3 protocol URLs, fetch_models=false, and both recommended models
+    await user.click(within(picker).getByRole("button", { name: "Coding Plan" }));
+    await user.type(screen.getByLabelText("API Key 1"), "sk-volc-test-123456");
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        name: "Volcengine Ark",
+        upstream_provider: "openai_compatible",
+        base_api: "chat",
+        chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
+        fetch_models: false,
+        models: expect.arrayContaining([
+          expect.objectContaining({
+            backend_model: "ark-code-latest",
+            protocols: ["chat", "responses", "anthropic"],
+          }),
+          expect.objectContaining({
+            backend_model: "doubao-seed-2.1-pro",
+            protocols: ["chat", "responses", "anthropic"],
+          }),
+        ]),
+      }),
+    });
+  });
+
+  it("clears official upstream_provider when user manually edits a preset URL", async () => {
+    const user = userEvent.setup();
+    const { create } = setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /Anthropic/ }));
+    expect(screen.getByLabelText("Base URL")).toHaveValue("https://api.anthropic.com");
+
+    // Manually replace URL with custom relay host -> must drop official upstream_provider="anthropic"
+    const urlInput = screen.getByLabelText("Base URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://relay.example.com");
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    const call = create.mock.calls[0]?.[0];
+    expect(call?.body.upstream_provider).toBeUndefined();
+    expect(call?.body.anthropic_base_url).toBe("https://relay.example.com");
+  });
+});

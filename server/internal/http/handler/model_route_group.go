@@ -18,6 +18,8 @@ type ModelRouteGroupService interface {
 	Publish(ctx context.Context, id string, expectedVersion int64) (*service.RouteGroup, *service.RouteRevision, error)
 	ListRevisions(ctx context.Context, id string, pageSize int, pageToken string) (*service.Page[*service.RouteRevision], error)
 	GetRevision(ctx context.Context, id, revisionID string) (*service.RouteRevision, error)
+	GetHealth(ctx context.Context, id string) (*service.RouteGroupHealthView, error)
+	ResetCooldown(ctx context.Context, id string, in service.ResetRouteCooldownInput) (*service.ResetRouteCooldownView, error)
 }
 
 func routeMembersIn(in *[]gen.ModelRouteMemberInput) *[]domain.RouteMember {
@@ -137,6 +139,124 @@ func (a *API) GetModelRouteGroupRevision(ctx context.Context, req gen.GetModelRo
 		return nil, err
 	}
 	return gen.GetModelRouteGroupRevision200JSONResponse(routeRevisionDTO(r)), nil
+}
+
+// GetModelRouteGroupHealth 返回路由组当前发布版本的成员与账户实时运行态（D-125）。
+func (a *API) GetModelRouteGroupHealth(ctx context.Context, req gen.GetModelRouteGroupHealthRequestObject) (gen.GetModelRouteGroupHealthResponseObject, error) {
+	h, err := a.ModelRouteGroups.GetHealth(ctx, req.RouteGroup)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelRouteGroupHealth200JSONResponse(routeGroupHealthDTO(h)), nil
+}
+
+// ResetModelRouteGroupCooldown 手动清除路由组当前发布版本成员与账户的内存冷却与沉底状态（D-125）。
+func (a *API) ResetModelRouteGroupCooldown(ctx context.Context, req gen.ResetModelRouteGroupCooldownRequestObject) (gen.ResetModelRouteGroupCooldownResponseObject, error) {
+	var in service.ResetRouteCooldownInput
+	if req.Body != nil {
+		in = service.ResetRouteCooldownInput{
+			ProviderID:   deref(req.Body.ProviderId),
+			AccountID:    deref(req.Body.AccountId),
+			BackendModel: deref(req.Body.BackendModel),
+			ResetDrain:   deref(req.Body.ResetDrain),
+		}
+	}
+	res, err := a.ModelRouteGroups.ResetCooldown(ctx, req.RouteGroup, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ResetModelRouteGroupCooldown200JSONResponse{
+		RouteGroupId:      res.RouteGroupID,
+		RevisionId:        res.RevisionID,
+		ClearedCooldowns:  res.ClearedCooldowns,
+		ClearedSunk:       res.ClearedSunk,
+		ClearedSlowStarts: res.ClearedSlowStarts,
+		DrainReset:        res.DrainReset,
+		ResetAt:           res.ResetAt.UTC(),
+	}, nil
+}
+
+func routeGroupHealthDTO(h *service.RouteGroupHealthView) gen.ModelRouteGroupHealth {
+	members := make([]gen.ModelRouteMemberHealth, 0, len(h.Members))
+	for _, m := range h.Members {
+		accts := make([]gen.ModelRouteAccountHealth, 0, len(m.Accounts))
+		for _, ac := range m.Accounts {
+			ga := gen.ModelRouteAccountHealth{
+				AccountId:      ac.AccountID,
+				AccountLabel:   ac.AccountLabel,
+				AccountStatus:  gen.ModelRouteAccountHealthAccountStatus(ac.AccountStatus),
+				Status:         gen.ModelRouteAccountHealthStatus(ac.Status),
+				Inflight:       ac.Inflight,
+				Queued:         ac.Queued,
+				MaxConcurrency: ac.MaxConcurrency,
+				RecentRpm:      ac.RecentRPM,
+				MaxRpm:         ac.MaxRPM,
+				DecayedTokens:  ac.DecayedTokens,
+				Sunk:           ac.Sunk,
+				SlowStarts:     ac.SlowStarts,
+				TtftMs:         ac.TTFTMS,
+				Tps:            ac.TPS,
+			}
+			if ac.DrainActive {
+				da := true
+				ga.DrainActive = &da
+			}
+			if ac.Cooldown != nil {
+				cd := &gen.ModelRouteCooldown{
+					Scope:            gen.ModelRouteCooldownScope(ac.Cooldown.Scope),
+					Reason:           gen.ModelRouteCooldownReason(ac.Cooldown.Reason),
+					By:               gen.ModelRouteCooldownBy(ac.Cooldown.By),
+					Until:            ac.Cooldown.Until.UTC(),
+					RemainingSeconds: ac.Cooldown.RemainingSeconds,
+					Failures:         ac.Cooldown.Failures,
+				}
+				if ac.Cooldown.Protocol != "" {
+					p := gen.ModelRouteCooldownProtocol(ac.Cooldown.Protocol)
+					cd.Protocol = &p
+				}
+				ga.Cooldown = cd
+			}
+			accts = append(accts, ga)
+		}
+		gm := gen.ModelRouteMemberHealth{
+			MemberIndex:         m.MemberIndex,
+			MemberId:            optStr(m.MemberID),
+			ProviderId:          m.ProviderID,
+			ProviderName:        m.ProviderName,
+			ProviderKind:        gen.ModelRouteMemberHealthProviderKind(m.ProviderKind),
+			ProviderStatus:      gen.ModelRouteMemberHealthProviderStatus(m.ProviderStatus),
+			BackendModel:        m.BackendModel,
+			Protocol:            gen.ModelRouteMemberHealthProtocol(m.Protocol),
+			Priority:            m.Priority,
+			Weight:              m.Weight,
+			Enabled:             m.Enabled,
+			Status:              gen.ModelRouteMemberHealthStatus(m.Status),
+			TtftMs:              m.TTFTMS,
+			Tps:                 m.TPS,
+			ActiveCooldownUntil: m.ActiveCooldownUntil,
+			Accounts:            accts,
+		}
+		if m.DisabledReason != "" {
+			dr := gen.ModelRouteMemberHealthDisabledReason(m.DisabledReason)
+			gm.DisabledReason = &dr
+		}
+		if m.DrainActive {
+			da := true
+			gm.DrainActive = &da
+		}
+		members = append(members, gm)
+	}
+	return gen.ModelRouteGroupHealth{
+		RouteGroupId:     h.RouteGroupID,
+		Published:        h.Published,
+		RouteGroupStatus: gen.ModelRouteGroupHealthRouteGroupStatus(h.RouteGroupStatus),
+		RevisionId:       optStr(h.RevisionID),
+		RevisionNo:       h.RevisionNo,
+		Strategy:         gen.ModelRouteStrategy(h.Strategy),
+		GatewayReachable: h.GatewayReachable,
+		CheckedAt:        h.CheckedAt.UTC(),
+		Members:          members,
+	}
 }
 
 func routeMembersDTO(in []domain.RouteMember) []gen.ModelRouteMember {

@@ -1,0 +1,203 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/route"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pki"
+)
+
+func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
+	ca, _, _, err := pki.GenerateCA("opengent-test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpCert, err := ca.IssuePlatformClient(ControlPlaneComponent, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpLeaf, err := x509.ParseCertificate(cpCert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	instCert, err := ca.IssuePlatformClient("not-control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instLeaf, err := x509.ParseCertificate(instCert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg := route.NewRegistry(route.Options{})
+	proxy := &CredentialProxy{
+		ModelGateway: &ModelGateway{
+			Registry:      reg,
+			AccountLimits: route.Limits{MaxConcurrency: 8, MaxRPM: 120},
+		},
+	}
+
+	doReq := func(method, path string, leaf *x509.Certificate, body any) *httptest.ResponseRecorder {
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		req.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{leaf}}}
+		rec := httptest.NewRecorder()
+		proxy.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Instance cert rejected with 403 on both internal endpoints.
+	if rec := doReq(http.MethodPost, RouteHealthPath, instLeaf, RouteHealthRequest{TenantID: "tnt_1", RevisionID: "mrr_1"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("instance cert on RouteHealthPath = %d, want 403", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, RouteResetCooldownPath, instLeaf, RouteResetCooldownRequest{TenantID: "tnt_1", RevisionID: "mrr_1", ResetDrain: true}); rec.Code != http.StatusForbidden {
+		t.Fatalf("instance cert on RouteResetCooldownPath = %d, want 403", rec.Code)
+	}
+
+	// 2. Non-POST rejected with 405.
+	if rec := doReq(http.MethodGet, RouteHealthPath, cpLeaf, nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET RouteHealthPath = %d, want 405", rec.Code)
+	}
+	if rec := doReq(http.MethodGet, RouteResetCooldownPath, cpLeaf, nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET RouteResetCooldownPath = %d, want 405", rec.Code)
+	}
+
+	// 3. Invalid request body rejected with 400.
+	if rec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{TenantID: "tnt_1", RevisionID: "mrr_1", Candidates: []RouteHealthCandidateQuery{{ProviderID: "mgw_1", Protocol: "bad"}}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad protocol on RouteHealthPath = %d, want 400", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, RouteResetCooldownPath, cpLeaf, RouteResetCooldownRequest{TenantID: "tnt_1", RevisionID: "mrr_1"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty targets without reset_drain = %d, want 400", rec.Code)
+	}
+
+	// 4. Idle tenant check does not allocate in Registry and returns gateway default limits.
+	overrideConc := int32(4)
+	rec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{
+		TenantID:   "tnt_idle",
+		RevisionID: "mrr_idle",
+		Strategy:   route.StrategyOrder,
+		Candidates: []RouteHealthCandidateQuery{
+			{UsableIndex: 0, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic", MaxConcurrency: &overrideConc},
+		},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("idle RouteHealthPath = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if reg.PeekTenant("tnt_idle") != nil {
+		t.Fatal("RouteHealthPath allocated state for idle tenant")
+	}
+	var idleResp RouteHealthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &idleResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(idleResp.Candidates) != 1 || idleResp.Candidates[0].MaxConcurrency != 4 || idleResp.Candidates[0].MaxRPM != 120 {
+		t.Fatalf("effective limits mismatch: %+v", idleResp.Candidates)
+	}
+
+	// 5. Populate live cooldown & speed in tnt_1, ensure tnt_2 stays isolated, then reset via RouteResetCooldownPath.
+	st1 := reg.Tenant("tnt_1")
+	cand := route.Candidate{Member: 0, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: wire.Anthropic}
+	st1.Failed(cand, modelgateway.ErrorRateLimited, 2*time.Minute)
+	st1.RecordSpeed(cand, 250*time.Millisecond, 80, time.Second)
+
+	// Cross-tenant query on tnt_2 must NOT see tnt_1's cooldown or speed!
+	otherRec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{
+		TenantID:   "tnt_2",
+		RevisionID: "mrr_1",
+		Strategy:   route.StrategyFastest,
+		Candidates: []RouteHealthCandidateQuery{
+			{UsableIndex: 0, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
+		},
+	})
+	if otherRec.Code != http.StatusOK {
+		t.Fatalf("tnt_2 health = %d", otherRec.Code)
+	}
+	var otherResp RouteHealthResponse
+	_ = json.Unmarshal(otherRec.Body.Bytes(), &otherResp)
+	if otherResp.Candidates[0].Cooldown != nil || otherResp.Candidates[0].TTFTMS != nil {
+		t.Fatalf("tenant isolation violated: tnt_2 saw %+v", otherResp.Candidates[0])
+	}
+
+	// tnt_1 sees cooldown + speed.
+	rec1 := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{
+		TenantID:   "tnt_1",
+		RevisionID: "mrr_1",
+		Strategy:   route.StrategyFastest,
+		Candidates: []RouteHealthCandidateQuery{
+			{UsableIndex: 0, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
+		},
+	})
+	var resp1 RouteHealthResponse
+	_ = json.Unmarshal(rec1.Body.Bytes(), &resp1)
+	if resp1.Candidates[0].Cooldown == nil || resp1.Candidates[0].Cooldown.Reason != "rate_limited" || resp1.Candidates[0].TTFTMS == nil || *resp1.Candidates[0].TTFTMS != 250 {
+		t.Fatalf("tnt_1 expected cooldown + speed, got %+v", resp1.Candidates[0])
+	}
+
+	// Reset cooldown in tnt_1 via ConnectionTestClient over real mTLS httptest server!
+	srvCert, err := ca.IssueServer([]string{"credentials.test"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(proxy)
+	srv.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{srvCert},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    ca.Pool(),
+	}
+	srv.StartTLS()
+	defer srv.Close()
+
+	client := NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+	resetResp, err := client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
+		TenantID:   "tnt_1",
+		RevisionID: "mrr_1",
+		Targets: []RouteResetCooldownTarget{
+			{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ResetRouteGroupCooldown mTLS call failed: %v", err)
+	}
+	if resetResp.ClearedCooldowns != 1 || resetResp.ClearedSunk != 1 {
+		t.Fatalf("reset response = %+v, want cleared_cooldowns=1 cleared_sunk=1", resetResp)
+	}
+
+	afterResp, err := client.RouteGroupHealth(context.Background(), RouteHealthRequest{
+		TenantID:   "tnt_1",
+		RevisionID: "mrr_1",
+		Strategy:   route.StrategyFastest,
+		Candidates: []RouteHealthCandidateQuery{
+			{UsableIndex: 0, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("RouteGroupHealth mTLS call failed: %v", err)
+	}
+	if afterResp.Candidates[0].Cooldown != nil || afterResp.Candidates[0].Sunk {
+		t.Fatalf("cooldown/sunk not cleared: %+v", afterResp.Candidates[0])
+	}
+
+	// 6. Disabled model gateway returns 404.
+	proxy.ModelGateway = nil
+	if rec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{TenantID: "tnt_1", RevisionID: "mrr_1"}); rec.Code != http.StatusNotFound {
+		t.Fatalf("disabled gateway RouteHealthPath = %d, want 404", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, RouteResetCooldownPath, cpLeaf, RouteResetCooldownRequest{TenantID: "tnt_1", RevisionID: "mrr_1", ResetDrain: true}); rec.Code != http.StatusNotFound {
+		t.Fatalf("disabled gateway RouteResetCooldownPath = %d, want 404", rec.Code)
+	}
+}

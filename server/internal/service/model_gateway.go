@@ -212,6 +212,18 @@ func (s *ModelGatewayService) allowProbe(ctx context.Context, tenantID string, c
 	return nil
 }
 
+// ListPresets 返回内置的自有模型供应商与中转站预设模板列表（租户管理员，D-125）。
+func (s *ModelGatewayService) ListPresets(ctx context.Context) ([]domain.GatewayPreset, error) {
+	_, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("model gateway: %w", err)
+	}
+	if err := authz.CanTenant(p, authz.ModelGatewayManage); err != nil {
+		return nil, fmt.Errorf("model gateway: %w", err)
+	}
+	return domain.GatewayPresets(), nil
+}
+
 // WithConnectionTester 设置连接测试的执行方（部署开启模型网关且配置了 tunnel.credential_addr 时由 app 注入）；未设置时
 // TestProvider 返回 UNAVAILABLE。
 func (s *ModelGatewayService) WithConnectionTester(t ModelConnectionTester) *ModelGatewayService {

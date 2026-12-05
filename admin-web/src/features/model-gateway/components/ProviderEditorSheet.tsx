@@ -43,6 +43,8 @@ import {
   type CatalogEntry,
   type DetectProtocolsResponse,
   type GatewayAccount,
+  type GatewayPreset,
+  type GatewayPresetRegion,
   type GatewayProvider,
   MAX_ACCOUNT_CONCURRENCY,
   MAX_ACCOUNT_RPM,
@@ -58,6 +60,7 @@ import {
   EffortRoundingField,
 } from "~/features/model-gateway/components/EffortRoundingField";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
+import { ProviderPresetPicker } from "~/features/model-gateway/components/ProviderPresetPicker";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import {
   displayHost,
@@ -224,6 +227,14 @@ function NativeProviderEditor({
     : initialProtocolUrls(initial, initApi);
 
   // Core provider fields
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
+  const [presetUpstreamProvider, setPresetUpstreamProvider] = useState<
+    GatewayPreset["upstream_provider"] | undefined
+  >(undefined);
+  const [presetModels, setPresetModels] = useState<
+    { id: string; protocols: Protocol[]; defaultSelected: boolean }[]
+  >([]);
   const [name, setName] = useState(duplicateFrom?.name ?? initial?.name ?? "");
   const [enabled, setEnabled] = useState((initial?.status ?? "active") === "active");
   const [baseApi, setBaseApi] = useState<Protocol>(initApi);
@@ -336,9 +347,93 @@ function NativeProviderEditor({
 
   const setProtocolUrl = (proto: Protocol, val: string) => {
     setUrlsTouched(true);
+    if (selectedPresetId) {
+      setSelectedPresetId(null);
+      setSelectedRegionId(null);
+      setPresetUpstreamProvider(undefined);
+    }
     if (proto === "chat") setChatBaseUrl(val);
     else if (proto === "responses") setResponsesBaseUrl(val);
     else setAnthropicBaseUrl(val);
+  };
+
+  const handleSelectPreset = (preset: GatewayPreset, region: GatewayPresetRegion | null) => {
+    const switchingPreset = selectedPresetId !== preset.id;
+    const chat = region ? (region.chat_base_url ?? "") : (preset.chat_base_url ?? "");
+    const responses = region
+      ? (region.responses_base_url ?? "")
+      : (preset.responses_base_url ?? "");
+    const anthropic = region
+      ? (region.anthropic_base_url ?? "")
+      : (preset.anthropic_base_url ?? "");
+    const mUrl = region ? (region.models_url ?? "") : (preset.models_url ?? "");
+    const aHeader = (
+      region ? (region.auth_header ?? preset.auth_header ?? "") : (preset.auth_header ?? "")
+    ) as ProviderAuthHeader;
+    const canFetch = region ? region.fetch_models : preset.fetch_models;
+    const recModels = region
+      ? (region.recommended_models ?? [])
+      : (preset.recommended_models ?? []);
+
+    const configuredProtos: Protocol[] = [];
+    if (chat) configuredProtos.push("chat");
+    if (responses) configuredProtos.push("responses");
+    if (anthropic) configuredProtos.push("anthropic");
+    const nextBaseApi: Protocol =
+      (preset.base_api === "chat" && chat) ||
+      (preset.base_api === "responses" && responses) ||
+      (preset.base_api === "anthropic" && anthropic)
+        ? preset.base_api
+        : (configuredProtos[0] ?? "chat");
+    const defaultProtos: Protocol[] =
+      configuredProtos.length > 0 ? configuredProtos : [nextBaseApi];
+
+    const prevPresetIds = new Set(presetModels.map((m) => m.id));
+    if (prevPresetIds.size > 0) {
+      setSelectedOverrides((prev) => {
+        const next = { ...prev };
+        for (const id of prevPresetIds) delete next[id];
+        return next;
+      });
+      setProtocolOverrides((prev) => {
+        const next = { ...prev };
+        for (const id of prevPresetIds) delete next[id];
+        return next;
+      });
+    }
+
+    setSelectedPresetId(preset.id);
+    setSelectedRegionId(region?.id ?? null);
+    setPresetUpstreamProvider(preset.upstream_provider);
+    if (switchingPreset || !name.trim()) {
+      setName(preset.name);
+    }
+    setBaseApi(nextBaseApi);
+    setChatBaseUrl(chat);
+    setResponsesBaseUrl(responses);
+    setAnthropicBaseUrl(anthropic);
+    setModelsUrl(mUrl);
+    setAuthHeader(aHeader);
+    setFetchModels(canFetch);
+    setUrlsTouched(true);
+    setShowMoreEndpoints(Boolean(mUrl || configuredProtos.length > 1));
+    setProbeResult(null);
+    setProbeResultSig(null);
+    setProbeError(null);
+    setDiscoveredModels([]);
+    setPresetModels(
+      recModels.map((id) => ({
+        id,
+        protocols: defaultProtos,
+        defaultSelected: !canFetch,
+      })),
+    );
+  };
+
+  const handleClearPreset = () => {
+    setSelectedPresetId(null);
+    setSelectedRegionId(null);
+    setPresetUpstreamProvider(undefined);
   };
 
   const setActiveBaseUrl = (val: string) => setProtocolUrl(baseApi, val);
@@ -383,6 +478,15 @@ function NativeProviderEditor({
         existingEntry: entry,
       });
     }
+    for (const m of presetModels) {
+      if (!map.has(m.id)) {
+        map.set(m.id, {
+          id: m.id,
+          protocols: protocolOverrides[m.id] ?? m.protocols,
+          selected: selectedOverrides[m.id] ?? m.defaultSelected,
+        });
+      }
+    }
     for (const m of discoveredModels) {
       const existing = map.get(m.id);
       if (existing) {
@@ -416,6 +520,7 @@ function NativeProviderEditor({
     return [...map.values()];
   }, [
     catalogQuery.data,
+    presetModels,
     discoveredModels,
     manualModels,
     selectedOverrides,
@@ -874,6 +979,7 @@ function NativeProviderEditor({
           body: {
             plugin_key: "opengent",
             conversion: "opengent",
+            upstream_provider: presetUpstreamProvider,
             name: trimmedName,
             status: enabled ? "active" : "disabled",
             base_api: baseApi,
@@ -1180,6 +1286,17 @@ function NativeProviderEditor({
                     ? saveError.message
                     : gatewayErrorMessage(saveError, "providerSave")
                 }
+              />
+            ) : null}
+
+            {!editing && !duplicateFrom ? (
+              <ProviderPresetPicker
+                tenant={tenant}
+                selectedPresetId={selectedPresetId}
+                selectedRegionId={selectedRegionId}
+                onSelectPreset={handleSelectPreset}
+                onClearPreset={handleClearPreset}
+                disabled={saveMutation.isPending}
               />
             ) : null}
 
@@ -2227,7 +2344,14 @@ function NativeProviderEditor({
                           className="h-8 font-mono text-xs"
                           placeholder="https://.../v1/models"
                           value={modelsUrl}
-                          onChange={(e) => setModelsUrl(e.target.value)}
+                          onChange={(e) => {
+                            if (selectedPresetId) {
+                              setSelectedPresetId(null);
+                              setSelectedRegionId(null);
+                              setPresetUpstreamProvider(undefined);
+                            }
+                            setModelsUrl(e.target.value);
+                          }}
                         />
                       </div>
                     </div>

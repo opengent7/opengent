@@ -194,6 +194,7 @@ from ._gen.models.model_gateway_platform_plugin import ModelGatewayPlatformPlugi
 from ._gen.models.model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
 from ._gen.models.model_gateway_plugin_dedicated_management_request import ModelGatewayPluginDedicatedManagementRequest
 from ._gen.models.model_gateway_plugin_tenant_default_request import ModelGatewayPluginTenantDefaultRequest
+from ._gen.models.model_gateway_preset_list import ModelGatewayPresetList
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_capabilities import ModelGatewayProviderCapabilities
 from ._gen.models.model_gateway_provider_deletion import ModelGatewayProviderDeletion
@@ -210,6 +211,7 @@ from ._gen.models.model_provider_list import ModelProviderList
 from ._gen.models.model_provider_settings import ModelProviderSettings
 from ._gen.models.model_provider_settings_update import ModelProviderSettingsUpdate
 from ._gen.models.model_route_group import ModelRouteGroup
+from ._gen.models.model_route_group_health import ModelRouteGroupHealth
 from ._gen.models.model_route_group_list import ModelRouteGroupList
 from ._gen.models.model_route_revision import ModelRouteRevision
 from ._gen.models.model_route_revision_list import ModelRouteRevisionList
@@ -258,6 +260,8 @@ from ._gen.models.relay_cert_renewal_list import RelayCertRenewalList
 from ._gen.models.relay_settings import RelaySettings
 from ._gen.models.render_custom_image_spec_request import RenderCustomImageSpecRequest
 from ._gen.models.render_custom_image_spec_result import RenderCustomImageSpecResult
+from ._gen.models.reset_model_route_group_cooldown_request import ResetModelRouteGroupCooldownRequest
+from ._gen.models.reset_model_route_group_cooldown_response import ResetModelRouteGroupCooldownResponse
 from ._gen.models.restore_instance_request import RestoreInstanceRequest
 from ._gen.models.rotate_model_virtual_key_request import RotateModelVirtualKeyRequest
 from ._gen.models.runtime_rollout import RuntimeRollout
@@ -1079,6 +1083,10 @@ from ._gen.api.model_gateway.list_model_gateway_accounts import (
     sync_detailed as _list_model_gateway_accounts_sync,
     asyncio_detailed as _list_model_gateway_accounts_async,
 )
+from ._gen.api.model_gateway.list_model_gateway_presets import (
+    sync_detailed as _list_model_gateway_presets_sync,
+    asyncio_detailed as _list_model_gateway_presets_async,
+)
 from ._gen.api.model_gateway.list_model_gateway_provider_operations import (
     sync_detailed as _list_model_gateway_provider_operations_sync,
     asyncio_detailed as _list_model_gateway_provider_operations_async,
@@ -1195,6 +1203,10 @@ from ._gen.api.model_route_groups.get_model_route_group import (
     sync_detailed as _get_model_route_group_sync,
     asyncio_detailed as _get_model_route_group_async,
 )
+from ._gen.api.model_route_groups.get_model_route_group_health import (
+    sync_detailed as _get_model_route_group_health_sync,
+    asyncio_detailed as _get_model_route_group_health_async,
+)
 from ._gen.api.model_route_groups.get_model_route_group_revision import (
     sync_detailed as _get_model_route_group_revision_sync,
     asyncio_detailed as _get_model_route_group_revision_async,
@@ -1210,6 +1222,10 @@ from ._gen.api.model_route_groups.list_model_route_groups import (
 from ._gen.api.model_route_groups.publish_model_route_group import (
     sync_detailed as _publish_model_route_group_sync,
     asyncio_detailed as _publish_model_route_group_async,
+)
+from ._gen.api.model_route_groups.reset_model_route_group_cooldown import (
+    sync_detailed as _reset_model_route_group_cooldown_sync,
+    asyncio_detailed as _reset_model_route_group_cooldown_async,
 )
 from ._gen.api.model_route_groups.update_model_route_group import (
     sync_detailed as _update_model_route_group_sync,
@@ -3924,6 +3940,10 @@ class ModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    def list_presets(self) -> ModelGatewayPresetList:
+        """listModelGatewayPresets（GET /model-gateway/presets）。"""
+        return _ok(_list_model_gateway_presets_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
     def list_provider_operations(
         self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelGatewayOperationList:
@@ -4245,6 +4265,14 @@ class ModelRouteGroupsResource:
             _get_model_route_group_sync(route_group, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
         )  # type: ignore[return-value]
 
+    def get_health(self, route_group: str) -> ModelRouteGroupHealth:
+        """getModelRouteGroupHealth（GET /model-route-groups/{route_group}/health）。"""
+        return _ok(
+            _get_model_route_group_health_sync(
+                route_group, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def get_revision(self, route_group: str, revision: str) -> ModelRouteRevision:
         """getModelRouteGroupRevision（GET /model-route-groups/{route_group}/revisions/{revision}）。"""
         return _ok(
@@ -4284,6 +4312,20 @@ class ModelRouteGroupsResource:
         """publishModelRouteGroup（POST /model-route-groups/{route_group}:publish）。"""
         return _ok(
             _publish_model_route_group_sync(
+                route_group,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def reset_cooldown(
+        self, route_group: str, *, body: ResetModelRouteGroupCooldownRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ResetModelRouteGroupCooldownResponse:
+        """resetModelRouteGroupCooldown（POST /model-route-groups/{route_group}:reset-cooldown）。"""
+        return _ok(
+            _reset_model_route_group_cooldown_sync(
                 route_group,
                 client=self._c._raw,
                 body=body,
@@ -7857,6 +7899,12 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_presets(self) -> ModelGatewayPresetList:
+        """listModelGatewayPresets（GET /model-gateway/presets）。"""
+        return _ok(
+            await _list_model_gateway_presets_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
     async def list_provider_operations(
         self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelGatewayOperationList:
@@ -8192,6 +8240,14 @@ class AsyncModelRouteGroupsResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_health(self, route_group: str) -> ModelRouteGroupHealth:
+        """getModelRouteGroupHealth（GET /model-route-groups/{route_group}/health）。"""
+        return _ok(
+            await _get_model_route_group_health_async(
+                route_group, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_revision(self, route_group: str, revision: str) -> ModelRouteRevision:
         """getModelRouteGroupRevision（GET /model-route-groups/{route_group}/revisions/{revision}）。"""
         return _ok(
@@ -8233,6 +8289,20 @@ class AsyncModelRouteGroupsResource:
         """publishModelRouteGroup（POST /model-route-groups/{route_group}:publish）。"""
         return _ok(
             await _publish_model_route_group_async(
+                route_group,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def reset_cooldown(
+        self, route_group: str, *, body: ResetModelRouteGroupCooldownRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ResetModelRouteGroupCooldownResponse:
+        """resetModelRouteGroupCooldown（POST /model-route-groups/{route_group}:reset-cooldown）。"""
+        return _ok(
+            await _reset_model_route_group_cooldown_async(
                 route_group,
                 client=self._c._raw,
                 body=body,
@@ -9847,6 +9917,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateModelProvider": ("PATCH", "/model-providers/{provider}"),
     "deleteModelProvider": ("DELETE", "/model-providers/{provider}"),
     "testModelProvider": ("POST", "/model-providers/{provider}:test"),
+    "listModelGatewayPresets": ("GET", "/model-gateway/presets"),
     "listModelGatewayProviders": ("GET", "/model-gateway/providers"),
     "createModelGatewayProvider": ("POST", "/model-gateway/providers"),
     "detectModelGatewayProtocols": ("POST", "/model-gateway/providers:detect-protocols"),
@@ -9903,6 +9974,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "publishModelRouteGroup": ("POST", "/model-route-groups/{route_group}:publish"),
     "listModelRouteGroupRevisions": ("GET", "/model-route-groups/{route_group}/revisions"),
     "getModelRouteGroupRevision": ("GET", "/model-route-groups/{route_group}/revisions/{revision}"),
+    "getModelRouteGroupHealth": ("GET", "/model-route-groups/{route_group}/health"),
+    "resetModelRouteGroupCooldown": ("POST", "/model-route-groups/{route_group}:reset-cooldown"),
     "listSecrets": ("GET", "/secrets"),
     "createSecret": ("POST", "/secrets"),
     "getSecret": ("GET", "/secrets/{secret}"),

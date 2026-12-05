@@ -544,6 +544,15 @@ from .model_gateway_plugin_tenant_default_request import (
 from .model_gateway_plugin_tenant_default_request_tenant_default_status import (
     ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus,
 )
+from .model_gateway_preset import ModelGatewayPreset
+from .model_gateway_preset_auth_header import ModelGatewayPresetAuthHeader
+from .model_gateway_preset_base_api import ModelGatewayPresetBaseApi
+from .model_gateway_preset_category import ModelGatewayPresetCategory
+from .model_gateway_preset_list import ModelGatewayPresetList
+from .model_gateway_preset_region import ModelGatewayPresetRegion
+from .model_gateway_preset_region_auth_header import ModelGatewayPresetRegionAuthHeader
+from .model_gateway_preset_region_label import ModelGatewayPresetRegionLabel
+from .model_gateway_preset_upstream_provider import ModelGatewayPresetUpstreamProvider
 from .model_gateway_provider import ModelGatewayProvider
 from .model_gateway_provider_auth_header import ModelGatewayProviderAuthHeader
 from .model_gateway_provider_base_api import ModelGatewayProviderBaseApi
@@ -646,18 +655,42 @@ from .model_provider_list import ModelProviderList
 from .model_provider_settings import ModelProviderSettings
 from .model_provider_settings_update import ModelProviderSettingsUpdate
 from .model_provider_type import ModelProviderType
+from .model_route_account_health import ModelRouteAccountHealth
+from .model_route_account_health_account_status import (
+    ModelRouteAccountHealthAccountStatus,
+)
+from .model_route_account_health_status import ModelRouteAccountHealthStatus
 from .model_route_affinity_mode import ModelRouteAffinityMode
 from .model_route_content_routing import ModelRouteContentRouting
 from .model_route_content_rule import ModelRouteContentRule
 from .model_route_content_rule_reasoning_effort import (
     ModelRouteContentRuleReasoningEffort,
 )
+from .model_route_cooldown import ModelRouteCooldown
+from .model_route_cooldown_by import ModelRouteCooldownBy
+from .model_route_cooldown_protocol import ModelRouteCooldownProtocol
+from .model_route_cooldown_reason import ModelRouteCooldownReason
+from .model_route_cooldown_scope import ModelRouteCooldownScope
 from .model_route_decision_model import ModelRouteDecisionModel
 from .model_route_decision_model_protocol import ModelRouteDecisionModelProtocol
 from .model_route_group import ModelRouteGroup
+from .model_route_group_health import ModelRouteGroupHealth
+from .model_route_group_health_route_group_status import (
+    ModelRouteGroupHealthRouteGroupStatus,
+)
 from .model_route_group_list import ModelRouteGroupList
 from .model_route_group_status import ModelRouteGroupStatus
 from .model_route_member import ModelRouteMember
+from .model_route_member_health import ModelRouteMemberHealth
+from .model_route_member_health_disabled_reason import (
+    ModelRouteMemberHealthDisabledReason,
+)
+from .model_route_member_health_protocol import ModelRouteMemberHealthProtocol
+from .model_route_member_health_provider_kind import ModelRouteMemberHealthProviderKind
+from .model_route_member_health_provider_status import (
+    ModelRouteMemberHealthProviderStatus,
+)
+from .model_route_member_health_status import ModelRouteMemberHealthStatus
 from .model_route_member_input import ModelRouteMemberInput
 from .model_route_member_input_protocol import ModelRouteMemberInputProtocol
 from .model_route_member_input_reasoning_effort import (
@@ -781,6 +814,12 @@ from .relay_settings_cert_renewal import RelaySettingsCertRenewal
 from .relay_settings_platform_entry_chooser import RelaySettingsPlatformEntryChooser
 from .render_custom_image_spec_request import RenderCustomImageSpecRequest
 from .render_custom_image_spec_result import RenderCustomImageSpecResult
+from .reset_model_route_group_cooldown_request import (
+    ResetModelRouteGroupCooldownRequest,
+)
+from .reset_model_route_group_cooldown_response import (
+    ResetModelRouteGroupCooldownResponse,
+)
 from .restore_instance_request import RestoreInstanceRequest
 from .role_mapping import RoleMapping
 from .role_mapping_role import RoleMappingRole
@@ -1558,6 +1597,15 @@ __all__ = (
     "ModelGatewayPluginSource",
     "ModelGatewayPluginTenantDefaultRequest",
     "ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus",
+    "ModelGatewayPreset",
+    "ModelGatewayPresetAuthHeader",
+    "ModelGatewayPresetBaseApi",
+    "ModelGatewayPresetCategory",
+    "ModelGatewayPresetList",
+    "ModelGatewayPresetRegion",
+    "ModelGatewayPresetRegionAuthHeader",
+    "ModelGatewayPresetRegionLabel",
+    "ModelGatewayPresetUpstreamProvider",
     "ModelGatewayProvider",
     "ModelGatewayProviderAuthHeader",
     "ModelGatewayProviderBaseApi",
@@ -1628,16 +1676,32 @@ __all__ = (
     "ModelProviderSettings",
     "ModelProviderSettingsUpdate",
     "ModelProviderType",
+    "ModelRouteAccountHealth",
+    "ModelRouteAccountHealthAccountStatus",
+    "ModelRouteAccountHealthStatus",
     "ModelRouteAffinityMode",
     "ModelRouteContentRouting",
     "ModelRouteContentRule",
     "ModelRouteContentRuleReasoningEffort",
+    "ModelRouteCooldown",
+    "ModelRouteCooldownBy",
+    "ModelRouteCooldownProtocol",
+    "ModelRouteCooldownReason",
+    "ModelRouteCooldownScope",
     "ModelRouteDecisionModel",
     "ModelRouteDecisionModelProtocol",
     "ModelRouteGroup",
+    "ModelRouteGroupHealth",
+    "ModelRouteGroupHealthRouteGroupStatus",
     "ModelRouteGroupList",
     "ModelRouteGroupStatus",
     "ModelRouteMember",
+    "ModelRouteMemberHealth",
+    "ModelRouteMemberHealthDisabledReason",
+    "ModelRouteMemberHealthProtocol",
+    "ModelRouteMemberHealthProviderKind",
+    "ModelRouteMemberHealthProviderStatus",
+    "ModelRouteMemberHealthStatus",
     "ModelRouteMemberInput",
     "ModelRouteMemberInputProtocol",
     "ModelRouteMemberInputReasoningEffort",
@@ -1753,6 +1817,8 @@ __all__ = (
     "RelaySettingsPlatformEntryChooser",
     "RenderCustomImageSpecRequest",
     "RenderCustomImageSpecResult",
+    "ResetModelRouteGroupCooldownRequest",
+    "ResetModelRouteGroupCooldownResponse",
     "RestoreInstanceRequest",
     "RoleMapping",
     "RoleMappingRole",

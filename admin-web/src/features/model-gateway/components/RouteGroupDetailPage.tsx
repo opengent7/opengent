@@ -63,6 +63,7 @@ import { MemberDialog } from "~/features/model-gateway/components/MemberDialog";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { RevisionsTable } from "~/features/model-gateway/components/RevisionsTable";
 import { RouteGroupEditorSheet } from "~/features/model-gateway/components/RouteGroupEditorSheet";
+import { RouteGroupHealthPanel } from "~/features/model-gateway/components/RouteGroupHealthPanel";
 import { RouteGroupProjectsCard } from "~/features/model-gateway/components/RouteGroupProjectsCard";
 import { RouteMemberTable } from "~/features/model-gateway/components/RouteMemberTable";
 import { gatewayErrorMessage, isVersionConflict } from "~/features/model-gateway/errors";
@@ -194,6 +195,9 @@ function RouteGroupView({ tenant, group: g, tab, onTabChange }: RouteGroupViewPr
             onChange={(next) => setDraft(next && { ...next, version: g.draft_version })}
           />
         </TabsContent>
+        <TabsContent value="health" className="pt-4">
+          <RouteGroupHealthPanel tenant={tenant} group={g} />
+        </TabsContent>
         <TabsContent value="projects" className="pt-4">
           {/* 以草稿版本为 key：服务端版本变化（保存或并发修改）后重新载入。 */}
           <RouteGroupProjectsCard key={g.draft_version} tenant={tenant} group={g} />
@@ -232,6 +236,7 @@ function RouteGroupHeader({ tenant, group: g, dirty }: GroupProps & { dirty: boo
   const detailKeys = [
     modelGatewayKeys.routeGroup(tenant, g.id),
     modelGatewayKeys.routeGroups(tenant),
+    modelGatewayKeys.routeGroupHealth(tenant, g.id),
   ];
 
   const publish = useApiMutation({
