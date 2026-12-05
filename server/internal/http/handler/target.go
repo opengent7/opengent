@@ -9,7 +9,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/provider"
-	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -602,7 +601,7 @@ func (a *API) k8sCredentialDTO(ctx context.Context, v *service.K8sCredentialView
 }
 
 // k8sWarnings 返回凭据校验的告警：message 按 Accept-Language 本地化（未登记文案的代码沿用校验时的原文），原文放在 detail。
-func (a *API) k8sWarnings(ctx context.Context, ws []k8s.CheckWarning) []gen.K8sCredentialWarning {
+func (a *API) k8sWarnings(ctx context.Context, ws []service.K8sCheckWarning) []gen.K8sCredentialWarning {
 	out := make([]gen.K8sCredentialWarning, 0, len(ws))
 	for _, w := range ws {
 		item := gen.K8sCredentialWarning{Code: w.Code, Message: w.Message}

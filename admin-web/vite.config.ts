@@ -115,6 +115,33 @@ export default defineConfig({
       "react/jsx-no-constructed-context-values": "off",
       "typescript/no-explicit-any": "error",
       "typescript/ban-ts-comment": ["error", { "ts-expect-error": "allow-with-description" }],
+      "shadcn/no-raw-colors": "error",
+      "shadcn/no-unknown-classes": "error",
+      "eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["../../../*"],
+              message: "Use the ~/ path alias instead of relative imports deeper than two levels.",
+            },
+            {
+              group: [
+                "antd",
+                "@mui/*",
+                "element-plus",
+                "styled-components",
+                "@emotion/*",
+                "redux",
+                "@reduxjs/toolkit",
+                "axios",
+              ],
+              message:
+                "Forbidden UI/state/HTTP library; use shadcn (Base UI), Tailwind CSS, Zustand/TanStack Query, and @opengent/sdk.",
+            },
+          ],
+        },
+      ],
     },
     overrides: [
       {
