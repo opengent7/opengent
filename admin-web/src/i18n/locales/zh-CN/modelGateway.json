@@ -634,7 +634,7 @@
       "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时不能轮换。"
     },
     "routeHealth": {
-      "CONFLICT": "路由组已发布新版本，已自动刷新运行态，请确认后重试。",
+      "CONFLICT": "路由组的已发布版本或当前命中的 Gateway 副本已变更，已自动刷新运行态，请确认后重试。",
       "INVALID_STATE": "该路由组尚未发布，暂不能重置运行态冷却。",
       "NOT_FOUND": "未找到匹配的路由成员或账户，请刷新页面后重试。",
       "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时不能重置冷却。"
@@ -1152,11 +1152,11 @@
     "resetDrain": "重置 Drain 游标",
     "resetMember": "重置成员冷却",
     "resetAccount": "重置冷却",
-    "resetDone": "已清除 {cooldowns} 条冷却与 {sunk} 条沉底状态。",
-    "resetDoneWithDrain": "已清除 {cooldowns} 条冷却并重置 Drain 游标。",
+    "resetDone": "已清除 {cooldowns} 条冷却、{sunk} 条沉底状态与 {slowStarts} 条慢启动计数。",
+    "resetDoneWithDrain": "已清除 {cooldowns} 条冷却、{sunk} 条沉底状态与 {slowStarts} 条慢启动计数，并重置 Drain 游标。",
     "resetDrainOnlyDone": "已重置 Drain 游标（未影响任何账户冷却）。",
     "resetDrainNoop": "Drain 游标已处于初始位置。",
-    "resetNoop": "当前没有生效中的冷却或沉底记录。",
+    "resetNoop": "当前没有生效中的冷却、沉底或慢启动记录。",
     "inMemoryNotice": "运行态冷却与测速保存在当前 Gateway 实例内存中，不落盘持久化。",
     "drainActive": "Drain 当前位",
     "sunkTag": "限流沉底",

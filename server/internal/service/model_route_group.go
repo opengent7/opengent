@@ -94,6 +94,9 @@ func (s *ModelRouteGroupService) manage(ctx context.Context, fn func(q *sqlc.Que
 // change 是会改变实例可用模型的写操作（修改、删除与发布）：同 manage，并推送到运行中的实例（withGatewayChange）。
 func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
 	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.RouteGroupManage, fn); err != nil {
+		if isLockNotAvailable(err) {
+			return fmt.Errorf("model route group: %w", errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err))
+		}
 		return fmt.Errorf("model route group: %w", err)
 	}
 	return nil
@@ -118,6 +121,9 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 		}
 		return s.instanceSync.EnqueueCapabilitySync(ctx, tx, sc.TenantID, "")
 	}); err != nil {
+		if isLockNotAvailable(err) {
+			return fmt.Errorf("model route group: %w", errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err))
+		}
 		return fmt.Errorf("model route group: %w", err)
 	}
 	return nil

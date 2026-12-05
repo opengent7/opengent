@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -345,4 +346,112 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 	if isOutcomeUnknownGatewayErr(err2) {
 		t.Fatal("batch-0 gateway instance conflict must have outcome_unknown=false")
 	}
+
+	// P2-2: batch 0 succeeded on current pod, batch 1 hit a pre-v3 legacy replica returning 403 ->
+	// must be classified as ErrGatewayReplicaMismatch (503 UNAVAILABLE) with outcome_unknown=true and partial count preserved!
+	legacy403Client := &sequenceResetErrClient{
+		batch1Err: fmt.Errorf("%w: gateway status 403", gateway.ErrModelGatewayUnavailable),
+	}
+	s3 := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).WithHealthClient(legacy403Client)
+	res3, err3 := s3.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "", "usr_1", "aud_1", targets, true)
+	if !errors.Is(err3, gateway.ErrGatewayReplicaMismatch) {
+		t.Fatalf("batch-1 legacy 403 err = %v, want ErrGatewayReplicaMismatch", err3)
+	}
+	if res3.ClearedCooldowns != 1 {
+		t.Fatalf("batch-1 legacy 403 must preserve batch-0 count=1, got %+v", res3)
+	}
+	if mapped := gatewayCallError(err3); errs.From(mapped).Code != errs.CodeUnavailable {
+		t.Fatalf("batch-1 legacy 403 mapped code = %v, want UNAVAILABLE", mapped)
+	}
+	if !isOutcomeUnknownGatewayErr(err3) {
+		t.Fatal("batch-1 legacy 403 after batch-0 mutation must record outcome_unknown=true")
+	}
+
+	// P2-1: drain-only mismatch post-check + pre-v3 Gateway handler rejecting v3 path with 403 on BOTH ordinary and drain-only resets.
+	drainMismatchSvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
+		WithHealthClient(&sequenceHealthClient{resetIDs: []string{"gw-pod-b"}})
+	if _, err := drainMismatchSvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "gw-pod-a", "usr_1", "aud_1", nil, true); !errors.Is(err, gateway.ErrGatewayInstanceConflict) {
+		t.Fatalf("drain-only wrong pod err = %v, want ErrGatewayInstanceConflict", err)
+	}
+	drainSilentWrongPod := &sequenceResetErrClient{overrideID: "gw-pod-b"}
+	if _, err := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
+		WithHealthClient(drainSilentWrongPod).
+		dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "gw-pod-a", "usr_1", "aud_1", nil, true); !errors.Is(err, gateway.ErrGatewayReplicaMismatch) {
+		t.Fatalf("drain-only silent wrong pod err = %v, want ErrGatewayReplicaMismatch", err)
+	}
+
+	// Real mTLS pre-v3 handler (only accepts v2 path; rejects v3 with 403 before mutating) for both ordinary & drain-only resets.
+	ca, _, _, err := pki.GenerateCA("opengent-test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpCert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvCert, err := ca.IssueServer([]string{"credentials.test"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacyMutated int
+	legacySrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/model-gateway/v2/route-cooldown/reset" {
+			legacyMutated++
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"gateway_instance_id":"gw-pod-b","cleared_cooldowns":1,"drain_reset":true}`))
+			return
+		}
+		http.Error(w, "instance certificate required", http.StatusForbidden)
+	}))
+	legacySrv.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{srvCert},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    ca.Pool(),
+	}
+	legacySrv.StartTLS()
+	defer legacySrv.Close()
+
+	legacyClient := gateway.NewConnectionTestClient(legacySrv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+	legacySvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).WithHealthClient(legacyClient)
+	if _, err := legacySvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "gw-pod-a", "usr_1", "aud_1", targets[:1], false); !errors.Is(err, gateway.ErrModelGatewayUnavailable) || isOutcomeUnknownGatewayErr(err) {
+		t.Fatalf("ordinary reset against pre-v3 gateway err = %v (unknown=%v), want 403 UNAVAILABLE with unknown=false", err, isOutcomeUnknownGatewayErr(err))
+	}
+	if _, err := legacySvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "gw-pod-a", "usr_1", "aud_1", nil, true); !errors.Is(err, gateway.ErrModelGatewayUnavailable) || isOutcomeUnknownGatewayErr(err) {
+		t.Fatalf("drain-only reset against pre-v3 gateway err = %v (unknown=%v), want 403 UNAVAILABLE with unknown=false", err, isOutcomeUnknownGatewayErr(err))
+	}
+	if legacyMutated != 0 {
+		t.Fatalf("pre-v3 gateway handler mutated %d times, want 0", legacyMutated)
+	}
+}
+
+type sequenceResetErrClient struct {
+	calls      int
+	batch1Err  error
+	overrideID string
+}
+
+func (f *sequenceResetErrClient) RouteGroupHealth(_ context.Context, req gateway.RouteHealthRequest) (gateway.RouteHealthResponse, error) {
+	return gateway.RouteHealthResponse{
+		GatewayInstanceID: "gw-pod-a",
+		Candidates:        make([]gateway.RouteHealthCandidateResult, len(req.Candidates)),
+		CheckedAt:         time.Now().UTC(),
+	}, nil
+}
+
+func (f *sequenceResetErrClient) ResetRouteGroupCooldown(_ context.Context, req gateway.RouteResetCooldownRequest) (gateway.RouteResetCooldownResponse, error) {
+	f.calls++
+	if f.calls == 2 && f.batch1Err != nil {
+		return gateway.RouteResetCooldownResponse{}, f.batch1Err
+	}
+	id := "gw-pod-a"
+	if f.overrideID != "" {
+		id = f.overrideID
+	}
+	return gateway.RouteResetCooldownResponse{
+		GatewayInstanceID: id,
+		ClearedCooldowns:  1,
+		DrainReset:        req.ResetDrain,
+		ResetAt:           time.Now().UTC(),
+	}, nil
 }

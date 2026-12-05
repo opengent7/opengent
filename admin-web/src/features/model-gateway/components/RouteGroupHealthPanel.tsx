@@ -157,6 +157,8 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
       if (res.drain_reset) {
         return t("modelGateway:routeHealth.resetDoneWithDrain", {
           cooldowns: res.cleared_cooldowns,
+          sunk: res.cleared_sunk,
+          slowStarts: res.cleared_slow_starts,
         });
       }
       if (res.cleared_cooldowns === 0 && res.cleared_sunk === 0 && res.cleared_slow_starts === 0) {
@@ -165,6 +167,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
       return t("modelGateway:routeHealth.resetDone", {
         cooldowns: res.cleared_cooldowns,
         sunk: res.cleared_sunk,
+        slowStarts: res.cleared_slow_starts,
       });
     },
     error: (err) => gatewayErrorMessage(err, "routeHealth"),

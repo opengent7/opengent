@@ -37,9 +37,10 @@ type RouteRevisionFencer interface {
 const RouteHealthPath = "/internal/model-gateway/route-health"
 
 // RouteResetCooldownPath 是控制面手动清除路由组成员/账户冷却与沉底状态（`POST /model-route-groups/{route_group}:reset-cooldown`，
-// D-125）时调用的带版本护栏的 Gateway 内部 mTLS 端点（v2 路径确保只命中支持 FOR SHARE 版本校验的 Gateway 副本，
-// 未实现 v2 的旧版副本会在实例证书校验阶段以 403 拒绝，绝不施加内存变更）。只接受控制面平台证书。
-const RouteResetCooldownPath = "/internal/model-gateway/v2/route-cooldown/reset"
+// D-125）时调用的带版本与副本双护栏的 Gateway 内部 mTLS 端点（v3 路径确保只命中同时支持 FOR SHARE 版本校验与
+// expected_gateway_instance_id 副本校验的 Gateway 副本；未实现 v3 的旧版副本会在实例证书校验阶段以 403 拒绝，绝不施加内存变更）。
+// 只接受控制面平台证书。
+const RouteResetCooldownPath = "/internal/model-gateway/v3/route-cooldown/reset"
 
 const (
 	// maxRouteHealthCandidates 限制单次健康查询或冷却重置请求的候选数上限，防止控制面误发超大请求。

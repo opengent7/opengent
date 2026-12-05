@@ -940,8 +940,8 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	updCancel()
 	_ = blockerTx.Rollback(ctx)
 	memberBlocker.Release()
-	if updErr == nil {
-		t.Fatal("expected Update to fail on locked model_route_members under 80ms session lock_timeout")
+	if updErr == nil || errs.From(updErr).Code != errs.CodeUnavailable {
+		t.Fatalf("expected Update to fail with UNAVAILABLE on locked model_route_members under 80ms session lock_timeout, got: %v", updErr)
 	}
 	if updElapsed >= 600*time.Millisecond {
 		t.Fatalf("Update disabled session 80ms lock_timeout after acquiring route group lock: took %v (err=%v)", updElapsed, updErr)

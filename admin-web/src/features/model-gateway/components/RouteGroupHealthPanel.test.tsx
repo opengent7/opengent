@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { toast } from "~/components/ui/toast";
 import type { RouteGroup, RouteGroupHealth } from "~/features/model-gateway/api";
 import { RouteGroupHealthPanel } from "~/features/model-gateway/components/RouteGroupHealthPanel";
 
@@ -210,7 +211,9 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(within(panel).getByRole("button", { name: "重置全部冷却" }));
 
     await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("alert")).toHaveTextContent("路由组已发布新版本");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "路由组的已发布版本或当前命中的 Gateway 副本已变更",
+    );
   });
 
   it("renders degraded partial-protocol account, unmetered RPM, and clock-skew-immune countdown (P2-10/P2-13/P2-14)", async () => {
@@ -383,5 +386,31 @@ describe("RouteGroupHealthPanel", () => {
         account_id: "mga_1",
       }),
     });
+  });
+
+  it("reports slow-start count when only slow-start counters were cleared (P3-2)", async () => {
+    const user = userEvent.setup();
+    const toastAdd = vi.spyOn(toast, "add");
+    const { resetCooldown } = renderPanel(LIVE_HEALTH);
+    resetCooldown.mockResolvedValue({
+      route_group_id: "mrg_health",
+      revision_id: "mrr_2",
+      cleared_cooldowns: 0,
+      cleared_sunk: 0,
+      cleared_slow_starts: 2,
+      drain_reset: false,
+      reset_at: "2026-12-05T10:01:00Z",
+    });
+
+    const panel = await screen.findByTestId("route-group-health-panel");
+    const row = within(panel).getByText("key-alpha").closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: "重置冷却" }));
+
+    await waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({
+        type: "success",
+        title: "已清除 0 条冷却、0 条沉底状态与 2 条慢启动计数。",
+      }),
+    );
   });
 });

@@ -552,12 +552,16 @@ func gatewayCallError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, gateway.ErrGatewayReplicaMismatch):
+		return errs.Wrap(errs.CodeUnavailable, errGatewayTestUnavailable.Message, err)
 	case errors.Is(err, gateway.ErrModelConnectionNotFound):
 		return errs.NotFound("model gateway provider")
 	case errors.Is(err, gateway.ErrRouteRevisionConflict):
-		return errs.New(errs.CodeConflict, "published revision changed; refresh health view and retry")
+		return errs.New(errs.CodeConflict, "published revision changed; refresh health view and retry").
+			WithDetails(map[string]any{"reason": "revision_changed"})
 	case errors.Is(err, gateway.ErrGatewayInstanceConflict):
-		return errs.New(errs.CodeConflict, "gateway replica changed; refresh health view and retry")
+		return errs.New(errs.CodeConflict, "gateway replica changed; refresh health view and retry").
+			WithDetails(map[string]any{"reason": "gateway_instance_changed"})
 	default:
 		return errs.Wrap(errs.CodeUnavailable, errGatewayTestUnavailable.Message, err)
 	}

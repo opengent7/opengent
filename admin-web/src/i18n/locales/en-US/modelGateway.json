@@ -634,7 +634,7 @@
       "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; rotation is not possible right now."
     },
     "routeHealth": {
-      "CONFLICT": "A newer revision was published. The health view has been refreshed — review and retry.",
+      "CONFLICT": "The published revision or active Gateway replica changed. The health view has been refreshed — review and retry.",
       "INVALID_STATE": "This route group has not been published yet and has no active cooldowns to reset.",
       "NOT_FOUND": "No matching route member or account was found. Refresh the page and try again.",
       "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; cooldown reset is not possible right now."
@@ -1152,11 +1152,11 @@
     "resetDrain": "Reset drain cursor",
     "resetMember": "Reset member",
     "resetAccount": "Reset",
-    "resetDone": "Cleared {cooldowns} cooldown(s) and {sunk} sunk marker(s).",
-    "resetDoneWithDrain": "Cleared {cooldowns} cooldown(s) and reset the drain cursor.",
+    "resetDone": "Cleared {cooldowns} cooldown(s), {sunk} sunk marker(s), and {slowStarts} slow-start counter(s).",
+    "resetDoneWithDrain": "Cleared {cooldowns} cooldown(s), {sunk} sunk marker(s), {slowStarts} slow-start counter(s), and reset the drain cursor.",
     "resetDrainOnlyDone": "Reset the drain cursor (account cooldowns unchanged).",
     "resetDrainNoop": "The drain cursor is already at its initial position.",
-    "resetNoop": "No active cooldowns or sunk markers to clear.",
+    "resetNoop": "No active cooldowns, sunk markers, or slow-start counters to clear.",
     "inMemoryNotice": "Runtime cooldowns and speed metrics live in memory on the active Gateway instance and are not persisted.",
     "drainActive": "Drain active",
     "sunkTag": "Rate-limit sunk",

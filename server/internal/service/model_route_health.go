@@ -1040,7 +1040,8 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				return mapped
 			}
 			if expectedGWInstanceID != "" && pingResp.GatewayInstanceID != expectedGWInstanceID {
-				return errs.New(errs.CodeConflict, "gateway replica changed; refresh health view and retry")
+				return errs.New(errs.CodeConflict, "gateway replica changed; refresh health view and retry").
+					WithDetails(map[string]any{"reason": "gateway_instance_changed"})
 			}
 			if !pingResp.CheckedAt.IsZero() {
 				gwResp.ResetAt = pingResp.CheckedAt.UTC()
@@ -1120,7 +1121,7 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 	resetDrain bool,
 ) (gateway.RouteResetCooldownResponse, error) {
 	if len(targets) == 0 {
-		return s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
+		resp, err := s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
 			TenantID:                  tenantID,
 			RouteGroupID:              routeGroupID,
 			RevisionID:                revisionID,
@@ -1130,6 +1131,14 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 			Targets:                   nil,
 			ResetDrain:                resetDrain,
 		})
+		if err != nil {
+			return resp, err
+		}
+		if expectedGWInstanceID != "" && resp.GatewayInstanceID != expectedGWInstanceID {
+			return resp, fmt.Errorf("%w: drain-only reset expected %s, got %s",
+				gateway.ErrGatewayReplicaMismatch, expectedGWInstanceID, resp.GatewayInstanceID)
+		}
+		return resp, nil
 	}
 	var (
 		total           gateway.RouteResetCooldownResponse
@@ -1149,9 +1158,11 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 			ResetDrain:                resetDrain && i == 0,
 		})
 		if err != nil {
-			// 若第 0 批已成功变更且后续批次命中其他副本而被拒，标记为副本漂移（503 + outcome_unknown=true + 保留部分计数）。
-			if i > 0 && errors.Is(err, gateway.ErrGatewayInstanceConflict) {
-				return total, fmt.Errorf("%w: batch %d rejected by different gateway replica", gateway.ErrGatewayReplicaMismatch, i)
+			// 第 0 批已施加变更后，后续批次遇到任何失败（如命中旧版副本返回 403、其他副本返回 409 或网络错误）
+			// 均归类为跨副本/中途失败（ErrGatewayReplicaMismatch -> 503 + outcome_unknown=true + 保留已清部分计数）。
+			if i > 0 {
+				return total, fmt.Errorf("%w: batch %d failed after batch 0 succeeded: %w",
+					gateway.ErrGatewayReplicaMismatch, i, err)
 			}
 			return total, err
 		}
@@ -1162,7 +1173,7 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 		if !resp.ResetAt.IsZero() {
 			total.ResetAt = resp.ResetAt
 		}
-		if multiBatch && resp.GatewayInstanceID == "" {
+		if (multiBatch || firstInstanceID != "") && resp.GatewayInstanceID == "" {
 			return total, fmt.Errorf("%w: batch %d missing gateway_instance_id", gateway.ErrGatewayReplicaMismatch, i)
 		}
 		if resp.GatewayInstanceID != "" {
