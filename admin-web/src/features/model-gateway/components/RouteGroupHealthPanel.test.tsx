@@ -260,6 +260,72 @@ describe("RouteGroupHealthPanel", () => {
     expect(within(panel).getByText("RPM 不限（未计量）")).toBeInTheDocument();
   });
 
+  it("sends explicit cooling protocol on external-connector row reset and omits protocol on member-level reset", async () => {
+    const user = userEvent.setup();
+    const { resetCooldown } = renderPanel({
+      ...LIVE_HEALTH,
+      members: [
+        {
+          ...LIVE_HEALTH.members[0]!,
+          provider_kind: "external_connector",
+          protocol: "chat",
+          status: "degraded",
+          accounts: [
+            {
+              account_id: "",
+              account_label: "Sub2API Backend",
+              account_status: "connection",
+              status: "degraded",
+              inflight: 0,
+              queued: 0,
+              max_concurrency: 0,
+              max_rpm: 0,
+              decayed_tokens: 0,
+              sunk: false,
+              slow_starts: 0,
+              cooldown: {
+                scope: "protocol",
+                reason: "auth",
+                by: "auth",
+                protocol: "anthropic",
+                until: new Date(Date.now() + 60_000).toISOString(),
+                remaining_seconds: 60,
+                failures: 1,
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const panel = await screen.findByTestId("route-group-health-panel");
+    const row = within(panel).getByText("Sub2API Backend").closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: "重置冷却" }));
+    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
+    expect(resetCooldown).toHaveBeenLastCalledWith({
+      path: { route_group: "mrg_health" },
+      body: {
+        expected_revision_id: "mrr_2",
+        member_id: "mrm_1",
+        provider_id: "mgw_a",
+        backend_model: "claude-sonnet-5",
+        protocol: "anthropic",
+      },
+    });
+
+    await user.click(within(panel).getByRole("button", { name: "重置成员冷却" }));
+    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
+    expect(resetCooldown).toHaveBeenLastCalledWith({
+      path: { route_group: "mrg_health" },
+      body: {
+        expected_revision_id: "mrr_2",
+        member_id: "mrm_1",
+        provider_id: "mgw_a",
+        backend_model: "claude-sonnet-5",
+      },
+    });
+  });
+
   it("shows offline banner, hides misleading Ready/RPM-unlimited labels, and disables reset controls when Gateway is unreachable", async () => {
     renderPanel({
       ...LIVE_HEALTH,

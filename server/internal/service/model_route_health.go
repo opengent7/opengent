@@ -710,23 +710,27 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			WithDetails(map[string]any{"field": "provider_id"})
 	}
 
-	var (
-		group     sqlc.ModelRouteGroup
-		rev       sqlc.ModelRouteRevision
-		members   []domain.RouteMember
-		providers []sqlc.ListModelRouteProvidersRow
-		accounts  []sqlc.ListModelRouteAccountsForHealthRow
-	)
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		var loadErr error
-		group, loadErr = loadRouteGroup(ctx, q, sc.TenantID, id, false)
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
+	}
+
+	// 外层事务在 model_route_groups 行上持 FOR UPDATE 锁并跨越版本校验、预派发审计与 Gateway 清理，
+	// 与并发 Publish / Update(publish=true) 严格串行化，防止旧版本重置落到新发布版本刚产生的冷却上（D-125）。
+	// 审计写入在独立事务提交，保证派发前审计即使后续失败也不回滚；外层上下文脱离客户端断连（有界超时），
+	// 使已派发到 Gateway 的清理在客户端中途断开时仍持有行锁直至 Gateway 返回并落库终态审计。
+	lockCtx, lockCancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownDispatchTimeout+resetCooldownAuditTimeout+5*time.Second)
+	defer lockCancel()
+
+	var resultView *ResetRouteCooldownView
+	if err := s.store.WithScope(lockCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		group, loadErr := loadRouteGroup(ctx, q, sc.TenantID, id, true)
 		if loadErr != nil {
 			return loadErr
 		}
 		if !group.PublishedRevisionID.Valid || group.PublishedRevisionID.String == "" {
 			return errs.New(errs.CodeInvalidState, "route group has no published revision")
 		}
-		rev, loadErr = q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
+		rev, loadErr := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
 			TenantID: sc.TenantID, RouteGroupID: group.ID, ID: group.PublishedRevisionID.String,
 		})
 		if errors.Is(loadErr, pgx.ErrNoRows) {
@@ -742,234 +746,249 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 					"current_revision_id":  rev.ID,
 				})
 		}
+		var members []domain.RouteMember
 		if err := json.Unmarshal(rev.MembersSnapshot, &members); err != nil {
 			return fmt.Errorf("decode members of %s: %w", rev.ID, err)
 		}
-		var pids []string
+		var (
+			pids      []string
+			providers []sqlc.ListModelRouteProvidersRow
+			accounts  []sqlc.ListModelRouteAccountsForHealthRow
+		)
 		for _, m := range members {
 			if !slices.Contains(pids, m.ProviderID) {
 				pids = append(pids, m.ProviderID)
 			}
 		}
-		if len(pids) == 0 {
-			return nil
-		}
-		providers, loadErr = q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: sc.TenantID, ProviderIds: pids})
-		if loadErr != nil {
-			return loadErr
-		}
-		accounts, loadErr = q.ListModelRouteAccountsForHealth(ctx, sqlc.ListModelRouteAccountsForHealthParams{TenantID: sc.TenantID, ProviderIds: pids})
-		return loadErr
-	}); err != nil {
-		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
-	}
-
-	providerByID := make(map[string]sqlc.ListModelRouteProvidersRow, len(providers))
-	for _, pr := range providers {
-		providerByID[pr.ID] = pr
-	}
-	acctsByProvider := make(map[string][]sqlc.ListModelRouteAccountsForHealthRow, len(providers))
-	for _, ac := range accounts {
-		acctsByProvider[ac.ProviderID] = append(acctsByProvider[ac.ProviderID], ac)
-	}
-
-	var targets []gateway.RouteResetCooldownTarget
-	if !in.DrainOnly {
-		type targetKey struct {
-			providerID, accountID, backendModel, protocol string
-		}
-		seen := map[targetKey]bool{}
-		addTarget := func(t gateway.RouteResetCooldownTarget) {
-			k := targetKey{t.ProviderID, t.AccountID, t.BackendModel, t.Protocol}
-			if seen[k] {
-				return
+		if len(pids) > 0 {
+			providers, loadErr = q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: sc.TenantID, ProviderIds: pids})
+			if loadErr != nil {
+				return loadErr
 			}
-			seen[k] = true
-			targets = append(targets, t)
+			accounts, loadErr = q.ListModelRouteAccountsForHealth(ctx, sqlc.ListModelRouteAccountsForHealthParams{TenantID: sc.TenantID, ProviderIds: pids})
+			if loadErr != nil {
+				return loadErr
+			}
 		}
 
-		for _, m := range members {
-			if hasMemberID && m.ID != memberID {
-				continue
+		providerByID := make(map[string]sqlc.ListModelRouteProvidersRow, len(providers))
+		for _, pr := range providers {
+			providerByID[pr.ID] = pr
+		}
+		acctsByProvider := make(map[string][]sqlc.ListModelRouteAccountsForHealthRow, len(providers))
+		for _, ac := range accounts {
+			acctsByProvider[ac.ProviderID] = append(acctsByProvider[ac.ProviderID], ac)
+		}
+
+		var targets []gateway.RouteResetCooldownTarget
+		if !in.DrainOnly {
+			type targetKey struct {
+				providerID, accountID, backendModel, protocol string
+				protocolExplicit                              bool
 			}
-			if hasProviderID && m.ProviderID != providerID {
-				continue
+			seen := map[targetKey]bool{}
+			addTarget := func(t gateway.RouteResetCooldownTarget) {
+				k := targetKey{t.ProviderID, t.AccountID, t.BackendModel, t.Protocol, t.ProtocolExplicit}
+				if seen[k] {
+					return
+				}
+				seen[k] = true
+				targets = append(targets, t)
 			}
-			if hasBackendModel && m.BackendModel != backendModel {
-				continue
-			}
-			if hasProtocol && m.Protocol != protocol {
-				continue
-			}
-			pr, found := providerByID[m.ProviderID]
-			if !found {
-				continue
-			}
-			if pr.ProviderKind == domain.GatewayKindExternal {
-				if hasAccountID {
+
+			for _, m := range members {
+				if hasMemberID && m.ID != memberID {
 					continue
 				}
-				addTarget(gateway.RouteResetCooldownTarget{
-					ProviderID:        m.ProviderID,
-					AccountID:         "",
-					BackendModel:      m.BackendModel,
-					Protocol:          m.Protocol,
-					ExternalConnector: true,
-					Conversion:        pr.Conversion,
-				})
-				continue
-			}
-			for _, ac := range acctsByProvider[m.ProviderID] {
-				if hasAccountID && ac.ID != accountID {
+				if hasProviderID && m.ProviderID != providerID {
 					continue
 				}
-				addTarget(gateway.RouteResetCooldownTarget{
-					ProviderID:   m.ProviderID,
-					AccountID:    ac.ID,
-					BackendModel: m.BackendModel,
-					Protocol:     m.Protocol,
-				})
+				if hasBackendModel && m.BackendModel != backendModel {
+					continue
+				}
+				pr, found := providerByID[m.ProviderID]
+				if !found {
+					continue
+				}
+				isBackendExt := pr.ProviderKind == domain.GatewayKindExternal && pr.Conversion == "backend"
+				if hasProtocol && !isBackendExt && m.Protocol != protocol {
+					continue
+				}
+				if pr.ProviderKind == domain.GatewayKindExternal {
+					if hasAccountID {
+						continue
+					}
+					targetProto := m.Protocol
+					if hasProtocol && isBackendExt {
+						targetProto = protocol
+					}
+					addTarget(gateway.RouteResetCooldownTarget{
+						ProviderID:        m.ProviderID,
+						AccountID:         "",
+						BackendModel:      m.BackendModel,
+						Protocol:          targetProto,
+						ExternalConnector: true,
+						Conversion:        pr.Conversion,
+						ProtocolExplicit:  hasProtocol,
+					})
+					continue
+				}
+				for _, ac := range acctsByProvider[m.ProviderID] {
+					if hasAccountID && ac.ID != accountID {
+						continue
+					}
+					addTarget(gateway.RouteResetCooldownTarget{
+						ProviderID:       m.ProviderID,
+						AccountID:        ac.ID,
+						BackendModel:     m.BackendModel,
+						Protocol:         m.Protocol,
+						ProtocolExplicit: hasProtocol,
+					})
+				}
+			}
+
+			if hasFilter && len(targets) == 0 {
+				return errs.NotFound("route group target")
 			}
 		}
 
-		if hasFilter && len(targets) == 0 {
-			return nil, errs.NotFound("route group target")
+		if s.healthClient == nil {
+			return errGatewayTestUnavailable
 		}
-	}
 
-	if s.healthClient == nil {
-		return nil, errGatewayTestUnavailable
-	}
+		correlationID := ids.New(ids.AuditLog)
+		baseAuditParams := func() map[string]any {
+			pMap := map[string]any{
+				"correlation_id": correlationID,
+				"revision_id":    rev.ID,
+				"drain_only":     in.DrainOnly,
+				"reset_drain":    in.ResetDrain,
+				"targets":        len(targets),
+			}
+			if expectedRevID != "" {
+				pMap["expected_revision_id"] = expectedRevID
+			}
+			if hasMemberID {
+				pMap["member_id"] = memberID
+			}
+			if hasProviderID {
+				pMap["provider_id"] = providerID
+			}
+			if hasAccountID {
+				pMap["account_id"] = accountID
+			}
+			if hasBackendModel {
+				pMap["backend_model"] = backendModel
+			}
+			if hasProtocol {
+				pMap["protocol"] = protocol
+			}
+			return pMap
+		}
 
-	correlationID := ids.New(ids.AuditLog)
-	baseAuditParams := func() map[string]any {
-		pMap := map[string]any{
-			"correlation_id": correlationID,
-			"revision_id":    rev.ID,
-			"drain_only":     in.DrainOnly,
-			"reset_drain":    in.ResetDrain,
-			"targets":        len(targets),
-		}
-		if expectedRevID != "" {
-			pMap["expected_revision_id"] = expectedRevID
-		}
-		if hasMemberID {
-			pMap["member_id"] = memberID
-		}
-		if hasProviderID {
-			pMap["provider_id"] = providerID
-		}
-		if hasAccountID {
-			pMap["account_id"] = accountID
-		}
-		if hasBackendModel {
-			pMap["backend_model"] = backendModel
-		}
-		if hasProtocol {
-			pMap["protocol"] = protocol
-		}
-		return pMap
-	}
+		var gwResp gateway.RouteResetCooldownResponse
+		if len(targets) > 0 || in.ResetDrain {
+			// 在独立事务先持久化派发前审计（fail-closed）：数据库不可用或请求已取消时绝不向 Gateway 施加内存副作用（D-125）。
+			if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
+				return s.audit.Record(ctx, aq, audit.Entry{
+					Action:       "resetModelRouteGroupCooldownDispatch",
+					ResourceType: "model_route_group",
+					ResourceID:   group.ID,
+					Result:       audit.ResultSuccess,
+					Params:       baseAuditParams(),
+				})
+			}); err != nil {
+				return fmt.Errorf("dispatch audit: %w", err)
+			}
 
-	var gwResp gateway.RouteResetCooldownResponse
-	if len(targets) > 0 || in.ResetDrain {
-		// 先持久化派发前审计（fail-closed）：数据库不可用或请求已取消时绝不向 Gateway 施加内存副作用（D-125）。
-		if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-			return s.audit.Record(ctx, q, audit.Entry{
-				Action:       "resetModelRouteGroupCooldownDispatch",
+			// 派发前审计已落库且仍持有 model_route_groups 行锁：脱离客户端断连取消、使用独立有界超时执行 Gateway 变更与响应采集（D-125）。
+			dispatchCtx, dispatchCancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownDispatchTimeout)
+			var gwErr error
+			gwResp, gwErr = s.dispatchResetCooldown(dispatchCtx, sc.TenantID, rev.ID, p.UserID, correlationID, targets, in.ResetDrain)
+			dispatchCancel()
+			if mapped := gatewayCallError(gwErr); mapped != nil {
+				failParams := baseAuditParams()
+				failParams["code"] = errs.From(mapped).Code
+				failParams["outcome_unknown"] = isOutcomeUnknownGatewayErr(gwErr)
+				failParams["cleared_cooldowns"] = gwResp.ClearedCooldowns
+				failParams["cleared_sunk"] = gwResp.ClearedSunk
+				failParams["cleared_slow_starts"] = gwResp.ClearedSlowStarts
+				failParams["drain_reset"] = gwResp.DrainReset
+				auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
+				if aErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
+					return s.audit.Record(auditCtx, aq, audit.Entry{
+						Action:       "resetModelRouteGroupCooldown",
+						ResourceType: "model_route_group",
+						ResourceID:   group.ID,
+						Result:       audit.ResultFailure,
+						Params:       failParams,
+					})
+				}); aErr != nil {
+					slog.ErrorContext(auditCtx, "record failed route cooldown reset audit",
+						"correlation_id", correlationID, "route_group_id", group.ID, "error", aErr)
+				}
+				cancel()
+				return mapped
+			}
+		} else {
+			// 零目标已发布组（例如尚未添加账户）：仍探测 Gateway 可达性，保证 Gateway 离线时一致返回 503 UNAVAILABLE（D-125）。
+			pingResp, pingErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
+				TenantID:   sc.TenantID,
+				RevisionID: rev.ID,
+				Strategy:   domain.RouteStrategyOrder,
+				Candidates: nil,
+			})
+			if mapped := gatewayCallError(pingErr); mapped != nil {
+				return mapped
+			}
+			if !pingResp.CheckedAt.IsZero() {
+				gwResp.ResetAt = pingResp.CheckedAt.UTC()
+			} else {
+				gwResp.ResetAt = s.clock.Now().UTC()
+			}
+		}
+
+		params := baseAuditParams()
+		params["cleared_cooldowns"] = gwResp.ClearedCooldowns
+		params["cleared_sunk"] = gwResp.ClearedSunk
+		params["cleared_slow_starts"] = gwResp.ClearedSlowStarts
+		params["drain_reset"] = gwResp.DrainReset
+		// Gateway 已完成内存变更：脱离客户端断连取消在独立事务追记终态成功审计，确保执行结果与派发记录可关联闭环（D-125）。
+		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
+		auditErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
+			return s.audit.Record(auditCtx, aq, audit.Entry{
+				Action:       "resetModelRouteGroupCooldown",
 				ResourceType: "model_route_group",
 				ResourceID:   group.ID,
 				Result:       audit.ResultSuccess,
-				Params:       baseAuditParams(),
+				Params:       params,
 			})
-		}); err != nil {
-			return nil, fmt.Errorf("reset model route group cooldown dispatch audit: %w", err)
-		}
-
-		// 派发前审计已落库：脱离客户端断连取消、使用独立有界超时执行 Gateway 变更与响应采集，
-		// 避免客户端在中途断开时 Gateway 已完成清理却被误记为失败审计（D-125）。
-		dispatchCtx, dispatchCancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownDispatchTimeout)
-		var gwErr error
-		gwResp, gwErr = s.dispatchResetCooldown(dispatchCtx, sc.TenantID, rev.ID, p.UserID, correlationID, targets, in.ResetDrain)
-		dispatchCancel()
-		if mapped := gatewayCallError(gwErr); mapped != nil {
-			failParams := baseAuditParams()
-			failParams["code"] = errs.From(mapped).Code
-			failParams["outcome_unknown"] = isOutcomeUnknownGatewayErr(gwErr)
-			failParams["cleared_cooldowns"] = gwResp.ClearedCooldowns
-			failParams["cleared_sunk"] = gwResp.ClearedSunk
-			failParams["cleared_slow_starts"] = gwResp.ClearedSlowStarts
-			failParams["drain_reset"] = gwResp.DrainReset
-			auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
-			if aErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-				return s.audit.Record(auditCtx, q, audit.Entry{
-					Action:       "resetModelRouteGroupCooldown",
-					ResourceType: "model_route_group",
-					ResourceID:   group.ID,
-					Result:       audit.ResultFailure,
-					Params:       failParams,
-				})
-			}); aErr != nil {
-				slog.ErrorContext(auditCtx, "record failed route cooldown reset audit",
-					"correlation_id", correlationID, "route_group_id", group.ID, "error", aErr)
-			}
-			cancel()
-			return nil, fmt.Errorf("reset model route group cooldown: %w", mapped)
-		}
-	} else {
-		// 零目标已发布组（例如尚未添加账户）：仍探测 Gateway 可达性，保证 Gateway 离线时一致返回 503 UNAVAILABLE（D-125）。
-		pingResp, pingErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
-			TenantID:   sc.TenantID,
-			RevisionID: rev.ID,
-			Strategy:   domain.RouteStrategyOrder,
-			Candidates: nil,
 		})
-		if mapped := gatewayCallError(pingErr); mapped != nil {
-			return nil, fmt.Errorf("reset model route group cooldown: %w", mapped)
+		cancel()
+		if auditErr != nil {
+			slog.ErrorContext(auditCtx, "record succeeded route cooldown reset audit",
+				"correlation_id", correlationID, "route_group_id", group.ID, "error", auditErr)
+			return auditErr
 		}
-		if !pingResp.CheckedAt.IsZero() {
-			gwResp.ResetAt = pingResp.CheckedAt.UTC()
-		} else {
-			gwResp.ResetAt = s.clock.Now().UTC()
+
+		resetAt := gwResp.ResetAt.UTC()
+		if resetAt.IsZero() {
+			resetAt = s.clock.Now().UTC()
 		}
+		resultView = &ResetRouteCooldownView{
+			RouteGroupID:      group.ID,
+			RevisionID:        rev.ID,
+			ClearedCooldowns:  gwResp.ClearedCooldowns,
+			ClearedSunk:       gwResp.ClearedSunk,
+			ClearedSlowStarts: gwResp.ClearedSlowStarts,
+			DrainReset:        gwResp.DrainReset,
+			ResetAt:           resetAt,
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
 	}
-
-	params := baseAuditParams()
-	params["cleared_cooldowns"] = gwResp.ClearedCooldowns
-	params["cleared_sunk"] = gwResp.ClearedSunk
-	params["cleared_slow_starts"] = gwResp.ClearedSlowStarts
-	params["drain_reset"] = gwResp.DrainReset
-	// Gateway 已完成内存变更：脱离客户端断连取消追记终态成功审计，确保执行结果与派发记录可关联闭环（D-125）。
-	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
-	auditErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		return s.audit.Record(auditCtx, q, audit.Entry{
-			Action:       "resetModelRouteGroupCooldown",
-			ResourceType: "model_route_group",
-			ResourceID:   group.ID,
-			Result:       audit.ResultSuccess,
-			Params:       params,
-		})
-	})
-	cancel()
-	if auditErr != nil {
-		slog.ErrorContext(auditCtx, "record succeeded route cooldown reset audit",
-			"correlation_id", correlationID, "route_group_id", group.ID, "error", auditErr)
-		return nil, fmt.Errorf("reset model route group cooldown: %w", auditErr)
-	}
-
-	resetAt := gwResp.ResetAt.UTC()
-	if resetAt.IsZero() {
-		resetAt = s.clock.Now().UTC()
-	}
-	return &ResetRouteCooldownView{
-		RouteGroupID:      group.ID,
-		RevisionID:        rev.ID,
-		ClearedCooldowns:  gwResp.ClearedCooldowns,
-		ClearedSunk:       gwResp.ClearedSunk,
-		ClearedSlowStarts: gwResp.ClearedSlowStarts,
-		DrainReset:        gwResp.DrainReset,
-		ResetAt:           resetAt,
-	}, nil
+	return resultView, nil
 }
 
 func (s *ModelRouteGroupService) dispatchResetCooldown(

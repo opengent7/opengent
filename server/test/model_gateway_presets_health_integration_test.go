@@ -297,7 +297,23 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("acctB should be healthy with gateway defaults (12/60): %v", bView)
 	}
 
-	// 4. 重置冷却参数校验、空白筛选拒绝、版本前置校验（expected_revision_id）与越权防护。
+	// 4. 重置冷却参数校验、显式 JSON null 拒绝、空白筛选拒绝、版本前置校验（expected_revision_id）与越权防护。
+	for _, rawNullBody := range []string{
+		`null`,
+		`{"member_id":null}`,
+		`{"expected_revision_id":null}`,
+		`{"drain_only":true,"provider_id":null}`,
+	} {
+		nullReq := httptest.NewRequest(http.MethodPost, "/api/v1/model-route-groups/"+gid+":reset-cooldown", strings.NewReader(rawNullBody))
+		nullReq.Header.Set("Content-Type", "application/json")
+		nullReq.Header.Set("Authorization", "Bearer "+w.adminA)
+		nullReq.Header.Set("X-OpenGent-Tenant", w.slugA)
+		rec := httptest.NewRecorder()
+		c.h.ServeHTTP(rec, nullReq)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("raw null body %s returned %d (%s), want 400", rawNullBody, rec.Code, rec.Body.String())
+		}
+	}
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"account_id": acctA}, bearer(w.adminA), hA),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"member_id": "   "}, bearer(w.adminA), hA),
@@ -526,6 +542,82 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("expected 3 success terminal audits (drain_only + acctA + disconnect-surviving acctA), got %d", auditCount(t, "resetModelRouteGroupCooldown", gid, "success"))
 	}
 
+	// 5g. P2-10: 条件重置（expected_revision_id=R1）在 PG 行锁保护下与并发 Publish(R2) 严格串行化，
+	// R2 发布完成后 R1 的过时重置返回 409 CONFLICT 且绝不能误清 R2 刚产生的 429 冷却。
+	reqBody3 := `{"model":"claude-health","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"fresh-session-r1-before-publish"}]}`
+	mReq3, _ := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/anthropic/v1/messages", strings.NewReader(reqBody3))
+	mReq3.Header.Set("X-Api-Key", "og-ph-placeholder")
+	mResp3, err := instClient.Do(mReq3)
+	if err != nil {
+		t.Fatalf("r1 inference call failed: %v", err)
+	}
+	_, _ = io.ReadAll(mResp3.Body)
+	_ = mResp3.Body.Close()
+
+	enteredGW := make(chan struct{})
+	releaseGW := make(chan struct{})
+	pausingSvc := service.NewModelRouteGroupService(db, audit.NewRecorder(clock.Real{}), clock.Real{}).
+		WithHealthClient(&pausingResetHealthClient{inner: realHealthClient, entered: enteredGW, release: releaseGW})
+
+	resetDone := make(chan error, 1)
+	go func() {
+		rCtx := auth.WithIdentity(ctx, auth.Identity{UserID: adminUID})
+		rCtx = tenant.With(rCtx, tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
+		_, rErr := pausingSvc.ResetCooldown(rCtx, gid, service.ResetRouteCooldownInput{
+			ExpectedRevisionID: &pubRevID,
+			ProviderID:         &pMain,
+			AccountID:          &acctA,
+		})
+		resetDone <- rErr
+	}()
+	<-enteredGW
+
+	// R1 reset holds FOR UPDATE across Gateway dispatch: concurrent Publish(R2) must block until R1 reset finishes!
+	curDraftVer := pubResp.body["route_group"].(map[string]any)["draft_version"]
+	pubDone := make(chan response, 1)
+	go func() {
+		pubDone <- c.do(http.MethodPost, "/model-route-groups/"+gid+":publish", map[string]any{"expected_version": curDraftVer}, bearer(w.adminA), hA)
+	}()
+	select {
+	case r2 := <-pubDone:
+		t.Fatalf("Publish(R2) completed while R1 ResetCooldown was mid-dispatch (missing serialization): %s", r2.raw())
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(releaseGW)
+	if err := <-resetDone; err != nil {
+		t.Fatalf("pausing R1 reset failed: %v", err)
+	}
+	r2Resp := <-pubDone
+	expect(t, r2Resp, http.StatusOK, "")
+
+	// Trigger a fresh 429 on R2, then submit a stale R1 reset -> must return 409 CONFLICT and leave R2's cooldown intact!
+	reqBodyR2 := `{"model":"claude-health","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"fresh-session-r2-after-publish"}]}`
+	mReqR2, _ := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/anthropic/v1/messages", strings.NewReader(reqBodyR2))
+	mReqR2.Header.Set("X-Api-Key", "og-ph-placeholder")
+	mRespR2, err := instClient.Do(mReqR2)
+	if err != nil {
+		t.Fatalf("r2 inference call failed: %v", err)
+	}
+	_, _ = io.ReadAll(mRespR2.Body)
+	_ = mRespR2.Body.Close()
+
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{
+		"expected_revision_id": pubRevID, "provider_id": pMain, "account_id": acctA,
+	}, bearer(w.adminA), hA), http.StatusConflict, "CONFLICT")
+	r2Health := c.do(http.MethodGet, "/model-route-groups/"+gid+"/health", nil, bearer(w.adminA), hA)
+	expect(t, r2Health, http.StatusOK, "")
+	var r2AcctA map[string]any
+	for _, rawAcct := range r2Health.body["members"].([]any)[0].(map[string]any)["accounts"].([]any) {
+		am := rawAcct.(map[string]any)
+		if am["account_id"] == acctA {
+			r2AcctA = am
+			break
+		}
+	}
+	if r2AcctA == nil || r2AcctA["status"] != "cooling" {
+		t.Fatalf("stale R1 reset must preserve R2 cooldown, got: %v", r2AcctA)
+	}
+
 	// 6. 停止 Gateway：草稿与已发布组健康读接口均返回 gateway_reachable=false；含零账户组在内重置接口均返回 503 UNAVAILABLE。
 	stopGW()
 	gwStopped = true
@@ -564,5 +656,21 @@ func (c *cancelMidResetHealthClient) RouteGroupHealth(ctx context.Context, req g
 
 func (c *cancelMidResetHealthClient) ResetRouteGroupCooldown(ctx context.Context, req gateway.RouteResetCooldownRequest) (gateway.RouteResetCooldownResponse, error) {
 	c.cancel()
+	return c.inner.ResetRouteGroupCooldown(ctx, req)
+}
+
+type pausingResetHealthClient struct {
+	inner   service.ModelRouteHealthClient
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *pausingResetHealthClient) RouteGroupHealth(ctx context.Context, req gateway.RouteHealthRequest) (gateway.RouteHealthResponse, error) {
+	return c.inner.RouteGroupHealth(ctx, req)
+}
+
+func (c *pausingResetHealthClient) ResetRouteGroupCooldown(ctx context.Context, req gateway.RouteResetCooldownRequest) (gateway.RouteResetCooldownResponse, error) {
+	close(c.entered)
+	<-c.release
 	return c.inner.ResetRouteGroupCooldown(ctx, req)
 }

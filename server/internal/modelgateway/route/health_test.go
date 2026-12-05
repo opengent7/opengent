@@ -354,3 +354,53 @@ func TestResetCooldownAtomicWithSecondSlowStartPromotion(t *testing.T) {
 		t.Fatalf("after atomic slow-start/reset, expected clean candidate, got %+v", after[0])
 	}
 }
+
+func TestResetCooldownExplicitProtocolOnBackendExternalConnector(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC)}
+	reg := NewRegistry(Options{Clock: clk})
+	s := reg.Tenant("tnt_ext_proto")
+
+	extChat := Candidate{Member: 0, ProviderID: "mgw_ext", AccountID: "", BackendModel: "gpt-5", Protocol: wire.Chat, ProtocolScope: wire.Chat, Conversion: "backend"}
+	extAnth := Candidate{Member: 0, ProviderID: "mgw_ext", AccountID: "", BackendModel: "gpt-5", Protocol: wire.Chat, ProtocolScope: wire.Anthropic, Conversion: "backend"}
+
+	// Install independent 403 protocol-scoped cooldowns on both Chat and Anthropic.
+	s.failedWithScope(extChat, modelgateway.ErrorAuth, 403, 0, false)
+	s.failedWithScope(extAnth, modelgateway.ErrorAuth, 403, 0, false)
+
+	// Explicit Chat protocol reset on conversion=backend must clear ONLY Chat, keeping Anthropic intact.
+	res := s.ResetCooldowns("mrr_ext", []ResetTarget{{
+		ProviderID:        "mgw_ext",
+		AccountID:         "",
+		BackendModel:      "gpt-5",
+		Protocol:          wire.Chat,
+		ExternalConnector: true,
+		Conversion:        "backend",
+		ProtocolExplicit:  true,
+	}}, false)
+	if res.ClearedCooldowns != 1 {
+		t.Fatalf("explicit Chat reset cleared %d cooldowns, want 1", res.ClearedCooldowns)
+	}
+	if _, resting := s.RestOf(extChat); resting {
+		t.Fatal("Chat protocol cooldown should have been cleared")
+	}
+	if _, resting := s.RestOf(extAnth); !resting {
+		t.Fatal("Anthropic protocol cooldown must remain active after Chat-only reset")
+	}
+
+	// Non-explicit (whole-member) reset on conversion=backend clears remaining Anthropic cooldown.
+	resAll := s.ResetCooldowns("mrr_ext", []ResetTarget{{
+		ProviderID:        "mgw_ext",
+		AccountID:         "",
+		BackendModel:      "gpt-5",
+		Protocol:          wire.Chat,
+		ExternalConnector: true,
+		Conversion:        "backend",
+		ProtocolExplicit:  false,
+	}}, false)
+	if resAll.ClearedCooldowns != 1 {
+		t.Fatalf("whole-member reset cleared %d cooldowns, want 1", resAll.ClearedCooldowns)
+	}
+	if _, resting := s.RestOf(extAnth); resting {
+		t.Fatal("Anthropic protocol cooldown should be cleared after whole-member reset")
+	}
+}

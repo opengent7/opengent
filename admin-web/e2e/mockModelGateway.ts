@@ -1469,7 +1469,44 @@ export async function mockModelGateway(
           error: { code: "UNAVAILABLE", message: "offline", request_id: "req_test" },
         });
       }
-      const b = body();
+      const rawText = req.postData()?.trim() ?? "";
+      let b: Record<string, unknown> = {};
+      if (rawText.length > 0) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          return json(400, {
+            error: {
+              code: "INVALID_ARGUMENT",
+              message: "invalid request body",
+              request_id: "req_test",
+            },
+          });
+        }
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return json(400, {
+            error: {
+              code: "INVALID_ARGUMENT",
+              message: "request body must be a JSON object",
+              request_id: "req_test",
+            },
+          });
+        }
+        b = parsed as Record<string, unknown>;
+        for (const [k, v] of Object.entries(b)) {
+          if (v === null) {
+            return json(400, {
+              error: {
+                code: "INVALID_ARGUMENT",
+                message: `${k} must not be null`,
+                details: { field: k },
+                request_id: "req_test",
+              },
+            });
+          }
+        }
+      }
       const badArg = (field: string) =>
         json(400, {
           error: {
@@ -1500,6 +1537,9 @@ export async function mockModelGateway(
       ) {
         return badArg("filter");
       }
+      if (protoF.present && !["chat", "responses", "anthropic"].includes(protoF.value)) {
+        return badArg("protocol");
+      }
       const drainOnly = Boolean(b.drain_only);
       const hasFilter =
         memberF.present || acctF.present || provF.present || modelF.present || protoF.present;
@@ -1524,6 +1564,7 @@ export async function mockModelGateway(
       const provFilter = provF.value;
       const modelFilter = modelF.value;
       const protoFilter = protoF.value;
+      let matchedTargets = 0;
       let cleared = 0;
       let clearedSunk = 0;
       if (!drainOnly) {
@@ -1531,9 +1572,19 @@ export async function mockModelGateway(
           if (memberFilter && mem.id !== memberFilter) continue;
           if (provFilter && mem.provider_id !== provFilter) continue;
           if (modelFilter && mem.backend_model !== modelFilter) continue;
-          if (protoFilter && mem.protocol !== protoFilter) continue;
+          const prov = state.providers.find((p) => p.id === mem.provider_id);
+          if (!prov) continue;
+          const isBackendExt =
+            prov.provider_kind === "external_connector" && prov.conversion === "backend";
+          if (protoFilter && !isBackendExt && mem.protocol !== protoFilter) continue;
+          if (prov.provider_kind === "external_connector") {
+            if (acctFilter) continue;
+            matchedTargets += 1;
+            continue;
+          }
           for (const a of state.accounts[mem.provider_id] ?? []) {
             if (acctFilter && a.id !== acctFilter) continue;
+            matchedTargets += 1;
             const cd = state.routeCooldowns[a.id];
             if (cd) {
               cleared += 1;
@@ -1541,6 +1592,9 @@ export async function mockModelGateway(
               delete state.routeCooldowns[a.id];
             }
           }
+        }
+        if (hasFilter && matchedTargets === 0) {
+          return notFound();
         }
       }
       return json(200, {

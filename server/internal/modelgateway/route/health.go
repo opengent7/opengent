@@ -78,6 +78,9 @@ type ResetTarget struct {
 	Protocol          wire.Protocol
 	ExternalConnector bool
 	Conversion        string
+	// ProtocolExplicit 为 true 表示调用方显式按 protocol 筛选；对 conversion=backend 外部连接仅清理该单一协议的协议级冷却，
+	// 绝不展开清除同连接其他协议的 403 冷却，也不误清整账户冷却或沉底状态（D-125）。
+	ProtocolExplicit bool
 }
 
 // Who 返回该重置目标在路由状态中的账户键。
@@ -342,6 +345,13 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 			}
 			for _, t := range targets {
 				who := t.Who()
+				// 对 conversion=backend 外部连接按协议显式重置时，只清除所选单一协议的协议级冷却。
+				if t.ExternalConnector && t.Conversion == "backend" && t.ProtocolExplicit {
+					if t.Protocol != "" {
+						deleteKey(scopedKey(who, t.Protocol))
+					}
+					continue
+				}
 				deleteKey(who)
 				if t.BackendModel != "" {
 					deleteKey(modelKey(who, t.BackendModel))
@@ -363,6 +373,9 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 		s.sunk.mu.Lock()
 		if s.sunk.m != nil {
 			for _, t := range targets {
+				if t.ExternalConnector && t.Conversion == "backend" && t.ProtocolExplicit {
+					continue
+				}
 				who := t.Who()
 				if _, ok := s.sunk.m[who]; ok {
 					delete(s.sunk.m, who)
@@ -375,6 +388,9 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 		s.slowRuns.mu.Lock()
 		if s.slowRuns.m != nil {
 			for _, t := range targets {
+				if t.ExternalConnector && t.Conversion == "backend" && t.ProtocolExplicit {
+					continue
+				}
 				if t.BackendModel == "" {
 					continue
 				}

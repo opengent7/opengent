@@ -377,4 +377,66 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
   });
+
+  it("clears draft API key when moving from manual same-origin URL into a preset, switching plans, or clearing preset (P2-1)", async () => {
+    const user = userEvent.setup();
+    setup();
+    const picker = await screen.findByTestId("provider-preset-picker");
+
+    // Enter manual Volcengine Pay-as-you-go URL (same origin as Coding Plan!) and a dummy key
+    const baseUrlInput = screen.getByLabelText("Base URL");
+    await user.type(baseUrlInput, "https://ark.cn-beijing.volces.com/api/v3");
+    const keyInput = screen.getByLabelText("API Key 1");
+    await user.type(keyInput, "sk-manual-same-origin");
+    expect(keyInput).toHaveValue("sk-manual-same-origin");
+
+    // Switching from manual config into Volcengine Coding Plan must clear the manual key even on the same origin
+    await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
+    expect(keyInput).toHaveValue("");
+
+    // Entering a Coding Plan key and switching to Pay as you go must clear the key
+    await user.type(keyInput, "sk-coding-plan-key");
+    expect(keyInput).toHaveValue("sk-coding-plan-key");
+    await user.click(within(picker).getByRole("button", { name: "Pay as you go" }));
+    expect(keyInput).toHaveValue("");
+
+    // Entering a Pay-as-you-go key and exiting the preset via "取消预设" must also clear the key
+    await user.type(keyInput, "sk-payg-key");
+    expect(keyInput).toHaveValue("sk-payg-key");
+    await user.click(within(picker).getByRole("button", { name: "取消预设" }));
+    expect(keyInput).toHaveValue("");
+  });
+
+  it("preserves the discovering protocol (chat) on saved models even after switching to Anthropic tab (P2-4)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockResolvedValue({
+      items: [{ id: "openai/gpt-5" }],
+      truncated: false,
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    const { create } = setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+
+    const modelChip = await screen.findByRole("button", { name: /openai\/gpt-5/ });
+    await user.click(modelChip);
+
+    // Switch tab from Chat to Anthropic BEFORE saving
+    await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        models: [
+          expect.objectContaining({
+            backend_model: "openai/gpt-5",
+            protocols: ["chat"],
+          }),
+        ],
+      }),
+    });
+  });
 });

@@ -394,7 +394,11 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                           ...(member.member_id ? { member_id: member.member_id } : {}),
                           provider_id: member.provider_id,
                           backend_model: member.backend_model,
-                          protocol: member.protocol,
+                          // For external connectors with a stable member_id, omit `protocol` on whole-member reset so
+                          // conversion=backend clears every protocol cooldown on that member rather than only one.
+                          ...(member.provider_kind !== "external_connector" || !member.member_id
+                            ? { protocol: member.protocol }
+                            : {}),
                         })
                       }
                     >
@@ -438,15 +442,23 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                           elapsedSec={elapsedSec}
                           gatewayReachable={data.gateway_reachable}
                           resetPending={resetMutation.isPending}
-                          onReset={() =>
+                          onReset={() => {
+                            const explicitProto =
+                              member.provider_kind === "external_connector"
+                                ? ac.cooldown?.scope === "protocol" && ac.cooldown.protocol
+                                  ? ac.cooldown.protocol
+                                  : !member.member_id
+                                    ? member.protocol
+                                    : undefined
+                                : member.protocol;
                             triggerReset({
                               ...(member.member_id ? { member_id: member.member_id } : {}),
                               provider_id: member.provider_id,
                               backend_model: member.backend_model,
-                              protocol: member.protocol,
+                              ...(explicitProto ? { protocol: explicitProto } : {}),
                               ...(ac.account_id ? { account_id: ac.account_id } : {}),
-                            })
-                          }
+                            });
+                          }}
                         />
                       ))}
                     </TableBody>

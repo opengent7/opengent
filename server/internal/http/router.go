@@ -2,10 +2,13 @@
 package http
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -123,7 +126,7 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 			clearResponseHeaders(c.Writer.Header())
 			writeError(c, logger, errs.From(err))
 		}
-	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, opts.IdempotencyFingerprintKey, logger, ops, writeError))
+	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, opts.IdempotencyFingerprintKey, logger, ops, writeError), rejectExplicitNullJSON(ops, "ResetModelRouteGroupCooldown", logger, writeError))
 	strict := gen.NewStrictHandlerWithOptions(api, nil, gen.StrictGinServerOptions{
 		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
 			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
@@ -153,6 +156,69 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 		r.URL.RawPath = ""
 		engine.ServeHTTP(w, r)
 	}), nil
+}
+
+// rejectExplicitNullJSON 在 HTTP 绑定边界拒绝指定操作的显式 JSON null（包括顶层 null 与任意值为 null 的字段），
+// 防止 Go 指针字段将 {"member_id": null} 或顶层 null 静默解码为空筛选并扩大副作用范围（D-125）。
+// 仍允许省略正文（空体）或空对象 {}。
+func rejectExplicitNullJSON(
+	ops map[string]operation,
+	opName string,
+	logger *slog.Logger,
+	writeError func(*gin.Context, *slog.Logger, *errs.Error),
+) gin.HandlerFunc {
+	op, ok := ops[opName]
+	if !ok {
+		return func(c *gin.Context) { c.Next() }
+	}
+	return func(c *gin.Context) {
+		if c.Request.Method+" "+c.FullPath() != op.route {
+			c.Next()
+			return
+		}
+		if c.Request.Body == nil {
+			c.Next()
+			return
+		}
+		raw, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+				writeError(c, logger, payloadTooLarge(tooLarge.Limit))
+				c.Abort()
+				return
+			}
+			writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err))
+			c.Abort()
+			return
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
+			c.Request.Body = io.NopCloser(bytes.NewReader(nil))
+			c.Next()
+			return
+		}
+		if trimmed[0] != '{' {
+			writeError(c, logger, errs.New(errs.CodeInvalidArgument, "request body must be a JSON object"))
+			c.Abort()
+			return
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &fields); err != nil {
+			writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err))
+			c.Abort()
+			return
+		}
+		for k, v := range fields {
+			if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+				writeError(c, logger, errs.New(errs.CodeInvalidArgument, k+" must not be null").
+					WithDetails(map[string]any{"field": k}))
+				c.Abort()
+				return
+			}
+		}
+		c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+		c.Next()
+	}
 }
 
 // writeLocalizedError 输出统一错误响应。message 按 Accept-Language 本地化（错误码不翻译，AGENTS.md §5）；

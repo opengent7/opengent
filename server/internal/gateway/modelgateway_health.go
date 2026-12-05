@@ -94,6 +94,7 @@ type RouteResetCooldownTarget struct {
 	Protocol          string `json:"protocol"`
 	ExternalConnector bool   `json:"external_connector,omitempty"`
 	Conversion        string `json:"conversion,omitempty"`
+	ProtocolExplicit  bool   `json:"protocol_explicit,omitempty"`
 }
 
 // RouteResetCooldownRequest 是 RouteResetCooldownPath 的内部请求体。
@@ -256,6 +257,7 @@ func (p *CredentialProxy) serveRouteResetCooldown(w http.ResponseWriter, r *http
 			Protocol:          proto,
 			ExternalConnector: t.ExternalConnector,
 			Conversion:        t.Conversion,
+			ProtocolExplicit:  t.ProtocolExplicit,
 		}
 	}
 
