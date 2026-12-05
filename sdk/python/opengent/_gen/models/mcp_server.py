@@ -24,7 +24,7 @@ from ..models.mcp_server_status import McpServerStatus
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-  from ..models.mcp_remote import McpRemote
+  from ..models.mcp_server_remote import McpServerRemote
   from ..models.mcp_stdio import McpStdio
 
 
@@ -53,7 +53,7 @@ class McpServer:
             updated_at (datetime.datetime):
             project_id (Union[Unset, str]):
             stdio (Union[Unset, McpStdio]):
-            remote (Union[Unset, McpRemote]):
+            remote (Union[Unset, McpServerRemote]):
             uncovered_domains (Union[Unset, list[str]]): 远程 MCP 需要但尚未放行的域名（新建、修改与详情中返回，界面据此提示管理员确认，见 `allowMcpServerEgress`）
      """
 
@@ -71,7 +71,7 @@ class McpServer:
     updated_at: datetime.datetime
     project_id: Union[Unset, str] = UNSET
     stdio: Union[Unset, 'McpStdio'] = UNSET
-    remote: Union[Unset, 'McpRemote'] = UNSET
+    remote: Union[Unset, 'McpServerRemote'] = UNSET
     uncovered_domains: Union[Unset, list[str]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -80,7 +80,7 @@ class McpServer:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.mcp_remote import McpRemote
+        from ..models.mcp_server_remote import McpServerRemote
         from ..models.mcp_stdio import McpStdio
         id = self.id
 
@@ -159,7 +159,7 @@ class McpServer:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.mcp_remote import McpRemote
+        from ..models.mcp_server_remote import McpServerRemote
         from ..models.mcp_stdio import McpStdio
         d = dict(src_dict)
         id = d.pop("id")
@@ -225,11 +225,11 @@ class McpServer:
 
 
         _remote = d.pop("remote", UNSET)
-        remote: Union[Unset, McpRemote]
+        remote: Union[Unset, McpServerRemote]
         if isinstance(_remote,  Unset):
             remote = UNSET
         else:
-            remote = McpRemote.from_dict(_remote)
+            remote = McpServerRemote.from_dict(_remote)
 
 
 

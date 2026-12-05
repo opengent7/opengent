@@ -1620,39 +1620,6 @@ func (e DetectModelGatewayProtocolsRequestBaseApi) Valid() bool {
 	}
 }
 
-// Defines values for DirectMcpRemoteDeliveryMode.
-const (
-	DirectMcpRemoteDeliveryModeDirect DirectMcpRemoteDeliveryMode = "direct"
-)
-
-// Valid indicates whether the value is a known member of the DirectMcpRemoteDeliveryMode enum.
-func (e DirectMcpRemoteDeliveryMode) Valid() bool {
-	switch e {
-	case DirectMcpRemoteDeliveryModeDirect:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for DirectMcpRemoteTransport.
-const (
-	DirectMcpRemoteTransportSse            DirectMcpRemoteTransport = "sse"
-	DirectMcpRemoteTransportStreamableHttp DirectMcpRemoteTransport = "streamable_http"
-)
-
-// Valid indicates whether the value is a known member of the DirectMcpRemoteTransport enum.
-func (e DirectMcpRemoteTransport) Valid() bool {
-	switch e {
-	case DirectMcpRemoteTransportSse:
-		return true
-	case DirectMcpRemoteTransportStreamableHttp:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for EffectiveLifecyclePolicySources.
 const (
 	EffectiveLifecyclePolicySourcesInstance      EffectiveLifecyclePolicySources = "instance"
@@ -2975,16 +2942,13 @@ func (e McpProxyRequestTransport) Valid() bool {
 
 // Defines values for McpRemoteDeliveryMode.
 const (
-	McpRemoteDeliveryModeDirect  McpRemoteDeliveryMode = "direct"
-	McpRemoteDeliveryModeGateway McpRemoteDeliveryMode = "gateway"
+	McpRemoteDeliveryModeDirect McpRemoteDeliveryMode = "direct"
 )
 
 // Valid indicates whether the value is a known member of the McpRemoteDeliveryMode enum.
 func (e McpRemoteDeliveryMode) Valid() bool {
 	switch e {
 	case McpRemoteDeliveryModeDirect:
-		return true
-	case McpRemoteDeliveryModeGateway:
 		return true
 	default:
 		return false
@@ -3081,6 +3045,42 @@ func (e McpServerStatus) Valid() bool {
 	case McpServerStatusBlocked:
 		return true
 	case McpServerStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerRemoteDeliveryMode.
+const (
+	McpServerRemoteDeliveryModeDirect  McpServerRemoteDeliveryMode = "direct"
+	McpServerRemoteDeliveryModeGateway McpServerRemoteDeliveryMode = "gateway"
+)
+
+// Valid indicates whether the value is a known member of the McpServerRemoteDeliveryMode enum.
+func (e McpServerRemoteDeliveryMode) Valid() bool {
+	switch e {
+	case McpServerRemoteDeliveryModeDirect:
+		return true
+	case McpServerRemoteDeliveryModeGateway:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerRemoteTransport.
+const (
+	McpServerRemoteTransportSse            McpServerRemoteTransport = "sse"
+	McpServerRemoteTransportStreamableHttp McpServerRemoteTransport = "streamable_http"
+)
+
+// Valid indicates whether the value is a known member of the McpServerRemoteTransport enum.
+func (e McpServerRemoteTransport) Valid() bool {
+	switch e {
+	case McpServerRemoteTransportSse:
+		return true
+	case McpServerRemoteTransportStreamableHttp:
 		return true
 	default:
 		return false
@@ -8484,6 +8484,27 @@ func (e UpdateGatewayMcpServerRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateMcpServerConfigRequestStatus.
+const (
+	UpdateMcpServerConfigRequestStatusActive   UpdateMcpServerConfigRequestStatus = "active"
+	UpdateMcpServerConfigRequestStatusBlocked  UpdateMcpServerConfigRequestStatus = "blocked"
+	UpdateMcpServerConfigRequestStatusDisabled UpdateMcpServerConfigRequestStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the UpdateMcpServerConfigRequestStatus enum.
+func (e UpdateMcpServerConfigRequestStatus) Valid() bool {
+	switch e {
+	case UpdateMcpServerConfigRequestStatusActive:
+		return true
+	case UpdateMcpServerConfigRequestStatusBlocked:
+		return true
+	case UpdateMcpServerConfigRequestStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateMcpServerRequestStatus.
 const (
 	UpdateMcpServerRequestStatusActive   UpdateMcpServerRequestStatus = "active"
@@ -10660,7 +10681,7 @@ type CreateMcpServerRequest struct {
 	Mode      *CapabilityMode             `json:"mode,omitempty"`
 	Name      string                      `json:"name"`
 	ProjectId *string                     `json:"project_id,omitempty"`
-	Remote    *DirectMcpRemote            `json:"remote,omitempty"`
+	Remote    *McpRemote                  `json:"remote,omitempty"`
 	Scope     CreateMcpServerRequestScope `json:"scope"`
 	Stdio     *McpStdio                   `json:"stdio,omitempty"`
 }
@@ -11596,25 +11617,6 @@ type DetectModelGatewayProtocolsResponse struct {
 	ModelMatrix *[]ModelProtocolProbeRow `json:"model_matrix,omitempty"`
 	Results     []ProtocolProbeResult    `json:"results"`
 }
-
-// DirectMcpRemote defines model for DirectMcpRemote.
-type DirectMcpRemote struct {
-	// DeliveryMode 旧写入口（`/mcp-servers`）仅接受省略或显式 `direct`：创建时省略表示 `direct`；
-	// 更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
-	// 创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
-	DeliveryMode *DirectMcpRemoteDeliveryMode `json:"delivery_mode,omitempty"`
-	Headers      *[]SecretValueRef            `json:"headers,omitempty"`
-	Transport    DirectMcpRemoteTransport     `json:"transport"`
-	Url          string                       `json:"url"`
-}
-
-// DirectMcpRemoteDeliveryMode 旧写入口（`/mcp-servers`）仅接受省略或显式 `direct`：创建时省略表示 `direct`；
-// 更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
-// 创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
-type DirectMcpRemoteDeliveryMode string
-
-// DirectMcpRemoteTransport defines model for DirectMcpRemote.Transport.
-type DirectMcpRemoteTransport string
 
 // EffectiveLifecyclePolicy defines model for EffectiveLifecyclePolicy.
 type EffectiveLifecyclePolicy struct {
@@ -13100,16 +13102,18 @@ type McpProxyRequestList struct {
 
 // McpRemote defines model for McpRemote.
 type McpRemote struct {
-	// DeliveryMode 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-	// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+	// DeliveryMode `/mcp-servers` 写入口仅接受省略或显式 `direct`（保持 v0.1.12 Go/Python SDK `McpRemote` 源码兼容）：
+	// 创建时省略表示 `direct`；更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+	// 创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
 	DeliveryMode *McpRemoteDeliveryMode `json:"delivery_mode,omitempty"`
 	Headers      *[]SecretValueRef      `json:"headers,omitempty"`
 	Transport    McpRemoteTransport     `json:"transport"`
 	Url          string                 `json:"url"`
 }
 
-// McpRemoteDeliveryMode 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+// McpRemoteDeliveryMode `/mcp-servers` 写入口仅接受省略或显式 `direct`（保持 v0.1.12 Go/Python SDK `McpRemote` 源码兼容）：
+// 创建时省略表示 `direct`；更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+// 创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
 type McpRemoteDeliveryMode string
 
 // McpRemoteTransport defines model for McpRemote.Transport.
@@ -13117,20 +13121,20 @@ type McpRemoteTransport string
 
 // McpServer defines model for McpServer.
 type McpServer struct {
-	ApplicableAgents []AgentKind     `json:"applicable_agents"`
-	ConfigVersion    int             `json:"config_version"`
-	CreatedAt        time.Time       `json:"created_at"`
-	CreatedBy        string          `json:"created_by"`
-	Description      string          `json:"description"`
-	Id               string          `json:"id"`
-	Kind             McpServerKind   `json:"kind"`
-	Mode             McpServerMode   `json:"mode"`
-	Name             string          `json:"name"`
-	ProjectId        *string         `json:"project_id,omitempty"`
-	Remote           *McpRemote      `json:"remote,omitempty"`
-	Scope            McpServerScope  `json:"scope"`
-	Status           McpServerStatus `json:"status"`
-	Stdio            *McpStdio       `json:"stdio,omitempty"`
+	ApplicableAgents []AgentKind      `json:"applicable_agents"`
+	ConfigVersion    int              `json:"config_version"`
+	CreatedAt        time.Time        `json:"created_at"`
+	CreatedBy        string           `json:"created_by"`
+	Description      string           `json:"description"`
+	Id               string           `json:"id"`
+	Kind             McpServerKind    `json:"kind"`
+	Mode             McpServerMode    `json:"mode"`
+	Name             string           `json:"name"`
+	ProjectId        *string          `json:"project_id,omitempty"`
+	Remote           *McpServerRemote `json:"remote,omitempty"`
+	Scope            McpServerScope   `json:"scope"`
+	Status           McpServerStatus  `json:"status"`
+	Stdio            *McpStdio        `json:"stdio,omitempty"`
 
 	// UncoveredDomains 远程 MCP 需要但尚未放行的域名（新建、修改与详情中返回，界面据此提示管理员确认，见 `allowMcpServerEgress`）
 	UncoveredDomains *[]string `json:"uncovered_domains,omitempty"`
@@ -13153,6 +13157,23 @@ type McpServerStatus string
 type McpServerList struct {
 	Items []McpServer `json:"items"`
 }
+
+// McpServerRemote defines model for McpServerRemote.
+type McpServerRemote struct {
+	// DeliveryMode 远程 MCP 当前持久化的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+	// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+	DeliveryMode *McpServerRemoteDeliveryMode `json:"delivery_mode,omitempty"`
+	Headers      *[]SecretValueRef            `json:"headers,omitempty"`
+	Transport    McpServerRemoteTransport     `json:"transport"`
+	Url          string                       `json:"url"`
+}
+
+// McpServerRemoteDeliveryMode 远程 MCP 当前持久化的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+type McpServerRemoteDeliveryMode string
+
+// McpServerRemoteTransport defines model for McpServerRemote.Transport.
+type McpServerRemoteTransport string
 
 // McpServerTestResult 远程 MCP Server 连通性测试结果（仅包含结果分类、HTTP 状态码与耗时，不含上游正文、地址或凭据）。
 type McpServerTestResult struct {
@@ -17851,14 +17872,29 @@ type UpdateInstanceRequest struct {
 	Name string `json:"name"`
 }
 
+// UpdateMcpServerConfigRequest defines model for UpdateMcpServerConfigRequest.
+type UpdateMcpServerConfigRequest struct {
+	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
+	Description      *string      `json:"description,omitempty"`
+
+	// ExpectedConfigVersion 必填乐观锁版本号：必须在事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。
+	ExpectedConfigVersion int32                               `json:"expected_config_version"`
+	Remote                *McpRemote                          `json:"remote,omitempty"`
+	Status                *UpdateMcpServerConfigRequestStatus `json:"status,omitempty"`
+	Stdio                 *McpStdio                           `json:"stdio,omitempty"`
+}
+
+// UpdateMcpServerConfigRequestStatus defines model for UpdateMcpServerConfigRequest.Status.
+type UpdateMcpServerConfigRequestStatus string
+
 // UpdateMcpServerRequest defines model for UpdateMcpServerRequest.
 type UpdateMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 	Description      *string      `json:"description,omitempty"`
 
-	// ExpectedConfigVersion 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
+	// ExpectedConfigVersion 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
 	ExpectedConfigVersion *int32                        `json:"expected_config_version,omitempty"`
-	Remote                *DirectMcpRemote              `json:"remote,omitempty"`
+	Remote                *McpRemote                    `json:"remote,omitempty"`
 	Status                *UpdateMcpServerRequestStatus `json:"status,omitempty"`
 	Stdio                 *McpStdio                     `json:"stdio,omitempty"`
 }
@@ -19639,6 +19675,15 @@ type GetMcpServerParams struct {
 
 // UpdateMcpServerParams defines parameters for UpdateMcpServer.
 type UpdateMcpServerParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateMcpServerConfigParams defines parameters for UpdateMcpServerConfig.
+type UpdateMcpServerConfigParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -21735,6 +21780,9 @@ type CreateMcpServerJSONRequestBody = CreateMcpServerRequest
 
 // UpdateMcpServerJSONRequestBody defines body for UpdateMcpServer for application/json ContentType.
 type UpdateMcpServerJSONRequestBody = UpdateMcpServerRequest
+
+// UpdateMcpServerConfigJSONRequestBody defines body for UpdateMcpServerConfig for application/json ContentType.
+type UpdateMcpServerConfigJSONRequestBody = UpdateMcpServerConfigRequest
 
 // AllowMcpServerEgressJSONRequestBody defines body for AllowMcpServerEgress for application/json ContentType.
 type AllowMcpServerEgressJSONRequestBody = AllowCapabilityEgressRequest
@@ -24263,6 +24311,28 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /mcp-servers/{mcp_server} (the `UpdateMcpServer` operationId).
 	UpdateMcpServer(ctx context.Context, mcpServer string, params *UpdateMcpServerParams, body UpdateMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateMcpServerConfigWithBody 按配置版本乐观锁修改 MCP Server 配置
+	//
+	// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+	// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
+	UpdateMcpServerConfigWithBody(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateMcpServerConfig 按配置版本乐观锁修改 MCP Server 配置
+	//
+	// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+	// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
+	UpdateMcpServerConfig(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetMcpServerEgress MCP Server需要的出站域名
 	//
@@ -31794,6 +31864,48 @@ func (c *Client) UpdateMcpServerWithBody(ctx context.Context, mcpServer string, 
 // Corresponds with PATCH /mcp-servers/{mcp_server} (the `UpdateMcpServer` operationId).
 func (c *Client) UpdateMcpServer(ctx context.Context, mcpServer string, params *UpdateMcpServerParams, body UpdateMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateMcpServerRequest(c.Server, mcpServer, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateMcpServerConfigWithBody 按配置版本乐观锁修改 MCP Server 配置
+//
+// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
+func (c *Client) UpdateMcpServerConfigWithBody(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateMcpServerConfigRequestWithBody(c.Server, mcpServer, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateMcpServerConfig 按配置版本乐观锁修改 MCP Server 配置
+//
+// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
+func (c *Client) UpdateMcpServerConfig(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateMcpServerConfigRequest(c.Server, mcpServer, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -47486,6 +47598,77 @@ func NewUpdateMcpServerRequestWithBody(server string, mcpServer string, params *
 	}
 
 	operationPath := fmt.Sprintf("/mcp-servers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateMcpServerConfigRequest calls the generic UpdateMcpServerConfig builder with application/json body
+func NewUpdateMcpServerConfigRequest(server string, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateMcpServerConfigRequestWithBody(server, mcpServer, params, "application/json", bodyReader)
+}
+
+// NewUpdateMcpServerConfigRequestWithBody constructs an http.Request for the UpdateMcpServerConfig method, with any body, and a specified content type
+func NewUpdateMcpServerConfigRequestWithBody(server string, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "mcp_server", mcpServer, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/mcp-servers/%s/config", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -64844,6 +65027,28 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /mcp-servers/{mcp_server} (the `UpdateMcpServer` operationId).
 	UpdateMcpServerWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerParams, body UpdateMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMcpServerResp, error)
 
+	// UpdateMcpServerConfigWithBodyWithResponse 按配置版本乐观锁修改 MCP Server 配置
+	//
+	// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+	// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
+	UpdateMcpServerConfigWithBodyWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateMcpServerConfigResp, error)
+
+	// UpdateMcpServerConfigWithResponse 按配置版本乐观锁修改 MCP Server 配置
+	//
+	// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+	// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
+	UpdateMcpServerConfigWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMcpServerConfigResp, error)
+
 	// GetMcpServerEgressWithResponse MCP Server需要的出站域名
 	//
 	// MCP Server访问的远程域名及其在出站白名单中的状态（需求文档 §9.8"密钥与网络"、§8.6.7）。`status`：`allowed` 已被白名单（租户规则、预设或本项目规则）放行；`pending` 项目的放行申请等待租户管理员审批；`missing` 尚未放行；
@@ -78428,6 +78633,82 @@ func (r UpdateMcpServerResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateMcpServerResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateMcpServerConfigResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *McpServer
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateMcpServerConfigResp) GetJSON200() *McpServer {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateMcpServerConfigResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateMcpServerConfigResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateMcpServerConfigResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateMcpServerConfigResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateMcpServerConfigResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateMcpServerConfigResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateMcpServerConfigResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateMcpServerConfigResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateMcpServerConfigResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -98540,6 +98821,40 @@ func (c *ClientWithResponses) UpdateMcpServerWithResponse(ctx context.Context, m
 	return ParseUpdateMcpServerResp(rsp)
 }
 
+// UpdateMcpServerConfigWithBodyWithResponse 按配置版本乐观锁修改 MCP Server 配置
+//
+// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
+func (c *ClientWithResponses) UpdateMcpServerConfigWithBodyWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateMcpServerConfigResp, error) {
+	rsp, err := c.UpdateMcpServerConfigWithBody(ctx, mcpServer, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateMcpServerConfigResp(rsp)
+}
+
+// UpdateMcpServerConfigWithResponse 按配置版本乐观锁修改 MCP Server 配置
+//
+// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
+func (c *ClientWithResponses) UpdateMcpServerConfigWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMcpServerConfigResp, error) {
+	rsp, err := c.UpdateMcpServerConfig(ctx, mcpServer, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateMcpServerConfigResp(rsp)
+}
+
 // GetMcpServerEgressWithResponse MCP Server需要的出站域名
 //
 // MCP Server访问的远程域名及其在出站白名单中的状态（需求文档 §9.8"密钥与网络"、§8.6.7）。`status`：`allowed` 已被白名单（租户规则、预设或本项目规则）放行；`pending` 项目的放行申请等待租户管理员审批；`missing` 尚未放行；
@@ -111942,6 +112257,67 @@ func ParseUpdateMcpServerResp(rsp *http.Response) (*UpdateMcpServerResp, error) 
 	}
 
 	response := &UpdateMcpServerResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest McpServer
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateMcpServerConfigResp parses an HTTP response from a UpdateMcpServerConfigWithResponse call
+func ParseUpdateMcpServerConfigResp(rsp *http.Response) (*UpdateMcpServerConfigResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateMcpServerConfigResp{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

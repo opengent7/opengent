@@ -22,7 +22,6 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
-	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,8 +88,10 @@ type MCPUpstream struct {
 	MCPServerName string
 	ConfigVersion int32
 	Transport     string
-	BaseURL       *url.URL
-	Headers       []MCPHeader
+	// Authorized 标记该实例经完整可见性与启用态校验有权访问此 MCP（不解密密钥）；提前拒绝路径仅在 Authorized=true 时在 Allow 头反映传输专属方法，防跨项目元数据披露。
+	Authorized bool
+	BaseURL    *url.URL
+	Headers    []MCPHeader
 }
 
 // MCPProxyEvent 是远程 MCP Gateway 代理单次请求的元数据审计记录（D-126，不含正文、工具参数、URL 或请求头值）。
@@ -461,7 +462,7 @@ func (p *CredentialProxy) rejectMCPDisallowedMethod(w http.ResponseWriter, r *ht
 	defer lookupCancel()
 	up, hasResolver, err := p.resolveMCPAttributionForRejection(lookupCtx, instanceID, serial, mcpID)
 	allowHdr := "GET, POST, DELETE"
-	if err == nil && up.Transport != "" {
+	if err == nil && up.Authorized && up.Transport != "" {
 		if _, hdr := domain.MCPProxyMethodAllowed(up.Transport, false, r.Method); hdr != "" {
 			allowHdr = hdr
 		}
@@ -553,18 +554,27 @@ func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, inst
 		if up.Transport != "sse" {
 			return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
 		}
-		rest := strings.TrimPrefix(subPath, mcpSSEEndpointPrefix)
-		sig, epPath, _ := strings.Cut(rest, "/")
-		if sig == "" || !safeSubSegments(epPath) {
+		// 从原始转义路径（EscapedPath）提取 sig 与目标路径，保留 %3A 与连续斜杠 //，与 rewriteSSEEndpointURL 签名输入严格一致（D-126）。
+		escSub := strings.TrimPrefix(escapedAfter, "/")
+		if !strings.HasPrefix(escSub, mcpSSEEndpointPrefix) {
 			return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
 		}
-		cleanPath := "/" + epPath
-		if !p.verifySSEEndpoint(instanceID, mcpID, canonicalOrigin(up.BaseURL), up.ConfigVersion, cleanPath, r.URL.RawQuery, sig) {
+		escRest := strings.TrimPrefix(escSub, mcpSSEEndpointPrefix)
+		sig, escEpPath, _ := strings.Cut(escRest, "/")
+		rawEscaped := "/" + escEpPath
+		if sig == "" || !safeEscapedSubPath(rawEscaped) {
+			return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
+		}
+		decodedPath, err := url.PathUnescape(rawEscaped)
+		if err != nil || !safeSubSegments(strings.TrimPrefix(decodedPath, "/")) {
+			return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
+		}
+		if !p.verifySSEEndpoint(instanceID, mcpID, canonicalOrigin(up.BaseURL), up.ConfigVersion, rawEscaped, r.URL.RawQuery, sig) {
 			return nil, http.StatusForbidden, domain.MCPProxyErrorDenied, false
 		}
 		u := *up.BaseURL
-		u.Path = cleanPath
-		u.RawPath = ""
+		u.Path = decodedPath
+		u.RawPath = rawEscaped
 		u.RawQuery = r.URL.RawQuery
 		u.Fragment = ""
 		return &u, 0, "", true
@@ -797,9 +807,10 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 	}
 	ct := resp.Header.Get("Content-Type")
 	eventStream := isEventStream(ct)
-	// SSE 事件流不会主动结束：收到响应头后直接关闭即可；普通响应限量丢弃正文以复用连接，不解析、不回显。
+	// SSE 事件流不会主动结束：收到响应头后直接关闭即可；普通响应限量丢弃正文以复用连接，但不吞正文截断或读取超时错误（D-126）。
+	var bodyReadErr error
 	if !eventStream {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_, bodyReadErr = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	}
 	_ = resp.Body.Close()
 	switch {
@@ -812,6 +823,12 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 		}
 		if !isJSONMediaType(ct) && !eventStream {
 			return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
+		}
+		if !eventStream && bodyReadErr != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) || classifyMCPTransportError(bodyReadErr) == domain.MCPProxyErrorTimeout {
+				return done(domain.MCPProxyErrorTimeout, resp.StatusCode)
+			}
+			return done(domain.MCPProxyErrorUpstreamUnreachable, resp.StatusCode)
 		}
 		return done("", resp.StatusCode)
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
@@ -876,8 +893,8 @@ func sameOrigin(a, b *url.URL) bool {
 }
 
 // rewriteSSEEndpointURL 校验并改写 SSE `event: endpoint` 的目标地址：只允许与 baseURL 同源、不含用户凭据、无路径穿越的地址，
-// 并绑定 HMAC 签名到 `/mcp/{mcpID}/__ep/{sig}{cleanPath}[?{query}]`，阻断跨源 SSRF 劫持与任意路径探测。
-func rewriteSSEEndpointURL(rawData string, baseURL *url.URL, instanceID, mcpID string, sign func(instanceID, mcpID, cleanPath, rawQuery string) string) (string, error) {
+// 并对保留原始转义与连续斜杠的路径计算 HMAC 签名 `/mcp/{mcpID}/__ep/{sig}{rawEscaped}[?{query}]`，阻断跨源 SSRF 劫持与任意路径探测。
+func rewriteSSEEndpointURL(rawData string, baseURL *url.URL, instanceID, mcpID string, sign func(instanceID, mcpID, rawEscaped, rawQuery string) string) (string, error) {
 	trimmed := strings.TrimSpace(rawData)
 	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00\\") {
 		return "", errCrossOriginMCPEndpoint
@@ -893,21 +910,35 @@ func rewriteSSEEndpointURL(rawData string, baseURL *url.URL, instanceID, mcpID s
 	if resolved.User != nil || resolved.Fragment != "" || !sameOrigin(baseURL, resolved) {
 		return "", errCrossOriginMCPEndpoint
 	}
-	cleanPath := resolved.Path
-	if cleanPath == "" {
-		cleanPath = "/"
+	var rawEscaped string
+	switch {
+	case ref.IsAbs() || strings.HasPrefix(ref.EscapedPath(), "/"):
+		rawEscaped = ref.EscapedPath()
+		if rawEscaped == "" {
+			rawEscaped = "/"
+		}
+	case ref.EscapedPath() == "":
+		rawEscaped = baseURL.EscapedPath()
+		if rawEscaped == "" {
+			rawEscaped = "/"
+		}
+	default:
+		baseEsc := baseURL.EscapedPath()
+		baseDir := "/"
+		if idx := strings.LastIndexByte(baseEsc, '/'); idx >= 0 {
+			baseDir = baseEsc[:idx+1]
+		}
+		rawEscaped = baseDir + ref.EscapedPath()
 	}
-	trailingSlash := strings.HasSuffix(cleanPath, "/") && cleanPath != "/"
-	cleanPath = path.Clean(cleanPath)
-	if trailingSlash && cleanPath != "/" {
-		cleanPath += "/"
-	}
-	if !strings.HasPrefix(cleanPath, "/") || !safeSubSegments(strings.TrimPrefix(cleanPath, "/")) {
+	if !strings.HasPrefix(rawEscaped, "/") || !safeEscapedSubPath(rawEscaped) {
 		return "", errCrossOriginMCPEndpoint
 	}
-	sig := sign(instanceID, mcpID, cleanPath, resolved.RawQuery)
-	escapedPath := (&url.URL{Path: cleanPath}).EscapedPath()
-	rewritten := fmt.Sprintf("/mcp/%s/%s%s%s", mcpID, mcpSSEEndpointPrefix, sig, escapedPath)
+	decodedPath, err := url.PathUnescape(rawEscaped)
+	if err != nil || !safeSubSegments(strings.TrimPrefix(decodedPath, "/")) {
+		return "", errCrossOriginMCPEndpoint
+	}
+	sig := sign(instanceID, mcpID, rawEscaped, resolved.RawQuery)
+	rewritten := fmt.Sprintf("/mcp/%s/%s%s%s", mcpID, mcpSSEEndpointPrefix, sig, rawEscaped)
 	if resolved.RawQuery != "" {
 		rewritten += "?" + resolved.RawQuery
 	}

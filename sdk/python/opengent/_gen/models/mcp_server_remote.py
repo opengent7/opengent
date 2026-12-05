@@ -14,8 +14,8 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.direct_mcp_remote_delivery_mode import DirectMcpRemoteDeliveryMode
-from ..models.direct_mcp_remote_transport import DirectMcpRemoteTransport
+from ..models.mcp_server_remote_delivery_mode import McpServerRemoteDeliveryMode
+from ..models.mcp_server_remote_transport import McpServerRemoteTransport
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -25,26 +25,25 @@ if TYPE_CHECKING:
 
 
 
-T = TypeVar("T", bound="DirectMcpRemote")
+T = TypeVar("T", bound="McpServerRemote")
 
 
 
 @_attrs_define
-class DirectMcpRemote:
+class McpServerRemote:
     """ 
         Attributes:
             url (str):
-            transport (DirectMcpRemoteTransport):
-            delivery_mode (Union[Unset, DirectMcpRemoteDeliveryMode]): 旧写入口（`/mcp-servers`）仅接受省略或显式 `direct`：创建时省略表示
-                `direct`；
-                更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
-                创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
+            transport (McpServerRemoteTransport):
+            delivery_mode (Union[Unset, McpServerRemoteDeliveryMode]): 远程 MCP 当前持久化的连接方式（D-126）：`gateway` 经平台 Gateway mTLS
+                代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+                真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
             headers (Union[Unset, list['SecretValueRef']]):
      """
 
     url: str
-    transport: DirectMcpRemoteTransport
-    delivery_mode: Union[Unset, DirectMcpRemoteDeliveryMode] = UNSET
+    transport: McpServerRemoteTransport
+    delivery_mode: Union[Unset, McpServerRemoteDeliveryMode] = UNSET
     headers: Union[Unset, list['SecretValueRef']] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -94,17 +93,17 @@ class DirectMcpRemote:
         d = dict(src_dict)
         url = d.pop("url")
 
-        transport = DirectMcpRemoteTransport(d.pop("transport"))
+        transport = McpServerRemoteTransport(d.pop("transport"))
 
 
 
 
         _delivery_mode = d.pop("delivery_mode", UNSET)
-        delivery_mode: Union[Unset, DirectMcpRemoteDeliveryMode]
+        delivery_mode: Union[Unset, McpServerRemoteDeliveryMode]
         if isinstance(_delivery_mode,  Unset):
             delivery_mode = UNSET
         else:
-            delivery_mode = DirectMcpRemoteDeliveryMode(_delivery_mode)
+            delivery_mode = McpServerRemoteDeliveryMode(_delivery_mode)
 
 
 
@@ -121,7 +120,7 @@ class DirectMcpRemote:
                 headers.append(headers_item)
 
 
-        direct_mcp_remote = cls(
+        mcp_server_remote = cls(
             url=url,
             transport=transport,
             delivery_mode=delivery_mode,
@@ -129,8 +128,8 @@ class DirectMcpRemote:
         )
 
 
-        direct_mcp_remote.additional_properties = d
-        return direct_mcp_remote
+        mcp_server_remote.additional_properties = d
+        return mcp_server_remote
 
     @property
     def additional_keys(self) -> list[str]:

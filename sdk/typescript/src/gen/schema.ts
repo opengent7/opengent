@@ -6011,6 +6011,33 @@ export interface paths {
     patch: operations["updateMcpServer"];
     trace?: never;
   };
+  "/mcp-servers/{mcp_server}/config": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 按配置版本乐观锁修改 MCP Server 配置
+     * @description 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+     *     作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     */
+    patch: operations["updateMcpServerConfig"];
+    trace?: never;
+  };
   "/agent-plugins": {
     parameters: {
       query?: never;
@@ -14743,24 +14770,24 @@ export interface components {
       /** @enum {string} */
       transport: "streamable_http" | "sse";
       /**
-       * @description 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-       *     真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
-       * @enum {string}
-       */
-      delivery_mode?: "direct" | "gateway";
-      headers?: components["schemas"]["SecretValueRef"][];
-    };
-    DirectMcpRemote: {
-      url: string;
-      /** @enum {string} */
-      transport: "streamable_http" | "sse";
-      /**
-       * @description 旧写入口（`/mcp-servers`）仅接受省略或显式 `direct`：创建时省略表示 `direct`；
-       *     更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+       * @description `/mcp-servers` 写入口仅接受省略或显式 `direct`（保持 v0.1.12 Go/Python SDK `McpRemote` 源码兼容）：
+       *     创建时省略表示 `direct`；更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
        *     创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
        * @enum {string}
        */
       delivery_mode?: "direct";
+      headers?: components["schemas"]["SecretValueRef"][];
+    };
+    McpServerRemote: {
+      url: string;
+      /** @enum {string} */
+      transport: "streamable_http" | "sse";
+      /**
+       * @description 远程 MCP 当前持久化的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+       *     真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+       * @enum {string}
+       */
+      delivery_mode?: "direct" | "gateway";
       headers?: components["schemas"]["SecretValueRef"][];
     };
     GatewayMcpRemote: {
@@ -14784,7 +14811,7 @@ export interface components {
       /** @enum {string} */
       kind: "stdio" | "remote";
       stdio?: components["schemas"]["McpStdio"];
-      remote?: components["schemas"]["McpRemote"];
+      remote?: components["schemas"]["McpServerRemote"];
       applicable_agents: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status: "active" | "disabled" | "blocked";
@@ -14871,19 +14898,32 @@ export interface components {
       /** @enum {string} */
       kind: "stdio" | "remote";
       stdio?: components["schemas"]["McpStdio"];
-      remote?: components["schemas"]["DirectMcpRemote"];
+      remote?: components["schemas"]["McpRemote"];
       applicable_agents?: components["schemas"]["AgentKind"][];
       mode?: components["schemas"]["CapabilityMode"];
     };
     UpdateMcpServerRequest: {
       description?: string;
       stdio?: components["schemas"]["McpStdio"];
-      remote?: components["schemas"]["DirectMcpRemote"];
+      remote?: components["schemas"]["McpRemote"];
       /**
        * Format: int32
-       * @description 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
+       * @description 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
        */
       expected_config_version?: number;
+      applicable_agents?: components["schemas"]["AgentKind"][];
+      /** @enum {string} */
+      status?: "active" | "disabled" | "blocked";
+    };
+    UpdateMcpServerConfigRequest: {
+      description?: string;
+      stdio?: components["schemas"]["McpStdio"];
+      remote?: components["schemas"]["McpRemote"];
+      /**
+       * Format: int32
+       * @description 必填乐观锁版本号：必须在事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。
+       */
+      expected_config_version: number;
       applicable_agents?: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status?: "active" | "disabled" | "blocked";
@@ -29394,6 +29434,78 @@ export interface operations {
            *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *       "created_at": "2026-10-13T08:00:00Z",
            *       "updated_at": "2026-10-13T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["McpServer"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  updateMcpServerConfig: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "expected_config_version": 2,
+         *       "remote": {
+         *         "url": "https://mcp.example.com/jira",
+         *         "transport": "streamable_http",
+         *         "headers": []
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateMcpServerConfigRequest"];
+      };
+    };
+    responses: {
+      /** @description MCP Server */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "scope": "project",
+           *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "name": "jira",
+           *       "description": "内部 Jira",
+           *       "kind": "remote",
+           *       "remote": {
+           *         "url": "https://mcp.example.com/jira",
+           *         "transport": "streamable_http",
+           *         "delivery_mode": "direct",
+           *         "headers": []
+           *       },
+           *       "applicable_agents": [
+           *         "claude-code",
+           *         "codex"
+           *       ],
+           *       "status": "active",
+           *       "mode": "optional",
+           *       "config_version": 3,
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-13T08:00:00Z",
+           *       "updated_at": "2026-10-13T08:05:00Z"
            *     }
            */
           "application/json": components["schemas"]["McpServer"];

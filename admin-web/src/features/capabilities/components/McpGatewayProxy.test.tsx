@@ -131,10 +131,11 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     expect("applicable_agents" in (updateSpy.mock.calls[0]?.[0]?.body ?? {})).toBe(false);
   });
 
-  it("omits delivery_mode and uses update (not updateGateway) when editing URL on a gateway MCP without toggling mode", async () => {
+  it("omits delivery_mode and uses updateConfig (not updateGateway) when editing URL on a gateway MCP without toggling mode", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
     const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(GATEWAY_MCP);
+    const updateConfigSpy = vi.spyOn(api.mcpServers, "updateConfig").mockResolvedValue(GATEWAY_MCP);
     const updateGatewaySpy = vi
       .spyOn(api.mcpServers, "updateGateway")
       .mockResolvedValue(GATEWAY_MCP);
@@ -145,9 +146,10 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await user.clear(urlInput);
     await user.type(urlInput, "https://mcp.linear.app/v2");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(updateConfigSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy).not.toHaveBeenCalled();
     expect(updateGatewaySpy).not.toHaveBeenCalled();
-    const body = updateSpy.mock.calls[0]?.[0]?.body as {
+    const body = updateConfigSpy.mock.calls[0]?.[0]?.body as {
       remote?: Record<string, unknown>;
       expected_config_version?: number;
     };
@@ -226,7 +228,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       id: "mcp_stdio_ws2",
       stdio: { command: "npx", args: ["", "  keep  "] },
     };
-    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(weirdStdio);
+    const updateConfigSpy = vi.spyOn(api.mcpServers, "updateConfig").mockResolvedValue(weirdStdio);
 
     wrap(<McpDialog tenant="acme" initial={weirdStdio} onClose={vi.fn()} />);
     await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
@@ -234,8 +236,8 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await user.clear(cmdInput);
     await user.type(cmdInput, "uvx");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0]?.[0]?.body).toEqual({
+    await waitFor(() => expect(updateConfigSpy).toHaveBeenCalledTimes(1));
+    expect(updateConfigSpy.mock.calls[0]?.[0]?.body).toEqual({
       expected_config_version: weirdStdio.config_version,
       stdio: {
         command: "uvx",
@@ -255,7 +257,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       config_version: 4,
       stdio: { command: "npx", args: ["", "  keep  ", "old"] },
     };
-    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(weirdStdio);
+    const updateConfigSpy = vi.spyOn(api.mcpServers, "updateConfig").mockResolvedValue(weirdStdio);
 
     wrap(<McpDialog tenant="acme" initial={weirdStdio} onClose={vi.fn()} />);
     await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
@@ -263,8 +265,8 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await user.clear(argsInput);
     await user.type(argsInput, "{enter}  keep  {enter}new");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0]?.[0]?.body).toEqual({
+    await waitFor(() => expect(updateConfigSpy).toHaveBeenCalledTimes(1));
+    expect(updateConfigSpy.mock.calls[0]?.[0]?.body).toEqual({
       expected_config_version: 4,
       stdio: {
         command: "npx",
@@ -290,7 +292,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
         headers: [],
       },
     };
-    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(directMcp);
+    const updateConfigSpy = vi.spyOn(api.mcpServers, "updateConfig").mockResolvedValue(directMcp);
 
     wrap(<McpDialog tenant="acme" initial={directMcp} onClose={vi.fn()} />);
     // Wait for Base UI Dialog's initial focus management to settle on the first enabled input.
@@ -305,9 +307,10 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     const saveBtn = screen.getByRole("button", { name: /保存|Save/ });
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    const remoteBody = (updateSpy.mock.calls[0]?.[0]?.body as { remote?: Record<string, unknown> })
-      ?.remote;
+    await waitFor(() => expect(updateConfigSpy).toHaveBeenCalledTimes(1));
+    const remoteBody = (
+      updateConfigSpy.mock.calls[0]?.[0]?.body as { remote?: Record<string, unknown> }
+    )?.remote;
     expect(remoteBody).toMatchObject({
       url: "https://mcp.jira.test/v2",
       transport: "streamable_http",
@@ -318,13 +321,14 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
   it("sends explicit delivery_mode=direct when administrator actively switches gateway back to direct", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
-    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(GATEWAY_MCP);
+    const updateConfigSpy = vi.spyOn(api.mcpServers, "updateConfig").mockResolvedValue(GATEWAY_MCP);
 
     wrap(<McpDialog tenant="acme" initial={GATEWAY_MCP} onClose={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: /直连|Direct/ }));
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0]?.[0]?.body).toMatchObject({
+    await waitFor(() => expect(updateConfigSpy).toHaveBeenCalledTimes(1));
+    expect(updateConfigSpy.mock.calls[0]?.[0]?.body).toMatchObject({
+      expected_config_version: GATEWAY_MCP.config_version,
       remote: {
         url: "https://mcp.linear.app/mcp",
         delivery_mode: "direct",

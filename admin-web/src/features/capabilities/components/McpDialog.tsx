@@ -141,7 +141,8 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
             },
           });
         }
-        // 仅提交实际变更的字段；编辑远程连接参数但未主动切换连接方式时省略 delivery_mode，并在任意配置写操作携带 expected_config_version。
+        // 仅提交实际变更的字段；编辑配置（stdio/remote）走带必填乐观锁的新版专用端点 /config（旧控制面直接 404，防止滚动升级静默丢弃版本校验），
+        // 且未主动切换连接方式时省略 delivery_mode 让服务端保留当前持久化模式（D-126）。
         const patchRemote = remoteConfigChanged
           ? {
               url,
@@ -150,15 +151,22 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
               headers,
             }
           : undefined;
+        if (stdioConfigChanged || remoteConfigChanged) {
+          return api.mcpServers.updateConfig({
+            path: { mcp_server: initial.id },
+            body: {
+              expected_config_version: initial.config_version,
+              ...(descriptionChanged ? { description } : {}),
+              ...(patchStdio ? { stdio: patchStdio } : {}),
+              ...(patchRemote ? { remote: patchRemote } : {}),
+              ...(agentsChanged ? { applicable_agents: agents } : {}),
+            },
+          });
+        }
         return api.mcpServers.update({
           path: { mcp_server: initial.id },
           body: {
             ...(descriptionChanged ? { description } : {}),
-            ...(patchStdio ? { stdio: patchStdio } : {}),
-            ...(patchRemote ? { remote: patchRemote } : {}),
-            ...(stdioConfigChanged || remoteConfigChanged
-              ? { expected_config_version: initial.config_version }
-              : {}),
             ...(agentsChanged ? { applicable_agents: agents } : {}),
           },
         });

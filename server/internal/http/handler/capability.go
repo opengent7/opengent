@@ -30,6 +30,7 @@ type CapabilityService interface {
 	CreateGatewayMcpServer(ctx context.Context, in service.McpInput) (service.McpView, error)
 	GetMcpServer(ctx context.Context, id string) (service.McpView, error)
 	UpdateMcpServer(ctx context.Context, id string, in service.McpInput) (service.McpView, error)
+	UpdateMcpServerConfig(ctx context.Context, id string, in service.McpInput) (service.McpView, error)
 	UpdateGatewayMcpServer(ctx context.Context, id string, in service.McpInput) (service.McpView, error)
 	DeleteMcpServer(ctx context.Context, id string) error
 	TestMcpServer(ctx context.Context, id string) (gateway.MCPProbeResult, error)
@@ -253,7 +254,7 @@ func mcpDTO(v service.McpView) (gen.McpServer, error) {
 		out.Stdio = &s
 	}
 	if v.Config.Remote != nil {
-		r, err := recast[gen.McpRemote](v.Config.Remote)
+		r, err := recast[gen.McpServerRemote](v.Config.Remote)
 		if err != nil {
 			return out, err
 		}
@@ -262,7 +263,7 @@ func mcpDTO(v service.McpView) (gen.McpServer, error) {
 	return out, nil
 }
 
-func mcpConfigIn(stdio *gen.McpStdio, remote *gen.DirectMcpRemote) (*domain.MCPStdio, *domain.MCPRemote, error) {
+func mcpConfigIn(stdio *gen.McpStdio, remote *gen.McpRemote) (*domain.MCPStdio, *domain.MCPRemote, error) {
 	var s *domain.MCPStdio
 	var r *domain.MCPRemote
 	if stdio != nil {
@@ -358,6 +359,31 @@ func (a *API) UpdateMcpServer(ctx context.Context, req gen.UpdateMcpServerReques
 		return nil, err
 	}
 	return gen.UpdateMcpServer200JSONResponse(d), nil
+}
+
+// UpdateMcpServerConfig 按配置版本乐观锁修改 MCP Server 配置（新增专用端点，旧版控制面直接 404，D-126）。
+func (a *API) UpdateMcpServerConfig(ctx context.Context, req gen.UpdateMcpServerConfigRequestObject) (gen.UpdateMcpServerConfigResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	stdio, remote, err := mcpConfigIn(b.Stdio, b.Remote)
+	if err != nil {
+		return nil, err
+	}
+	ver := b.ExpectedConfigVersion
+	v, err := a.Capabilities.UpdateMcpServerConfig(ctx, req.McpServer, service.McpInput{
+		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status),
+		Stdio: stdio, Remote: remote, ExpectedConfigVersion: &ver,
+	})
+	if err != nil {
+		return nil, err
+	}
+	d, err := mcpDTO(v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateMcpServerConfig200JSONResponse(d), nil
 }
 
 // CreateGatewayMcpServer 创建经 Gateway 代理的远程 MCP Server（专用端点，旧版控制面返回 404，D-126）。

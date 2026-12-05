@@ -504,7 +504,15 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if auditCount(t, "updateGatewayMcpServer", httpMcpID, "success") < 1 {
 		t.Fatalf("expected updateGatewayMcpServer success audit log for %s", httpMcpID)
 	}
-	// 乐观并发保护：管理员 A 已移除认证头并将 config_version 推进至 curVer+1；管理员 B 携旧版本 curVer 提交修改（企图带回旧认证头）必须返回 409 CONFLICT。
+	// 乐观并发保护：管理员 A 已移除认证头并将 config_version 推进至 curVer+1；管理员 B 携旧版本 curVer 通过版本化 /config 端点、旧端点或 /mcp-proxy 端点提交修改均必须返回 409 CONFLICT。
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID+"/config", map[string]any{
+		"expected_config_version": curVer,
+		"remote": map[string]any{
+			"url":       "https://mcp.example.com/mcp",
+			"transport": "sse",
+			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA), http.StatusConflict, "CONFLICT")
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
 		"expected_config_version": curVer,
 		"remote": map[string]any{
@@ -522,13 +530,57 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), hA), http.StatusConflict, "CONFLICT")
+	// 携最新版本号 curVer+1 经版本化 /config 端点更新成功并记审计 updateMcpServerConfig。
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID+"/config", map[string]any{
+		"expected_config_version": curVer + 1,
+		"remote": map[string]any{
+			"url":       "https://mcp.example.com/mcp",
+			"transport": "streamable_http",
+			"headers":   []map[string]any{},
+		},
+	}, bearer(w.adminA), hA), http.StatusOK, "")
+	if auditCount(t, "updateMcpServerConfig", httpMcpID, "success") < 1 {
+		t.Fatalf("expected updateMcpServerConfig success audit log for %s", httpMcpID)
+	}
 	gotAfterConflict := c.do(http.MethodGet, "/mcp-servers/"+httpMcpID, nil, bearer(w.adminA), hA)
 	expect(t, gotAfterConflict, http.StatusOK, "")
-	if gotAfterConflict.body["config_version"] != float64(curVer+1) {
-		t.Fatalf("expected config_version=%d after rejected stale writes, got %s", curVer+1, gotAfterConflict.raw())
+	if gotAfterConflict.body["config_version"] != float64(curVer+2) {
+		t.Fatalf("expected config_version=%d after versioned config update, got %s", curVer+2, gotAfterConflict.raw())
 	}
 	if headers, ok := gotAfterConflict.body["remote"].(map[string]any)["headers"].([]any); ok && len(headers) != 0 {
 		t.Fatalf("stale write restored removed header: %s", gotAfterConflict.raw())
+	}
+	// 405 Allow 不得向同租户其他项目实例披露不可见 SSE MCP 的传输元数据：
+	// p1 实例对可见 SSE MCP（sseMcpID）发 HEAD 返回 Allow: GET；对不可见的 p2 自用 SSE MCP 发 HEAD 必须返回通用 Allow: GET, POST, DELETE。
+	p2SseResp := c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
+		"scope": "project", "project_id": w.p2, "name": "p2-only-sse", "mode": "default",
+		"remote": map[string]any{"url": "https://mcp.example.com/sse", "transport": "sse", "delivery_mode": "gateway"},
+	}, bearer(w.adminA), hA)
+	expect(t, p2SseResp, http.StatusCreated, "")
+	p2SseID := p2SseResp.str("id")
+	headVis, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://"+credAddr+"/mcp/"+sseMcpID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resVis, err := instClient.Do(headVis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resVis.Body.Close()
+	if resVis.StatusCode != http.StatusMethodNotAllowed || resVis.Header.Get("Allow") != http.MethodGet {
+		t.Fatalf("HEAD visible SSE MCP: status=%d Allow=%q, want 405 GET", resVis.StatusCode, resVis.Header.Get("Allow"))
+	}
+	headHidden, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://"+credAddr+"/mcp/"+p2SseID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resHidden, err := instClient.Do(headHidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resHidden.Body.Close()
+	if resHidden.StatusCode != http.StatusMethodNotAllowed || resHidden.Header.Get("Allow") != "GET, POST, DELETE" {
+		t.Fatalf("HEAD other-project SSE MCP disclosed transport: status=%d Allow=%q, want 405 GET, POST, DELETE", resHidden.StatusCode, resHidden.Header.Get("Allow"))
 	}
 	var leakedFilterCount int
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {

@@ -12134,6 +12134,74 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /mcp-servers/{mcp_server}/config:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: mcp_server
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    patch:
+      operationId: updateMcpServerConfig
+      tags: [mcp-servers]
+      summary: 按配置版本乐观锁修改 MCP Server 配置
+      description: |
+        与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+        作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMcpServerConfigRequest"
+            example:
+              expected_config_version: 2
+              remote:
+                url: https://mcp.example.com/jira
+                transport: streamable_http
+                headers: []
+      responses:
+        "200":
+          description: MCP Server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServer"
+              example:
+                id: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: project
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: jira
+                description: 内部 Jira
+                kind: remote
+                remote:
+                  url: https://mcp.example.com/jira
+                  transport: streamable_http
+                  delivery_mode: direct
+                  headers: []
+                applicable_agents: [claude-code, codex]
+                status: active
+                mode: optional
+                config_version: 3
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T08:05:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /agent-plugins:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -27136,16 +27204,17 @@ components:
           enum: [streamable_http, sse]
         delivery_mode:
           type: string
-          enum: [direct, gateway]
+          enum: [direct]
           description: |
-            远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-            真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+            `/mcp-servers` 写入口仅接受省略或显式 `direct`（保持 v0.1.12 Go/Python SDK `McpRemote` 源码兼容）：
+            创建时省略表示 `direct`；更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+            创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
         headers:
           type: array
           maxItems: 20
           items:
             $ref: "#/components/schemas/SecretValueRef"
-    DirectMcpRemote:
+    McpServerRemote:
       type: object
       required: [url, transport]
       properties:
@@ -27157,11 +27226,10 @@ components:
           enum: [streamable_http, sse]
         delivery_mode:
           type: string
-          enum: [direct]
+          enum: [direct, gateway]
           description: |
-            旧写入口（`/mcp-servers`）仅接受省略或显式 `direct`：创建时省略表示 `direct`；
-            更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
-            创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
+            远程 MCP 当前持久化的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+            真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
         headers:
           type: array
           maxItems: 20
@@ -27207,7 +27275,7 @@ components:
         stdio:
           $ref: "#/components/schemas/McpStdio"
         remote:
-          $ref: "#/components/schemas/McpRemote"
+          $ref: "#/components/schemas/McpServerRemote"
         applicable_agents:
           type: array
           items:
@@ -27344,7 +27412,7 @@ components:
         stdio:
           $ref: "#/components/schemas/McpStdio"
         remote:
-          $ref: "#/components/schemas/DirectMcpRemote"
+          $ref: "#/components/schemas/McpRemote"
         applicable_agents:
           type: array
           items:
@@ -27360,12 +27428,35 @@ components:
         stdio:
           $ref: "#/components/schemas/McpStdio"
         remote:
-          $ref: "#/components/schemas/DirectMcpRemote"
+          $ref: "#/components/schemas/McpRemote"
         expected_config_version:
           type: integer
           format: int32
           minimum: 1
-          description: 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
+          description: 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        status:
+          type: string
+          enum: [active, disabled, blocked]
+    UpdateMcpServerConfigRequest:
+      type: object
+      required: [expected_config_version]
+      properties:
+        description:
+          type: string
+          maxLength: 500
+        stdio:
+          $ref: "#/components/schemas/McpStdio"
+        remote:
+          $ref: "#/components/schemas/McpRemote"
+        expected_config_version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: 必填乐观锁版本号：必须在事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。
         applicable_agents:
           type: array
           items:

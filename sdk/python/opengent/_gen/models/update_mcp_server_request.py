@@ -19,7 +19,7 @@ from ..models.update_mcp_server_request_status import UpdateMcpServerRequestStat
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-  from ..models.direct_mcp_remote import DirectMcpRemote
+  from ..models.mcp_remote import McpRemote
   from ..models.mcp_stdio import McpStdio
 
 
@@ -36,16 +36,16 @@ class UpdateMcpServerRequest:
         Attributes:
             description (Union[Unset, str]):
             stdio (Union[Unset, McpStdio]):
-            remote (Union[Unset, DirectMcpRemote]):
+            remote (Union[Unset, McpRemote]):
             expected_config_version (Union[Unset, int]): 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409
-                CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
+                CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
             applicable_agents (Union[Unset, list[AgentKind]]):
             status (Union[Unset, UpdateMcpServerRequestStatus]):
      """
 
     description: Union[Unset, str] = UNSET
     stdio: Union[Unset, 'McpStdio'] = UNSET
-    remote: Union[Unset, 'DirectMcpRemote'] = UNSET
+    remote: Union[Unset, 'McpRemote'] = UNSET
     expected_config_version: Union[Unset, int] = UNSET
     applicable_agents: Union[Unset, list[AgentKind]] = UNSET
     status: Union[Unset, UpdateMcpServerRequestStatus] = UNSET
@@ -56,7 +56,7 @@ class UpdateMcpServerRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.direct_mcp_remote import DirectMcpRemote
+        from ..models.mcp_remote import McpRemote
         from ..models.mcp_stdio import McpStdio
         description = self.description
 
@@ -108,7 +108,7 @@ class UpdateMcpServerRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.direct_mcp_remote import DirectMcpRemote
+        from ..models.mcp_remote import McpRemote
         from ..models.mcp_stdio import McpStdio
         d = dict(src_dict)
         description = d.pop("description", UNSET)
@@ -124,11 +124,11 @@ class UpdateMcpServerRequest:
 
 
         _remote = d.pop("remote", UNSET)
-        remote: Union[Unset, DirectMcpRemote]
+        remote: Union[Unset, McpRemote]
         if isinstance(_remote,  Unset):
             remote = UNSET
         else:
-            remote = DirectMcpRemote.from_dict(_remote)
+            remote = McpRemote.from_dict(_remote)
 
 
 

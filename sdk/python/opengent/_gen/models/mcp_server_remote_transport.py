@@ -1,7 +1,7 @@
 from enum import Enum
 
 
-class DirectMcpRemoteTransport(str, Enum):
+class McpServerRemoteTransport(str, Enum):
     SSE = "sse"
     STREAMABLE_HTTP = "streamable_http"
 

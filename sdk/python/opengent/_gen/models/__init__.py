@@ -215,9 +215,6 @@ from .detect_model_gateway_protocols_request_base_api import (
     DetectModelGatewayProtocolsRequestBaseApi,
 )
 from .detect_model_gateway_protocols_response import DetectModelGatewayProtocolsResponse
-from .direct_mcp_remote import DirectMcpRemote
-from .direct_mcp_remote_delivery_mode import DirectMcpRemoteDeliveryMode
-from .direct_mcp_remote_transport import DirectMcpRemoteTransport
 from .effective_lifecycle_policy import EffectiveLifecyclePolicy
 from .effective_lifecycle_policy_member_idle_timeout import (
     EffectiveLifecyclePolicyMemberIdleTimeout,
@@ -448,6 +445,9 @@ from .mcp_server import McpServer
 from .mcp_server_kind import McpServerKind
 from .mcp_server_list import McpServerList
 from .mcp_server_mode import McpServerMode
+from .mcp_server_remote import McpServerRemote
+from .mcp_server_remote_delivery_mode import McpServerRemoteDeliveryMode
+from .mcp_server_remote_transport import McpServerRemoteTransport
 from .mcp_server_scope import McpServerScope
 from .mcp_server_status import McpServerStatus
 from .mcp_server_test_result import McpServerTestResult
@@ -1077,6 +1077,8 @@ from .update_gateway_mcp_server_request_status import (
     UpdateGatewayMcpServerRequestStatus,
 )
 from .update_instance_request import UpdateInstanceRequest
+from .update_mcp_server_config_request import UpdateMcpServerConfigRequest
+from .update_mcp_server_config_request_status import UpdateMcpServerConfigRequestStatus
 from .update_mcp_server_request import UpdateMcpServerRequest
 from .update_mcp_server_request_status import UpdateMcpServerRequestStatus
 from .update_me_request import UpdateMeRequest
@@ -1350,9 +1352,6 @@ __all__ = (
     "DetectModelGatewayProtocolsRequestAuthHeader",
     "DetectModelGatewayProtocolsRequestBaseApi",
     "DetectModelGatewayProtocolsResponse",
-    "DirectMcpRemote",
-    "DirectMcpRemoteDeliveryMode",
-    "DirectMcpRemoteTransport",
     "EffectiveLifecyclePolicy",
     "EffectiveLifecyclePolicyMemberIdleTimeout",
     "EffectiveLifecyclePolicySources",
@@ -1557,6 +1556,9 @@ __all__ = (
     "McpServerKind",
     "McpServerList",
     "McpServerMode",
+    "McpServerRemote",
+    "McpServerRemoteDeliveryMode",
+    "McpServerRemoteTransport",
     "McpServerScope",
     "McpServerStatus",
     "McpServerTestResult",
@@ -2054,6 +2056,8 @@ __all__ = (
     "UpdateGatewayMcpServerRequest",
     "UpdateGatewayMcpServerRequestStatus",
     "UpdateInstanceRequest",
+    "UpdateMcpServerConfigRequest",
+    "UpdateMcpServerConfigRequestStatus",
     "UpdateMcpServerRequest",
     "UpdateMcpServerRequestStatus",
     "UpdateMemberRequest",

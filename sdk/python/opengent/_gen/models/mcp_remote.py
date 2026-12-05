@@ -35,9 +35,10 @@ class McpRemote:
         Attributes:
             url (str):
             transport (McpRemoteTransport):
-            delivery_mode (Union[Unset, McpRemoteDeliveryMode]): 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在
-                Gateway 内存中注入凭据并记录元数据审计，
-                真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+            delivery_mode (Union[Unset, McpRemoteDeliveryMode]): `/mcp-servers` 写入口仅接受省略或显式 `direct`（保持 v0.1.12 Go/Python
+                SDK `McpRemote` 源码兼容）：
+                创建时省略表示 `direct`；更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+                创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
             headers (Union[Unset, list['SecretValueRef']]):
      """
 

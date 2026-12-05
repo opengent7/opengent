@@ -79,6 +79,7 @@ export const idempotentWrites: readonly (readonly [string, string])[] = [
   ["DELETE", "/mcp-servers/{mcp_server}"],
   ["PATCH", "/mcp-servers/{mcp_server}"],
   ["POST", "/mcp-servers/{mcp_server}:test"],
+  ["PATCH", "/mcp-servers/{mcp_server}/config"],
   ["POST", "/mcp-servers/{mcp_server}/egress:allow"],
   ["PATCH", "/me"],
   ["DELETE", "/me/api-tokens/{token}"],

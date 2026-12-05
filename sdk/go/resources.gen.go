@@ -2001,6 +2001,18 @@ func (r *McpServersResource) Update(ctx context.Context, mcpServer string, body 
 	return resp.JSON200, nil
 }
 
+// UpdateConfig 调用 updateMcpServerConfig（PATCH /mcp-servers/{mcp_server}/config）。
+func (r *McpServersResource) UpdateConfig(ctx context.Context, mcpServer string, body gen.UpdateMcpServerConfigJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
+	resp, err := r.c.raw.UpdateMcpServerConfigWithResponse(ctx, mcpServer, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // UpdateGateway 调用 updateGatewayMcpServer（PATCH /mcp-proxy/servers/{mcp_server}）。
 func (r *McpServersResource) UpdateGateway(ctx context.Context, mcpServer string, body gen.UpdateGatewayMcpServerJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
 	resp, err := r.c.raw.UpdateGatewayMcpServerWithResponse(ctx, mcpServer, nil, body, reqEditors...)
@@ -5082,6 +5094,7 @@ var operationTable = map[string]struct {
 	"updateInstanceClass":                      {"PUT", "/instance-classes/{class}", true},
 	"updateInstanceLogSettings":                {"PUT", "/platform/instance-log-settings", true},
 	"updateMcpServer":                          {"PATCH", "/mcp-servers/{mcp_server}", true},
+	"updateMcpServerConfig":                    {"PATCH", "/mcp-servers/{mcp_server}/config", true},
 	"updateMe":                                 {"PATCH", "/me", true},
 	"updateModelCatalogEntry":                  {"PATCH", "/model-gateway/providers/{provider}/models/{model}", true},
 	"updateModelGatewayAccount":                {"PATCH", "/model-gateway/providers/{provider}/accounts/{account}", true},

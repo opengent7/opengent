@@ -154,6 +154,31 @@ func (s *CredentialService) ResolveMCPAttribution(ctx context.Context, instanceI
 		}
 		if cfg.Remote != nil {
 			up.Transport = cfg.Remote.Transport
+			// 仅在确认实例对该远程 Gateway MCP 具备完整访问权限后才置 Authorized=true，
+			// 防止 405 Allow 响应头向同租户其他项目实例披露不可见 SSE 条目的存在与传输方式（D-126）；不解密任何密钥。
+			if r.Kind == "remote" && cfg.Remote.IsGatewayProxied() && r.Status == domain.CapabilityActive {
+				modes, merr := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
+				if merr != nil {
+					return merr
+				}
+				overrides, oerr := q.ListInstanceCapabilityOverrides(ctx, sqlc.ListInstanceCapabilityOverridesParams{
+					TenantID: inst.TenantID, InstanceID: inst.ID,
+				})
+				if oerr != nil {
+					return oerr
+				}
+				var memberSetting *bool
+				for _, o := range overrides {
+					if o.CapabilityType == domain.CapabilityMCP && o.CapabilityID == r.ID {
+						v := o.Enabled
+						memberSetting = &v
+						break
+					}
+				}
+				entry := mcpEntry(r)
+				m := modes[capKey(domain.CapabilityMCP, r.ID)]
+				up.Authorized = domain.InstanceVisible(entry, inst.ProjectID, m) && domain.InstanceEnabled(entry, inst.ProjectID, m, memberSetting)
+			}
 		}
 		return nil
 	})

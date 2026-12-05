@@ -513,6 +513,7 @@ def test_reset_model_route_group_cooldown_request_rejects_unknown_keys() -> None
 def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
     from opengent._gen.models.create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
     from opengent._gen.models.update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
+    from opengent._gen.models.update_mcp_server_config_request import UpdateMcpServerConfigRequest
     from opengent._gen.models.update_mcp_server_request import UpdateMcpServerRequest
 
     # Omitting delivery_mode and applicable_agents must keep them UNSET (not serialized as "direct" or []).
@@ -541,8 +542,8 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
     ).to_dict()
     assert patch_gw_empty["applicable_agents"] == []
 
-    # Legacy UpdateMcpServerRequest uses DirectMcpRemote: omitting delivery_mode/headers/applicable_agents keeps UNSET,
-    # while attempting delivery_mode="gateway" on the legacy write schema is rejected by the typed enum.
+    # Legacy UpdateMcpServerRequest and versioned UpdateMcpServerConfigRequest use McpRemote (enum: [direct]):
+    # omitting delivery_mode/headers/applicable_agents keeps UNSET, while delivery_mode="gateway" is rejected.
     patch_legacy = UpdateMcpServerRequest.from_dict(
         {
             "description": "updated",
@@ -554,6 +555,17 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
     assert "delivery_mode" not in patch_legacy["remote"]
     assert "headers" not in patch_legacy["remote"]
     assert patch_legacy["expected_config_version"] == 2
+
+    patch_cfg = UpdateMcpServerConfigRequest.from_dict(
+        {
+            "expected_config_version": 3,
+            "remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"},
+        }
+    ).to_dict()
+    assert patch_cfg["expected_config_version"] == 3
+    assert "applicable_agents" not in patch_cfg
+    assert "delivery_mode" not in patch_cfg["remote"]
+    assert "headers" not in patch_cfg["remote"]
 
     with pytest.raises(ValueError, match="gateway"):
         UpdateMcpServerRequest.from_dict(

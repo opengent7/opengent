@@ -538,6 +538,19 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, "<html>not mcp json</html>")
+		case "/http-trunc":
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			conn, rw, herr := hj.Hijack()
+			if herr != nil {
+				return
+			}
+			_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 128\r\n\r\n{\"id\"")
+			_ = rw.Flush()
+			_ = conn.Close()
 		case "/429":
 			w.WriteHeader(http.StatusTooManyRequests)
 		default:
@@ -562,6 +575,8 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 				return MCPUpstream{Transport: "sse", BaseURL: mkURL("/sse-html")}, nil
 			case "mcp_http_html":
 				return MCPUpstream{Transport: "streamable_http", BaseURL: mkURL("/http-html")}, nil
+			case "mcp_http_trunc":
+				return MCPUpstream{Transport: "streamable_http", BaseURL: mkURL("/http-trunc")}, nil
 			case "mcp_auth":
 				return MCPUpstream{Transport: "streamable_http", BaseURL: mkURL("/ok"), Headers: []MCPHeader{{Name: "Authorization", Value: "Bearer bad"}}}, nil
 			case "mcp_429":
@@ -615,6 +630,9 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 	}
 	if st, res, _ := callProbe("mcp_http_html"); st != 200 || res.OK || res.Transport != "streamable_http" || res.StatusCode != 200 || res.ErrorClass != domain.MCPProxyErrorUpstreamHTTP {
 		t.Fatalf("mcp_http_html must reject 200 text/html as non-MCP: st=%d res=%+v", st, res)
+	}
+	if st, res, _ := callProbe("mcp_http_trunc"); st != 200 || res.OK || res.Transport != "streamable_http" || res.StatusCode != 200 || res.ErrorClass != domain.MCPProxyErrorUpstreamUnreachable {
+		t.Fatalf("mcp_http_trunc must reject truncated 200 application/json body: st=%d res=%+v", st, res)
 	}
 	if st, res, _ := callProbe("mcp_auth"); st != 200 || res.OK || res.ErrorClass != domain.MCPProxyErrorAuth || res.StatusCode != 401 {
 		t.Fatalf("mcp_auth: st=%d res=%+v", st, res)
@@ -1150,6 +1168,7 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 
 		mcpHTTPID := ids.New(ids.MCPServer)
 		mcpSSEID := ids.New(ids.MCPServer)
+		mcpUnauthSSEID := ids.New(ids.MCPServer)
 		resolveCalls := 0
 		var sink fakeMCPUsageSink
 		proxy := &CredentialProxy{
@@ -1158,23 +1177,23 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 				resolveMCP: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
 					resolveCalls++
 					tr := "streamable_http"
-					if mcpID == mcpSSEID {
+					if mcpID == mcpSSEID || mcpID == mcpUnauthSSEID {
 						tr = "sse"
 					}
 					return MCPUpstream{
 						TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
-						MCPServerID: mcpID, MCPServerName: "m", Transport: tr,
+						MCPServerID: mcpID, MCPServerName: "m", Transport: tr, Authorized: mcpID != mcpUnauthSSEID,
 						BaseURL: upURL, Headers: []MCPHeader{{Name: "Authorization", Value: "Bearer secret"}},
 					}, nil
 				},
 				resolveAttr: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
 					tr := "streamable_http"
-					if mcpID == mcpSSEID {
+					if mcpID == mcpSSEID || mcpID == mcpUnauthSSEID {
 						tr = "sse"
 					}
 					return MCPUpstream{
 						TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
-						MCPServerID: mcpID, MCPServerName: "m", Transport: tr,
+						MCPServerID: mcpID, MCPServerName: "m", Transport: tr, Authorized: mcpID != mcpUnauthSSEID,
 					}, nil
 				},
 			},
@@ -1214,7 +1233,7 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 			t.Fatalf("non-POST __ep must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
 		}
 
-		// 2b. HEAD on SSE root -> 405 Allow: GET without calling ResolveMCP (uses transport attribution only).
+		// 2b. HEAD on authorized SSE root -> 405 Allow: GET without calling ResolveMCP.
 		reqSSEHead, _ := http.NewRequestWithContext(context.Background(), http.MethodHead, gw.URL+"/mcp/"+mcpSSEID, nil)
 		respSSEHead, err := instClient.Do(reqSSEHead)
 		if err != nil {
@@ -1222,7 +1241,17 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		}
 		_ = respSSEHead.Body.Close()
 		if respSSEHead.StatusCode != http.StatusMethodNotAllowed || respSSEHead.Header.Get("Allow") != http.MethodGet {
-			t.Fatalf("HEAD sse root status=%d Allow=%q, want 405 GET", respSSEHead.StatusCode, respSSEHead.Header.Get("Allow"))
+			t.Fatalf("HEAD authorized sse root status=%d Allow=%q, want 405 GET", respSSEHead.StatusCode, respSSEHead.Header.Get("Allow"))
+		}
+		// 2c. HEAD on unauthorized SSE MCP (e.g. another project) MUST NOT disclose SSE transport via Allow header.
+		reqUnauthHead, _ := http.NewRequestWithContext(context.Background(), http.MethodHead, gw.URL+"/mcp/"+mcpUnauthSSEID, nil)
+		respUnauthHead, err := instClient.Do(reqUnauthHead)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = respUnauthHead.Body.Close()
+		if respUnauthHead.StatusCode != http.StatusMethodNotAllowed || respUnauthHead.Header.Get("Allow") != "GET, POST, DELETE" {
+			t.Fatalf("HEAD unauthorized sse root disclosed transport: status=%d Allow=%q, want 405 GET, POST, DELETE", respUnauthHead.StatusCode, respUnauthHead.Header.Get("Allow"))
 		}
 		if resolveCalls != 0 || upstreamHits != 0 {
 			t.Fatalf("HEAD sse root must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
@@ -1450,5 +1479,82 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		if events[0].Status != domain.MCPProxyStatusUpstreamError || events[0].ErrorClass != domain.MCPProxyErrorUpstreamUnreachable {
 			t.Fatalf("upstream mid-stream truncation misclassified as %+v (want upstream_error/upstream_unreachable)", events[0])
 		}
+	})
+
+	t.Run("preserves escaped percent sequences and consecutive slashes in SSE endpoint round-trip", func(t *testing.T) {
+		var mu sync.Mutex
+		var gotEscapedPaths []string
+		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/sse-esc":
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, "event: endpoint\ndata: /messages/acct%3A42?sid=1\n\n")
+			case "/sse-dbl":
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, "event: endpoint\ndata: /messages/region//session?sid=2\n\n")
+			default:
+				mu.Lock()
+				gotEscapedPaths = append(gotEscapedPaths, r.URL.EscapedPath()+"?"+r.URL.RawQuery)
+				mu.Unlock()
+				w.WriteHeader(http.StatusAccepted)
+			}
+		}))
+		defer upstream.Close()
+		mcpEscID := ids.New(ids.MCPServer)
+		mcpDblID := ids.New(ids.MCPServer)
+		proxy := &CredentialProxy{
+			Logger: slog.New(slog.DiscardHandler),
+			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, id string) (MCPUpstream, error) {
+				p := "/sse-esc"
+				if id == mcpDblID {
+					p = "/sse-dbl"
+				}
+				u, _ := url.Parse(upstream.URL + p)
+				return MCPUpstream{
+					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+					MCPServerID: id, MCPServerName: "sse-raw", Transport: "sse", BaseURL: u,
+				}, nil
+			}},
+			MCPTransport:     upstream.Client().Transport,
+			AllowLoopbackMCP: true,
+		}
+		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
+
+		roundTrip := func(id, wantUpstream string) {
+			t.Helper()
+			resp, err := instClient.Get(gw.URL + "/mcp/" + id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			var ep string
+			for _, ln := range strings.Split(string(body), "\n") {
+				if strings.HasPrefix(ln, "data: /mcp/"+id+"/__ep/") {
+					ep = strings.TrimPrefix(ln, "data: ")
+				}
+			}
+			if ep == "" {
+				t.Fatalf("missing rewritten endpoint for %s: %q", id, string(body))
+			}
+			postResp, err := instClient.Post(gw.URL+ep, "application/json", strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = postResp.Body.Close()
+			if postResp.StatusCode != http.StatusAccepted {
+				t.Fatalf("POST %s status = %d, want 202", ep, postResp.StatusCode)
+			}
+			mu.Lock()
+			got := gotEscapedPaths[len(gotEscapedPaths)-1]
+			mu.Unlock()
+			if got != wantUpstream {
+				t.Fatalf("upstream received %q, want verbatim %q", got, wantUpstream)
+			}
+		}
+		roundTrip(mcpEscID, "/messages/acct%3A42?sid=1")
+		roundTrip(mcpDblID, "/messages/region//session?sid=2")
 	})
 }

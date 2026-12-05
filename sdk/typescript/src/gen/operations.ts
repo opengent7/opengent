@@ -574,6 +574,11 @@ export const operations = {
     },
     test: { method: "post", path: "/mcp-servers/{mcp_server}:test", operationId: "testMcpServer" },
     update: { method: "patch", path: "/mcp-servers/{mcp_server}", operationId: "updateMcpServer" },
+    updateConfig: {
+      method: "patch",
+      path: "/mcp-servers/{mcp_server}/config",
+      operationId: "updateMcpServerConfig",
+    },
     updateGateway: {
       method: "patch",
       path: "/mcp-proxy/servers/{mcp_server}",

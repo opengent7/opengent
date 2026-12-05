@@ -334,6 +334,7 @@ from ._gen.models.update_agent_request import UpdateAgentRequest
 from ._gen.models.update_custom_image_request import UpdateCustomImageRequest
 from ._gen.models.update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
 from ._gen.models.update_instance_request import UpdateInstanceRequest
+from ._gen.models.update_mcp_server_config_request import UpdateMcpServerConfigRequest
 from ._gen.models.update_mcp_server_request import UpdateMcpServerRequest
 from ._gen.models.update_me_request import UpdateMeRequest
 from ._gen.models.update_member_request import UpdateMemberRequest
@@ -954,6 +955,10 @@ from ._gen.api.mcp_servers.update_gateway_mcp_server import (
 from ._gen.api.mcp_servers.update_mcp_server import (
     sync_detailed as _update_mcp_server_sync,
     asyncio_detailed as _update_mcp_server_async,
+)
+from ._gen.api.mcp_servers.update_mcp_server_config import (
+    sync_detailed as _update_mcp_server_config_sync,
+    asyncio_detailed as _update_mcp_server_config_async,
 )
 from ._gen.api.me.change_my_password import (
     sync_detailed as _change_my_password_sync,
@@ -3707,6 +3712,20 @@ class McpServersResource:
         """updateMcpServer（PATCH /mcp-servers/{mcp_server}）。"""
         return _ok(
             _update_mcp_server_sync(
+                mcp_server,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_config(
+        self, mcp_server: str, *, body: UpdateMcpServerConfigRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
+        """updateMcpServerConfig（PATCH /mcp-servers/{mcp_server}/config）。"""
+        return _ok(
+            _update_mcp_server_config_sync(
                 mcp_server,
                 client=self._c._raw,
                 body=body,
@@ -7822,6 +7841,20 @@ class AsyncMcpServersResource:
             )
         )  # type: ignore[return-value]
 
+    async def update_config(
+        self, mcp_server: str, *, body: UpdateMcpServerConfigRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
+        """updateMcpServerConfig（PATCH /mcp-servers/{mcp_server}/config）。"""
+        return _ok(
+            await _update_mcp_server_config_async(
+                mcp_server,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def update_gateway(
         self, mcp_server: str, *, body: UpdateGatewayMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> McpServer:
@@ -10358,6 +10391,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getMcpServer": ("GET", "/mcp-servers/{mcp_server}"),
     "updateMcpServer": ("PATCH", "/mcp-servers/{mcp_server}"),
     "deleteMcpServer": ("DELETE", "/mcp-servers/{mcp_server}"),
+    "updateMcpServerConfig": ("PATCH", "/mcp-servers/{mcp_server}/config"),
     "listAgentPlugins": ("GET", "/agent-plugins"),
     "createAgentPlugin": ("POST", "/agent-plugins"),
     "getAgentPlugin": ("GET", "/agent-plugins/{plugin}"),

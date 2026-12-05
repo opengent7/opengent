@@ -244,6 +244,17 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 	return s.updateMcpServer(ctx, id, in, false, "updateMcpServer")
 }
 
+// UpdateMcpServerConfig 按必填配置版本乐观锁修改 MCP Server 配置（专用版本化端点，旧版控制面直接 404 而不静默丢弃版本校验，D-126）。
+func (s *CapabilityService) UpdateMcpServerConfig(ctx context.Context, id string, in McpInput) (McpView, error) {
+	if in.ExpectedConfigVersion == nil || *in.ExpectedConfigVersion < 1 {
+		return McpView{}, invalidArgument("expected_config_version", errors.New("is required and must be at least 1"))
+	}
+	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
+		return McpView{}, invalidArgument("remote.delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
+	}
+	return s.updateMcpServer(ctx, id, in, false, "updateMcpServerConfig")
+}
+
 // UpdateGatewayMcpServer 更新或切换已有远程 MCP Server 为 Gateway 代理模式（专用端点，旧版控制面直接 404，D-126）。
 func (s *CapabilityService) UpdateGatewayMcpServer(ctx context.Context, id string, in McpInput) (McpView, error) {
 	if in.Remote == nil {
