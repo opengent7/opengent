@@ -15,6 +15,8 @@ type Capabilities struct {
 	Skills      []capsync.Skill `json:"skills"`
 	MCP         []MCPPayload    `json:"mcp"`
 	Plugins     []PluginPayload `json:"plugins"`
+	// SkippedGatewayMCPs 仅供控制面内部使用（不序列化下发）：当实例运行旧版 Runtime（未声明 mcp_gateway 能力）时被跳过的 Gateway 代理型 MCP 名称。
+	SkippedGatewayMCPs []string `json:"-"`
 }
 
 // MCPValue 是 MCP 的环境变量或请求头：Secret 为真时值来自平台密钥（已拼上前缀）。

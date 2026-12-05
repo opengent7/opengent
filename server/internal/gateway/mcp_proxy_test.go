@@ -182,9 +182,10 @@ func TestMCPProxyStreamableHTTPAndHeaderIsolation(t *testing.T) {
 		MCPTransport:     upstream.Client().Transport,
 		AllowLoopbackMCP: true,
 	}
+	mcpLinearID := ids.New(ids.MCPServer)
 	gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+"/mcp/mcp_linear", strings.NewReader(`{"arg":"`+promptText+`"}`))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+"/mcp/"+mcpLinearID, strings.NewReader(`{"arg":"`+promptText+`"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,17 +271,27 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 	sseGoodURL, _ := url.Parse(upstream.URL + "/v1/sse")
 	sseEvilURL, _ := url.Parse(upstream.URL + "/v1/sse-evil")
 
+	mcpSSEID := ids.New(ids.MCPServer)
+	mcpEvilID := ids.New(ids.MCPServer)
+	var (
+		mu         sync.Mutex
+		sseURL     = sseGoodURL
+		cfgVersion = int32(1)
+	)
 	sink := &fakeMCPUsageSink{}
 	proxy := &CredentialProxy{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
-			u := sseGoodURL
-			if mcpID == "mcp_evil" {
+			mu.Lock()
+			u := sseURL
+			v := cfgVersion
+			mu.Unlock()
+			if mcpID == mcpEvilID {
 				u = sseEvilURL
 			}
 			return MCPUpstream{
 				TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
-				MCPServerID: mcpID, MCPServerName: mcpID, Transport: "sse",
+				MCPServerID: mcpID, MCPServerName: mcpID, ConfigVersion: v, Transport: "sse",
 				BaseURL: u, Headers: []MCPHeader{{Name: "Authorization", Value: "Bearer " + secretVal}},
 			}, nil
 		}},
@@ -291,7 +302,7 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 	gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
 
 	// 1. 正常 SSE：event: endpoint 被改写为带 HMAC 签名的 /mcp/{id}/__ep/{sig}/messages?session_id=s42，大块 message 完整透传。
-	resp, err := instClient.Get(gw.URL + "/mcp/mcp_sse")
+	resp, err := instClient.Get(gw.URL + "/mcp/" + mcpSSEID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +320,7 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 	}
 	var rewrittenEndpoint string
 	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "data: /mcp/mcp_sse/__ep/") {
+		if strings.HasPrefix(line, "data: /mcp/"+mcpSSEID+"/__ep/") {
 			rewrittenEndpoint = strings.TrimPrefix(line, "data: ")
 			break
 		}
@@ -331,8 +342,36 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 		t.Fatalf("unexpected upstream post: path=%q query=%q auth=%q", postPath, postQuery, postAuth)
 	}
 
+	// 2b. 管理员修改同一 MCP 的上游或配置版本后，旧 SSE endpoint 签名必须立即失效（403），防止未重连会话把消息发往新上游。
+	mu.Lock()
+	cfgVersion = 2
+	mu.Unlock()
+	staleVerResp, err := instClient.Post(gw.URL+rewrittenEndpoint, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = staleVerResp.Body.Close()
+	if staleVerResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("stale config_version endpoint status = %d, want 403", staleVerResp.StatusCode)
+	}
+	mu.Lock()
+	cfgVersion = 1
+	sseURL, _ = url.Parse("https://new-upstream.example.com/v1/sse")
+	mu.Unlock()
+	staleOriginResp, err := instClient.Post(gw.URL+rewrittenEndpoint, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = staleOriginResp.Body.Close()
+	if staleOriginResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("stale upstream origin endpoint status = %d, want 403", staleOriginResp.StatusCode)
+	}
+	mu.Lock()
+	sseURL = sseGoodURL
+	mu.Unlock()
+
 	// 3. 伪造或篡改签名的 /__ep/ 路径必须返回 403。
-	forged, err := instClient.Post(gw.URL+"/mcp/mcp_sse/__ep/forgedsig/admin", "application/json", strings.NewReader(`{}`))
+	forged, err := instClient.Post(gw.URL+"/mcp/"+mcpSSEID+"/__ep/forgedsig/admin", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +381,7 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 	}
 
 	// 4. 跨源 SSE endpoint 劫持（https://evil.example.com/steal）被立即拦截并中断流。
-	evilResp, err := instClient.Get(gw.URL + "/mcp/mcp_evil")
+	evilResp, err := instClient.Get(gw.URL + "/mcp/" + mcpEvilID)
 	if err == nil {
 		evilBody, readErr := io.ReadAll(evilResp.Body)
 		_ = evilResp.Body.Close()
@@ -398,13 +437,19 @@ func TestMCPProxyBlocksPrivateSSRFAndPathTraversal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mcpPrivID := ids.New(ids.MCPServer)
+	mcpRebindID := ids.New(ids.MCPServer)
 	privateURL, _ := url.Parse("https://10.0.0.5/mcp")
 	rebindURL, _ := url.Parse("https://rebind.example.com/mcp")
+	var logBuf syncLogBuf
+	sink := &fakeMCPUsageSink{}
+	resolverCalls := 0
 	proxy := &CredentialProxy{
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger: slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
+			resolverCalls++
 			u := privateURL
-			if mcpID == "mcp_rebind" {
+			if mcpID == mcpRebindID {
 				u = rebindURL
 			}
 			return MCPUpstream{
@@ -413,14 +458,27 @@ func TestMCPProxyBlocksPrivateSSRFAndPathTraversal(t *testing.T) {
 				BaseURL: u,
 			}, nil
 		}},
+		MCPUsage: sink,
 		MCPTransport: egress.GuardPublicTransport(nil, func(_ context.Context, _ string) ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr("10.0.0.9")}, nil
 		}),
 	}
 	gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
 
+	// 0. 非法格式 mcpID 必须在查库/记日志/落账本前拦截返回 400，不得将任意路径文本写入日志或审计表。
+	const attackerPath = "ARBITRARY_ATTACKER_PAYLOAD_1234"
+	rBadID, err := instClient.Post(gw.URL+"/mcp/"+attackerPath, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rBadID.Body.Close()
+	if rBadID.StatusCode != http.StatusBadRequest || resolverCalls != 0 || len(sink.snapshot()) != 0 || strings.Contains(logBuf.String(), attackerPath) {
+		t.Fatalf("invalid mcp id not cleanly blocked: status=%d resolverCalls=%d events=%d logs=%s",
+			rBadID.StatusCode, resolverCalls, len(sink.snapshot()), logBuf.String())
+	}
+
 	// 1. 私网字面量直接 403
-	r1, err := instClient.Post(gw.URL+"/mcp/mcp_priv", "application/json", strings.NewReader(`{}`))
+	r1, err := instClient.Post(gw.URL+"/mcp/"+mcpPrivID, "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +488,7 @@ func TestMCPProxyBlocksPrivateSSRFAndPathTraversal(t *testing.T) {
 	}
 
 	// 2. DNS 重绑定到私网 403
-	r2, err := instClient.Post(gw.URL+"/mcp/mcp_rebind", "application/json", strings.NewReader(`{}`))
+	r2, err := instClient.Post(gw.URL+"/mcp/"+mcpRebindID, "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +498,7 @@ func TestMCPProxyBlocksPrivateSSRFAndPathTraversal(t *testing.T) {
 	}
 
 	// 3. 路径穿越（含转义 %2e%2e）返回 400
-	r3, err := instClient.Post(gw.URL+"/mcp/mcp_rebind/%2e%2e/admin", "application/json", strings.NewReader(`{}`))
+	r3, err := instClient.Post(gw.URL+"/mcp/"+mcpRebindID+"/%2e%2e/admin", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,8 +745,9 @@ func TestMCPProxyErrorLogsScrubQuerySecrets(t *testing.T) {
 			return nil, &url.Error{Op: r.Method, URL: r.URL.String(), Err: errors.New("dial tcp: connection refused")}
 		}),
 	}
+	mcpErrID := ids.New(ids.MCPServer)
 	gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
-	resp, err := instClient.Post(gw.URL+"/mcp/mcp_err", "application/json", strings.NewReader(`{}`))
+	resp, err := instClient.Post(gw.URL+"/mcp/"+mcpErrID, "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -710,6 +769,18 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 
 	// 1. 压缩 SSE 响应（gzip 自动解压并改写/阻断跨源，未知压缩 br 立即 fail-closed 502，同时请求头强制发送 Accept-Encoding: identity）。
 	t.Run("compressed SSE responses", func(t *testing.T) {
+		idGzipGood := ids.New(ids.MCPServer)
+		idGzipEvil := ids.New(ids.MCPServer)
+		idBr := ids.New(ids.MCPServer)
+		idChainedGzipIdentity := ids.New(ids.MCPServer)
+		idChainedIdentityGzip := ids.New(ids.MCPServer)
+		pathByID := map[string]string{
+			idGzipGood:            "/gzip-good",
+			idGzipEvil:            "/gzip-evil",
+			idBr:                  "/br-unsupported",
+			idChainedGzipIdentity: "/gzip-identity",
+			idChainedIdentityGzip: "/identity-gzip",
+		}
 		var sawAcceptEnc string
 		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			sawAcceptEnc = r.Header.Get("Accept-Encoding")
@@ -733,6 +804,20 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 				w.Header().Set("Content-Encoding", "br")
 				w.WriteHeader(http.StatusOK)
 				_, _ = io.WriteString(w, "raw-brotli-bytes-must-not-pass")
+			case "/gzip-identity":
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("Content-Encoding", "gzip, identity")
+				w.WriteHeader(http.StatusOK)
+				gz := gzip.NewWriter(w)
+				_, _ = io.WriteString(gz, "event: endpoint\ndata: /messages?sid=chain1\n\n")
+				_ = gz.Close()
+			case "/identity-gzip":
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("Content-Encoding", "identity, gzip")
+				w.WriteHeader(http.StatusOK)
+				gz := gzip.NewWriter(w)
+				_, _ = io.WriteString(gz, "event: endpoint\ndata: /messages?sid=chain2\n\n")
+				_ = gz.Close()
 			}
 		}))
 		defer upstream.Close()
@@ -740,7 +825,7 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		proxy := &CredentialProxy{
 			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
-				u, _ := url.Parse(upstream.URL + "/" + mcpID)
+				u, _ := url.Parse(upstream.URL + pathByID[mcpID])
 				return MCPUpstream{
 					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
 					MCPServerID: mcpID, MCPServerName: mcpID, Transport: "sse", BaseURL: u,
@@ -752,7 +837,7 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
 
 		// gzip 同源：客户端显式带 Accept-Encoding: gzip，仍由 Gateway 改写为 identity、解压并签名改写 endpoint。
-		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, gw.URL+"/mcp/gzip-good", nil)
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, gw.URL+"/mcp/"+idGzipGood, nil)
 		req.Header.Set("Accept-Encoding", "gzip")
 		resp, err := instClient.Do(req)
 		if err != nil {
@@ -766,12 +851,12 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" {
 			t.Fatalf("gzip-good status=%d encoding=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Encoding"), string(body))
 		}
-		if !strings.Contains(string(body), "data: /mcp/gzip-good/__ep/") {
+		if !strings.Contains(string(body), "data: /mcp/"+idGzipGood+"/__ep/") {
 			t.Fatalf("gzip SSE endpoint was not rewritten:\n%s", string(body))
 		}
 
 		// gzip 跨源：解压后拦截并阻断流。
-		evilResp, err := instClient.Get(gw.URL + "/mcp/gzip-evil")
+		evilResp, err := instClient.Get(gw.URL + "/mcp/" + idGzipEvil)
 		if err == nil {
 			evilBody, readErr := io.ReadAll(evilResp.Body)
 			_ = evilResp.Body.Close()
@@ -780,15 +865,46 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 			}
 		}
 
-		// 不支持的压缩编码（br）：fail-closed 502 且不透传原始字节。
-		brResp, err := instClient.Get(gw.URL + "/mcp/br-unsupported")
-		if err != nil {
-			t.Fatal(err)
+		// 不支持的压缩编码（br）与任何链式编码（gzip, identity / identity, gzip）：全部 fail-closed 502。
+		for _, id := range []string{idBr, idChainedGzipIdentity, idChainedIdentityGzip} {
+			badResp, err := instClient.Get(gw.URL + "/mcp/" + id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			badBody, _ := io.ReadAll(badResp.Body)
+			_ = badResp.Body.Close()
+			if badResp.StatusCode != http.StatusBadGateway || strings.Contains(string(badBody), "raw-brotli-bytes") {
+				t.Fatalf("unsupported/chained encoding %s should fail closed with 502: status=%d body=%q", pathByID[id], badResp.StatusCode, string(badBody))
+			}
 		}
-		brBody, _ := io.ReadAll(brResp.Body)
-		_ = brResp.Body.Close()
-		if brResp.StatusCode != http.StatusBadGateway || strings.Contains(string(brBody), "raw-brotli-bytes") {
-			t.Fatalf("unsupported encoding should fail closed with 502: status=%d body=%q", brResp.StatusCode, string(brBody))
+	})
+
+	// 2b. 混用合法 CR / LF 行尾的 SSE 握手（如 event 以 \r 结尾、data 与结束空行以 \n 结尾）绝不能把 \r 与 \n 合并丢失结束空行。
+	t.Run("mixed CR and LF line endings preserve event-terminating blank line", func(t *testing.T) {
+		base, _ := url.Parse("https://mcp.example.com/v1/sse")
+		sign := func(_, _, _, _ string) string { return "SIG" }
+		for _, raw := range []string{
+			"event: endpoint\rdata: /messages?sid=mix1\n\n",
+			"data: /messages?sid=mix2\nevent: endpoint\r\n",
+		} {
+			// 注意：第二种中 "event: endpoint\r" + "\n"（空行是单独 \n，需要两个 \n 或 \r\n\n）
+			_ = raw
+		}
+		for name, raw := range map[string]string{
+			"event_CR_data_LF_blank_LF": "event: endpoint\rdata: /messages?sid=mix1\n\n",
+			"data_LF_event_CR_blank_LF": "data: /messages?sid=mix2\nevent: endpoint\r\n\n",
+			"data_CR_event_CR_blank_LF": "data: /messages?sid=mix3\revent: endpoint\r\n\n",
+		} {
+			out, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(raw)), base, "ins_1", "mcp_1", sign, nil))
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if !strings.HasSuffix(string(out), "\n\n") && !strings.HasSuffix(string(out), "\r\n\r\n") {
+				t.Fatalf("%s lost event-terminating blank line: got %q", name, string(out))
+			}
+			if !strings.Contains(string(out), "data: /mcp/mcp_1/__ep/SIG/messages?sid=mix") {
+				t.Fatalf("%s did not rewrite endpoint: %q", name, string(out))
+			}
 		}
 	})
 
@@ -849,8 +965,9 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 				return nil, parseErr
 			}),
 		}
+		mcpBadHdrID := ids.New(ids.MCPServer)
 		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
-		resp, err := instClient.Post(gw.URL+"/mcp/mcp_badhdr", "application/json", strings.NewReader(`{}`))
+		resp, err := instClient.Post(gw.URL+"/mcp/"+mcpBadHdrID, "application/json", strings.NewReader(`{}`))
 		if err != nil {
 			t.Fatal(err)
 		}

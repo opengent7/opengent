@@ -1222,6 +1222,8 @@ type Querier interface {
 	RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error
 	// 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
 	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
+	// 平台为清理旧能力凭据自动重启空闲实例时记下时间，用于 24 小时重启频率上限（D-126）。
+	RecordInstanceCapabilityPlatformRestart(ctx context.Context, arg RecordInstanceCapabilityPlatformRestartParams) error
 	// 平台为模型变更重启实例（idle_restart）时记下时间，用于重启上限（第 327 项）。
 	RecordInstanceModelPlatformRestart(ctx context.Context, arg RecordInstanceModelPlatformRestartParams) error
 	// 记录成功下发的原生出站策略，清除未完成的更新。

@@ -32,6 +32,9 @@ const (
 	// WarningCapabilityRestartRequired：组织的 MCP / Skill / 插件凭据或代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据（D-126）；
 	// 在下一次启动类操作之前只发一次。
 	WarningCapabilityRestartRequired = "capability_restart_required"
+	// WarningMCPGatewayUnsupported：实例运行在不支持 mcp_gateway 的旧版 Runtime 上，Gateway 代理型远程 MCP 已被安全跳过，
+	// 需要升级实例 Runtime 后启用（D-126）。
+	WarningMCPGatewayUnsupported = "mcp_gateway_unsupported"
 )
 
 // ModelRestartRequiredMessage 是 model_restart_required 事件中提示成员重启实例的稳定文案。
@@ -39,6 +42,9 @@ const ModelRestartRequiredMessage = "Your organization changed the available mod
 
 // CapabilityRestartRequiredMessage 是 capability_restart_required 事件中提示成员重启实例的稳定文案（不含任何密钥或配置细节）。
 const CapabilityRestartRequiredMessage = "Your organization updated MCP, Skill, or plugin credentials; restart the instance to apply the change and remove stale credentials from the process environment."
+
+// MCPGatewayUnsupportedMessage 是 mcp_gateway_unsupported 事件中提示升级实例 Runtime 的稳定文案。
+const MCPGatewayUnsupportedMessage = "This instance is running an older Runtime that does not support Gateway-proxied MCP servers; upgrade the instance Runtime to enable them."
 
 // NoModelRouteMessage 是 no_model_route 事件中提示管理员发布路由组的稳定文案。
 const NoModelRouteMessage = "No published model route group is available for this Agent; ask a tenant administrator to publish a route group."

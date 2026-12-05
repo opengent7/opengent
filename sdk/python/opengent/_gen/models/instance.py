@@ -110,6 +110,8 @@ class Instance:
             delete_after (Union[Unset, datetime.datetime]): 处于 `delete_pending` 时，宽限期到期的时间
             keep_awake_until (Union[Unset, datetime.datetime]): 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
             last_active_at (Union[Unset, datetime.datetime]): 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
+            capability_restart_required_at (Union[Unset, datetime.datetime]): 运行中实例存在需要重启才能生效或清理旧明文凭据的能力/MCP
+                变更时的标记时间（重启完成后清除，D-126）
             hibernate_at (Union[Unset, datetime.datetime]): 按生效存活时间预计自动休眠的时间（只对运行中的实例给出；不自动休眠时缺省）。实例内仍在使用时会推迟（spec-
                 lifecycle-policy）
             reclaim_at (Union[Unset, datetime.datetime]): 按生效策略预计长期未用回收的时间（只对休眠或停止、未钉住的实例给出）。回收前的提醒晚发时实际回收会推迟（D-064）
@@ -164,6 +166,7 @@ class Instance:
     delete_after: Union[Unset, datetime.datetime] = UNSET
     keep_awake_until: Union[Unset, datetime.datetime] = UNSET
     last_active_at: Union[Unset, datetime.datetime] = UNSET
+    capability_restart_required_at: Union[Unset, datetime.datetime] = UNSET
     hibernate_at: Union[Unset, datetime.datetime] = UNSET
     reclaim_at: Union[Unset, datetime.datetime] = UNSET
     session_deadline: Union[Unset, datetime.datetime] = UNSET
@@ -271,6 +274,10 @@ class Instance:
         if not isinstance(self.last_active_at, Unset):
             last_active_at = self.last_active_at.isoformat()
 
+        capability_restart_required_at: Union[Unset, str] = UNSET
+        if not isinstance(self.capability_restart_required_at, Unset):
+            capability_restart_required_at = self.capability_restart_required_at.isoformat()
+
         hibernate_at: Union[Unset, str] = UNSET
         if not isinstance(self.hibernate_at, Unset):
             hibernate_at = self.hibernate_at.isoformat()
@@ -356,6 +363,8 @@ class Instance:
             field_dict["keep_awake_until"] = keep_awake_until
         if last_active_at is not UNSET:
             field_dict["last_active_at"] = last_active_at
+        if capability_restart_required_at is not UNSET:
+            field_dict["capability_restart_required_at"] = capability_restart_required_at
         if hibernate_at is not UNSET:
             field_dict["hibernate_at"] = hibernate_at
         if reclaim_at is not UNSET:
@@ -546,6 +555,16 @@ class Instance:
 
 
 
+        _capability_restart_required_at = d.pop("capability_restart_required_at", UNSET)
+        capability_restart_required_at: Union[Unset, datetime.datetime]
+        if isinstance(_capability_restart_required_at,  Unset):
+            capability_restart_required_at = UNSET
+        else:
+            capability_restart_required_at = isoparse(_capability_restart_required_at)
+
+
+
+
         _hibernate_at = d.pop("hibernate_at", UNSET)
         hibernate_at: Union[Unset, datetime.datetime]
         if isinstance(_hibernate_at,  Unset):
@@ -651,6 +670,7 @@ class Instance:
             delete_after=delete_after,
             keep_awake_until=keep_awake_until,
             last_active_at=last_active_at,
+            capability_restart_required_at=capability_restart_required_at,
             hibernate_at=hibernate_at,
             reclaim_at=reclaim_at,
             session_deadline=session_deadline,

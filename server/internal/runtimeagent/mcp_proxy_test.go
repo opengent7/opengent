@@ -273,10 +273,29 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 	var syncRes2 SyncResult
 	_ = json.Unmarshal(w2.Body.Bytes(), &syncRes2)
 	if !syncRes2.RestartRequired {
-		t.Fatalf("expected restart_required when OG_MCP_GATEWAY_AUTH is missing from runEnv")
+		t.Fatalf("expected restart_required when OG_GATEWAY_MCP_AUTH is missing from runEnv")
 	}
+
+	// og-init 返回 Stale=true 时，putCapabilities 必须返回 409 Conflict（供控制面识别 ErrStaleCapabilities，绝不覆写重启标记）。
+	agent.cfg.Init = fakeStaleInit{}
+	agent.applyMu.Lock()
+	agent.runEnv = map[string]string{MCPGatewayAuthEnv: "Bearer " + ph, "NO_PROXY": "127.0.0.1,localhost"}
+	agent.capEnvKeys = map[string]struct{}{MCPGatewayAuthEnv: {}}
+	agent.applyMu.Unlock()
+	wStale := httptest.NewRecorder()
+	agent.putCapabilities(wStale, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(syncBody))))
+	if wStale.Code != http.StatusConflict || !strings.Contains(wStale.Body.String(), "stale") {
+		t.Fatalf("stale capability sync: status=%d body=%s, want 409 stale", wStale.Code, wStale.Body.String())
+	}
+
 	_ = oginit.OpSyncCapabilities
 	_ = capsync.Plan{}
+}
+
+type fakeStaleInit struct{}
+
+func (fakeStaleInit) Do(context.Context, oginit.Request) (*oginit.Response, error) {
+	return &oginit.Response{Stale: true}, nil
 }
 
 type fakeCapRunner struct{}

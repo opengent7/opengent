@@ -494,6 +494,11 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 		writeSyncError(w, err, res)
 		return
 	}
+	if resp != nil && resp.Stale {
+		a.cfg.Logger.Info("skipped stale capability sync", "revision", plan.Revision)
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime capabilities"})
+		return
+	}
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("capabilities synced", "skills", len(plan.Skills), "mcp", len(plan.MCP), "plugins", len(plan.Plugins),
 		"restart_required", res.RestartRequired)

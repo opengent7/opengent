@@ -25,6 +25,9 @@ const ForwardPort = 7443
 // ErrStaleConfiguration 表示实例已接受更新的能力计划，调用方必须重建完整配置后重试。
 var ErrStaleConfiguration = errors.New("stale runtime configuration")
 
+// ErrStaleCapabilities 表示实例已应用更新序号的能力同步计划，本次过期热同步被 og-init 忽略（不得据此覆写重启标记）。
+var ErrStaleCapabilities = errors.New("stale runtime capabilities")
+
 // Client 是平台访问实例内 Runtime Agent 控制 API 的客户端（D-020）。连接经节点隧道到达实例，
 // 因此 Dial 由调用方提供；Runtime Agent 使用自签名服务端证书，身份由隧道路径保证，客户端以平台组件证书认证。
 type Client struct {
@@ -116,6 +119,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 		}
 		if path == "/v1/config" && resp.StatusCode == http.StatusConflict {
 			return fmt.Errorf("%w: %s", ErrStaleConfiguration, bytes.TrimSpace(msg))
+		}
+		if path == "/v1/capabilities" && resp.StatusCode == http.StatusConflict && bytes.Contains(msg, []byte("stale")) {
+			return fmt.Errorf("%w: %s", ErrStaleCapabilities, bytes.TrimSpace(msg))
 		}
 		return &StatusError{Method: method, Path: path, Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg))}
 	}

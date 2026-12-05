@@ -1,7 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCwIcon, SearchIcon, ShieldCheckIcon } from "lucide-react";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -18,9 +17,10 @@ import {
   TableHeader,
   TableRow,
 } from "~/components/ui/table";
-import { mcpProxyAuditQuery } from "~/features/audit/api";
+import { type AuditSearch, mcpProxyAuditQuery } from "~/features/audit/api";
 import type { McpProxyStatusFilter } from "~/features/capabilities/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
 
@@ -38,30 +38,44 @@ const PROXY_STATUS_VARIANT: Record<ProxyReq["status"], "secondary" | "outline" |
 
 type McpProxyAuditPanelProps = {
   tenant: string;
+  search: AuditSearch;
+  onSearch: (search: AuditSearch) => void;
 };
 
 /**
  * 租户级远程 MCP Gateway 代理请求元数据审计视图（D-126）：
- * 租户管理员与纯审计员均可在「审计日志 → MCP 代理审计」只读访问；仅展示归属、方法、状态码、耗时与字节数，绝不包含正文或密钥。
+ * 租户管理员与纯审计员均可在「审计日志 → MCP 代理审计」只读访问；筛选条件与分页游标全部同步到路由查询参数，
+ * 刷新页面或分享链接均可还原当前视图。仅展示归属、方法、状态码、耗时与字节数，绝不包含正文或密钥。
  */
-export function McpProxyAuditPanel({ tenant }: McpProxyAuditPanelProps) {
+export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPanelProps) {
   const { t } = useTranslation(["audit", "capabilities", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const [status, setStatus] = useState<McpProxyStatusFilter | undefined>(undefined);
-  const [mcpServerId, setMcpServerId] = useState("");
-  const [pageStack, setPageStack] = useState<(string | undefined)[]>([undefined]);
-  const currentToken = pageStack[pageStack.length - 1];
+  const status = search.mcp_status;
+  const mcpServerId = search.mcp_server_id ?? "";
   const trimmedServerId = mcpServerId.trim() || undefined;
+  const setMcp = (patch: Partial<AuditSearch>) =>
+    onSearch({ ...search, tab: "mcp_proxy", mcp_cursor: undefined, ...patch });
 
   const query = useQuery(
     mcpProxyAuditQuery(tenant, {
       status,
       mcpServerId: trimmedServerId,
-      pageToken: currentToken,
+      pageToken: search.mcp_cursor,
     }),
   );
+  const pagination = useCursorPage(
+    search.mcp_cursor,
+    (mcp_cursor) => onSearch({ ...search, tab: "mcp_proxy", mcp_cursor }),
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    {
+      list: "mcp-proxy-audit",
+      tenant,
+      status: status ?? "",
+      mcp_server_id: trimmedServerId ?? "",
+    },
+  );
   const items = query.data?.items ?? [];
-  const nextToken = query.data?.next_page_token;
 
   return (
     <div className="flex flex-col gap-3">
@@ -86,20 +100,16 @@ export function McpProxyAuditPanel({ tenant }: McpProxyAuditPanelProps) {
               { value: "failed", label: t("capabilities:proxyAudit.statuses.failed") },
               { value: "aborted", label: t("capabilities:proxyAudit.statuses.aborted") },
             ]}
-            onChange={(v) => {
-              setStatus(v === ALL_STATUS ? undefined : (v as McpProxyStatusFilter));
-              setPageStack([undefined]);
-            }}
+            onChange={(v) =>
+              setMcp({ mcp_status: v === ALL_STATUS ? undefined : (v as McpProxyStatusFilter) })
+            }
           />
           <InputGroup className="w-56">
             <InputGroupInput
               placeholder={t("audit:mcpProxy.mcpServerPlaceholder")}
               aria-label={t("audit:mcpProxy.serverColumn")}
               value={mcpServerId}
-              onChange={(e) => {
-                setMcpServerId(e.target.value);
-                setPageStack([undefined]);
-              }}
+              onChange={(e) => setMcp({ mcp_server_id: e.target.value.trim() || undefined })}
             />
             <InputGroupAddon>
               <SearchIcon />
@@ -205,21 +215,21 @@ export function McpProxyAuditPanel({ tenant }: McpProxyAuditPanelProps) {
               </TableBody>
             </Table>
           </div>
-          {pageStack.length > 1 || nextToken ? (
+          {pagination.hasPrev || pagination.hasNext ? (
             <div className="flex items-center justify-end gap-2">
               <Button
                 size="sm"
                 variant="outline"
-                disabled={pageStack.length <= 1 || query.isFetching}
-                onClick={() => setPageStack((s) => (s.length > 1 ? s.slice(0, -1) : s))}
+                disabled={!pagination.hasPrev || query.isFetching}
+                onClick={() => pagination.onPrev()}
               >
                 {t("capabilities:proxyAudit.prevPage")}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                disabled={!nextToken || query.isFetching}
-                onClick={() => nextToken && setPageStack((s) => [...s, nextToken])}
+                disabled={!pagination.hasNext || query.isFetching}
+                onClick={() => pagination.onNext()}
               >
                 {t("capabilities:proxyAudit.nextPage")}
               </Button>

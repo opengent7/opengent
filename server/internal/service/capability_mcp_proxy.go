@@ -137,7 +137,16 @@ func (s *CapabilityService) ListMcpServerRequests(ctx context.Context, mcpID str
 			projectFilter = r.ProjectID
 		}
 		out, err = queryMcpProxyRequests(ctx, q, a.tenantID, r.ID, projectFilter, query)
-		return err
+		if err != nil {
+			return err
+		}
+		if a.actorRole == "super_admin" {
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action: "listMcpServerRequests", ResourceType: "mcp_server", ResourceID: r.ID,
+				Params: mcpProxyQueryAuditParams(query, projectFilter),
+			})
+		}
+		return nil
 	})
 	if err != nil {
 		return MCPProxyRequestPage{}, fmt.Errorf("list mcp server requests: %w", err)
@@ -154,12 +163,41 @@ func (s *CapabilityService) ListMcpProxyRequests(ctx context.Context, query MCPP
 		}
 		var err error
 		out, err = queryMcpProxyRequests(ctx, q, a.tenantID, query.MCPServerID, query.ProjectID, query)
-		return err
+		if err != nil {
+			return err
+		}
+		if a.actorRole == "super_admin" {
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action: "listMcpProxyRequests", ResourceType: "tenant", ResourceID: a.tenantID,
+				Params: mcpProxyQueryAuditParams(query, query.ProjectID),
+			})
+		}
+		return nil
 	})
 	if err != nil {
 		return MCPProxyRequestPage{}, fmt.Errorf("list mcp proxy requests: %w", err)
 	}
 	return out, nil
+}
+
+func mcpProxyQueryAuditParams(query MCPProxyRequestQuery, projectID string) map[string]any {
+	params := map[string]any{}
+	if query.MCPServerID != "" {
+		params["mcp_server_id"] = query.MCPServerID
+	}
+	if projectID != "" {
+		params["project_id"] = projectID
+	}
+	if query.Status != "" {
+		params["status"] = query.Status
+	}
+	if query.PageSize > 0 {
+		params["page_size"] = query.PageSize
+	}
+	if query.PageToken != "" {
+		params["has_page_token"] = true
+	}
+	return params
 }
 
 func queryMcpProxyRequests(ctx context.Context, q *sqlc.Queries, tenantID, mcpServerID, projectID string, query MCPProxyRequestQuery) (MCPProxyRequestPage, error) {

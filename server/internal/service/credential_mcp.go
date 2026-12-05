@@ -13,6 +13,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -30,6 +31,9 @@ var (
 // 校验实例当前证书、运行态与成员资格（resolveCaller），校验 MCP Server 存在、为 gateway 代理型远程条目、状态 active 且对该实例生效，
 // 并逐一校验和解密配置引用的密钥（任一密钥缺失或项目范围已收窄时 fail closed 返回 ErrCredentialDenied）。
 func (s *CredentialService) ResolveMCP(ctx context.Context, instanceID, certSerial, mcpID string) (gateway.MCPUpstream, error) {
+	if !ids.Valid(ids.MCPServer, mcpID) {
+		return gateway.MCPUpstream{}, gateway.ErrCredentialDenied
+	}
 	meta, inst, err := s.resolveCaller(ctx, instanceID, certSerial)
 	up := gateway.MCPUpstream{
 		TenantID:    meta.TenantID,
@@ -50,6 +54,7 @@ func (s *CredentialService) ResolveMCP(ctx context.Context, instanceID, certSeri
 		}
 		up.MCPServerID = r.ID
 		up.MCPServerName = r.Name
+		up.ConfigVersion = r.ConfigVersion
 		var cfg domain.MCPConfig
 		if err := json.Unmarshal(r.Config, &cfg); err != nil {
 			return fmt.Errorf("decode mcp server %s: %w", r.ID, err)

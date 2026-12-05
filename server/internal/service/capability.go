@@ -48,6 +48,7 @@ type capAccess struct {
 	tenantID    string
 	tx          pgx.Tx
 	p           authz.Principal
+	actorRole   string
 	tenantAdmin bool
 	roles       map[string]string
 }
@@ -61,7 +62,7 @@ func (s *CapabilityService) withAccess(ctx context.Context, fn func(q *sqlc.Quer
 		return err
 	}
 	return s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		a := capAccess{tenantID: sc.TenantID, tx: tx, p: p, tenantAdmin: authz.CanTenant(p, authz.CapabilityManage) == nil, roles: map[string]string{}}
+		a := capAccess{tenantID: sc.TenantID, tx: tx, p: p, actorRole: sc.ActorRole(), tenantAdmin: authz.CanTenant(p, authz.CapabilityManage) == nil, roles: map[string]string{}}
 		rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: p.UserID})
 		if err != nil {
 			return err

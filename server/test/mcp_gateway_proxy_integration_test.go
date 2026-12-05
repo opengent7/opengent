@@ -209,6 +209,8 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	// 4. 创建并启动实例：验证零密钥下发至实例与 stdio 共存。
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	f, _, _ := lp.setupFakeNode(t)
+	f.rt.credentialProxy.Store(runtimeagent.CredentialProxyReady)
+	f.rt.mcpGateway.Store(true)
 	instResp := c.do(http.MethodPost, "/instances", map[string]any{"name": "mcp-inst", "project_id": w.p1}, bearer(w.memberA), hA)
 	expect(t, instResp, http.StatusAccepted, "")
 	instID := instOf(instResp)["id"].(string)
@@ -420,6 +422,15 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if len(otherReqs.body["items"].([]any)) != 0 {
 		t.Fatalf("cross-tenant mcp_proxy_requests leaked: %s", otherReqs.raw())
 	}
+	// 超级管理员读取租户 A 的 MCP 代理请求明细必须写入租户 A 的 audit_logs，方便租户核对访问记录。
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.super), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.super), hA), http.StatusOK, "")
+	if auditCount(t, "listMcpServerRequests", httpMcpID, "success") < 1 {
+		t.Fatalf("super_admin read of /mcp-servers/{id}/requests missing tenant audit log")
+	}
+	if auditCount(t, "listMcpProxyRequests", w.tenantA, "success") < 1 {
+		t.Fatalf("super_admin read of /mcp-proxy/requests missing tenant audit log")
+	}
 
 	// 8. 隐私红线：API 响应与 Gateway 日志均不含密钥、工具参数与响应正文。
 	combined := reqList.raw() + allReqs.raw() + tHTTP.raw() + logs.String()
@@ -443,6 +454,10 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	f, _, _ := lp.setupFakeNode(t)
 	f.rt.credentialProxy.Store(runtimeagent.CredentialProxyReady)
+	f.rt.mcpGateway.Store(true)
+	// 先模拟实例正在执行回合（忙碌状态），验证不会中断回合而是标记 capability_restart_required_at + 发出告警与所有者站内通知。
+	busy := runtimeagent.Activity{Known: true, ActiveRuns: 1}
+	f.rt.activity.Store(&busy)
 
 	sec := c.do(http.MethodPost, "/secrets", map[string]any{
 		"scope": "tenant", "name": "mcp-restart-tok", "type": "env", "env_name": "MCP_RESTART_TOK", "value": "direct-secret-val",
@@ -478,18 +493,28 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		}
 		return marked
 	}
-	warnings := func() int {
+	warnings := func(id, code string) int {
 		t.Helper()
 		var n int
 		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT count(*) FROM instance_events WHERE instance_id = $1 AND type = 'instance.warning' AND data->>'code' = 'capability_restart_required'`, instID).Scan(&n)
+			return tx.QueryRow(ctx, `SELECT count(*) FROM instance_events WHERE instance_id = $1 AND type = 'instance.warning' AND data->>'code' = $2`, id, code).Scan(&n)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	notifs := func(notifType string) int {
+		t.Helper()
+		var n int
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE type = $1 AND tenant_id = $2`, notifType, w.tenantA).Scan(&n)
 		}); err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
 
-	// 2. 切换为 Gateway 代理后，Runtime Agent 报告 restart_required=true；控制面必须持久化标记并发出一次 capability_restart_required 警告。
+	// 2. 忙碌实例从直连切换为 Gateway 代理：持久化标记、在实例 API 暴露 capability_restart_required_at，并发出告警与所有者站内通知。
 	f.rt.capsRestart.Store(true)
 	beforePushes := f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{
@@ -503,21 +528,48 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	eventually(t, "capability push after direct->gateway switch", func() bool {
 		return f.rt.pushes.Load() > beforePushes
 	})
-	eventually(t, "capability_restart_required_at marked and warning emitted", func() bool {
-		return marker() && warnings() == 1
+	eventually(t, "capability_restart_required_at marked, warning and notification emitted", func() bool {
+		return marker() && warnings(instID, "capability_restart_required") == 1 && notifs("instance.capability_restart_required") == 1
 	})
+	instView := c.do(http.MethodGet, "/instances/"+instID, nil, bearer(w.adminA), h)
+	expect(t, instView, http.StatusOK, "")
+	if instView.str("capability_restart_required_at") == "" {
+		t.Fatalf("GET /instances/{id} missing capability_restart_required_at: %s", instView.raw())
+	}
 
-	// 3. 再次推送仍需要重启时不重复刷屏警告。
+	// 3. 实例仍忙碌时再次触发推送不重复刷屏告警。
 	before2 := f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "retrigger"}, bearer(w.adminA), h), http.StatusOK, "")
 	eventually(t, "second capability push", func() bool { return f.rt.pushes.Load() > before2 })
-	if warnings() != 1 {
-		t.Fatalf("expected exactly 1 capability_restart_required warning, got %d", warnings())
+	if warnings(instID, "capability_restart_required") != 1 {
+		t.Fatalf("expected exactly 1 capability_restart_required warning, got %d", warnings(instID, "capability_restart_required"))
 	}
 
-	// 4. 重启实例应用新环境后，标记自动清空。
+	// 4. 实例变为空闲后，下一次能力同步自动触发 OpRestart 彻底清除旧进程环境凭据并清空标记。
+	idle := runtimeagent.Activity{Known: true}
+	f.rt.activity.Store(&idle)
+	beforeConfigs := f.rt.configs.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "idle-reconcile"}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "auto-restart audited for idle instance", func() bool {
+		return auditCount(t, "restartInstanceForCapabilityChange", instID, "success") == 1
+	})
 	f.rt.capsRestart.Store(false)
-	expect(t, c.do(http.MethodPost, "/instances/"+instID+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	eventually(t, "instance reconfigured after auto-restart", func() bool { return f.rt.configs.Load() > beforeConfigs })
 	lp.waitState(t, instID, "running")
-	eventually(t, "capability_restart_required_at cleared after restart", func() bool { return !marker() })
+	eventually(t, "capability_restart_required_at cleared after auto-restart", func() bool { return !marker() })
+
+	// 5. 混合版本部署：旧版 Runtime（mcp_gateway=false）启动时自动跳过 Gateway 代理型 MCP（不下发空 URL 也不下发明文密钥），
+	// 并向所有者发出 mcp_gateway_unsupported 实例警告与站内通知。
+	f.rt.mcpGateway.Store(false)
+	oldInst := c.do(http.MethodPost, "/instances", map[string]any{"name": "legacy-runtime", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, oldInst, http.StatusAccepted, "")
+	oldInstID := instOf(oldInst)["id"].(string)
+	lp.waitState(t, oldInstID, "running")
+	lastCfg := f.rt.lastConfig()
+	if lastCfg.Capabilities != nil && len(lastCfg.Capabilities.MCP) != 0 {
+		t.Fatalf("legacy runtime without mcp_gateway must not receive gateway MCP entries, got: %+v", lastCfg.Capabilities.MCP)
+	}
+	eventually(t, "mcp_gateway_unsupported warning and owner notification emitted", func() bool {
+		return warnings(oldInstID, "mcp_gateway_unsupported") >= 1 && notifs("instance.mcp_gateway_unsupported") >= 1
+	})
 }

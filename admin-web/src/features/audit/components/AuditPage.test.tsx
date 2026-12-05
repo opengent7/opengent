@@ -63,6 +63,12 @@ function renderTenantAuditRoute(initialEntry = "/t/acme/audit") {
       resource_type: z.string().optional(),
       result: z.enum(["success", "failure"]).optional().catch(undefined),
       cursor: z.string().optional(),
+      mcp_status: z
+        .enum(["ok", "denied", "upstream_error", "failed", "aborted"])
+        .optional()
+        .catch(undefined),
+      mcp_server_id: z.string().optional(),
+      mcp_cursor: z.string().optional(),
     }),
     component: function TestAuditRoute() {
       const navigate = auditRoute.useNavigate();
@@ -90,7 +96,7 @@ function renderTenantAuditRoute(initialEntry = "/t/acme/audit") {
 }
 
 describe("Tenant AuditPage MCP proxy audit tab", () => {
-  it("allows pure tenant auditor through /audit route guard (not /capabilities) and loads MCP proxy audit tab", async () => {
+  it("allows pure tenant auditor through /audit route guard (not /capabilities) and syncs filters and cursor to URL", async () => {
     const user = userEvent.setup();
     accessRef.current = pureAuditorAccess;
 
@@ -156,11 +162,52 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
 
     await user.click(screen.getByRole("button", { name: /下一页|Next/ }));
     await screen.findByText("ins_beta");
+    await waitFor(() => expect(router.state.location.searchStr).toContain("mcp_cursor=tok_next"));
     expect(listSpy).toHaveBeenLastCalledWith({
       query: {
         status: undefined,
         mcp_server_id: undefined,
         page_token: "tok_next",
+        page_size: 50,
+      },
+    });
+  });
+
+  it("restores MCP proxy filters and cursor directly from shared URL search params", async () => {
+    accessRef.current = pureAuditorAccess;
+    vi.spyOn(api.auditLogs, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    const listSpy = vi.spyOn(api.mcpServers, "listMcpProxyRequests").mockResolvedValue({
+      items: [
+        {
+          id: "mrq_deep",
+          project_id: "prj_1",
+          user_id: "usr_1",
+          instance_id: "ins_deep",
+          mcp_server_id: "mcp_linear",
+          mcp_server_name: "linear",
+          transport: "sse",
+          method: "GET",
+          status: "denied",
+          error_class: "denied",
+          status_code: 403,
+          latency_ms: 8,
+          bytes_in: 0,
+          bytes_out: 0,
+          occurred_at: "2026-12-06T01:00:00Z",
+        },
+      ],
+    });
+
+    renderTenantAuditRoute(
+      "/t/acme/audit?tab=mcp_proxy&mcp_status=denied&mcp_server_id=mcp_linear&mcp_cursor=tok_page2",
+    );
+    await screen.findByText("ins_deep");
+    expect(listSpy).toHaveBeenCalledWith({
+      query: {
+        status: "denied",
+        mcp_server_id: "mcp_linear",
+        page_token: "tok_page2",
         page_size: 50,
       },
     });

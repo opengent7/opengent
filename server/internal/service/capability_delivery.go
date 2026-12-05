@@ -39,9 +39,16 @@ func (s *CapabilityService) withChange(ctx context.Context, instanceID string, f
 	})
 }
 
-// InstancePayload 生成实例启用的 Skill、MCP 与插件（实例启动时随配置下发，变更时推送；需求文档 §9.8，D-034）：
-// 读取当前版本的包，解密 MCP 与插件引用的密钥（仍对实例所在项目可用的才下发），写 useCapabilitySecrets 审计。
+// InstancePayload 生成实例启用的 Skill、MCP 与插件（默认假定 Runtime 支持 mcp_gateway；控制器应调用 InstancePayloadWithOptions 按实际能力裁剪）。
 func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
+	return s.InstancePayloadWithOptions(ctx, inst, true)
+}
+
+// InstancePayloadWithOptions 按实例 Runtime 声明的能力生成 Skill、MCP 与插件（实例启动时随配置下发，变更时推送；需求文档 §9.8，D-034，D-126）：
+// 读取当前版本的包，解密 MCP 与插件引用的密钥（仍对实例所在项目可用的才下发），写 useCapabilitySecrets 审计。
+// 当 mcpGatewaySupported 为 false（旧版 Runtime 未声明 mcp_gateway 能力）时，省略所有 delivery_mode=gateway 的远程 MCP
+// 并在返回体的 SkippedGatewayMCPs 中记录条目名（既不回退直连泄露密钥，也不下发残缺的空 URL 条目）。
+func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst sqlc.AgentInstance, mcpGatewaySupported bool) (*runtimeagent.Capabilities, error) {
 	out := &runtimeagent.Capabilities{Skills: []capsync.Skill{}, MCP: []runtimeagent.MCPPayload{}, Plugins: []runtimeagent.PluginPayload{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		// 在读取配置前分配跨进程单调序号，实例端拒绝晚到的旧计划。
@@ -66,7 +73,7 @@ func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.Agent
 		if len(enabled) == 0 {
 			return nil
 		}
-		d := delivery{s: s, q: q, inst: inst}
+		d := delivery{s: s, q: q, inst: inst, mcpGateway: mcpGatewaySupported}
 		if err := d.skills(ctx, enabled, out); err != nil {
 			return err
 		}
@@ -76,6 +83,7 @@ func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.Agent
 		if err := d.plugins(ctx, enabled, out); err != nil {
 			return err
 		}
+		out.SkippedGatewayMCPs = d.skippedGatewayMCPs
 		if len(d.secretIDs) == 0 && len(d.skippedPlugins) == 0 {
 			return nil
 		}
@@ -107,12 +115,14 @@ func instanceManagedOnly(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 }
 
 type delivery struct {
-	s              *CapabilityService
-	q              *sqlc.Queries
-	inst           sqlc.AgentInstance
-	secretIDs      []string
-	skipped        []string
-	skippedPlugins []string
+	s                  *CapabilityService
+	q                  *sqlc.Queries
+	inst               sqlc.AgentInstance
+	mcpGateway         bool
+	secretIDs          []string
+	skipped            []string
+	skippedPlugins     []string
+	skippedGatewayMCPs []string
 }
 
 func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *runtimeagent.Capabilities) error {
@@ -216,6 +226,11 @@ func (d *delivery) mcpServers(ctx context.Context, enabled map[string]bool, out 
 		}
 		if rm := cfg.Remote; rm != nil {
 			if rm.IsGatewayProxied() {
+				if !d.mcpGateway {
+					// 旧版 Runtime 不支持 mcp_gateway：跳过该条目（不下发残缺空 URL，也不回退明文直连），由控制器向所有者报告升级提示（D-126）。
+					d.skippedGatewayMCPs = append(d.skippedGatewayMCPs, r.Name)
+					continue
+				}
 				// 零密钥入沙箱（D-126）：真实上游地址、请求头与密钥只在 Gateway 内存中使用，绝不下发到实例。
 				m.Transport = rm.Transport
 				m.GatewayProxy = true

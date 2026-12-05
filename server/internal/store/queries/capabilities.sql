@@ -227,6 +227,11 @@ SELECT count(*)::int AS marked FROM marked;
 UPDATE agent_instances SET capability_restart_required_at = NULL
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND capability_restart_required_at IS NOT NULL;
 
+-- name: RecordInstanceCapabilityPlatformRestart :exec
+-- 平台为清理旧能力凭据自动重启空闲实例时记下时间，用于 24 小时重启频率上限（D-126）。
+UPDATE agent_instances SET capability_platform_restarted_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
 -- name: InsertMcpProxyRequest :exec
 -- 远程 MCP Gateway 代理请求元数据记录（D-126）：不含请求/响应正文、工具参数与凭据。
 INSERT INTO mcp_proxy_requests (

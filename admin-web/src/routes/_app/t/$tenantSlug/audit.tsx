@@ -14,6 +14,12 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/audit")({
     resource_type: z.string().optional(),
     result: z.enum(["success", "failure"]).optional().catch(undefined),
     cursor: z.string().optional(),
+    mcp_status: z
+      .enum(["ok", "denied", "upstream_error", "failed", "aborted"])
+      .optional()
+      .catch(undefined),
+    mcp_server_id: z.string().optional(),
+    mcp_cursor: z.string().optional(),
   }),
   search: { middlewares: [stripSearchParams({ range: "7d" as const })] },
   beforeLoad: requireCan("audit.view"),

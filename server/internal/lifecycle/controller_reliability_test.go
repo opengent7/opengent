@@ -29,18 +29,29 @@ import (
 
 func TestSyncCapabilitiesReturnsBuildFailure(t *testing.T) {
 	buildErr := errors.New("invalid capability bundle")
-	nodes := &reliabilityNodeControl{}
+	statusServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/status" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"credential_proxy":"ready","mcp_gateway":true}`))
+			return
+		}
+		t.Errorf("unexpected runtime push on build failure: %s", r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer statusServer.Close()
+	nodes := &reliabilityNodeControl{dial: func(ctx context.Context) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "tcp", statusServer.Listener.Addr().String())
+	}}
 	c := reliabilityController([]sqlc.AgentInstance{
 		{ID: "ins_bad", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}},
 	}, nodes)
-	c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
+	c.o.PlatformCert = statusServer.TLS.Certificates[0]
+	c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance, ConfigOptions) (*runtimeagent.Capabilities, error) {
 		return nil, buildErr
 	})
 	if err := c.syncCapabilities(context.Background(), "tnt_test", "ins_bad"); !errors.Is(err, buildErr) {
 		t.Fatalf("sync error = %v, want build error", err)
-	}
-	if len(nodes.opened) != 0 {
-		t.Fatalf("must not push an incomplete plan: %v", nodes.opened)
 	}
 }
 
@@ -50,7 +61,7 @@ func TestSyncCapabilitiesReturnsRuntimeFailure(t *testing.T) {
 	c := reliabilityController([]sqlc.AgentInstance{
 		{ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}},
 	}, nodes)
-	c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
+	c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance, ConfigOptions) (*runtimeagent.Capabilities, error) {
 		return &runtimeagent.Capabilities{}, nil
 	})
 
@@ -193,7 +204,7 @@ func reliabilityInstanceValues(i sqlc.AgentInstance) []any {
 		i.SessionDeadline, i.SessionCheckedAt, i.SandboxImage, i.SandboxRuntimeVersionID, i.EgressWarning, i.SessionWarnedAt, i.RebuildWarning,
 		i.ModelRestartRequiredAt,
 		i.AgentVersions, i.ModelPlatformRestartedAt, i.EnvironmentIDStatus, i.EnvironmentIDRunOpID, i.Revision,
-		i.CapabilityRestartRequiredAt,
+		i.CapabilityRestartRequiredAt, i.CapabilityPlatformRestartedAt,
 	}
 }
 
@@ -271,8 +282,12 @@ func TestFirewallPauseLogsWarnOncePerOperation(t *testing.T) {
 func TestSyncCapabilitiesAuditsRemovals(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusInternalServerError} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/v1/status" {
+					_, _ = w.Write([]byte(`{"credential_proxy":"ready","mcp_gateway":true}`))
+					return
+				}
 				w.WriteHeader(status)
 				_, _ = w.Write([]byte(`{"removed":["claude-code skill personal","codex mcp local"]}`))
 			}))
@@ -286,7 +301,7 @@ func TestSyncCapabilitiesAuditsRemovals(t *testing.T) {
 			}, nodes)
 			c.o.PlatformCert = server.TLS.Certificates[0]
 			c.o.Audit = audit.NewRecorder(clock.Real{})
-			c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
+			c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance, ConfigOptions) (*runtimeagent.Capabilities, error) {
 				return &runtimeagent.Capabilities{ManagedOnly: true}, nil
 			})
 			err := c.syncCapabilities(context.Background(), "tnt_test", "ins_test")
@@ -410,7 +425,7 @@ func TestSyncCapabilitiesPushesGatewayModels(t *testing.T) {
 				{ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}},
 			}, nodes)
 			c.o.PlatformCert = server.TLS.Certificates[0]
-			c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
+			c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance, ConfigOptions) (*runtimeagent.Capabilities, error) {
 				return &runtimeagent.Capabilities{}, nil
 			})
 			c.SetModelSource(func(_ context.Context, _ sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
@@ -429,5 +444,41 @@ func TestSyncCapabilitiesPushesGatewayModels(t *testing.T) {
 				t.Fatalf("pushed %+v, want %+v", pushed[0], entries)
 			}
 		})
+	}
+}
+
+func TestSyncCapabilitiesIgnoresStaleSyncAndPreservesRestartMarker(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/status":
+			_, _ = w.Write([]byte(`{"credential_proxy":"ready","mcp_gateway":true}`))
+		case "/v1/capabilities":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"stale runtime capabilities"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	nodes := &reliabilityNodeControl{dial: func(ctx context.Context) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}}
+	// reliabilityDB 对未匹配的 UPDATE/Clear 会直接报错，因此若误调 ClearInstanceCapabilityRestartRequired 会立即失败。
+	c := reliabilityController([]sqlc.AgentInstance{
+		{
+			ID:                          "ins_stale",
+			TenantID:                    "tnt_test",
+			NodeID:                      pgtype.Text{String: "nod_test", Valid: true},
+			CapabilityRestartRequiredAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+		},
+	}, nodes)
+	c.o.PlatformCert = server.TLS.Certificates[0]
+	c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance, ConfigOptions) (*runtimeagent.Capabilities, error) {
+		return &runtimeagent.Capabilities{Revision: 1}, nil
+	})
+	if err := c.syncCapabilities(context.Background(), "tnt_test", "ins_stale"); err != nil {
+		t.Fatalf("stale capability sync must be ignored cleanly without clearing restart marker, got: %v", err)
 	}
 }

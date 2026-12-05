@@ -22,6 +22,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,6 +72,7 @@ type MCPUpstream struct {
 	UserID        string
 	MCPServerID   string
 	MCPServerName string
+	ConfigVersion int32
 	Transport     string
 	BaseURL       *url.URL
 	Headers       []MCPHeader
@@ -85,6 +87,7 @@ type MCPProxyEvent struct {
 	InstanceID    string
 	MCPServerID   string
 	MCPServerName string
+	ConfigVersion int32
 	Transport     string
 	Method        string
 	Status        string
@@ -155,11 +158,15 @@ func (p *CredentialProxy) sseEndpointKey() []byte {
 	return defaultEphemeralSSEKey()
 }
 
-func (p *CredentialProxy) signSSEEndpoint(instanceID, mcpID, cleanPath, rawQuery string) string {
+func (p *CredentialProxy) signSSEEndpoint(instanceID, mcpID, upstreamOrigin string, configVersion int32, cleanPath, rawQuery string) string {
 	mac := hmac.New(sha256.New, p.sseEndpointKey())
 	_, _ = mac.Write([]byte(instanceID))
 	_, _ = mac.Write([]byte{0})
 	_, _ = mac.Write([]byte(mcpID))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(upstreamOrigin))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(strconv.FormatInt(int64(configVersion), 10)))
 	_, _ = mac.Write([]byte{0})
 	_, _ = mac.Write([]byte(cleanPath))
 	_, _ = mac.Write([]byte{0})
@@ -168,12 +175,20 @@ func (p *CredentialProxy) signSSEEndpoint(instanceID, mcpID, cleanPath, rawQuery
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
-func (p *CredentialProxy) verifySSEEndpoint(instanceID, mcpID, cleanPath, rawQuery, sig string) bool {
-	if sig == "" {
+func (p *CredentialProxy) verifySSEEndpoint(instanceID, mcpID, upstreamOrigin string, configVersion int32, cleanPath, rawQuery, sig string) bool {
+	if sig == "" || upstreamOrigin == "" {
 		return false
 	}
-	want := p.signSSEEndpoint(instanceID, mcpID, cleanPath, rawQuery)
+	want := p.signSSEEndpoint(instanceID, mcpID, upstreamOrigin, configVersion, cleanPath, rawQuery)
 	return hmac.Equal([]byte(sig), []byte(want))
+}
+
+func canonicalOrigin(u *url.URL) string {
+	scheme, hostPort, ok := normalizedOrigin(u)
+	if !ok {
+		return ""
+	}
+	return scheme + "://" + hostPort
 }
 
 func (p *CredentialProxy) checkMCPURL(u *url.URL) error {
@@ -198,8 +213,10 @@ func (p *CredentialProxy) checkMCPURL(u *url.URL) error {
 // serveMCPProxy 处理实例经 mTLS 发来的远程 MCP 代理请求（`/mcp/{mcp_id}` 与 `/mcp/{mcp_id}/{rest...}`，D-126）。
 func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, instanceID, serial, rest string) {
 	mcpID, subPath, hasSlash := strings.Cut(rest, "/")
-	if mcpID == "" || strings.ContainsAny(mcpID, "/?#\\") {
-		http.NotFound(w, r)
+	if !ids.Valid(ids.MCPServer, mcpID) {
+		p.Logger.WarnContext(r.Context(), "mcp proxy rejected invalid server id",
+			"instance_id", instanceID, "error_class", domain.MCPProxyErrorBadRequest)
+		http.Error(w, "invalid mcp server id", http.StatusBadRequest)
 		return
 	}
 	if !p.allow(w, "mcp:"+instanceID, "") {
@@ -265,7 +282,10 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 				if err != nil {
 					return err
 				}
-				resp.Body = newSSEEndpointRewriter(decoded, up.BaseURL, instanceID, mcpID, p.signSSEEndpoint, func() {
+				upstreamOrigin := canonicalOrigin(up.BaseURL)
+				resp.Body = newSSEEndpointRewriter(decoded, up.BaseURL, instanceID, mcpID, func(inst, id, cleanPath, rawQuery string) string {
+					return p.signSSEEndpoint(inst, id, upstreamOrigin, up.ConfigVersion, cleanPath, rawQuery)
+				}, func() {
 					crossOriginSSE = true
 					p.Logger.WarnContext(r.Context(), "rejected cross-origin SSE endpoint from remote MCP server",
 						"instance_id", instanceID, "tenant_id", up.TenantID, "mcp_server_id", mcpID)
@@ -340,7 +360,7 @@ func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, inst
 			return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
 		}
 		cleanPath := "/" + epPath
-		if !p.verifySSEEndpoint(instanceID, mcpID, cleanPath, r.URL.RawQuery, sig) {
+		if !p.verifySSEEndpoint(instanceID, mcpID, canonicalOrigin(up.BaseURL), up.ConfigVersion, cleanPath, r.URL.RawQuery, sig) {
 			return nil, http.StatusForbidden, domain.MCPProxyErrorDenied, false
 		}
 		u := *up.BaseURL
@@ -698,20 +718,21 @@ func (g *gzipReadCloser) Close() error {
 }
 
 // decodeSSEBody 确保进入 sseEndpointRewriter 的一定是未压缩事件流：
-// 无 Content-Encoding 或 identity 直接通过；单层 gzip 解压并剥离 Content-Encoding 头；
-// 其余未知/多层编码（br、deflate、zstd 等）立即关闭响应体并 fail-closed 拒绝，杜绝压缩绕过（D-126）。
+// 严格只接受无 Content-Encoding、单一 identity 或单一 gzip（解压并剥离 Content-Encoding 头）；
+// 任何链式编码（含 "gzip, identity"、"identity, gzip"、"gzip, gzip"）或未知编码（br、deflate、zstd 等）
+// 立即关闭响应体并 fail-closed 拒绝，杜绝压缩绕过（D-126）。
 func decodeSSEBody(resp *http.Response) (io.ReadCloser, error) {
 	var encodings []string
 	for _, hdr := range resp.Header.Values("Content-Encoding") {
 		for _, tok := range strings.Split(hdr, ",") {
 			enc := strings.ToLower(strings.TrimSpace(tok))
-			if enc == "" || enc == "identity" {
+			if enc == "" {
 				continue
 			}
 			encodings = append(encodings, enc)
 		}
 	}
-	if len(encodings) == 0 {
+	if len(encodings) == 0 || (len(encodings) == 1 && encodings[0] == "identity") {
 		return resp.Body, nil
 	}
 	if len(encodings) == 1 && encodings[0] == "gzip" {
@@ -981,6 +1002,8 @@ func (s *sseEndpointRewriter) emitEndpointBlock(blank []byte) error {
 			eol = "\r\n"
 		case bytes.HasSuffix(ln, []byte("\r")):
 			eol = "\r"
+		case bytes.HasSuffix(ln, []byte("\n")):
+			eol = "\n"
 		}
 		trimmed := strings.TrimRight(string(ln), "\r\n")
 		if name, val, ok := parseSSEField(trimmed); ok && name == "data" {
@@ -989,11 +1012,20 @@ func (s *sseEndpointRewriter) emitEndpointBlock(blank []byte) error {
 		}
 		otherLines = append(otherLines, ln)
 	}
+	// 混用 CR/LF 行尾时：若事件结束空行以 \n 开头，紧邻其前的改写行绝不能以独立 \r 结尾，否则 \r 与 \n 会合并成单个 CRLF 而丢失空行。
+	if bytes.HasPrefix(blank, []byte("\n")) && eol == "\r" {
+		eol = "\n"
+	}
 	s.pending = nil
 	s.pendingBytes = 0
 	s.eventType = ""
 	if len(dataParts) == 0 {
-		for _, ln := range otherLines {
+		for i, ln := range otherLines {
+			if i == len(otherLines)-1 && bytes.HasPrefix(blank, []byte("\n")) && bytes.HasSuffix(ln, []byte("\r")) && !bytes.HasSuffix(ln, []byte("\r\n")) {
+				s.out.Write(ln[:len(ln)-1])
+				s.out.WriteByte('\n')
+				continue
+			}
 			s.out.Write(ln)
 		}
 		s.out.Write(blank)

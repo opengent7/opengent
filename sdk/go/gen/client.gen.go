@@ -11886,7 +11886,10 @@ type Instance struct {
 
 	// ArchiveExpiresAt 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
 	ArchiveExpiresAt *time.Time `json:"archive_expires_at,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
+
+	// CapabilityRestartRequiredAt 运行中实例存在需要重启才能生效或清理旧明文凭据的能力/MCP 变更时的标记时间（重启完成后清除，D-126）
+	CapabilityRestartRequiredAt *time.Time `json:"capability_restart_required_at,omitempty"`
+	CreatedAt                   time.Time  `json:"created_at"`
 
 	// CustomImageBuildId 实例使用的自定义镜像构建（按 digest 固定的产物）；使用平台标准镜像时省略
 	CustomImageBuildId *string `json:"custom_image_build_id,omitempty"`
@@ -23071,8 +23074,8 @@ type ClientInterface interface {
 	// `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 	// 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 	// `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
-	// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次）或 `capability_restart_required`（组织的 MCP / Skill / 插件凭据或
-	// 远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；在下一次启动类操作之前只发一次，D-126））、
+	// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次）、`capability_restart_required`（组织的 MCP / Skill / 插件凭据或
+	// 远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；空闲时平台自动重启，忙碌时发一次警告与站内通知，D-126）或 `mcp_gateway_unsupported`（实例运行在不支持 `mcp_gateway` 的旧版 Runtime 上，Gateway 代理型远程 MCP 已跳过并需升级 Runtime，`mcp_servers`、`message`，D-126））、
 	// `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -29697,8 +29700,8 @@ func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *Dele
 // `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 // 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 // `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
-// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次）或 `capability_restart_required`（组织的 MCP / Skill / 插件凭据或
-// 远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；在下一次启动类操作之前只发一次，D-126））、
+// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次）、`capability_restart_required`（组织的 MCP / Skill / 插件凭据或
+// 远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；空闲时平台自动重启，忙碌时发一次警告与站内通知，D-126）或 `mcp_gateway_unsupported`（实例运行在不支持 `mcp_gateway` 的旧版 Runtime 上，Gateway 代理型远程 MCP 已跳过并需升级 Runtime，`mcp_servers`、`message`，D-126））、
 // `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -63310,8 +63313,8 @@ type ClientWithResponsesInterface interface {
 	// `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 	// 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 	// `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
-	// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次）或 `capability_restart_required`（组织的 MCP / Skill / 插件凭据或
-	// 远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；在下一次启动类操作之前只发一次，D-126））、
+	// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次）、`capability_restart_required`（组织的 MCP / Skill / 插件凭据或
+	// 远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；空闲时平台自动重启，忙碌时发一次警告与站内通知，D-126）或 `mcp_gateway_unsupported`（实例运行在不支持 `mcp_gateway` 的旧版 Runtime 上，Gateway 代理型远程 MCP 已跳过并需升级 Runtime，`mcp_servers`、`message`，D-126））、
 	// `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -96288,8 +96291,8 @@ func (c *ClientWithResponses) DeleteEgressRuleWithResponse(ctx context.Context, 
 // `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 // 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 // `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
-// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次）或 `capability_restart_required`（组织的 MCP / Skill / 插件凭据或
-// 远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；在下一次启动类操作之前只发一次，D-126））、
+// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次）、`capability_restart_required`（组织的 MCP / Skill / 插件凭据或
+// 远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；空闲时平台自动重启，忙碌时发一次警告与站内通知，D-126）或 `mcp_gateway_unsupported`（实例运行在不支持 `mcp_gateway` 的旧版 Runtime 上，Gateway 代理型远程 MCP 已跳过并需升级 Runtime，`mcp_servers`、`message`，D-126））、
 // `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。

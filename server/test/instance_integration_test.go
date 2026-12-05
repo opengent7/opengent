@@ -250,9 +250,9 @@ type fakeRuntime struct {
 	// noLogs 模拟没有 GET /v1/logs 的旧版 Runtime Agent；lastLogTail 是最近一次请求的行数。
 	noLogs      atomic.Bool
 	lastLogTail atomic.Int32
-	// modelGateway 让 GET /v1/status 报告能经模型网关（M6 L）；modelsRestart 让 PUT /v1/models 返回 restart_required；models 记录
-	// 收到的模型推送（没有设置 modelGateway 时控制面不推送）。
+	// modelGateway / mcpGateway 让 GET /v1/status 报告模型网关与远程 MCP Gateway 代理能力；modelsRestart 让 PUT /v1/models 返回 restart_required。
 	modelGateway  atomic.Bool
+	mcpGateway    atomic.Bool
 	modelsRestart atomic.Bool
 	models        []runtimeagent.ModelsRequest
 }
@@ -399,7 +399,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
 			Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp, RestoreProtocol: protocol,
-			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(),
+			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(), MCPGateway: rt.mcpGateway.Load(),
 		})
 	})
 	mux.HandleFunc("PUT /v1/models", func(w http.ResponseWriter, r *http.Request) {

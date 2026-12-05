@@ -446,7 +446,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if agentPackages != nil {
 			cfg.AgentPackages, cfg.AgentPackageSkips = agentPackages.ConfigPackages(ctx, inst)
 		}
-		cfg.Capabilities, err = caps.InstancePayload(ctx, inst)
+		cfg.Capabilities, err = caps.InstancePayloadWithOptions(ctx, inst, opts.MCPGateway)
 		return cfg, err
 	}
 	// 实例主动隧道（M2 U3）：为 access=instance-tunnel 的目标签发引导令牌，注册服务兑换令牌签发实例证书。
@@ -736,7 +736,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		instances.SetImageBuilds(true, lc.Queue.EnqueueImageBuildSweepNow)
 		lc.Controller.SetImageBuildSweeper(builds)
 	}
-	lc.Controller.SetCapabilitySource(caps.InstancePayload)
+	lc.Controller.SetNotifier(notifier)
+	lc.Controller.SetCapabilitySource(func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (*runtimeagent.Capabilities, error) {
+		return caps.InstancePayloadWithOptions(ctx, inst, opts.MCPGateway)
+	})
 	lc.Controller.SetModelSource(providers.InstanceGatewayModels)
 	caps.SetSyncer(lc.Queue)
 	tenants.SetCapabilitySyncer(lc.Queue)

@@ -17,6 +17,9 @@ export type AuditSearch = {
   resource_type?: string;
   result?: "success" | "failure";
   cursor?: string;
+  mcp_status?: McpProxyStatusFilter;
+  mcp_server_id?: string;
+  mcp_cursor?: string;
 };
 
 export const auditKeys = {

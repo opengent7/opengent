@@ -20,6 +20,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/envid"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -117,10 +119,13 @@ type ConfigOptions struct {
 	// ModelGateway 表示 Runtime Agent 能把模型网关条目（`/m/{protocol}`）指向回环端点（M6 L）；只在 Substitute 时为 true。
 	// 旧版 Runtime 不报告，此时不下发网关条目。
 	ModelGateway bool
+	// MCPGateway 表示 Runtime Agent 能把 Gateway 代理型远程 MCP（`/mcp/{mcp_id}`）指向回环端点（D-126）；只在 Substitute 时为 true。
+	// 旧版 Runtime 不报告，此时控制面跳过 Gateway 代理型 MCP 并发出升级提示，既不回退明文也不下发空 URL 条目。
+	MCPGateway bool
 }
 
-// CapabilitySource 返回实例启用的 Skill、MCP 与插件（S2，由 service 层实现）。
-type CapabilitySource func(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error)
+// CapabilitySource 返回实例启用的 Skill、MCP 与插件（S2 / D-126，由 service 层实现），按 opts.MCPGateway 裁剪旧版 Runtime 不支持的代理条目。
+type CapabilitySource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (*runtimeagent.Capabilities, error)
 
 // ModelSource 返回运行中实例应有的模型网关条目（路由组变更的热更新，由 service 层实现）；ok 为 false 表示实例的模型不来自
 // 模型网关（模型供应商或没有模型），运行中不推送。
@@ -252,6 +257,7 @@ type Controller struct {
 	registryAuth   func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
 	caps           CapabilitySource
 	models         ModelSource
+	notifier       *notify.Notifier
 	hibernateGrace func(context.Context, sqlc.AgentInstance) (time.Duration, error)
 }
 
@@ -1874,6 +1880,9 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	}
 	c.reportACPAgents(ctx, inst, res.ACPAgents)
 	c.reportAgentPackages(ctx, inst, cfg.AgentPackageSkips, res.AgentPackages)
+	if cfg.Capabilities != nil && len(cfg.Capabilities.SkippedGatewayMCPs) > 0 {
+		c.reportMCPGatewayUnsupported(ctx, inst, cfg.Capabilities.SkippedGatewayMCPs, true)
+	}
 	next, err := c.setPhase(ctx, op, phaseAwaitReady, 0)
 	if err == nil {
 		c.clearConfig(op.ID)
@@ -1893,7 +1902,7 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	isolation := c.capabilitiesFor(ctx, inst).UserIsolation
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
-		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway}, true, nil
+		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway}, true, nil
 	case runtimeagent.CredentialProxyPending:
 		return ConfigOptions{}, false, nil
 	}
@@ -2203,6 +2212,9 @@ func (c *Controller) SetCapabilitySource(s CapabilitySource) { c.caps = s }
 // SetModelSource 设置运行中推送的模型网关条目来源（应用组装时注入；为 nil 时模型变更只在启动类操作生效）。
 func (c *Controller) SetModelSource(s ModelSource) { c.models = s }
 
+// SetNotifier 设置控制器发送站内通知（如能力重启提醒与旧版 Runtime 升级提示）使用的通知器。
+func (c *Controller) SetNotifier(n *notify.Notifier) { c.notifier = n }
+
 // syncCapabilities 推送运行中实例的能力配置；收集失败并返回，使 River 重试。
 func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID string) error {
 	if c.caps == nil {
@@ -2239,7 +2251,15 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		if ctx.Err() != nil {
 			return errors.Join(append(failures, ctx.Err())...)
 		}
-		caps, err := c.caps(ctx, inst)
+		opts, ready, err := c.configOptions(ctx, inst)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("runtime status for %s: %w", inst.ID, err))
+			continue
+		}
+		if !ready {
+			continue
+		}
+		caps, err := c.caps(ctx, inst, opts)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("build capabilities for %s: %w", inst.ID, err))
 			continue
@@ -2247,6 +2267,11 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 		res, err := c.agent(inst).PutCapabilities(cctx, *caps)
 		cancel()
+		if errors.Is(err, runtimeagent.ErrStaleCapabilities) {
+			// 晚到的旧序号热同步已被 og-init 忽略：不得据此覆写或清空已应用的重启状态（D-126）。
+			c.o.Logger.InfoContext(ctx, "skipped stale capability sync", "instance_id", inst.ID, "revision", caps.Revision)
+			continue
+		}
 		if auditErr := c.auditRemovedCapabilities(ctx, inst, res.Removed); auditErr != nil {
 			failures = append(failures, auditErr)
 		}
@@ -2254,29 +2279,49 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 			failures = append(failures, fmt.Errorf("push capabilities to %s: %w", inst.ID, err))
 			continue
 		}
-		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", res.RestartRequired, "warnings", len(res.Warnings))
-		if err := c.handleCapabilityRestart(ctx, inst, res.RestartRequired); err != nil {
+		if len(caps.SkippedGatewayMCPs) > 0 {
+			c.reportMCPGatewayUnsupported(ctx, inst, caps.SkippedGatewayMCPs, !inst.CapabilityRestartRequiredAt.Valid)
+		}
+		needRestart := res.RestartRequired || len(caps.SkippedGatewayMCPs) > 0
+		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", needRestart,
+			"skipped_gateway_mcps", len(caps.SkippedGatewayMCPs), "warnings", len(res.Warnings))
+		restarted, err := c.handleCapabilityRestart(ctx, inst, needRestart)
+		if err != nil {
 			failures = append(failures, fmt.Errorf("record capability restart state for %s: %w", inst.ID, err))
 		}
-		if err := c.pushModels(ctx, inst); err != nil {
+		if restarted {
+			continue
+		}
+		if err := c.pushModelsWithOptions(ctx, inst, opts); err != nil {
 			failures = append(failures, fmt.Errorf("push models to %s: %w", inst.ID, err))
 		}
 	}
 	return errors.Join(failures...)
 }
 
-// handleCapabilityRestart 将 Runtime Agent 报告的能力热同步重启需求（如新增环境变量或从直连 MCP 切换为 Gateway 代理后需清理旧明文凭据，D-126）
-// 持久化到实例记录并在首次标记时发出 capability_restart_required 实例警告；不再需要重启时清空标记。
-func (c *Controller) handleCapabilityRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired bool) error {
+// handleCapabilityRestart 处理能力热同步返回的重启需求（D-126，例如从直连 MCP 切换为 Gateway 代理后清理进程环境中的旧明文凭据，
+// 或旧版 Runtime 跳过代理型 MCP）：
+// 1. 不再需要重启时清空标记；
+// 2. 需要重启且实例当前空闲、未固定（且未触发 24 小时平台重启频率上限）时，由平台自动发起 OpRestart 立即彻底清理旧进程环境凭据；
+// 3. 实例正忙、已固定、已有冲突操作或触发频率上限时，持久化 capability_restart_required_at 并在首次标记时同时发出 capability_restart_required 实例警告与站内通知。
+func (c *Controller) handleCapabilityRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired bool) (bool, error) {
 	if !restartRequired {
 		if !inst.CapabilityRestartRequiredAt.Valid {
-			return nil
+			return false, nil
 		}
-		return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		return false, c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 			return q.ClearInstanceCapabilityRestartRequired(ctx, sqlc.ClearInstanceCapabilityRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID})
 		})
 	}
-	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	allowAutoRestart := c.queue != nil && !inst.Pinned && domain.ModelPlatformRestartAllowed(timePtr(inst.CapabilityPlatformRestartedAt), timeNow())
+	inUse := true
+	if allowAutoRestart {
+		// 网络调用不在数据库行锁事务内进行；读不到活动或状态未知时按活跃处理，绝不中断正在进行的回合（D-030）。
+		a, err := c.Activity(ctx, inst)
+		inUse = ActivityInUse(a, err)
+	}
+	restarted := false
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -2288,28 +2333,100 @@ func (c *Controller) handleCapabilityRestart(ctx context.Context, inst sqlc.Agen
 			return nil
 		}
 		marked, err := q.MarkInstanceCapabilityRestartRequired(ctx, sqlc.MarkInstanceCapabilityRestartRequiredParams{TenantID: cur.TenantID, ID: cur.ID})
-		if err != nil || marked == 0 {
+		if err != nil {
 			return err
 		}
-		return EmitInstanceWarning(ctx, q, cur, map[string]any{
+		if c.queue != nil && allowAutoRestart && !inUse && !cur.Pinned && domain.ModelPlatformRestartAllowed(timePtr(cur.CapabilityPlatformRestartedAt), timeNow()) {
+			op, _, opErr := Begin(ctx, q, tx, c.queue, cur, OpRestart, domain.StateRestarting, Actor{System: true}, "")
+			if opErr == nil {
+				if err := q.RecordInstanceCapabilityPlatformRestart(ctx, sqlc.RecordInstanceCapabilityPlatformRestartParams{TenantID: cur.TenantID, ID: cur.ID}); err != nil {
+					return err
+				}
+				if c.o.Audit != nil {
+					if err := c.o.Audit.Record(ctx, q, audit.Entry{
+						TenantID: cur.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle",
+						Action: "restartInstanceForCapabilityChange", ResourceType: "instance", ResourceID: cur.ID,
+						Params: map[string]any{"operation_id": op.ID, "reason": "capability_restart_required"},
+					}); err != nil {
+						return err
+					}
+				}
+				c.o.Logger.InfoContext(ctx, "auto-restarting idle instance to apply capability credential changes",
+					"instance_id", cur.ID, "tenant_id", cur.TenantID, "operation_id", op.ID)
+				restarted = true
+				return nil
+			}
+			if !errors.Is(opErr, domain.ErrOperationInProgress) && !errors.Is(opErr, domain.ErrInvalidState) {
+				return opErr
+			}
+		}
+		if marked == 0 {
+			return nil
+		}
+		if err := EmitInstanceWarning(ctx, q, cur, map[string]any{
 			"code":    WarningCapabilityRestartRequired,
 			"message": CapabilityRestartRequiredMessage,
-		})
+		}); err != nil {
+			return err
+		}
+		c.notifyInstanceOwner(ctx, q, cur, "capability_restart_required", "instance.capability_restart_required",
+			map[string]any{"Instance": cur.Name}, map[string]any{"instance_id": cur.ID})
+		return nil
 	})
+	return restarted, err
 }
 
-// pushModels 把模型网关的模型列表推送到运行中的实例（与能力同步同一任务，路由组、连接、目录、账户与租户策略的变更都会
+func (c *Controller) reportMCPGatewayUnsupported(ctx context.Context, inst sqlc.AgentInstance, skipped []string, notifyOwner bool) {
+	c.o.Logger.WarnContext(ctx, "runtime does not advertise mcp_gateway capability; gateway-proxied MCP servers skipped",
+		"instance_id", inst.ID, "tenant_id", inst.TenantID, "mcp_servers", skipped)
+	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := EmitInstanceWarning(ctx, q, inst, map[string]any{
+			"code":        WarningMCPGatewayUnsupported,
+			"mcp_servers": skipped,
+			"message":     MCPGatewayUnsupportedMessage,
+		}); err != nil {
+			return err
+		}
+		if notifyOwner {
+			c.notifyInstanceOwner(ctx, q, inst, "mcp_gateway_unsupported", "instance.mcp_gateway_unsupported",
+				map[string]any{"Instance": inst.Name, "Servers": strings.Join(skipped, ", ")},
+				map[string]any{"instance_id": inst.ID, "mcp_servers": skipped})
+		}
+		return nil
+	}); err != nil {
+		c.o.Logger.WarnContext(ctx, "record mcp_gateway_unsupported warning", "instance_id", inst.ID, "error", err)
+	}
+}
+
+func (c *Controller) notifyInstanceOwner(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, key, notifType string, tplData, payload map[string]any) {
+	if c.notifier == nil {
+		return
+	}
+	owner, err := q.GetUser(ctx, inst.OwnerID)
+	if err != nil {
+		c.o.Logger.WarnContext(ctx, "load instance owner for notification", "instance_id", inst.ID, "error", err)
+		return
+	}
+	title, body, err := c.notifier.Render(key, i18n.Resolve(owner.Locale.String), tplData)
+	if err != nil {
+		c.o.Logger.WarnContext(ctx, "render instance owner notification", "instance_id", inst.ID, "key", key, "error", err)
+		return
+	}
+	raw, _ := json.Marshal(payload)
+	if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
+		ID: ids.New(ids.Notification), UserID: owner.ID,
+		TenantID: pgtype.Text{String: inst.TenantID, Valid: true},
+		Type:     notifType, Title: title, Body: body, Data: raw, CreatedAt: pgtype.Timestamptz{Time: timeNow().UTC(), Valid: true},
+	}); err != nil {
+		c.o.Logger.WarnContext(ctx, "create instance owner notification", "instance_id", inst.ID, "type", notifType, "error", err)
+	}
+}
+
+// pushModelsWithOptions 把模型网关的模型列表推送到运行中的实例（与能力同步同一任务，路由组、连接、目录、账户与租户策略的变更都会
 // 放入该任务，另有 15 分钟的周期对账）。Runtime Agent 只在模型列表变化、进程环境不变时更新 T3 设置，T3 把新列表推送给
 // 已连接的客户端；协议增减等需要重启的变更返回 restart_required，在下一次启动类操作生效。旧版 Runtime Agent 不支持时跳过。
-func (c *Controller) pushModels(ctx context.Context, inst sqlc.AgentInstance) error {
-	if c.models == nil {
-		return nil
-	}
-	opts, ready, err := c.configOptions(ctx, inst)
-	if err != nil {
-		return fmt.Errorf("runtime status: %w", err)
-	}
-	if !ready || !opts.ModelGateway {
+func (c *Controller) pushModelsWithOptions(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) error {
+	if c.models == nil || !opts.ModelGateway {
 		return nil
 	}
 	models, ok, err := c.models(ctx, inst, opts)

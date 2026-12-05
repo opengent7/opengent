@@ -323,7 +323,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
             {auditLogsTable}
           </TabsContent>
           <TabsContent value="mcp_proxy" className="pt-4">
-            <McpProxyAuditPanel tenant={tenant} />
+            <McpProxyAuditPanel tenant={tenant} search={search} onSearch={onSearch} />
           </TabsContent>
         </Tabs>
       )}

@@ -1,4 +1,6 @@
 {
+  "capabilityRestartRequiredTitle": "Restart required to apply MCP / capability credential changes",
+  "capabilityRestartRequiredDescription": "Your organization updated remote MCP delivery mode or capability credentials while this instance was running. Stale plaintext credentials remain in the current process environment until restarted; the platform restarts automatically when idle, or you can restart now.",
   "actions": {
     "start": {
       "label": "Start",
