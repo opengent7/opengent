@@ -659,10 +659,18 @@ function NativeProviderEditor({
     const keptDiscovered: DiscoveredDraftModel[] = [];
     const removedDiscoveredIds = new Set<string>();
     for (const m of discoveredModels) {
-      const curProtoUrl = protocolUrlFromDraft(nextUrls, m.discoveredProtocol);
+      const hasExplicitProtoUrl = Boolean(
+        nextUrls.chat.trim() || nextUrls.responses.trim() || nextUrls.anthropic.trim(),
+      );
+      const curProtoUrl =
+        protocolUrlFromDraft(nextUrls, m.discoveredProtocol) ||
+        (!hasExplicitProtoUrl
+          ? (officialProbeFallback(officialUpstreamForDefaults, m.discoveredProtocol)?.baseUrl ??
+            "")
+          : "");
       const endpointIntact =
         curProtoUrl !== "" &&
-        curProtoUrl === m.discoveredBaseUrl &&
+        curProtoUrl.replace(/\/+$/, "") === m.discoveredBaseUrl.replace(/\/+$/, "") &&
         nextUrls.models.trim() === m.discoveredModelsUrl;
       if (endpointIntact) {
         keptDiscovered.push(m);
@@ -1163,6 +1171,7 @@ function NativeProviderEditor({
       epoch: number;
       protocol: Protocol;
       baseUrl: string;
+      effectiveBaseUrl: string;
       modelsUrl: string;
     }) => {
       const probeUrlField = (cur: string, orig: string | undefined) => {
@@ -1204,7 +1213,7 @@ function NativeProviderEditor({
         res.items.map((item) => ({
           ...item,
           discoveredProtocol: vars.protocol,
-          discoveredBaseUrl: vars.baseUrl.trim(),
+          discoveredBaseUrl: vars.effectiveBaseUrl.trim(),
           discoveredModelsUrl: vars.modelsUrl.trim(),
         })),
       );
@@ -2885,6 +2894,7 @@ function NativeProviderEditor({
                         protocol: target.protocol,
                         baseUrl:
                           rawTarget.baseUrl || (!editing ? (officialFallback?.baseUrl ?? "") : ""),
+                        effectiveBaseUrl: target.baseUrl,
                         modelsUrl: modelsUrl.trim(),
                       });
                     }}

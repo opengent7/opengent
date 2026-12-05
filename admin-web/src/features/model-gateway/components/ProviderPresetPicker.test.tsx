@@ -1692,4 +1692,110 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       }),
     });
   });
+
+  it("preserves selected fetched official Gemini model after Detect -> Use detected in edit mode (v17 P2-1)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockResolvedValue({
+      items: [{ id: "gemini-2.5-pro" }],
+      truncated: false,
+      checked_at: "2026-12-06T00:00:00Z",
+    });
+    vi.spyOn(api.modelGateway, "detectProtocols").mockResolvedValue({
+      results: [
+        {
+          protocol: "chat",
+          base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+          ok: true,
+          latency_ms: 35,
+          model: "gemini-2.5-pro",
+        },
+      ],
+      checked_at: "2026-12-06T00:00:00Z",
+    });
+    vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue(CREATED_PROVIDER);
+    const createCatalogSpy = vi
+      .spyOn(api.modelGateway, "createModelCatalogEntry")
+      .mockResolvedValue({
+        id: "mce_gem_2",
+        provider_id: "mgw_gem_detect",
+        backend_model: "gemini-2.5-pro",
+        backend_route_ref: "",
+        model_slug: "gemini-2.5-pro",
+        display_name: "gemini-2.5-pro",
+        protocols: ["chat"],
+        source: "manual",
+        enabled: true,
+        created_at: "2026-12-06T00:00:00Z",
+        updated_at: "2026-12-06T00:00:00Z",
+      });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={{
+            ...CREATED_PROVIDER,
+            id: "mgw_gem_detect",
+            name: "Official Gemini",
+            upstream_provider: "gemini",
+            upstream_base_url: "",
+            base_api: "chat",
+            chat_base_url: "",
+            responses_base_url: "",
+            anthropic_base_url: "",
+            fetch_models: true,
+          }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "OpenAI Responses" }));
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await user.click(await screen.findByRole("button", { name: /gemini-2\.5-pro/ }));
+
+    await user.click(screen.getByRole("button", { name: "检测协议" }));
+    await user.click(await screen.findByRole("button", { name: "使用检测结果" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(createCatalogSpy).toHaveBeenCalledTimes(1));
+    expect(createCatalogSpy).toHaveBeenCalledWith({
+      path: { provider: "mgw_gem_detect" },
+      body: expect.objectContaining({
+        backend_model: "gemini-2.5-pro",
+        protocols: ["chat"],
+      }),
+    });
+  });
+
+  it("shows non-blocking error and Retry button when preset catalog fetch fails, recovering on Retry (v17 P3-3)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    const listPresets = vi
+      .spyOn(api.modelGateway, "listPresets")
+      .mockRejectedValueOnce(new Error("preset fetch failed"))
+      .mockResolvedValueOnce({ items: SAMPLE_PRESETS });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet tenant="acme" initial={null} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    expect(within(picker).getByRole("alert")).toBeInTheDocument();
+    // Manual fields stay usable while presets are errored
+    expect(screen.getByLabelText("名称")).toBeInTheDocument();
+
+    await user.click(within(picker).getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(listPresets).toHaveBeenCalledTimes(2));
+    expect(await within(picker).findByRole("button", { name: /Anthropic/ })).toBeInTheDocument();
+  });
 });

@@ -1,12 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
-import { CheckIcon, ExternalLinkIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ExternalLinkIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  SparklesIcon,
+  XIcon,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
   type GatewayPreset,
@@ -44,7 +53,7 @@ export function ProviderPresetPicker({
   onClearPreset,
   disabled,
 }: ProviderPresetPickerProps) {
-  const { t } = useTranslation("modelGateway");
+  const { t } = useTranslation(["modelGateway", "common"]);
   const presetsQuery = useQuery(gatewayPresetsQuery(tenant));
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [search, setSearch] = useState("");
@@ -91,8 +100,39 @@ export function ProviderPresetPicker({
     );
   }
 
-  // Graceful fallback: never block manual provider creation if preset fetch fails or returns empty.
-  if (presetsQuery.isError || presets.length === 0) {
+  // Non-blocking error recovery: let admins see why presets failed and retry without blocking manual setup.
+  if (presetsQuery.isError) {
+    return (
+      <div
+        className="flex flex-col gap-2.5 rounded-lg border bg-muted/20 p-3.5"
+        data-testid="provider-preset-picker"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+            <SparklesIcon className="size-3.5 text-muted-foreground" />
+            <span>{t("providerPresets.title")}</span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={presetsQuery.isFetching}
+            onClick={() => void presetsQuery.refetch()}
+          >
+            {presetsQuery.isFetching ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RefreshCwIcon data-icon="inline-start" />
+            )}
+            {t("common:actions.retry")}
+          </Button>
+        </div>
+        <ErrorAlert error={presetsQuery.error} />
+      </div>
+    );
+  }
+
+  if (presets.length === 0) {
     return null;
   }
 
