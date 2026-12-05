@@ -55,10 +55,7 @@ func embeddedIPv4(a netip.Addr) (netip.Addr, bool) {
 	return netip.Addr{}, false
 }
 
-// ForbiddenHost 报告 URL 的主机（u.Hostname()，也接受带方括号与 IPv6 zone 的写法、结尾的点与大小写变化）是否是红线目标：
-// 元数据主机名（含其子域名）、红线 IP 字面量，或者按 inet_aton 规则（十进制整数、八进制、十六进制、省略的段）解析为红线地址的
-// 数字写法。空主机视为禁止。域名解析后的地址只能在连接时检查（GuardedDialer）。
-func ForbiddenHost(host string) bool {
+func normalizeHostLiteral(host string) string {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	// zone 不改变地址本身，先去掉再判断：以点或空白结尾的 zone（fe80::1%.、"::% "）会被上面的清理截成无法解析的
@@ -66,16 +63,49 @@ func ForbiddenHost(host string) bool {
 	if i := strings.IndexByte(host, '%'); i >= 0 {
 		host = host[:i]
 	}
+	return host
+}
+
+func parseNormalizedHostAddr(host string) (netip.Addr, bool) {
+	if host == "" {
+		return netip.Addr{}, false
+	}
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.WithZone("").Unmap(), true
+	}
+	if a, ok := parseLegacyIPv4(host); ok {
+		return a, true
+	}
+	return netip.Addr{}, false
+}
+
+// ParseHostAddr parses a host string as a canonical IP literal (IPv4/IPv6, optionally bracketed or
+// zoned) or legacy inet_aton numeric IPv4 (decimal integer, octal, hex, or shorthand dotted form),
+// returning the unmapped address with zone stripped. Non-IP hostnames return (zero, false).
+func ParseHostAddr(host string) (netip.Addr, bool) {
+	return parseNormalizedHostAddr(normalizeHostLiteral(host))
+}
+
+// PrivateHost reports whether host is an IP literal (canonical or legacy inet_aton numeric IPv4)
+// that falls in a private or special-use address range (RFC 1918, loopback, CGNAT, ULA, link-local,
+// or IPv6 transition prefixes embedding such an IPv4 address).
+func PrivateHost(host string) bool {
+	a, ok := ParseHostAddr(host)
+	return ok && IsPrivate(a)
+}
+
+// ForbiddenHost 报告 URL 的主机（u.Hostname()，也接受带方括号与 IPv6 zone 的写法、结尾的点与大小写变化）是否是红线目标：
+// 元数据主机名（含其子域名）、红线 IP 字面量，或者按 inet_aton 规则（十进制整数、八进制、十六进制、省略的段）解析为红线地址的
+// 数字写法。空主机视为禁止。域名解析后的地址只能在连接时检查（GuardedDialer）。
+func ForbiddenHost(host string) bool {
+	host = normalizeHostLiteral(host)
 	if host == "" {
 		return true
 	}
 	if IsMetadataHost(host) {
 		return true
 	}
-	if a, err := netip.ParseAddr(host); err == nil {
-		return ForbiddenAddr(a)
-	}
-	if a, ok := parseLegacyIPv4(host); ok {
+	if a, ok := parseNormalizedHostAddr(host); ok {
 		return ForbiddenAddr(a)
 	}
 	return false

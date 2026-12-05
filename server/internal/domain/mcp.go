@@ -2,7 +2,6 @@ package domain
 
 import (
 	"errors"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -163,7 +162,7 @@ func validRemoteURL(raw string) error {
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(raw) > 512 {
 		return mcpErr("remote.url", "must be an https URL without credentials")
 	}
-	if a, err := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); (err == nil && egress.IsPrivate(a)) || egress.CheckURL(u) != nil {
+	if egress.PrivateHost(u.Hostname()) || egress.CheckURL(u) != nil {
 		return mcpErr("remote.url", "must not point to a private or metadata address")
 	}
 	return nil

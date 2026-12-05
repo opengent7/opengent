@@ -108,16 +108,23 @@ func TestPlatformAddressAllowed(t *testing.T) {
 		{"enroll.corp.test", "10.43.0.10", 8443, true},
 		{"ENROLL.corp.test.", "192.168.1.5", 8443, true},
 		{"snaps.minio.corp.test", "100.64.1.2", 9000, true},
-		{"enroll.corp.test", "10.43.0.10", 443, false},       // 不是平台端点的端口
-		{"tenant.corp.test", "10.43.0.10", 8443, false},      // 普通规则：私有地址仍拒绝
-		{"enroll.corp.test", "10.66.1.1", 8443, false},       // 拒绝规则优先
-		{"enroll.corp.test", "127.0.0.1", 8443, false},       // 回环
-		{"enroll.corp.test", "169.254.169.254", 8443, false}, // 元数据
-		{"enroll.corp.test", "169.254.10.1", 8443, false},    // 链路本地
-		{"enroll.corp.test", "0.0.188.7", 8443, false},       // 0.0.0.0/8
-		{"enroll.corp.test", "224.0.0.251", 8443, false},     // 组播
-		{"enroll.corp.test", "140.82.112.3", 8443, false},    // 公网地址交给 AddressAllowed
-		{"old.corp.test", "10.43.0.10", 8443, false},         // 过期规则
+		{"enroll.corp.test", "10.43.0.10", 443, false},          // 不是平台端点的端口
+		{"tenant.corp.test", "10.43.0.10", 8443, false},         // 普通规则：私有地址仍拒绝
+		{"enroll.corp.test", "10.66.1.1", 8443, false},          // 拒绝规则优先
+		{"enroll.corp.test", "127.0.0.1", 8443, false},          // 回环
+		{"enroll.corp.test", "::1", 8443, false},                // IPv6 回环
+		{"enroll.corp.test", "64:ff9b::7f00:1", 8443, false},    // NAT64 内嵌回环
+		{"enroll.corp.test", "64:ff9b:1::7f00:1", 8443, false},  // 本地 NAT64 内嵌回环
+		{"enroll.corp.test", "::7f00:1", 8443, false},           // IPv4 兼容内嵌回环
+		{"enroll.corp.test", "2002:7f00:1::1", 8443, false},     // 6to4 内嵌回环
+		{"enroll.corp.test", "64:ff9b::0a00:0001", 8443, true},  // NAT64 内嵌 RFC 1918
+		{"enroll.corp.test", "169.254.169.254", 8443, false},    // 元数据
+		{"enroll.corp.test", "64:ff9b::a9fe:a9fe", 8443, false}, // NAT64 内嵌元数据
+		{"enroll.corp.test", "169.254.10.1", 8443, false},       // 链路本地
+		{"enroll.corp.test", "0.0.188.7", 8443, false},          // 0.0.0.0/8
+		{"enroll.corp.test", "224.0.0.251", 8443, false},        // 组播
+		{"enroll.corp.test", "140.82.112.3", 8443, false},       // 公网地址交给 AddressAllowed
+		{"old.corp.test", "10.43.0.10", 8443, false},            // 过期规则
 	} {
 		if got := p.PlatformAddressAllowed(tc.host, netip.MustParseAddr(tc.addr), tc.port, now); got != tc.want {
 			t.Errorf("PlatformAddressAllowed(%s, %s, %d) = %v, want %v", tc.host, tc.addr, tc.port, got, tc.want)
@@ -138,6 +145,10 @@ func TestRuleValidate(t *testing.T) {
 		{"allow metadata", Rule{CIDR: netip.MustParsePrefix("169.254.0.0/16"), Action: ActionAllow}, false},
 		{"allow Oracle metadata", Rule{CIDR: netip.MustParsePrefix("192.0.0.192/32"), Action: ActionAllow}, false},
 		{"allow mapped Oracle metadata", Rule{CIDR: netip.MustParsePrefix("::ffff:192.0.0.192/128"), Action: ActionAllow}, false},
+		{"allow NAT64 AWS metadata", Rule{CIDR: netip.MustParsePrefix("64:ff9b::a9fe:a9fe/128"), Action: ActionAllow}, false},
+		{"allow full NAT64 prefix", Rule{CIDR: netip.MustParsePrefix("64:ff9b::/96"), Action: ActionAllow}, false},
+		{"allow 6to4 metadata", Rule{CIDR: netip.MustParsePrefix("2002:a9fe:a9fe::/48"), Action: ActionAllow}, false},
+		{"allow NAT64 public IPv4", Rule{CIDR: netip.MustParsePrefix("64:ff9b::0808:0808/128"), Action: ActionAllow}, true},
 		{"allow GCP IPv6 metadata", Rule{CIDR: netip.MustParsePrefix("fd20:ce::254/128"), Action: ActionAllow}, false},
 		{"allow metadata host", Rule{Domain: "metadata.google.internal", Action: ActionAllow}, false},
 		{"allow metadata subdomain", Rule{Domain: "token.metadata.google.internal", Action: ActionAllow}, false},
@@ -214,6 +225,35 @@ func TestBroadWildcardsExcludeMetadataHosts(t *testing.T) {
 			if got := p.DomainAllowed(tc.host, port, now); got != tc.want {
 				t.Errorf("DomainAllowed(%q, %d) = %v, want %v", tc.host, port, got, tc.want)
 			}
+		}
+	}
+}
+
+func TestTransitionPrefixPrivateHelpers(t *testing.T) {
+	for _, tc := range []struct {
+		cidr        string
+		wantOverlap bool
+		wantWithin  bool
+	}{
+		{"64:ff9b::/96", true, false},            // covers all IPv4 including private
+		{"64:ff9b::/64", true, false},            // broader than NAT64
+		{"64:ff9b::0a00:0000/104", true, true},   // NAT64 10.0.0.0/8
+		{"64:ff9b::0808:0808/128", false, false}, // NAT64 8.8.8.8
+		{"64:ff9b:1::/48", true, false},          // local NAT64 covers all IPv4
+		{"64:ff9b:1::0a00:0000/104", true, true}, // local NAT64 10.0.0.0/8
+		{"2002::/16", true, false},               // 6to4 covers all IPv4
+		{"2002:0a00::/24", true, true},           // 6to4 10.0.0.0/8
+		{"2002:0808:0808::/48", false, false},    // 6to4 8.8.8.8
+		{"::/96", true, false},                   // v4-compatible covers all IPv4
+		{"::10.0.0.0/104", true, true},           // v4-compatible 10.0.0.0/8
+		{"::8.8.8.8/128", false, false},          // v4-compatible 8.8.8.8
+	} {
+		p := netip.MustParsePrefix(tc.cidr)
+		if got := OverlapsPrivate(p); got != tc.wantOverlap {
+			t.Errorf("OverlapsPrivate(%s) = %v, want %v", tc.cidr, got, tc.wantOverlap)
+		}
+		if got := WithinPrivate(p); got != tc.wantWithin {
+			t.Errorf("WithinPrivate(%s) = %v, want %v", tc.cidr, got, tc.wantWithin)
 		}
 	}
 }

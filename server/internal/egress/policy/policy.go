@@ -147,8 +147,8 @@ func (p Policy) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now
 // 只放行 RFC 1918 / CGNAT / ULA 这类内网地址；云元数据、回环、链路本地、未指定（含 0.0.0.0/8）与组播地址照常拒绝，
 // 拒绝规则照常优先。公网地址仍由 AddressAllowed 判定。
 func (p Policy) PlatformAddressAllowed(host string, addr netip.Addr, port uint16, now time.Time) bool {
-	addr = addr.Unmap()
-	if ForbiddenAddr(addr) || !IsPrivate(addr) || addr.IsLoopback() {
+	addr = addr.WithZone("").Unmap()
+	if ForbiddenAddr(addr) || !IsPrivate(addr) || isLoopbackAddr(addr) {
 		return false
 	}
 	host = NormalizeHost(host)
@@ -274,9 +274,21 @@ var privatePrefixes = []netip.Prefix{
 	netip.MustParsePrefix("ff00::/8"),
 }
 
-// IsMetadata 报告地址是否是云元数据地址。
+// IsMetadata 报告地址是否是云元数据地址（含 IPv4 映射、IPv4 兼容、NAT64 与 6to4 内嵌的云元数据 IPv4 地址）。
 func IsMetadata(a netip.Addr) bool {
-	a = a.Unmap()
+	if !a.IsValid() {
+		return false
+	}
+	a = a.WithZone("").Unmap()
+	if a.Is6() {
+		if v4, ok := embeddedIPv4(a); ok && isMetadataUnmapped(v4) {
+			return true
+		}
+	}
+	return isMetadataUnmapped(a)
+}
+
+func isMetadataUnmapped(a netip.Addr) bool {
 	for _, p := range metadataPrefixes {
 		if p.Contains(a) {
 			return true
@@ -285,12 +297,104 @@ func IsMetadata(a netip.Addr) bool {
 	return false
 }
 
-// IsPrivate 报告地址是否属于私有或特殊地址段。
+// IsPrivate 报告地址是否属于私有或特殊地址段（含 IPv4 映射、IPv4 兼容、NAT64 与 6to4 内嵌的私有 IPv4 地址）。
 func IsPrivate(a netip.Addr) bool {
-	a = a.Unmap()
+	if !a.IsValid() {
+		return false
+	}
+	a = a.WithZone("").Unmap()
+	if a.Is6() {
+		if v4, ok := embeddedIPv4(a); ok && isPrivateUnmapped(v4) {
+			return true
+		}
+	}
+	return isPrivateUnmapped(a)
+}
+
+func isPrivateUnmapped(a netip.Addr) bool {
 	for _, p := range privatePrefixes {
 		if p.Contains(a) {
 			return true
+		}
+	}
+	return false
+}
+
+func isLoopbackAddr(a netip.Addr) bool {
+	if !a.IsValid() {
+		return false
+	}
+	a = a.WithZone("").Unmap()
+	if a.IsLoopback() {
+		return true
+	}
+	if a.Is6() {
+		if v4, ok := embeddedIPv4(a); ok && v4.IsLoopback() {
+			return true
+		}
+	}
+	return false
+}
+
+type embeddedV4Space struct {
+	container  netip.Prefix
+	byteOffset int
+	bitOffset  int
+}
+
+var (
+	allIPv4          = netip.MustParsePrefix("0.0.0.0/0")
+	embeddedV4Spaces = []embeddedV4Space{
+		{container: netip.MustParsePrefix("::ffff:0:0/96"), byteOffset: 12, bitOffset: 96},
+		{container: nat64, byteOffset: 12, bitOffset: 96},
+		{container: nat64Local, byteOffset: 12, bitOffset: 96},
+		{container: sixToFour, byteOffset: 2, bitOffset: 16},
+		{container: v4Compatible, byteOffset: 12, bitOffset: 96},
+	}
+)
+
+// embeddedIPv4Overlaps 报告 IPv6 前缀 p 在各内嵌 IPv4 过渡前缀中覆盖的 IPv4 地址范围是否与 targets 中的任一 IPv4 前缀相交。
+func embeddedIPv4Overlaps(p netip.Prefix, targets []netip.Prefix) bool {
+	if !p.Addr().Is6() {
+		return false
+	}
+	for _, sp := range embeddedV4Spaces {
+		if !p.Overlaps(sp.container) {
+			continue
+		}
+		var v4Prefix netip.Prefix
+		if p.Bits() <= sp.container.Bits() || p.Bits() <= sp.bitOffset {
+			v4Prefix = allIPv4
+		} else {
+			b := p.Addr().As16()
+			v4Addr := netip.AddrFrom4([4]byte{b[sp.byteOffset], b[sp.byteOffset+1], b[sp.byteOffset+2], b[sp.byteOffset+3]})
+			v4Prefix = netip.PrefixFrom(v4Addr, min(p.Bits()-sp.bitOffset, 32)).Masked()
+		}
+		for _, t := range targets {
+			if t.Addr().Is4() && v4Prefix.Overlaps(t) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// embeddedIPv4Within 报告 IPv6 前缀 p 是否完全落在某个内嵌 IPv4 过渡前缀之内，且其内嵌 IPv4 前缀完全落在 targets 中的某条 IPv4 规则之内。
+func embeddedIPv4Within(p netip.Prefix, targets []netip.Prefix) bool {
+	if !p.Addr().Is6() {
+		return false
+	}
+	for _, sp := range embeddedV4Spaces {
+		if sp.container.Bits() > p.Bits() || !sp.container.Contains(p.Addr()) || p.Bits() <= sp.bitOffset {
+			continue
+		}
+		b := p.Addr().As16()
+		v4Addr := netip.AddrFrom4([4]byte{b[sp.byteOffset], b[sp.byteOffset+1], b[sp.byteOffset+2], b[sp.byteOffset+3]})
+		v4Prefix := netip.PrefixFrom(v4Addr, min(p.Bits()-sp.bitOffset, 32)).Masked()
+		for _, t := range targets {
+			if t.Addr().Is4() && t.Bits() <= v4Prefix.Bits() && t.Contains(v4Prefix.Addr()) {
+				return true
+			}
 		}
 	}
 	return false
@@ -306,7 +410,7 @@ func overlapsMetadata(p netip.Prefix) bool {
 			return true
 		}
 	}
-	return false
+	return embeddedIPv4Overlaps(p, metadataPrefixes)
 }
 
 // WildcardMatchesMetadataHost 报告通配 `*.suffix` 在平台侧是否可能匹配云元数据主机名（M7-6）：平台按域名放行时不能像出站
@@ -322,7 +426,7 @@ func WildcardMatchesMetadataHost(suffix string, includeApex bool) bool {
 	return false
 }
 
-// OverlapsPrivate 报告网段是否与私有或特殊地址段（含云元数据地址）有交集。
+// OverlapsPrivate 报告网段是否与私有或特殊地址段（含云元数据地址及 IPv6 过渡前缀内嵌的私有/元数据 IPv4）有交集。
 func OverlapsPrivate(p netip.Prefix) bool {
 	p = p.Masked()
 	if p.Addr().Is4In6() && p.Bits() >= 96 {
@@ -333,21 +437,25 @@ func OverlapsPrivate(p netip.Prefix) bool {
 			return true
 		}
 	}
+	if embeddedIPv4Overlaps(p, privatePrefixes) {
+		return true
+	}
 	return overlapsMetadata(p)
 }
 
-// WithinPrivate 报告网段是否完全落在某个私有或特殊地址段（或云元数据地址）内。
+// WithinPrivate 报告网段是否完全落在某个私有或特殊地址段（或云元数据地址，含 IPv6 过渡前缀内嵌 IPv4）内。
 func WithinPrivate(p netip.Prefix) bool {
 	p = p.Masked()
 	if p.Addr().Is4In6() && p.Bits() >= 96 {
 		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()
 	}
-	for _, q := range append(slices.Clone(privatePrefixes), metadataPrefixes...) {
+	all := append(slices.Clone(privatePrefixes), metadataPrefixes...)
+	for _, q := range all {
 		if q.Bits() <= p.Bits() && q.Contains(p.Addr()) {
 			return true
 		}
 	}
-	return false
+	return embeddedIPv4Within(p, all)
 }
 
 // MetadataPrefixes 返回云元数据地址（副本）。

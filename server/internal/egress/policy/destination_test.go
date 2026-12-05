@@ -100,3 +100,42 @@ func TestCheckURL(t *testing.T) {
 		t.Error("nil URL must be forbidden")
 	}
 }
+
+func TestParseHostAddrAndPrivateHost(t *testing.T) {
+	for _, tc := range []struct {
+		host    string
+		wantOK  bool
+		wantPrv bool
+	}{
+		{"127.0.0.1", true, true},
+		{"127.0.0.1..", false, false},          // double trailing dot is not a valid IP literal
+		{"2130706433", true, true},             // 127.0.0.1 decimal
+		{"0x7f000001", true, true},             // 127.0.0.1 hex
+		{"0177.0.0.1", true, true},             // 127.0.0.1 octal
+		{"127.1", true, true},                  // 127.0.0.1 shorthand
+		{"10.0.0.5", true, true},               // RFC1918
+		{"100.64.0.1", true, true},             // CGNAT
+		{"[::ffff:127.0.0.1]", true, true},     // IPv4-mapped loopback
+		{"[::ffff:10.0.0.1]", true, true},      // IPv4-mapped RFC1918
+		{"[64:ff9b::0a00:0001]", true, true},   // NAT64 RFC1918
+		{"[64:ff9b::7f00:0001]", true, true},   // NAT64 loopback
+		{"[64:ff9b:1::0a00:0001]", true, true}, // local NAT64 RFC1918
+		{"[2002:0a00:0001::1]", true, true},    // 6to4 RFC1918
+		{"[::10.0.0.1]", true, true},           // IPv4-compatible RFC1918
+		{"[fd12:3456::1]", true, true},         // ULA
+		{"[::1%en0]", true, true},              // zoned loopback
+		{"8.8.8.8", true, false},               // public IPv4
+		{"134744072", true, false},             // 8.8.8.8 decimal
+		{"[64:ff9b::0808:0808]", true, false},  // NAT64 public IPv4
+		{"api.example.com", false, false},      // domain name
+		{"", false, false},
+	} {
+		addr, ok := ParseHostAddr(tc.host)
+		if ok != tc.wantOK {
+			t.Errorf("ParseHostAddr(%q) ok = %v (addr=%v), want %v", tc.host, ok, addr, tc.wantOK)
+		}
+		if got := PrivateHost(tc.host); got != tc.wantPrv {
+			t.Errorf("PrivateHost(%q) = %v, want %v", tc.host, got, tc.wantPrv)
+		}
+	}
+}
