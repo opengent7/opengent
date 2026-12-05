@@ -145,6 +145,8 @@ from ._gen.models.list_instances_scope import ListInstancesScope
 from ._gen.models.list_instances_state_item import ListInstancesStateItem
 from ._gen.models.list_invitations_response_200 import ListInvitationsResponse200
 from ._gen.models.list_llm_usage_requests_status import ListLlmUsageRequestsStatus
+from ._gen.models.list_mcp_proxy_requests_status import ListMcpProxyRequestsStatus
+from ._gen.models.list_mcp_server_requests_status import ListMcpServerRequestsStatus
 from ._gen.models.list_my_api_tokens_response_200 import ListMyAPITokensResponse200
 from ._gen.models.list_my_llm_usage_requests_status import ListMyLlmUsageRequestsStatus
 from ._gen.models.list_my_sessions_response_200 import ListMySessionsResponse200
@@ -172,8 +174,10 @@ from ._gen.models.llm_usage_report import LlmUsageReport
 from ._gen.models.llm_usage_request_list import LlmUsageRequestList
 from ._gen.models.login_request import LoginRequest
 from ._gen.models.mcp_connection import McpConnection
+from ._gen.models.mcp_proxy_request_list import McpProxyRequestList
 from ._gen.models.mcp_server import McpServer
 from ._gen.models.mcp_server_list import McpServerList
+from ._gen.models.mcp_server_test_result import McpServerTestResult
 from ._gen.models.me import Me
 from ._gen.models.member_quota import MemberQuota
 from ._gen.models.model_catalog_entry import ModelCatalogEntry
@@ -921,9 +925,21 @@ from ._gen.api.mcp_servers.get_mcp_server_egress import (
     sync_detailed as _get_mcp_server_egress_sync,
     asyncio_detailed as _get_mcp_server_egress_async,
 )
+from ._gen.api.mcp_servers.list_mcp_proxy_requests import (
+    sync_detailed as _list_mcp_proxy_requests_sync,
+    asyncio_detailed as _list_mcp_proxy_requests_async,
+)
+from ._gen.api.mcp_servers.list_mcp_server_requests import (
+    sync_detailed as _list_mcp_server_requests_sync,
+    asyncio_detailed as _list_mcp_server_requests_async,
+)
 from ._gen.api.mcp_servers.list_mcp_servers import (
     sync_detailed as _list_mcp_servers_sync,
     asyncio_detailed as _list_mcp_servers_async,
+)
+from ._gen.api.mcp_servers.test_mcp_server import (
+    sync_detailed as _test_mcp_server_sync,
+    asyncio_detailed as _test_mcp_server_async,
 )
 from ._gen.api.mcp_servers.update_mcp_server import (
     sync_detailed as _update_mcp_server_sync,
@@ -3606,6 +3622,59 @@ class McpServersResource:
         return _ok(
             _list_mcp_servers_sync(
                 client=self._c._raw, project_id=project_id, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def list_mcp_proxy_requests(
+        self,
+        *,
+        mcp_server_id: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListMcpProxyRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> McpProxyRequestList:
+        """listMcpProxyRequests（GET /mcp-proxy/requests）。"""
+        return _ok(
+            _list_mcp_proxy_requests_sync(
+                client=self._c._raw,
+                mcp_server_id=mcp_server_id,
+                project_id=project_id,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_requests(
+        self,
+        mcp_server: str,
+        *,
+        status: Union[Unset, ListMcpServerRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> McpProxyRequestList:
+        """listMcpServerRequests（GET /mcp-servers/{mcp_server}/requests）。"""
+        return _ok(
+            _list_mcp_server_requests_sync(
+                mcp_server,
+                client=self._c._raw,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def test(self, mcp_server: str, *, idempotency_key: Union[Unset, str] = UNSET) -> McpServerTestResult:
+        """testMcpServer（POST /mcp-servers/{mcp_server}:test）。"""
+        return _ok(
+            _test_mcp_server_sync(
+                mcp_server,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -7636,6 +7705,59 @@ class AsyncMcpServersResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_mcp_proxy_requests(
+        self,
+        *,
+        mcp_server_id: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListMcpProxyRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> McpProxyRequestList:
+        """listMcpProxyRequests（GET /mcp-proxy/requests）。"""
+        return _ok(
+            await _list_mcp_proxy_requests_async(
+                client=self._c._raw,
+                mcp_server_id=mcp_server_id,
+                project_id=project_id,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def list_requests(
+        self,
+        mcp_server: str,
+        *,
+        status: Union[Unset, ListMcpServerRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> McpProxyRequestList:
+        """listMcpServerRequests（GET /mcp-servers/{mcp_server}/requests）。"""
+        return _ok(
+            await _list_mcp_server_requests_async(
+                mcp_server,
+                client=self._c._raw,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def test(self, mcp_server: str, *, idempotency_key: Union[Unset, str] = UNSET) -> McpServerTestResult:
+        """testMcpServer（POST /mcp-servers/{mcp_server}:test）。"""
+        return _ok(
+            await _test_mcp_server_async(
+                mcp_server,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def update(
         self, mcp_server: str, *, body: UpdateMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> McpServer:
@@ -10182,6 +10304,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "approveAgentPluginVersion": ("POST", "/agent-plugins/{plugin}/versions/{version}:approve"),
     "getMcpServerEgress": ("GET", "/mcp-servers/{mcp_server}/egress"),
     "allowMcpServerEgress": ("POST", "/mcp-servers/{mcp_server}/egress:allow"),
+    "testMcpServer": ("POST", "/mcp-servers/{mcp_server}:test"),
+    "listMcpServerRequests": ("GET", "/mcp-servers/{mcp_server}/requests"),
+    "listMcpProxyRequests": ("GET", "/mcp-proxy/requests"),
     "getAgentPluginEgress": ("GET", "/agent-plugins/{plugin}/egress"),
     "allowAgentPluginEgress": ("POST", "/agent-plugins/{plugin}/egress:allow"),
     "listCapabilityAssignments": ("GET", "/capability-assignments"),

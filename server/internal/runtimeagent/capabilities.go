@@ -24,6 +24,10 @@ type MCPValue struct {
 	Secret bool   `json:"secret,omitempty"`
 }
 
+// MCPGatewayAuthEnv 是 Gateway 代理型远程 MCP Server 在实例进程环境中使用的占位认证变量名（D-126）。
+// 所有经 Gateway 代理的远程 MCP 共用这一固定变量名（值为 "Bearer og-ph-..."），使运行中新增代理型 MCP 时无需新增环境变量。
+const MCPGatewayAuthEnv = "OG_MCP_GATEWAY_AUTH"
+
 // MCPPayload 是一个 MCP Server。
 type MCPPayload struct {
 	ID        string     `json:"id"`
@@ -37,9 +41,24 @@ type MCPPayload struct {
 	Env       []MCPValue `json:"env,omitempty"`
 	URL       string     `json:"url,omitempty"`
 	Transport string     `json:"transport,omitempty"`
-	Headers   []MCPValue `json:"headers,omitempty"`
+	// GatewayProxy 为 true 时，远程 MCP 流量经实例本地回环端点与 mTLS 转发至 Gateway 代理，
+	// 控制面不下发任何真实上游地址或密钥；Runtime Agent 将其改写为本地回环地址 + 占位凭据（D-126）。
+	GatewayProxy bool       `json:"gateway_proxy,omitempty"`
+	Headers      []MCPValue `json:"headers,omitempty"`
 	// Version 是配置版本（只用于诊断）。
 	Version int32 `json:"version,omitempty"`
+}
+
+func hasGatewayProxyMCP(c *Capabilities) bool {
+	if c == nil {
+		return false
+	}
+	for _, m := range c.MCP {
+		if m.Kind == "remote" && m.GatewayProxy {
+			return true
+		}
+	}
+	return false
 }
 
 // PluginPayload 是一个 Agent 插件与其需要的环境变量（名称 → 密钥值）。
@@ -89,7 +108,13 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 			for _, h := range m.Headers {
 				if !h.Secret {
 					s.Headers[h.Name] = capsync.Value{Literal: h.Value}
-				} else if name := headerVar(m.Name, h.Name); set(name, h.Value, "mcp "+m.Name) {
+					continue
+				}
+				name := headerVar(m.Name, h.Name)
+				if m.GatewayProxy && strings.EqualFold(h.Name, "Authorization") {
+					name = MCPGatewayAuthEnv
+				}
+				if set(name, h.Value, "mcp "+m.Name) {
 					s.Headers[h.Name] = capsync.Value{Var: name}
 				}
 			}

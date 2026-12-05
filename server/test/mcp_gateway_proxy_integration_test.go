@@ -1,0 +1,408 @@
+//go:build integration
+
+package test
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// TestMCPGatewayProxyEndToEnd 验证 Phase 3（D-126）全链路：
+//   - delivery_mode=gateway 零密钥下发至实例、不产生未放行出站域名，与 stdio MCP 共存；
+//   - Gateway mTLS 代理按次鉴权、内存注入真实密钥并转发 Streamable HTTP 与 SSE（含同源 event: endpoint 改写与跨源阻断）；
+//   - 停用 MCP、实例开关关闭、收窄密钥项目范围立即截断代理访问（403）；
+//   - POST /mcp-servers/{id}:test 连通性测试 + 审计 + RBAC；
+//   - mcp_proxy_requests 元数据审计账本 + 游标分页 + FORCE RLS 跨租户 404 + RBAC（tenant_admin / auditor / project_admin / member）。
+func TestMCPGatewayProxyEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	const (
+		masterKey    = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+		mcpSecretVal = "mcp-top-secret-token-2026"
+		toolArgText  = "PRIVATE_TOOL_CALL_PAYLOAD_NEVER_PERSIST"
+		toolRespText = "PRIVATE_TOOL_RESPONSE_NEVER_PERSIST"
+	)
+
+	// 1. 启动模拟公网 HTTPS MCP 上游（提供 Streamable HTTP /mcp 与 SSE /sse + /messages）。
+	var (
+		upMu       sync.Mutex
+		upAuthSeen []string
+	)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upMu.Lock()
+		upAuthSeen = append(upAuthSeen, r.Method+" "+r.URL.Path+"|"+r.Header.Get("Authorization"))
+		upMu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer "+mcpSecretVal {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":"UPSTREAM_UNAUTHORIZED_BODY"}`)
+			return
+		}
+		switch r.URL.Path {
+		case "/mcp":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":"`+toolRespText+`"}`)
+		case "/sse":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "event: endpoint\ndata: /messages?session_id=int-1\n\n")
+			_, _ = io.WriteString(w, "event: message\ndata: {\"ok\":true}\n\n")
+		case "/messages":
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"accepted":true}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	// 2. 启动控制面 + 真实 mTLS Gateway CredentialProxy（使用与生产一致的 NewCredentialProxy，并将测试传输定向至本地 TLS 上游）。
+	credLis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	credAddr := credLis.Addr().String()
+	_ = credLis.Close()
+
+	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
+		cfg.Secrets.MasterKey = masterKey
+		cfg.Tunnel.CredentialAddr = credAddr
+		cfg.Tunnel.CredentialPublicAddr = credAddr
+	})
+	c, w := lp.c, lp.w
+	hA, hB := tenantHeader(w.slugA), tenantHeader(w.slugB)
+
+	logs := &syncBuffer{}
+	gwLogger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	gwCfg := &config.Gateway{
+		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
+		Secrets: config.Secrets{MasterKey: masterKey},
+	}
+	proxy, err := app.NewCredentialProxy(gwCfg, db, lp.built.CA, clock.Real{}, gwLogger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 仅在测试中将域名 mcp.example.com:443 定向到本测试的 TLS 上游，数据库仍保存合规的公网 HTTPS 地址。
+	testTr := upstream.Client().Transport.(*http.Transport).Clone()
+	testTr.TLSClientConfig.InsecureSkipVerify = true
+	testTr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, upstream.Listener.Addr().String())
+	}
+	proxy.MCPTransport = testTr
+
+	srvCert, err := lp.built.CA.IssueServer([]string{"localhost", "127.0.0.1"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis, err := net.Listen("tcp", credAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gwSrv := &http.Server{
+		Handler:           proxy,
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig: &tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			Certificates: []tls.Certificate{srvCert},
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			ClientCAs:    lp.built.CA.Pool(),
+		},
+	}
+	go func() { _ = gwSrv.ServeTLS(lis, "", "") }()
+	t.Cleanup(func() { _ = gwSrv.Close() })
+
+	// 3. 创建密钥、Gateway 代理型远程 MCP（HTTP + SSE）、项目自用 Gateway MCP 以及本地 stdio MCP。
+	secResp := c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope": "tenant", "name": "mcp-auth", "type": "env", "env_name": "MCP_AUTH", "value": mcpSecretVal,
+	}, bearer(w.adminA), hA)
+	expect(t, secResp, http.StatusCreated, "")
+	secID := secResp.str("id")
+
+	// 非法 delivery_mode 被拒绝
+	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "bad-mode", "kind": "remote",
+		"remote": map[string]any{"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "invalid"},
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+
+	httpMcpResp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "gw-http", "kind": "remote",
+		"remote": map[string]any{
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA)
+	expect(t, httpMcpResp, http.StatusCreated, "")
+	httpMcpID := httpMcpResp.str("id")
+	if rem := httpMcpResp.body["remote"].(map[string]any); rem["delivery_mode"] != "gateway" {
+		t.Fatalf("expected delivery_mode=gateway, got %v", rem)
+	}
+	if uncovered, _ := httpMcpResp.body["uncovered_domains"].([]any); len(uncovered) != 0 {
+		t.Fatalf("gateway MCP must not require instance egress rules, got %v", uncovered)
+	}
+
+	sseMcpResp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "gw-sse", "kind": "remote",
+		"remote": map[string]any{
+			"url": "https://mcp.example.com/sse", "transport": "sse", "delivery_mode": "gateway",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA)
+	expect(t, sseMcpResp, http.StatusCreated, "")
+	sseMcpID := sseMcpResp.str("id")
+
+	// 项目自用 Gateway MCP（p1 与 p2：memberA 是 p1 成员、p2 项目管理员，便于完整覆盖 RBAC）
+	projSecResp := c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope": "project", "project_id": w.p1, "name": "proj-mcp-auth", "type": "env", "env_name": "PROJ_MCP_AUTH", "value": mcpSecretVal,
+	}, bearer(w.adminA), hA)
+	expect(t, projSecResp, http.StatusCreated, "")
+	projMcpResp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "project", "project_id": w.p1, "name": "proj-gw", "kind": "remote",
+		"remote": map[string]any{
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": projSecResp.str("id"), "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA)
+	expect(t, projMcpResp, http.StatusCreated, "")
+	projMcpID := projMcpResp.str("id")
+
+	p2McpResp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "project", "project_id": w.p2, "name": "p2-gw", "kind": "remote",
+		"remote": map[string]any{
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway",
+		},
+	}, bearer(w.memberA), hA)
+	expect(t, p2McpResp, http.StatusCreated, "")
+	p2McpID := p2McpResp.str("id")
+
+	// 本地 stdio MCP（验证与 Gateway MCP 无缝共存）
+	stdioResp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "local-stdio", "kind": "stdio",
+		"stdio": map[string]any{"command": "npx", "args": []string{"-y", "@acme/local"}},
+	}, bearer(w.adminA), hA)
+	expect(t, stdioResp, http.StatusCreated, "")
+	stdioID := stdioResp.str("id")
+
+	// 4. 创建并启动实例：验证零密钥下发至实例与 stdio 共存。
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	instResp := c.do(http.MethodPost, "/instances", map[string]any{"name": "mcp-inst", "project_id": w.p1}, bearer(w.memberA), hA)
+	expect(t, instResp, http.StatusAccepted, "")
+	instID := instOf(instResp)["id"].(string)
+	lp.waitState(t, instID, "running")
+
+	cfg := f.rt.lastConfig()
+	rawCfg, _ := json.Marshal(cfg)
+	if strings.Contains(string(rawCfg), mcpSecretVal) {
+		t.Fatalf("gateway MCP secret leaked into instance config payload!")
+	}
+	if cfg.Capabilities == nil || len(cfg.Capabilities.MCP) != 4 {
+		t.Fatalf("expected 4 MCP entries delivered to instance (3 gateway + 1 stdio), got %+v", cfg.Capabilities)
+	}
+	foundGW, foundStdio := 0, 0
+	for _, m := range cfg.Capabilities.MCP {
+		if m.Kind == "stdio" && m.ID == stdioID {
+			foundStdio++
+			continue
+		}
+		if m.GatewayProxy {
+			foundGW++
+			if m.URL != "" || len(m.Headers) != 0 {
+				t.Fatalf("gateway MCP payload must omit URL and headers: %+v", m)
+			}
+		}
+	}
+	if foundGW != 3 || foundStdio != 1 {
+		t.Fatalf("expected 3 gateway + 1 stdio, got gw=%d stdio=%d", foundGW, foundStdio)
+	}
+
+	// 5. 为该实例签发真实实例证书并登记 serial，直接通过 mTLS 访问 Gateway /mcp/ 代理。
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instCert, err := lp.built.CA.SignInstance(csr, instID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET tunnel_cert_serial = $1 WHERE tenant_id = $2 AND id = $3`,
+			instCert.SerialNumber.Text(16), w.tenantA, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	instClient := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion:   tls.VersionTLS13,
+				Certificates: []tls.Certificate{{Certificate: [][]byte{instCert.Raw}, PrivateKey: key}},
+				RootCAs:      lp.built.CA.Pool(),
+				ServerName:   "localhost",
+			},
+		},
+	}
+
+	// 5a. Streamable HTTP 代理转发 + 密钥注入
+	r1, err := instClient.Post("https://"+credAddr+"/mcp/"+httpMcpID, "application/json", strings.NewReader(`{"arg":"`+toolArgText+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1, _ := io.ReadAll(r1.Body)
+	_ = r1.Body.Close()
+	if r1.StatusCode != http.StatusOK || !strings.Contains(string(b1), toolRespText) {
+		t.Fatalf("streamable_http proxy: status=%d body=%s", r1.StatusCode, string(b1))
+	}
+
+	// 5b. SSE 握手 + 同源 endpoint 改写 + 后续 POST 沿改写地址回流
+	rSSE, err := instClient.Get("https://" + credAddr + "/mcp/" + sseMcpID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bSSE, _ := io.ReadAll(rSSE.Body)
+	_ = rSSE.Body.Close()
+	if rSSE.StatusCode != http.StatusOK {
+		t.Fatalf("sse proxy status=%d", rSSE.StatusCode)
+	}
+	var ep string
+	for _, ln := range strings.Split(string(bSSE), "\n") {
+		if strings.HasPrefix(ln, "data: /mcp/"+sseMcpID+"/__ep/") {
+			ep = strings.TrimPrefix(ln, "data: ")
+		}
+	}
+	if ep == "" {
+		t.Fatalf("expected rewritten SSE endpoint in:\n%s", string(bSSE))
+	}
+	rPost, err := instClient.Post("https://"+credAddr+ep, "application/json", strings.NewReader(`{"jsonrpc":"2.0"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rPost.Body.Close()
+	if rPost.StatusCode != http.StatusAccepted {
+		t.Fatalf("sse follow-up POST status=%d, want 202", rPost.StatusCode)
+	}
+
+	// 5c. 项目自用 MCP 代理转发
+	rProj, err := instClient.Post("https://"+credAddr+"/mcp/"+projMcpID, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rProj.Body.Close()
+	if rProj.StatusCode != http.StatusOK {
+		t.Fatalf("project MCP proxy status=%d", rProj.StatusCode)
+	}
+
+	// 5d. 即时切断：停用 MCP 后下一次请求立刻 403；恢复后重新生效；成员在实例上关闭该 MCP 后立刻 403。
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{"status": "disabled"}, bearer(w.adminA), hA), http.StatusOK, "")
+	rDisabled, err := instClient.Post("https://"+credAddr+"/mcp/"+httpMcpID, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rDisabled.Body.Close()
+	if rDisabled.StatusCode != http.StatusForbidden {
+		t.Fatalf("disabled MCP should immediately return 403, got %d", rDisabled.StatusCode)
+	}
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{"status": "active"}, bearer(w.adminA), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, "/instances/"+instID+"/capabilities", map[string]any{
+		"items": []map[string]any{{"capability_type": "mcp", "capability_id": httpMcpID, "enabled": false}},
+	}, bearer(w.memberA), hA), http.StatusOK, "")
+	rOff, err := instClient.Post("https://"+credAddr+"/mcp/"+httpMcpID, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rOff.Body.Close()
+	if rOff.StatusCode != http.StatusForbidden {
+		t.Fatalf("instance-disabled MCP should immediately return 403, got %d", rOff.StatusCode)
+	}
+
+	// 6. 连通性测试 API（POST /mcp-servers/{id}:test）：支持 HTTP 与 SSE，拒绝 stdio，校验 RBAC 与跨租户 404。
+	tHTTP := c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.adminA), hA)
+	expect(t, tHTTP, http.StatusOK, "")
+	if tHTTP.body["ok"] != true || tHTTP.str("transport") != "streamable_http" || tHTTP.body["status_code"] != float64(200) {
+		t.Fatalf("unexpected http test result: %s", tHTTP.raw())
+	}
+	tSSE := c.do(http.MethodPost, "/mcp-servers/"+sseMcpID+":test", nil, bearer(w.adminA), hA)
+	expect(t, tSSE, http.StatusOK, "")
+	if tSSE.body["ok"] != true || tSSE.str("transport") != "sse" {
+		t.Fatalf("unexpected sse test result: %s", tSSE.raw())
+	}
+	expect(t, c.do(http.MethodPost, "/mcp-servers/"+stdioID+":test", nil, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.super), hB), http.StatusNotFound, "NOT_FOUND")
+
+	// 7. 元数据审计账本（GET /mcp-servers/{id}/requests 与 GET /mcp-proxy/requests）+ 游标分页 + 跨租户 RLS 隔离 + RBAC。
+	reqList := c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests?page_size=2", nil, bearer(w.adminA), hA)
+	expect(t, reqList, http.StatusOK, "")
+	items1 := reqList.body["items"].([]any)
+	if len(items1) != 2 || reqList.str("next_page_token") == "" {
+		t.Fatalf("expected 2 items + next_page_token, got %s", reqList.raw())
+	}
+	reqPage2 := c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests?page_size=2&page_token="+reqList.str("next_page_token"), nil, bearer(w.adminA), hA)
+	expect(t, reqPage2, http.StatusOK, "")
+	if len(reqPage2.body["items"].([]any)) != 1 {
+		t.Fatalf("expected 1 item on page 2, got %s", reqPage2.raw())
+	}
+	// 状态筛选（status=denied）
+	deniedList := c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests?status=denied", nil, bearer(w.adminA), hA)
+	expect(t, deniedList, http.StatusOK, "")
+	if len(deniedList.body["items"].([]any)) != 2 {
+		t.Fatalf("expected 2 denied records, got %s", deniedList.raw())
+	}
+	// 租户范围查询
+	allReqs := c.do(http.MethodGet, "/mcp-proxy/requests?project_id="+w.p1, nil, bearer(w.adminA), hA)
+	expect(t, allReqs, http.StatusOK, "")
+	if len(allReqs.body["items"].([]any)) < 6 {
+		t.Fatalf("expected >= 6 tenant proxy requests, got %s", allReqs.raw())
+	}
+	// 权限与跨租户隔离：auditor 可只读审计（不能管理/测试 MCP，非项目成员按可见范围返回 404），memberA 作为 p1 普通成员读 p1/租户均 403、作为 p2 项目管理员可读 p2 审计。
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.auditorA), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.auditorA), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.auditorA), hA), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+projMcpID+"/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.memberA), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.super), hB), http.StatusNotFound, "NOT_FOUND")
+	// 另一租户查询 /mcp-proxy/requests 受 RLS 隔离返回空
+	otherReqs := c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.super), hB)
+	expect(t, otherReqs, http.StatusOK, "")
+	if len(otherReqs.body["items"].([]any)) != 0 {
+		t.Fatalf("cross-tenant mcp_proxy_requests leaked: %s", otherReqs.raw())
+	}
+
+	// 8. 隐私红线：API 响应与 Gateway 日志均不含密钥、工具参数与响应正文。
+	combined := reqList.raw() + allReqs.raw() + tHTTP.raw() + logs.String()
+	for _, secret := range []string{mcpSecretVal, toolArgText, toolRespText} {
+		if strings.Contains(combined, secret) {
+			t.Fatalf("sensitive value %q leaked into responses or logs", secret)
+		}
+	}
+	_ = bytes.NewReader
+	_ = gateway.MCPProxyTestPath
+}

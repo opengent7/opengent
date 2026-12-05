@@ -678,6 +678,61 @@ func (q *Queries) GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdatePa
 	return i, err
 }
 
+const insertMcpProxyRequest = `-- name: InsertMcpProxyRequest :exec
+INSERT INTO mcp_proxy_requests (
+    id, tenant_id, project_id, user_id, instance_id, mcp_server_id, mcp_server_name,
+    transport, method, status, error_class, status_code, latency_ms, bytes_in, bytes_out, occurred_at
+) VALUES (
+    $1, $2, $3, $4,
+    $5, $6, $7,
+    $8, $9, $10, $11,
+    $12, $13, $14, $15,
+    $16
+)
+`
+
+type InsertMcpProxyRequestParams struct {
+	ID            string
+	TenantID      string
+	ProjectID     string
+	UserID        string
+	InstanceID    string
+	McpServerID   string
+	McpServerName string
+	Transport     string
+	Method        string
+	Status        string
+	ErrorClass    string
+	StatusCode    int32
+	LatencyMs     int64
+	BytesIn       int64
+	BytesOut      int64
+	OccurredAt    pgtype.Timestamptz
+}
+
+// 远程 MCP Gateway 代理请求元数据记录（D-126）：不含请求/响应正文、工具参数与凭据。
+func (q *Queries) InsertMcpProxyRequest(ctx context.Context, arg InsertMcpProxyRequestParams) error {
+	_, err := q.db.Exec(ctx, insertMcpProxyRequest,
+		arg.ID,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.UserID,
+		arg.InstanceID,
+		arg.McpServerID,
+		arg.McpServerName,
+		arg.Transport,
+		arg.Method,
+		arg.Status,
+		arg.ErrorClass,
+		arg.StatusCode,
+		arg.LatencyMs,
+		arg.BytesIn,
+		arg.BytesOut,
+		arg.OccurredAt,
+	)
+	return err
+}
+
 const listAgentPluginPackages = `-- name: ListAgentPluginPackages :many
 SELECT id, version, sha256, manifest, content FROM agent_plugin_versions
 WHERE tenant_id = $1 AND id = ANY($2::text[])
@@ -957,6 +1012,76 @@ func (q *Queries) ListInstanceCapabilityOverrides(ctx context.Context, arg ListI
 			&i.Enabled,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMcpProxyRequests = `-- name: ListMcpProxyRequests :many
+SELECT id, tenant_id, project_id, user_id, instance_id, mcp_server_id, mcp_server_name,
+       transport, method, status, error_class, status_code, latency_ms, bytes_in, bytes_out, occurred_at
+FROM mcp_proxy_requests
+WHERE tenant_id = $1
+  AND ($2::text IS NULL OR mcp_server_id = $2)
+  AND ($3::text IS NULL OR project_id = $3)
+  AND ($4::text IS NULL OR status = $4)
+  AND ($5::timestamptz IS NULL
+       OR (occurred_at, id) < ($5::timestamptz, $6::text))
+ORDER BY occurred_at DESC, id DESC
+LIMIT $7
+`
+
+type ListMcpProxyRequestsParams struct {
+	TenantID         string
+	McpServerID      pgtype.Text
+	ProjectID        pgtype.Text
+	Status           pgtype.Text
+	BeforeOccurredAt pgtype.Timestamptz
+	BeforeID         pgtype.Text
+	PageLimit        int32
+}
+
+// 按 (occurred_at, id) 倒序游标分页读取租户内的远程 MCP Gateway 代理元数据审计记录（D-126）。
+func (q *Queries) ListMcpProxyRequests(ctx context.Context, arg ListMcpProxyRequestsParams) ([]McpProxyRequest, error) {
+	rows, err := q.db.Query(ctx, listMcpProxyRequests,
+		arg.TenantID,
+		arg.McpServerID,
+		arg.ProjectID,
+		arg.Status,
+		arg.BeforeOccurredAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []McpProxyRequest{}
+	for rows.Next() {
+		var i McpProxyRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.UserID,
+			&i.InstanceID,
+			&i.McpServerID,
+			&i.McpServerName,
+			&i.Transport,
+			&i.Method,
+			&i.Status,
+			&i.ErrorClass,
+			&i.StatusCode,
+			&i.LatencyMs,
+			&i.BytesIn,
+			&i.BytesOut,
+			&i.OccurredAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1328,6 +1453,19 @@ func (q *Queries) PluginVersionNumbers(ctx context.Context, tenantID string) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneMcpProxyRequests = `-- name: PruneMcpProxyRequests :execrows
+DELETE FROM mcp_proxy_requests WHERE occurred_at < $1
+`
+
+// scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录。
+func (q *Queries) PruneMcpProxyRequests(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneMcpProxyRequests, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const recordInstanceModelPlatformRestart = `-- name: RecordInstanceModelPlatformRestart :exec

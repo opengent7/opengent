@@ -210,6 +210,7 @@ export type MockState = {
   serviceAccountKeys: Record<string, components["schemas"]["ApiToken"][]>;
   skills: Record<string, unknown>[];
   mcps: Record<string, unknown>[];
+  mcpProxyRequests: components["schemas"]["McpProxyRequest"][];
   plugins: Record<string, unknown>[];
   pluginVersions: Record<string, unknown>[];
   assignments: Record<string, unknown>[];
@@ -409,6 +410,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     serviceAccountKeys: {},
     skills: [],
     mcps: [],
+    mcpProxyRequests: [],
     plugins: [],
     pluginVersions: [],
     assignments: [],
@@ -1137,22 +1139,45 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (key === "GET /mcp-servers") return json(route, 200, { items: state.mcps });
     if (key === "POST /mcp-servers") {
       const b = body();
-      const remote = b.remote as { url: string } | undefined;
+      const remote = b.remote as { url: string; delivery_mode?: string } | undefined;
+      const isGateway = remote?.delivery_mode === "gateway";
       const m = {
         id: `mcp_${b.name}`,
         ...b,
+        remote: remote ? { delivery_mode: "direct", ...remote } : undefined,
         applicable_agents: b.applicable_agents ?? [],
         status: "active",
         mode: b.mode ?? "default",
         config_version: 1,
         description: b.description ?? "",
-        uncovered_domains: remote ? [new URL(remote.url).hostname] : [],
+        uncovered_domains: remote && !isGateway ? [new URL(remote.url).hostname] : [],
         created_by: "usr_1",
         created_at: now,
         updated_at: now,
       };
       state.mcps.push(m);
       return json(route, 201, m);
+    }
+    const mcpTest = /^POST \/mcp-servers\/([^/:]+):test$/.exec(key);
+    if (mcpTest) {
+      const m = state.mcps.find((x) => x.id === mcpTest[1]);
+      if (!m) return json(route, 404, { error: { code: "NOT_FOUND", message: "not found" } });
+      const remote = m.remote as { transport?: "streamable_http" | "sse" } | undefined;
+      return json(route, 200, {
+        ok: true,
+        transport: remote?.transport ?? "streamable_http",
+        status_code: 200,
+        latency_ms: 42,
+        checked_at: now,
+      });
+    }
+    const mcpReqs = /^GET \/mcp-servers\/([^/:]+)\/requests$/.exec(key);
+    if (mcpReqs) {
+      const statusFilter = url.searchParams.get("status");
+      const items = state.mcpProxyRequests.filter(
+        (r) => r.mcp_server_id === mcpReqs[1] && (!statusFilter || r.status === statusFilter),
+      );
+      return json(route, 200, { items });
     }
     const mcpEgress = /^(GET|POST) \/(mcp-servers|agent-plugins)\/([^/:]+)\/egress(:allow)?$/.exec(
       key,

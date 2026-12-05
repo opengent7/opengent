@@ -18,7 +18,7 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Status = "active" | "disabled" | "blocked";
 type Item = { id: string; name: string; status: Status };
-export type MenuAction = { key: string; label: string; onSelect: () => void };
+export type MenuAction = { key: string; label: string; disabled?: boolean; onSelect: () => void };
 
 type CapabilityMenuProps = {
   tenant: string;
@@ -73,7 +73,7 @@ export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: Capabi
           {actions.length > 0 ? (
             <DropdownMenuGroup>
               {actions.map((a) => (
-                <DropdownMenuItem key={a.key} onClick={a.onSelect}>
+                <DropdownMenuItem key={a.key} disabled={a.disabled} onClick={a.onSelect}>
                   {a.label}
                 </DropdownMenuItem>
               ))}

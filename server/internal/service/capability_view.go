@@ -108,6 +108,9 @@ func newMcpView(r sqlc.McpServer, mode string) (McpView, error) {
 	if err := json.Unmarshal(r.Config, &cfg); err != nil {
 		return McpView{}, fmt.Errorf("decode config of %s: %w", r.ID, err)
 	}
+	if cfg.Remote != nil && cfg.Remote.DeliveryMode == "" {
+		cfg.Remote.DeliveryMode = domain.MCPDeliveryDirect
+	}
 	return McpView{
 		ID: r.ID, Scope: r.Scope, ProjectID: r.ProjectID, Name: r.Name, Description: r.Description, Kind: r.Kind,
 		ApplicableAgents: r.ApplicableAgents, Status: r.Status, ConfigVersion: r.ConfigVersion, Config: cfg, Mode: mode,

@@ -1,0 +1,190 @@
+import type { components } from "@opengent/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import { toast } from "~/components/ui/toast";
+import { McpTable } from "~/features/capabilities/components/CapabilityTables";
+import { McpDialog } from "~/features/capabilities/components/McpDialog";
+import { McpProxyAuditSheet } from "~/features/capabilities/components/McpProxyAuditSheet";
+
+type Mcp = components["schemas"]["McpServer"];
+type ProxyReq = components["schemas"]["McpProxyRequest"];
+
+vi.mock("~/features/access/useCan", () => ({
+  useCan: () => true,
+}));
+
+afterEach(() => vi.restoreAllMocks());
+
+function wrap(ui: React.ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
+const GATEWAY_MCP: Mcp = {
+  id: "mcp_gw1",
+  scope: "tenant",
+  name: "linear",
+  description: "Linear workspace",
+  kind: "remote",
+  remote: {
+    url: "https://mcp.linear.app/mcp",
+    transport: "streamable_http",
+    delivery_mode: "gateway",
+    headers: [{ name: "Authorization", secret_id: "sec_1", prefix: "Bearer " }],
+  },
+  applicable_agents: [],
+  status: "active",
+  mode: "default",
+  config_version: 1,
+  uncovered_domains: [],
+  created_by: "usr_1",
+  created_at: "2026-12-06T00:00:00Z",
+  updated_at: "2026-12-06T00:00:00Z",
+};
+
+const STDIO_MCP: Mcp = {
+  id: "mcp_stdio1",
+  scope: "tenant",
+  name: "local-fs",
+  description: "Local filesystem",
+  kind: "stdio",
+  stdio: { command: "npx", args: ["-y", "@acme/fs"] },
+  applicable_agents: [],
+  status: "active",
+  mode: "default",
+  config_version: 1,
+  created_by: "usr_1",
+  created_at: "2026-12-06T00:00:00Z",
+  updated_at: "2026-12-06T00:00:00Z",
+};
+
+describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
+  it("submits delivery_mode=gateway when selected in McpDialog", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const createSpy = vi.spyOn(api.mcpServers, "create").mockResolvedValue(GATEWAY_MCP);
+    const onClose = vi.fn();
+
+    wrap(<McpDialog tenant="acme" initial={null} onClose={onClose} />);
+    await user.type(screen.getByLabelText(/名称|Name/), "linear");
+    await user.click(screen.getByRole("button", { name: /远程|Remote/ }));
+    await user.type(screen.getByLabelText(/地址|URL/), "https://mcp.linear.app/mcp");
+    await user.click(screen.getByRole("button", { name: /Gateway/ }));
+    await user.click(screen.getByRole("button", { name: /保存|Save/ }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy.mock.calls[0]?.[0]).toMatchObject({
+      body: {
+        name: "linear",
+        kind: "remote",
+        remote: {
+          url: "https://mcp.linear.app/mcp",
+          transport: "streamable_http",
+          delivery_mode: "gateway",
+        },
+      },
+    });
+  });
+
+  it("shows gateway + stdio badges, tests connectivity, and handles test failures cleanly", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.mcpServers, "list").mockResolvedValue({ items: [GATEWAY_MCP, STDIO_MCP] });
+    const testSpy = vi
+      .spyOn(api.mcpServers, "test")
+      .mockResolvedValueOnce({
+        ok: true,
+        transport: "streamable_http",
+        status_code: 200,
+        latency_ms: 53,
+        checked_at: "2026-12-06T01:00:00Z",
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        error_class: "auth",
+        transport: "streamable_http",
+        status_code: 401,
+        latency_ms: 21,
+        checked_at: "2026-12-06T01:00:05Z",
+      });
+    const toastSpy = vi.spyOn(toast, "add");
+
+    wrap(<McpTable tenant="acme" />);
+    await screen.findByText("linear");
+    expect(screen.getByText("local-fs")).toBeInTheDocument();
+    expect(screen.getByText(/Gateway 代理|Gateway proxy/)).toBeInTheDocument();
+    expect(screen.getByText(/stdio 本地|Local stdio/)).toBeInTheDocument();
+
+    const row = screen.getByRole("row", { name: /linear/ });
+    const actionsBtn = within(row).getByRole("button", {
+      name: /linear 的操作|Actions for linear/,
+    });
+    await user.click(actionsBtn);
+    await screen.findByRole("menuitem", { name: /测试连通性|Test connection/ });
+    expect(screen.queryByRole("menuitem", { name: /远程域名|Remote domains/ })).toBeNull();
+    await user.click(screen.getByRole("menuitem", { name: /测试连通性|Test connection/ }));
+    await waitFor(() => expect(testSpy).toHaveBeenCalledTimes(1));
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
+
+    const refreshedBtn = within(screen.getByRole("row", { name: /linear/ })).getByRole("button", {
+      name: /linear 的操作|Actions for linear/,
+    });
+    await waitFor(() => expect(refreshedBtn).toHaveAttribute("aria-expanded", "false"));
+    await user.click(refreshedBtn);
+    await user.click(await screen.findByRole("menuitem", { name: /测试连通性|Test connection/ }));
+    await waitFor(() => expect(testSpy).toHaveBeenCalledTimes(2));
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  });
+
+  it("renders metadata-only audit rows, supports retry on error, and paginates", async () => {
+    const user = userEvent.setup();
+    const row1: ProxyReq = {
+      id: "mrq_1",
+      project_id: "prj_1",
+      user_id: "usr_1",
+      instance_id: "ins_alpha",
+      mcp_server_id: "mcp_gw1",
+      mcp_server_name: "linear",
+      transport: "streamable_http",
+      method: "POST",
+      status: "ok",
+      status_code: 200,
+      latency_ms: 77,
+      bytes_in: 128,
+      bytes_out: 512,
+      occurred_at: "2026-12-06T01:00:00Z",
+    };
+    const row2: ProxyReq = {
+      ...row1,
+      id: "mrq_2",
+      instance_id: "ins_beta",
+      status: "denied",
+      error_class: "denied",
+      status_code: 403,
+      latency_ms: 5,
+    };
+    const listSpy = vi
+      .spyOn(api.mcpServers, "listRequests")
+      .mockRejectedValueOnce(new Error("transient"))
+      .mockResolvedValueOnce({ items: [row1], next_page_token: "tok_2" })
+      .mockResolvedValueOnce({ items: [row2] });
+
+    wrap(<McpProxyAuditSheet tenant="acme" mcp={GATEWAY_MCP} onClose={vi.fn()} />);
+
+    // 先出现错误态与重试按钮
+    await user.click(await screen.findByRole("button", { name: /重试|Retry/ }));
+    await screen.findByText("ins_alpha");
+    expect(screen.getByText("77 ms")).toBeInTheDocument();
+
+    // 下一页游标分页
+    await user.click(screen.getByRole("button", { name: /下一页|Next/ }));
+    await screen.findByText("ins_beta");
+    expect(listSpy).toHaveBeenLastCalledWith({
+      path: { mcp_server: "mcp_gw1" },
+      query: { status: undefined, page_token: "tok_2", page_size: 50 },
+    });
+  });
+});

@@ -159,6 +159,18 @@ type CredentialProxy struct {
 	ModelGateway *ModelGateway
 	// Providers 不为 nil 时启用模型供应商测试（ModelProviderTestPath，见 provider_probe.go）。
 	Providers ModelProviderProbeResolver
+	// MCPProxy 不为 nil 时启用实例经 mTLS 访问远程 MCP 的代理路径 `/mcp/{mcp_id}`（D-126，见 mcp_proxy.go）。
+	MCPProxy MCPProxyResolver
+	// MCPUsage 持久化远程 MCP 代理请求的元数据审计事件；为 nil 时不记录。
+	MCPUsage MCPProxyUsageSink
+	// MCPProber 不为 nil 时启用控制面发起的远程 MCP 连通性测试（MCPProxyTestPath，D-126）。
+	MCPProber MCPProbeResolver
+	// MCPTransport 是远程 MCP 代理与探测使用的传输层；为 nil 时默认使用 egress.GuardPublicTransport（禁私网、回环、云元数据与环境代理）。
+	MCPTransport http.RoundTripper
+	// SSEEndpointKey 是改写 SSE `event: endpoint` 路径使用的 HMAC 密钥（多副本共用 secrets.master_key 派生值）；为空时进程内随机生成。
+	SSEEndpointKey []byte
+	// AllowLoopbackMCP 仅供自动化测试使用（允许 httptest.NewTLSServer 的回环地址）；生产构建永不启用。
+	AllowLoopbackMCP bool
 }
 
 // forbiddenProviderAddress 是供应商地址为红线目标时写给实例的错误（不含地址本身）。
@@ -209,6 +221,10 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.serveModelProviderTest(w, r, leaf)
 		return
 	}
+	if r.URL.Path == MCPProxyTestPath {
+		p.serveMCPServerTest(w, r, leaf)
+		return
+	}
 	instanceID, err := pki.InstanceIDFromCertificate(leaf)
 	if err != nil {
 		http.Error(w, "instance certificate required", http.StatusForbidden)
@@ -221,6 +237,10 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, "/m/"); ok && p.ModelGateway != nil {
 		p.serveModelGateway(w, r, instanceID, serial, rest)
+		return
+	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/mcp/"); ok && p.MCPProxy != nil {
+		p.serveMCPProxy(w, r, instanceID, serial, rest)
 		return
 	}
 	providerID, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/p/"), "/")

@@ -2817,18 +2817,105 @@ func (e LoginRequestRefreshTokenDelivery) Valid() bool {
 	}
 }
 
+// Defines values for McpProxyRequestMethod.
+const (
+	DELETE McpProxyRequestMethod = "DELETE"
+	GET    McpProxyRequestMethod = "GET"
+	OTHER  McpProxyRequestMethod = "OTHER"
+	POST   McpProxyRequestMethod = "POST"
+)
+
+// Valid indicates whether the value is a known member of the McpProxyRequestMethod enum.
+func (e McpProxyRequestMethod) Valid() bool {
+	switch e {
+	case DELETE:
+		return true
+	case GET:
+		return true
+	case OTHER:
+		return true
+	case POST:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpProxyRequestStatus.
+const (
+	McpProxyRequestStatusAborted       McpProxyRequestStatus = "aborted"
+	McpProxyRequestStatusDenied        McpProxyRequestStatus = "denied"
+	McpProxyRequestStatusFailed        McpProxyRequestStatus = "failed"
+	McpProxyRequestStatusOk            McpProxyRequestStatus = "ok"
+	McpProxyRequestStatusUpstreamError McpProxyRequestStatus = "upstream_error"
+)
+
+// Valid indicates whether the value is a known member of the McpProxyRequestStatus enum.
+func (e McpProxyRequestStatus) Valid() bool {
+	switch e {
+	case McpProxyRequestStatusAborted:
+		return true
+	case McpProxyRequestStatusDenied:
+		return true
+	case McpProxyRequestStatusFailed:
+		return true
+	case McpProxyRequestStatusOk:
+		return true
+	case McpProxyRequestStatusUpstreamError:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpProxyRequestTransport.
+const (
+	McpProxyRequestTransportSse            McpProxyRequestTransport = "sse"
+	McpProxyRequestTransportStreamableHttp McpProxyRequestTransport = "streamable_http"
+)
+
+// Valid indicates whether the value is a known member of the McpProxyRequestTransport enum.
+func (e McpProxyRequestTransport) Valid() bool {
+	switch e {
+	case McpProxyRequestTransportSse:
+		return true
+	case McpProxyRequestTransportStreamableHttp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpRemoteDeliveryMode.
+const (
+	McpRemoteDeliveryModeDirect  McpRemoteDeliveryMode = "direct"
+	McpRemoteDeliveryModeGateway McpRemoteDeliveryMode = "gateway"
+)
+
+// Valid indicates whether the value is a known member of the McpRemoteDeliveryMode enum.
+func (e McpRemoteDeliveryMode) Valid() bool {
+	switch e {
+	case McpRemoteDeliveryModeDirect:
+		return true
+	case McpRemoteDeliveryModeGateway:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for McpRemoteTransport.
 const (
-	Sse            McpRemoteTransport = "sse"
-	StreamableHttp McpRemoteTransport = "streamable_http"
+	McpRemoteTransportSse            McpRemoteTransport = "sse"
+	McpRemoteTransportStreamableHttp McpRemoteTransport = "streamable_http"
 )
 
 // Valid indicates whether the value is a known member of the McpRemoteTransport enum.
 func (e McpRemoteTransport) Valid() bool {
 	switch e {
-	case Sse:
+	case McpRemoteTransportSse:
 		return true
-	case StreamableHttp:
+	case McpRemoteTransportStreamableHttp:
 		return true
 	default:
 		return false
@@ -2907,6 +2994,60 @@ func (e McpServerStatus) Valid() bool {
 	case McpServerStatusBlocked:
 		return true
 	case McpServerStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerTestResultErrorClass.
+const (
+	McpServerTestResultErrorClassAuth                McpServerTestResultErrorClass = "auth"
+	McpServerTestResultErrorClassForbiddenAddress    McpServerTestResultErrorClass = "forbidden_address"
+	McpServerTestResultErrorClassInternal            McpServerTestResultErrorClass = "internal"
+	McpServerTestResultErrorClassMissingSecret       McpServerTestResultErrorClass = "missing_secret"
+	McpServerTestResultErrorClassRateLimited         McpServerTestResultErrorClass = "rate_limited"
+	McpServerTestResultErrorClassTimeout             McpServerTestResultErrorClass = "timeout"
+	McpServerTestResultErrorClassUpstreamHttp        McpServerTestResultErrorClass = "upstream_http"
+	McpServerTestResultErrorClassUpstreamUnreachable McpServerTestResultErrorClass = "upstream_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the McpServerTestResultErrorClass enum.
+func (e McpServerTestResultErrorClass) Valid() bool {
+	switch e {
+	case McpServerTestResultErrorClassAuth:
+		return true
+	case McpServerTestResultErrorClassForbiddenAddress:
+		return true
+	case McpServerTestResultErrorClassInternal:
+		return true
+	case McpServerTestResultErrorClassMissingSecret:
+		return true
+	case McpServerTestResultErrorClassRateLimited:
+		return true
+	case McpServerTestResultErrorClassTimeout:
+		return true
+	case McpServerTestResultErrorClassUpstreamHttp:
+		return true
+	case McpServerTestResultErrorClassUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerTestResultTransport.
+const (
+	McpServerTestResultTransportSse            McpServerTestResultTransport = "sse"
+	McpServerTestResultTransportStreamableHttp McpServerTestResultTransport = "streamable_http"
+)
+
+// Valid indicates whether the value is a known member of the McpServerTestResultTransport enum.
+func (e McpServerTestResultTransport) Valid() bool {
+	switch e {
+	case McpServerTestResultTransportSse:
+		return true
+	case McpServerTestResultTransportStreamableHttp:
 		return true
 	default:
 		return false
@@ -9291,6 +9432,60 @@ func (e ListInstanceEventsParamsType) Valid() bool {
 	}
 }
 
+// Defines values for ListMcpProxyRequestsParamsStatus.
+const (
+	ListMcpProxyRequestsParamsStatusAborted       ListMcpProxyRequestsParamsStatus = "aborted"
+	ListMcpProxyRequestsParamsStatusDenied        ListMcpProxyRequestsParamsStatus = "denied"
+	ListMcpProxyRequestsParamsStatusFailed        ListMcpProxyRequestsParamsStatus = "failed"
+	ListMcpProxyRequestsParamsStatusOk            ListMcpProxyRequestsParamsStatus = "ok"
+	ListMcpProxyRequestsParamsStatusUpstreamError ListMcpProxyRequestsParamsStatus = "upstream_error"
+)
+
+// Valid indicates whether the value is a known member of the ListMcpProxyRequestsParamsStatus enum.
+func (e ListMcpProxyRequestsParamsStatus) Valid() bool {
+	switch e {
+	case ListMcpProxyRequestsParamsStatusAborted:
+		return true
+	case ListMcpProxyRequestsParamsStatusDenied:
+		return true
+	case ListMcpProxyRequestsParamsStatusFailed:
+		return true
+	case ListMcpProxyRequestsParamsStatusOk:
+		return true
+	case ListMcpProxyRequestsParamsStatusUpstreamError:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListMcpServerRequestsParamsStatus.
+const (
+	ListMcpServerRequestsParamsStatusAborted       ListMcpServerRequestsParamsStatus = "aborted"
+	ListMcpServerRequestsParamsStatusDenied        ListMcpServerRequestsParamsStatus = "denied"
+	ListMcpServerRequestsParamsStatusFailed        ListMcpServerRequestsParamsStatus = "failed"
+	ListMcpServerRequestsParamsStatusOk            ListMcpServerRequestsParamsStatus = "ok"
+	ListMcpServerRequestsParamsStatusUpstreamError ListMcpServerRequestsParamsStatus = "upstream_error"
+)
+
+// Valid indicates whether the value is a known member of the ListMcpServerRequestsParamsStatus enum.
+func (e ListMcpServerRequestsParamsStatus) Valid() bool {
+	switch e {
+	case ListMcpServerRequestsParamsStatusAborted:
+		return true
+	case ListMcpServerRequestsParamsStatusDenied:
+		return true
+	case ListMcpServerRequestsParamsStatusFailed:
+		return true
+	case ListMcpServerRequestsParamsStatusOk:
+		return true
+	case ListMcpServerRequestsParamsStatusUpstreamError:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListMyLlmUsageRequestsParamsStatus.
 const (
 	ListMyLlmUsageRequestsParamsStatusAborted   ListMyLlmUsageRequestsParamsStatus = "aborted"
@@ -12708,12 +12903,53 @@ type McpConnection struct {
 	McpUrl      string    `json:"mcp_url"`
 }
 
+// McpProxyRequest 远程 MCP Gateway 代理请求的单条元数据审计记录（不含任何请求/响应正文、工具参数、提示词、URL 或请求头值）。
+type McpProxyRequest struct {
+	BytesIn       int64                    `json:"bytes_in"`
+	BytesOut      int64                    `json:"bytes_out"`
+	ErrorClass    *string                  `json:"error_class,omitempty"`
+	Id            string                   `json:"id"`
+	InstanceId    string                   `json:"instance_id"`
+	LatencyMs     int64                    `json:"latency_ms"`
+	McpServerId   string                   `json:"mcp_server_id"`
+	McpServerName string                   `json:"mcp_server_name"`
+	Method        McpProxyRequestMethod    `json:"method"`
+	OccurredAt    time.Time                `json:"occurred_at"`
+	ProjectId     string                   `json:"project_id"`
+	Status        McpProxyRequestStatus    `json:"status"`
+	StatusCode    int                      `json:"status_code"`
+	Transport     McpProxyRequestTransport `json:"transport"`
+	UserId        string                   `json:"user_id"`
+}
+
+// McpProxyRequestMethod defines model for McpProxyRequest.Method.
+type McpProxyRequestMethod string
+
+// McpProxyRequestStatus defines model for McpProxyRequest.Status.
+type McpProxyRequestStatus string
+
+// McpProxyRequestTransport defines model for McpProxyRequest.Transport.
+type McpProxyRequestTransport string
+
+// McpProxyRequestList defines model for McpProxyRequestList.
+type McpProxyRequestList struct {
+	Items         []McpProxyRequest `json:"items"`
+	NextPageToken *string           `json:"next_page_token,omitempty"`
+}
+
 // McpRemote defines model for McpRemote.
 type McpRemote struct {
-	Headers   *[]SecretValueRef  `json:"headers,omitempty"`
-	Transport McpRemoteTransport `json:"transport"`
-	Url       string             `json:"url"`
+	// DeliveryMode 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+	// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址（默认，兼容存量条目）。
+	DeliveryMode *McpRemoteDeliveryMode `json:"delivery_mode,omitempty"`
+	Headers      *[]SecretValueRef      `json:"headers,omitempty"`
+	Transport    McpRemoteTransport     `json:"transport"`
+	Url          string                 `json:"url"`
 }
+
+// McpRemoteDeliveryMode 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址（默认，兼容存量条目）。
+type McpRemoteDeliveryMode string
 
 // McpRemoteTransport defines model for McpRemote.Transport.
 type McpRemoteTransport string
@@ -12756,6 +12992,32 @@ type McpServerStatus string
 type McpServerList struct {
 	Items []McpServer `json:"items"`
 }
+
+// McpServerTestResult 远程 MCP Server 连通性测试结果（仅包含结果分类、HTTP 状态码与耗时，不含上游正文、地址或凭据）。
+type McpServerTestResult struct {
+	CheckedAt time.Time `json:"checked_at"`
+
+	// ErrorClass 失败分类，`ok` 为 `true` 时省略：`auth` 凭据被拒绝（401 / 403）、`rate_limited` 限流（429）、`timeout` 超时、
+	// `upstream_unreachable` 无法连接、`upstream_http` 上游其他失败状态、`forbidden_address` 地址被红线/私网规则拦截、
+	// `missing_secret` 引用密钥缺失或无权使用、`internal` Gateway 内部错误。
+	ErrorClass *McpServerTestResultErrorClass `json:"error_class,omitempty"`
+
+	// LatencyMs 测试耗时（毫秒）
+	LatencyMs int64 `json:"latency_ms"`
+	Ok        bool  `json:"ok"`
+
+	// StatusCode 上游返回的 HTTP 状态码（未收到上游响应时省略）
+	StatusCode *int                         `json:"status_code,omitempty"`
+	Transport  McpServerTestResultTransport `json:"transport"`
+}
+
+// McpServerTestResultErrorClass 失败分类，`ok` 为 `true` 时省略：`auth` 凭据被拒绝（401 / 403）、`rate_limited` 限流（429）、`timeout` 超时、
+// `upstream_unreachable` 无法连接、`upstream_http` 上游其他失败状态、`forbidden_address` 地址被红线/私网规则拦截、
+// `missing_secret` 引用密钥缺失或无权使用、`internal` Gateway 内部错误。
+type McpServerTestResultErrorClass string
+
+// McpServerTestResultTransport defines model for McpServerTestResult.Transport.
+type McpServerTestResultTransport string
 
 // McpStdio defines model for McpStdio.
 type McpStdio struct {
@@ -19130,6 +19392,23 @@ type GetEffectiveLifecyclePolicyParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListMcpProxyRequestsParams defines parameters for ListMcpProxyRequests.
+type ListMcpProxyRequestsParams struct {
+	McpServerId *string                           `form:"mcp_server_id,omitempty" json:"mcp_server_id,omitempty"`
+	ProjectId   *string                           `form:"project_id,omitempty" json:"project_id,omitempty"`
+	Status      *ListMcpProxyRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+	PageSize    *PageSize                         `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListMcpProxyRequestsParamsStatus defines parameters for ListMcpProxyRequests.
+type ListMcpProxyRequestsParamsStatus string
+
 // ListMcpServersParams defines parameters for ListMcpServers.
 type ListMcpServersParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
@@ -19179,6 +19458,30 @@ type GetMcpServerEgressParams struct {
 
 // AllowMcpServerEgressParams defines parameters for AllowMcpServerEgress.
 type AllowMcpServerEgressParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListMcpServerRequestsParams defines parameters for ListMcpServerRequests.
+type ListMcpServerRequestsParams struct {
+	Status   *ListMcpServerRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+	PageSize *PageSize                          `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListMcpServerRequestsParamsStatus defines parameters for ListMcpServerRequests.
+type ListMcpServerRequestsParamsStatus string
+
+// TestMcpServerParams defines parameters for TestMcpServer.
+type TestMcpServerParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -23639,6 +23942,15 @@ type ClientInterface interface {
 	// Corresponds with GET /lifecycle-policies:effective (the `GetEffectiveLifecyclePolicy` operationId).
 	GetEffectiveLifecyclePolicy(ctx context.Context, params *GetEffectiveLifecyclePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListMcpProxyRequests 租户范围的远程 MCP Gateway 代理请求审计列表
+	//
+	// 租户管理员与审计员查看当前租户内经 Gateway 代理发出的全部远程 MCP 元数据请求记录（按时间倒序游标分页，D-126）。
+	// 可按 `mcp_server_id`、`project_id` 与 `status` 筛选；不含任何正文、工具参数、提示词或凭据。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Corresponds with GET /mcp-proxy/requests (the `ListMcpProxyRequests` operationId).
+	ListMcpProxyRequests(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListMcpServers MCP Server列表
 	//
 	// 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
@@ -23737,6 +24049,31 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /mcp-servers/{mcp_server}/egress:allow (the `AllowMcpServerEgress` operationId).
 	AllowMcpServerEgress(ctx context.Context, mcpServer string, params *AllowMcpServerEgressParams, body AllowMcpServerEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListMcpServerRequests 远程 MCP Server 的 Gateway 代理请求审计列表
+	//
+	// 返回经 Gateway 代理访问该远程 MCP Server 的元数据审计记录（按时间倒序游标分页，D-126）。
+	// 只包含归属、传输方式、HTTP 方法、结果分类、状态码、耗时与收发字节数，不含任何请求/响应正文、工具参数、提示词、URL 或请求头值。
+	// 租户公用 MCP 仅限租户管理员与审计员查看；项目自用 MCP 额外允许所属项目的项目管理员查看。
+	// 跨租户或无权看见该条目时返回 `404`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Corresponds with GET /mcp-servers/{mcp_server}/requests (the `ListMcpServerRequests` operationId).
+	ListMcpServerRequests(ctx context.Context, mcpServer string, params *ListMcpServerRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TestMcpServer 测试远程 MCP Server 连通性
+	//
+	// 能维护该 MCP Server 的管理员（租户公用由租户管理员，项目自用由租户管理员或该项目管理员，D-126）。
+	// 测试经 Gateway 代换监听的内部 mTLS 端点执行，控制面不持有上游凭据；引用的密钥只在 Gateway 内存中解密，
+	// 向远程地址发送只读连通性探测（`streamable_http` 发送只读 JSON-RPC `initialize` 探测，`sse` 发送 `GET` 握手探测，
+	// 10 秒超时，不跟随重定向，拒绝私有地址 / 回环 / 链路本地 / 云元数据地址与 DNS 重绑定）。
+	// 响应正文限量丢弃，不解析、不保存、不回显。测试失败也返回 `200`（`ok: false` 与 `error_class`）。
+	// 仅支持 `kind=remote` 的 MCP Server，`stdio` 返回 `INVALID_ARGUMENT`。写审计 `testMcpServer`。
+	// 部署未配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Corresponds with POST /mcp-servers/{mcp_server}:test (the `TestMcpServer` operationId).
+	TestMcpServer(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetMe 当前用户与所属租户
 	//
@@ -30980,6 +31317,25 @@ func (c *Client) GetEffectiveLifecyclePolicy(ctx context.Context, params *GetEff
 	return c.Client.Do(req)
 }
 
+// ListMcpProxyRequests 租户范围的远程 MCP Gateway 代理请求审计列表
+//
+// 租户管理员与审计员查看当前租户内经 Gateway 代理发出的全部远程 MCP 元数据请求记录（按时间倒序游标分页，D-126）。
+// 可按 `mcp_server_id`、`project_id` 与 `status` 筛选；不含任何正文、工具参数、提示词或凭据。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with GET /mcp-proxy/requests (the `ListMcpProxyRequests` operationId).
+func (c *Client) ListMcpProxyRequests(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMcpProxyRequestsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListMcpServers MCP Server列表
 //
 // 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
@@ -31169,6 +31525,51 @@ func (c *Client) AllowMcpServerEgressWithBody(ctx context.Context, mcpServer str
 // Corresponds with POST /mcp-servers/{mcp_server}/egress:allow (the `AllowMcpServerEgress` operationId).
 func (c *Client) AllowMcpServerEgress(ctx context.Context, mcpServer string, params *AllowMcpServerEgressParams, body AllowMcpServerEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAllowMcpServerEgressRequest(c.Server, mcpServer, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListMcpServerRequests 远程 MCP Server 的 Gateway 代理请求审计列表
+//
+// 返回经 Gateway 代理访问该远程 MCP Server 的元数据审计记录（按时间倒序游标分页，D-126）。
+// 只包含归属、传输方式、HTTP 方法、结果分类、状态码、耗时与收发字节数，不含任何请求/响应正文、工具参数、提示词、URL 或请求头值。
+// 租户公用 MCP 仅限租户管理员与审计员查看；项目自用 MCP 额外允许所属项目的项目管理员查看。
+// 跨租户或无权看见该条目时返回 `404`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with GET /mcp-servers/{mcp_server}/requests (the `ListMcpServerRequests` operationId).
+func (c *Client) ListMcpServerRequests(ctx context.Context, mcpServer string, params *ListMcpServerRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMcpServerRequestsRequest(c.Server, mcpServer, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestMcpServer 测试远程 MCP Server 连通性
+//
+// 能维护该 MCP Server 的管理员（租户公用由租户管理员，项目自用由租户管理员或该项目管理员，D-126）。
+// 测试经 Gateway 代换监听的内部 mTLS 端点执行，控制面不持有上游凭据；引用的密钥只在 Gateway 内存中解密，
+// 向远程地址发送只读连通性探测（`streamable_http` 发送只读 JSON-RPC `initialize` 探测，`sse` 发送 `GET` 握手探测，
+// 10 秒超时，不跟随重定向，拒绝私有地址 / 回环 / 链路本地 / 云元数据地址与 DNS 重绑定）。
+// 响应正文限量丢弃，不解析、不保存、不回显。测试失败也返回 `200`（`ok: false` 与 `error_class`）。
+// 仅支持 `kind=remote` 的 MCP Server，`stdio` 返回 `INVALID_ARGUMENT`。写审计 `testMcpServer`。
+// 部署未配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Corresponds with POST /mcp-servers/{mcp_server}:test (the `TestMcpServer` operationId).
+func (c *Client) TestMcpServer(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestMcpServerRequest(c.Server, mcpServer, params)
 	if err != nil {
 		return nil, err
 	}
@@ -46239,6 +46640,121 @@ func NewGetEffectiveLifecyclePolicyRequest(server string, params *GetEffectiveLi
 	return req, nil
 }
 
+// NewListMcpProxyRequestsRequest constructs an http.Request for the ListMcpProxyRequests method
+func NewListMcpProxyRequestsRequest(server string, params *ListMcpProxyRequestsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/mcp-proxy/requests")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.McpServerId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "mcp_server_id", *params.McpServerId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListMcpServersRequest constructs an http.Request for the ListMcpServers method
 func NewListMcpServersRequest(server string, params *ListMcpServersParams) (*http.Request, error) {
 	var err error
@@ -46636,6 +47152,162 @@ func NewAllowMcpServerEgressRequestWithBody(server string, mcpServer string, par
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListMcpServerRequestsRequest constructs an http.Request for the ListMcpServerRequests method
+func NewListMcpServerRequestsRequest(server string, mcpServer string, params *ListMcpServerRequestsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "mcp_server", mcpServer, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/mcp-servers/%s/requests", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewTestMcpServerRequest constructs an http.Request for the TestMcpServer method
+func NewTestMcpServerRequest(server string, mcpServer string, params *TestMcpServerParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "mcp_server", mcpServer, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/mcp-servers/%s:test", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	if params != nil {
 
@@ -63577,6 +64249,17 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /lifecycle-policies:effective (the `GetEffectiveLifecyclePolicy` operationId).
 	GetEffectiveLifecyclePolicyWithResponse(ctx context.Context, params *GetEffectiveLifecyclePolicyParams, reqEditors ...RequestEditorFn) (*GetEffectiveLifecyclePolicyResp, error)
 
+	// ListMcpProxyRequestsWithResponse 租户范围的远程 MCP Gateway 代理请求审计列表
+	//
+	// 租户管理员与审计员查看当前租户内经 Gateway 代理发出的全部远程 MCP 元数据请求记录（按时间倒序游标分页，D-126）。
+	// 可按 `mcp_server_id`、`project_id` 与 `status` 筛选；不含任何正文、工具参数、提示词或凭据。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /mcp-proxy/requests (the `ListMcpProxyRequests` operationId).
+	ListMcpProxyRequestsWithResponse(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpProxyRequestsResp, error)
+
 	// ListMcpServersWithResponse MCP Server列表
 	//
 	// 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
@@ -63683,6 +64366,35 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /mcp-servers/{mcp_server}/egress:allow (the `AllowMcpServerEgress` operationId).
 	AllowMcpServerEgressWithResponse(ctx context.Context, mcpServer string, params *AllowMcpServerEgressParams, body AllowMcpServerEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*AllowMcpServerEgressResp, error)
+
+	// ListMcpServerRequestsWithResponse 远程 MCP Server 的 Gateway 代理请求审计列表
+	//
+	// 返回经 Gateway 代理访问该远程 MCP Server 的元数据审计记录（按时间倒序游标分页，D-126）。
+	// 只包含归属、传输方式、HTTP 方法、结果分类、状态码、耗时与收发字节数，不含任何请求/响应正文、工具参数、提示词、URL 或请求头值。
+	// 租户公用 MCP 仅限租户管理员与审计员查看；项目自用 MCP 额外允许所属项目的项目管理员查看。
+	// 跨租户或无权看见该条目时返回 `404`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /mcp-servers/{mcp_server}/requests (the `ListMcpServerRequests` operationId).
+	ListMcpServerRequestsWithResponse(ctx context.Context, mcpServer string, params *ListMcpServerRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpServerRequestsResp, error)
+
+	// TestMcpServerWithResponse 测试远程 MCP Server 连通性
+	//
+	// 能维护该 MCP Server 的管理员（租户公用由租户管理员，项目自用由租户管理员或该项目管理员，D-126）。
+	// 测试经 Gateway 代换监听的内部 mTLS 端点执行，控制面不持有上游凭据；引用的密钥只在 Gateway 内存中解密，
+	// 向远程地址发送只读连通性探测（`streamable_http` 发送只读 JSON-RPC `initialize` 探测，`sse` 发送 `GET` 握手探测，
+	// 10 秒超时，不跟随重定向，拒绝私有地址 / 回环 / 链路本地 / 云元数据地址与 DNS 重绑定）。
+	// 响应正文限量丢弃，不解析、不保存、不回显。测试失败也返回 `200`（`ok: false` 与 `error_class`）。
+	// 仅支持 `kind=remote` 的 MCP Server，`stdio` 返回 `INVALID_ARGUMENT`。写审计 `testMcpServer`。
+	// 部署未配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /mcp-servers/{mcp_server}:test (the `TestMcpServer` operationId).
+	TestMcpServerWithResponse(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*TestMcpServerResp, error)
 
 	// GetMeWithResponse 当前用户与所属租户
 	//
@@ -76644,6 +77356,75 @@ func (r GetEffectiveLifecyclePolicyResp) ContentType() string {
 	return ""
 }
 
+type ListMcpProxyRequestsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *McpProxyRequestList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMcpProxyRequestsResp) GetJSON200() *McpProxyRequestList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListMcpProxyRequestsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListMcpProxyRequestsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListMcpProxyRequestsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListMcpProxyRequestsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMcpProxyRequestsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMcpProxyRequestsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMcpProxyRequestsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMcpProxyRequestsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListMcpServersResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -77121,6 +77902,151 @@ func (r AllowMcpServerEgressResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r AllowMcpServerEgressResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListMcpServerRequestsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *McpProxyRequestList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMcpServerRequestsResp) GetJSON200() *McpProxyRequestList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListMcpServerRequestsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListMcpServerRequestsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListMcpServerRequestsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListMcpServerRequestsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMcpServerRequestsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMcpServerRequestsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMcpServerRequestsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMcpServerRequestsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type TestMcpServerResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *McpServerTestResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TestMcpServerResp) GetJSON200() *McpServerTestResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r TestMcpServerResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r TestMcpServerResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r TestMcpServerResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r TestMcpServerResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r TestMcpServerResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r TestMcpServerResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r TestMcpServerResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TestMcpServerResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TestMcpServerResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -96750,6 +97676,23 @@ func (c *ClientWithResponses) GetEffectiveLifecyclePolicyWithResponse(ctx contex
 	return ParseGetEffectiveLifecyclePolicyResp(rsp)
 }
 
+// ListMcpProxyRequestsWithResponse 租户范围的远程 MCP Gateway 代理请求审计列表
+//
+// 租户管理员与审计员查看当前租户内经 Gateway 代理发出的全部远程 MCP 元数据请求记录（按时间倒序游标分页，D-126）。
+// 可按 `mcp_server_id`、`project_id` 与 `status` 筛选；不含任何正文、工具参数、提示词或凭据。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /mcp-proxy/requests (the `ListMcpProxyRequests` operationId).
+func (c *ClientWithResponses) ListMcpProxyRequestsWithResponse(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpProxyRequestsResp, error) {
+	rsp, err := c.ListMcpProxyRequests(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMcpProxyRequestsResp(rsp)
+}
+
 // ListMcpServersWithResponse MCP Server列表
 //
 // 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
@@ -96915,6 +97858,47 @@ func (c *ClientWithResponses) AllowMcpServerEgressWithResponse(ctx context.Conte
 		return nil, err
 	}
 	return ParseAllowMcpServerEgressResp(rsp)
+}
+
+// ListMcpServerRequestsWithResponse 远程 MCP Server 的 Gateway 代理请求审计列表
+//
+// 返回经 Gateway 代理访问该远程 MCP Server 的元数据审计记录（按时间倒序游标分页，D-126）。
+// 只包含归属、传输方式、HTTP 方法、结果分类、状态码、耗时与收发字节数，不含任何请求/响应正文、工具参数、提示词、URL 或请求头值。
+// 租户公用 MCP 仅限租户管理员与审计员查看；项目自用 MCP 额外允许所属项目的项目管理员查看。
+// 跨租户或无权看见该条目时返回 `404`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /mcp-servers/{mcp_server}/requests (the `ListMcpServerRequests` operationId).
+func (c *ClientWithResponses) ListMcpServerRequestsWithResponse(ctx context.Context, mcpServer string, params *ListMcpServerRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpServerRequestsResp, error) {
+	rsp, err := c.ListMcpServerRequests(ctx, mcpServer, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMcpServerRequestsResp(rsp)
+}
+
+// TestMcpServerWithResponse 测试远程 MCP Server 连通性
+//
+// 能维护该 MCP Server 的管理员（租户公用由租户管理员，项目自用由租户管理员或该项目管理员，D-126）。
+// 测试经 Gateway 代换监听的内部 mTLS 端点执行，控制面不持有上游凭据；引用的密钥只在 Gateway 内存中解密，
+// 向远程地址发送只读连通性探测（`streamable_http` 发送只读 JSON-RPC `initialize` 探测，`sse` 发送 `GET` 握手探测，
+// 10 秒超时，不跟随重定向，拒绝私有地址 / 回环 / 链路本地 / 云元数据地址与 DNS 重绑定）。
+// 响应正文限量丢弃，不解析、不保存、不回显。测试失败也返回 `200`（`ok: false` 与 `error_class`）。
+// 仅支持 `kind=remote` 的 MCP Server，`stdio` 返回 `INVALID_ARGUMENT`。写审计 `testMcpServer`。
+// 部署未配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /mcp-servers/{mcp_server}:test (the `TestMcpServer` operationId).
+func (c *ClientWithResponses) TestMcpServerWithResponse(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*TestMcpServerResp, error) {
+	rsp, err := c.TestMcpServer(ctx, mcpServer, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestMcpServerResp(rsp)
 }
 
 // GetMeWithResponse 当前用户与所属租户
@@ -109828,6 +110812,60 @@ func ParseGetEffectiveLifecyclePolicyResp(rsp *http.Response) (*GetEffectiveLife
 	return response, nil
 }
 
+// ParseListMcpProxyRequestsResp parses an HTTP response from a ListMcpProxyRequestsWithResponse call
+func ParseListMcpProxyRequestsResp(rsp *http.Response) (*ListMcpProxyRequestsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMcpProxyRequestsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest McpProxyRequestList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListMcpServersResp parses an HTTP response from a ListMcpServersWithResponse call
 func ParseListMcpServersResp(rsp *http.Response) (*ListMcpServersResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -110203,6 +111241,121 @@ func ParseAllowMcpServerEgressResp(rsp *http.Response) (*AllowMcpServerEgressRes
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListMcpServerRequestsResp parses an HTTP response from a ListMcpServerRequestsWithResponse call
+func ParseListMcpServerRequestsResp(rsp *http.Response) (*ListMcpServerRequestsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMcpServerRequestsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest McpProxyRequestList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTestMcpServerResp parses an HTTP response from a TestMcpServerWithResponse call
+func ParseTestMcpServerResp(rsp *http.Response) (*TestMcpServerResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TestMcpServerResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest McpServerTestResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

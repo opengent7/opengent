@@ -64,6 +64,9 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
   const [transport, setTransport] = useState<"streamable_http" | "sse">(
     initial?.remote?.transport ?? "streamable_http",
   );
+  const [deliveryMode, setDeliveryMode] = useState<"direct" | "gateway">(
+    initial?.remote?.delivery_mode ?? "direct",
+  );
   const [headers, setHeaders] = useState<ValueRef[]>(initial?.remote?.headers ?? []);
   const [agents, setAgents] = useState<AgentKind[]>(
     (initial?.applicable_agents as AgentKind[] | undefined) ?? [],
@@ -93,7 +96,8 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
               install: install ?? undefined,
             }
           : undefined;
-      const remote = kind === "remote" ? { url, transport, headers } : undefined;
+      const remote =
+        kind === "remote" ? { url, transport, delivery_mode: deliveryMode, headers } : undefined;
       return initial
         ? api.mcpServers.update({
             path: { mcp_server: initial.id },
@@ -285,6 +289,28 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
                 {transport === "sse" ? (
                   <FieldDescription>{t("capabilities:mcp.sseHelp")}</FieldDescription>
                 ) : null}
+                <Field>
+                  <FieldLabel>{t("capabilities:mcp.deliveryMode")}</FieldLabel>
+                  <ToggleGroup
+                    variant="outline"
+                    size="sm"
+                    aria-label={t("capabilities:mcp.deliveryMode")}
+                    value={[deliveryMode]}
+                    onValueChange={(v) => v[0] && setDeliveryMode(v[0] as "direct" | "gateway")}
+                  >
+                    <ToggleGroupItem value="gateway">
+                      {t("capabilities:mcp.deliveryModes.gateway")}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="direct">
+                      {t("capabilities:mcp.deliveryModes.direct")}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  <FieldDescription>
+                    {deliveryMode === "gateway"
+                      ? t("capabilities:mcp.deliveryHelp.gateway")
+                      : t("capabilities:mcp.deliveryHelp.direct")}
+                  </FieldDescription>
+                </Field>
                 <Field>
                   <FieldLabel>{t("capabilities:mcp.headers")}</FieldLabel>
                   <ValueRows

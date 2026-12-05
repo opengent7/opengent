@@ -136,6 +136,19 @@ func (c *ConnectionTestClient) TestModelProvider(ctx context.Context, tenantID, 
 	return out, nil
 }
 
+// TestMCPServer 请 Gateway 测试租户的远程 MCP Server 连通性（MCPProxyTestPath，D-126）。
+func (c *ConnectionTestClient) TestMCPServer(ctx context.Context, tenantID, mcpServerID string) (MCPProbeResult, error) {
+	var out MCPProbeResult
+	err := c.postJSON(ctx, MCPProxyTestPath, MCPProbeRequest{TenantID: tenantID, MCPServerID: mcpServerID}, 4<<10, MCPTestTimeout+5*time.Second, &out)
+	if errors.Is(err, ErrModelConnectionNotFound) {
+		return MCPProbeResult{}, ErrMCPServerNotFound
+	}
+	if err != nil {
+		return MCPProbeResult{}, err
+	}
+	return out, nil
+}
+
 func connReq(tenantID, providerID string) ManagementRequest {
 	return ManagementRequest{ConnectionTestRequest: ConnectionTestRequest{TenantID: tenantID, ProviderID: providerID}}
 }

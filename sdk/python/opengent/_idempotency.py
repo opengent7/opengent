@@ -77,6 +77,7 @@ IDEMPOTENT_WRITES: tuple[tuple[str, str], ...] = (
     ("DELETE", "/mcp-servers/{mcp_server}"),
     ("PATCH", "/mcp-servers/{mcp_server}"),
     ("POST", "/mcp-servers/{mcp_server}/egress:allow"),
+    ("POST", "/mcp-servers/{mcp_server}:test"),
     ("PATCH", "/me"),
     ("DELETE", "/me/api-tokens/{token}"),
     ("POST", "/me/model-keys/{key}:revoke"),

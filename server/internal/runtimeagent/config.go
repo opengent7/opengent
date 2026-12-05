@@ -193,6 +193,9 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		file.ModelLists = modelLists
 	}
 	out.Files = append(out.Files, file)
+	if hasGatewayProxyMCP(req.Capabilities) {
+		protected[MCPGatewayAuthEnv] = true
+	}
 	for _, s := range req.Secrets {
 		switch {
 		case s.EnvName == "":

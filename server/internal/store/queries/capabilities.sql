@@ -211,3 +211,34 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 -- 启动类操作完成或 Runtime Agent 不再报告需要重启时清空标记。
 UPDATE agent_instances SET model_restart_required_at = NULL
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND model_restart_required_at IS NOT NULL;
+
+-- name: InsertMcpProxyRequest :exec
+-- 远程 MCP Gateway 代理请求元数据记录（D-126）：不含请求/响应正文、工具参数与凭据。
+INSERT INTO mcp_proxy_requests (
+    id, tenant_id, project_id, user_id, instance_id, mcp_server_id, mcp_server_name,
+    transport, method, status, error_class, status_code, latency_ms, bytes_in, bytes_out, occurred_at
+) VALUES (
+    sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('user_id'),
+    sqlc.arg('instance_id'), sqlc.arg('mcp_server_id'), sqlc.arg('mcp_server_name'),
+    sqlc.arg('transport'), sqlc.arg('method'), sqlc.arg('status'), sqlc.arg('error_class'),
+    sqlc.arg('status_code'), sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'),
+    sqlc.arg('occurred_at')
+);
+
+-- name: ListMcpProxyRequests :many
+-- 按 (occurred_at, id) 倒序游标分页读取租户内的远程 MCP Gateway 代理元数据审计记录（D-126）。
+SELECT id, tenant_id, project_id, user_id, instance_id, mcp_server_id, mcp_server_name,
+       transport, method, status, error_class, status_code, latency_ms, bytes_in, bytes_out, occurred_at
+FROM mcp_proxy_requests
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.narg('mcp_server_id')::text IS NULL OR mcp_server_id = sqlc.narg('mcp_server_id'))
+  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'))
+  AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
+       OR (occurred_at, id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
+ORDER BY occurred_at DESC, id DESC
+LIMIT sqlc.arg('page_limit');
+
+-- name: PruneMcpProxyRequests :execrows
+-- scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录。
+DELETE FROM mcp_proxy_requests WHERE occurred_at < sqlc.arg('before');

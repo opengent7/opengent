@@ -43,6 +43,8 @@ const (
 	Skill Kind = "skl"
 	// MCPServer 标识 MCP Server 条目。
 	MCPServer Kind = "mcp"
+	// MCPProxyRequest 标识远程 MCP Gateway 代理的单次请求元数据审计记录（D-126）。
+	MCPProxyRequest Kind = "mrq"
 	// Agent 标识 Agent 目录条目。
 	Agent Kind = "agt"
 	// Operation 标识异步操作。
@@ -162,7 +164,7 @@ const PoolTenant = "tnt_0000000000000000000000000p"
 
 var prefixes = map[Kind]bool{
 	TenantDomain: true, Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
-	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
+	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true, MCPProxyRequest: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, ModelRequest: true, LLMUsageHourly: true, LLMAttempt: true, LLMBackendCost: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,

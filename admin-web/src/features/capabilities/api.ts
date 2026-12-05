@@ -14,6 +14,8 @@ export const capKeys = {
     [...capKeys.all(tenant), kind, "versions", id] as const,
   egress: (tenant: string, kind: "mcp" | "plugin", id: string) =>
     [...capKeys.all(tenant), kind, "egress", id] as const,
+  mcpRequests: (tenant: string, id: string, status?: string, pageToken?: string) =>
+    [...capKeys.all(tenant), "mcp", "requests", id, status ?? "", pageToken ?? ""] as const,
   assignments: (tenant: string, project?: string) =>
     [...capKeys.all(tenant), "assignments", project ?? ""] as const,
 };
@@ -28,6 +30,26 @@ export const mcpQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "mcp", project),
     queryFn: () => api.mcpServers.list({ query: { project_id: project } }),
+  });
+
+export type McpProxyStatusFilter = "ok" | "denied" | "upstream_error" | "failed" | "aborted";
+
+export const mcpRequestsQuery = (
+  tenant: string,
+  id: string,
+  opts?: { status?: McpProxyStatusFilter; pageToken?: string; pageSize?: number },
+) =>
+  queryOptions({
+    queryKey: capKeys.mcpRequests(tenant, id, opts?.status, opts?.pageToken),
+    queryFn: () =>
+      api.mcpServers.listRequests({
+        path: { mcp_server: id },
+        query: {
+          status: opts?.status,
+          page_token: opts?.pageToken,
+          page_size: opts?.pageSize ?? 50,
+        },
+      }),
   });
 
 export const pluginsQuery = (tenant: string, project?: string) =>

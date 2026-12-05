@@ -557,6 +557,17 @@ export const operations = {
       operationId: "getMcpServerEgress",
     },
     list: { method: "get", path: "/mcp-servers", operationId: "listMcpServers" },
+    listMcpProxyRequests: {
+      method: "get",
+      path: "/mcp-proxy/requests",
+      operationId: "listMcpProxyRequests",
+    },
+    listRequests: {
+      method: "get",
+      path: "/mcp-servers/{mcp_server}/requests",
+      operationId: "listMcpServerRequests",
+    },
+    test: { method: "post", path: "/mcp-servers/{mcp_server}:test", operationId: "testMcpServer" },
     update: { method: "patch", path: "/mcp-servers/{mcp_server}", operationId: "updateMcpServer" },
   },
   me: {

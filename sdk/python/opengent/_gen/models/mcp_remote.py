@@ -14,6 +14,7 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.mcp_remote_delivery_mode import McpRemoteDeliveryMode
 from ..models.mcp_remote_transport import McpRemoteTransport
 from ..types import UNSET, Unset
 
@@ -34,11 +35,16 @@ class McpRemote:
         Attributes:
             url (str):
             transport (McpRemoteTransport):
+            delivery_mode (Union[Unset, McpRemoteDeliveryMode]): 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在
+                Gateway 内存中注入凭据并记录元数据审计，
+                真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址（默认，兼容存量条目）。
+                 Default: McpRemoteDeliveryMode.DIRECT.
             headers (Union[Unset, list['SecretValueRef']]):
      """
 
     url: str
     transport: McpRemoteTransport
+    delivery_mode: Union[Unset, McpRemoteDeliveryMode] = McpRemoteDeliveryMode.DIRECT
     headers: Union[Unset, list['SecretValueRef']] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -51,6 +57,11 @@ class McpRemote:
         url = self.url
 
         transport = self.transport.value
+
+        delivery_mode: Union[Unset, str] = UNSET
+        if not isinstance(self.delivery_mode, Unset):
+            delivery_mode = self.delivery_mode.value
+
 
         headers: Union[Unset, list[dict[str, Any]]] = UNSET
         if not isinstance(self.headers, Unset):
@@ -68,6 +79,8 @@ class McpRemote:
             "url": url,
             "transport": transport,
         })
+        if delivery_mode is not UNSET:
+            field_dict["delivery_mode"] = delivery_mode
         if headers is not UNSET:
             field_dict["headers"] = headers
 
@@ -86,6 +99,16 @@ class McpRemote:
 
 
 
+        _delivery_mode = d.pop("delivery_mode", UNSET)
+        delivery_mode: Union[Unset, McpRemoteDeliveryMode]
+        if isinstance(_delivery_mode,  Unset):
+            delivery_mode = UNSET
+        else:
+            delivery_mode = McpRemoteDeliveryMode(_delivery_mode)
+
+
+
+
         headers = []
         _headers = d.pop("headers", UNSET)
         for headers_item_data in (_headers or []):
@@ -99,6 +122,7 @@ class McpRemote:
         mcp_remote = cls(
             url=url,
             transport=transport,
+            delivery_mode=delivery_mode,
             headers=headers,
         )
 

@@ -215,9 +215,15 @@ func (d *delivery) mcpServers(ctx context.Context, enabled map[string]bool, out 
 			}
 		}
 		if rm := cfg.Remote; rm != nil {
-			m.URL, m.Transport = rm.URL, rm.Transport
-			if m.Headers, err = d.values(ctx, rm.Headers); err != nil {
-				return err
+			if rm.IsGatewayProxied() {
+				// 零密钥入沙箱（D-126）：真实上游地址、请求头与密钥只在 Gateway 内存中使用，绝不下发到实例。
+				m.Transport = rm.Transport
+				m.GatewayProxy = true
+			} else {
+				m.URL, m.Transport = rm.URL, rm.Transport
+				if m.Headers, err = d.values(ctx, rm.Headers); err != nil {
+					return err
+				}
 			}
 		}
 		out.MCP = append(out.MCP, m)

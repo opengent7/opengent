@@ -801,6 +801,25 @@ type LlmUsageRollupMark struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type McpProxyRequest struct {
+	ID            string
+	TenantID      string
+	ProjectID     string
+	UserID        string
+	InstanceID    string
+	McpServerID   string
+	McpServerName string
+	Transport     string
+	Method        string
+	Status        string
+	ErrorClass    string
+	StatusCode    int32
+	LatencyMs     int64
+	BytesIn       int64
+	BytesOut      int64
+	OccurredAt    pgtype.Timestamptz
+}
+
 type McpServer struct {
 	ID               string
 	TenantID         string

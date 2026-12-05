@@ -9,6 +9,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -29,6 +30,9 @@ type CapabilityService interface {
 	GetMcpServer(ctx context.Context, id string) (service.McpView, error)
 	UpdateMcpServer(ctx context.Context, id string, in service.McpInput) (service.McpView, error)
 	DeleteMcpServer(ctx context.Context, id string) error
+	TestMcpServer(ctx context.Context, id string) (gateway.MCPProbeResult, error)
+	ListMcpServerRequests(ctx context.Context, mcpID string, query service.MCPProxyRequestQuery) (service.MCPProxyRequestPage, error)
+	ListMcpProxyRequests(ctx context.Context, query service.MCPProxyRequestQuery) (service.MCPProxyRequestPage, error)
 
 	ListAgentPlugins(ctx context.Context, projectID string) ([]service.PluginView, error)
 	CreateAgentPlugin(ctx context.Context, in service.PluginInput) (service.PluginView, error)
@@ -359,6 +363,84 @@ func (a *API) DeleteMcpServer(ctx context.Context, req gen.DeleteMcpServerReques
 		return nil, err
 	}
 	return gen.DeleteMcpServer204Response{}, nil
+}
+
+// TestMcpServer 测试远程 MCP Server 连通性（经 Gateway mTLS 内部端点，D-126）。
+func (a *API) TestMcpServer(ctx context.Context, req gen.TestMcpServerRequestObject) (gen.TestMcpServerResponseObject, error) {
+	res, err := a.Capabilities.TestMcpServer(ctx, req.McpServer)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.McpServerTestResult{
+		Ok:        res.OK,
+		Transport: gen.McpServerTestResultTransport(res.Transport),
+		LatencyMs: res.LatencyMS,
+		CheckedAt: res.CheckedAt,
+	}
+	if res.ErrorClass != "" {
+		ec := gen.McpServerTestResultErrorClass(res.ErrorClass)
+		out.ErrorClass = &ec
+	}
+	if res.StatusCode > 0 {
+		sc := res.StatusCode
+		out.StatusCode = &sc
+	}
+	return gen.TestMcpServer200JSONResponse(out), nil
+}
+
+func mcpProxyRequestListDTO(page service.MCPProxyRequestPage) gen.McpProxyRequestList {
+	out := gen.McpProxyRequestList{
+		Items:         make([]gen.McpProxyRequest, 0, len(page.Items)),
+		NextPageToken: optional(page.NextPageToken),
+	}
+	for _, it := range page.Items {
+		out.Items = append(out.Items, gen.McpProxyRequest{
+			Id:            it.ID,
+			ProjectId:     it.ProjectID,
+			UserId:        it.UserID,
+			InstanceId:    it.InstanceID,
+			McpServerId:   it.MCPServerID,
+			McpServerName: it.MCPServerName,
+			Transport:     gen.McpProxyRequestTransport(it.Transport),
+			Method:        gen.McpProxyRequestMethod(it.Method),
+			Status:        gen.McpProxyRequestStatus(it.Status),
+			ErrorClass:    optional(it.ErrorClass),
+			StatusCode:    int(it.StatusCode),
+			LatencyMs:     it.LatencyMS,
+			BytesIn:       it.BytesIn,
+			BytesOut:      it.BytesOut,
+			OccurredAt:    it.OccurredAt,
+		})
+	}
+	return out
+}
+
+// ListMcpServerRequests 返回单个 MCP Server 的 Gateway 代理请求元数据审计列表。
+func (a *API) ListMcpServerRequests(ctx context.Context, req gen.ListMcpServerRequestsRequestObject) (gen.ListMcpServerRequestsResponseObject, error) {
+	page, err := a.Capabilities.ListMcpServerRequests(ctx, req.McpServer, service.MCPProxyRequestQuery{
+		Status:    deref(strPtr(req.Params.Status)),
+		PageSize:  deref(req.Params.PageSize),
+		PageToken: deref(req.Params.PageToken),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListMcpServerRequests200JSONResponse(mcpProxyRequestListDTO(page)), nil
+}
+
+// ListMcpProxyRequests 返回租户范围的远程 MCP Gateway 代理请求元数据审计列表。
+func (a *API) ListMcpProxyRequests(ctx context.Context, req gen.ListMcpProxyRequestsRequestObject) (gen.ListMcpProxyRequestsResponseObject, error) {
+	page, err := a.Capabilities.ListMcpProxyRequests(ctx, service.MCPProxyRequestQuery{
+		MCPServerID: deref(req.Params.McpServerId),
+		ProjectID:   deref(req.Params.ProjectId),
+		Status:      deref(strPtr(req.Params.Status)),
+		PageSize:    deref(req.Params.PageSize),
+		PageToken:   deref(req.Params.PageToken),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListMcpProxyRequests200JSONResponse(mcpProxyRequestListDTO(page)), nil
 }
 
 // Agent 插件

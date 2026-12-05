@@ -1941,6 +1941,42 @@ func (r *McpServersResource) List(ctx context.Context, params *gen.ListMcpServer
 	return resp.JSON200, nil
 }
 
+// ListMcpProxyRequests 调用 listMcpProxyRequests（GET /mcp-proxy/requests）。
+func (r *McpServersResource) ListMcpProxyRequests(ctx context.Context, params *gen.ListMcpProxyRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.McpProxyRequestList, error) {
+	resp, err := r.c.raw.ListMcpProxyRequestsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListRequests 调用 listMcpServerRequests（GET /mcp-servers/{mcp_server}/requests）。
+func (r *McpServersResource) ListRequests(ctx context.Context, mcpServer string, params *gen.ListMcpServerRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.McpProxyRequestList, error) {
+	resp, err := r.c.raw.ListMcpServerRequestsWithResponse(ctx, mcpServer, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// Test 调用 testMcpServer（POST /mcp-servers/{mcp_server}:test）。
+func (r *McpServersResource) Test(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) (*gen.McpServerTestResult, error) {
+	resp, err := r.c.raw.TestMcpServerWithResponse(ctx, mcpServer, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Update 调用 updateMcpServer（PATCH /mcp-servers/{mcp_server}）。
 func (r *McpServersResource) Update(ctx context.Context, mcpServer string, body gen.UpdateMcpServerJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
 	resp, err := r.c.raw.UpdateMcpServerWithResponse(ctx, mcpServer, nil, body, reqEditors...)
@@ -4882,6 +4918,8 @@ var operationTable = map[string]struct {
 	"listLifecyclePolicies":                    {"GET", "/lifecycle-policies", false},
 	"listLlmUsageBackendCosts":                 {"GET", "/usage/llm/backend-costs", false},
 	"listLlmUsageRequests":                     {"GET", "/usage/llm/requests", false},
+	"listMcpProxyRequests":                     {"GET", "/mcp-proxy/requests", false},
+	"listMcpServerRequests":                    {"GET", "/mcp-servers/{mcp_server}/requests", false},
 	"listMcpServers":                           {"GET", "/mcp-servers", false},
 	"listModelCatalogEntries":                  {"GET", "/model-gateway/providers/{provider}/models", false},
 	"listModelGatewayAccounts":                 {"GET", "/model-gateway/providers/{provider}/accounts", false},
@@ -4999,6 +5037,7 @@ var operationTable = map[string]struct {
 	"suspendTenant":                            {"POST", "/tenants/{tenant}:suspend", true},
 	"syncModelGatewayProviderBackendCosts":     {"POST", "/model-gateway/providers/{provider}:sync-backend-costs", true},
 	"syncModelGatewayProviderModels":           {"POST", "/model-gateway/providers/{provider}:sync-models", true},
+	"testMcpServer":                            {"POST", "/mcp-servers/{mcp_server}:test", true},
 	"testModelGatewayProvider":                 {"POST", "/model-gateway/providers/{provider}:test", true},
 	"testModelProvider":                        {"POST", "/model-providers/{provider}:test", true},
 	"testTenantSSO":                            {"POST", "/tenants/{tenant}/sso:test", true},

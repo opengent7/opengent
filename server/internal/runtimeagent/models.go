@@ -74,7 +74,7 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	a.processEnv(ex.Env, substituted)
+	a.processEnv(ex.Env, substituted || hasGatewayProxyMCP(next.Capabilities))
 	settings, files := splitSettingsFile(ex.Files)
 	_, appliedFiles := splitSettingsFile(a.appliedFiles)
 	if settings == nil || !sameEnvExceptDefaults(ex.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||
@@ -131,7 +131,7 @@ func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelP
 	if err != nil {
 		return false, err
 	}
-	a.processEnv(full.Env, substituted)
+	a.processEnv(full.Env, substituted || hasGatewayProxyMCP(next.Capabilities))
 	settings, files := splitSettingsFile(full.Files)
 	_, appliedFiles := splitSettingsFile(a.appliedFiles)
 	if settings == nil || !sameEnvExceptDefaults(full.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||

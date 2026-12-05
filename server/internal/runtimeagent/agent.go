@@ -365,6 +365,12 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.ModelProviders = providers
+	caps, mcpProxied, err := a.substituteMCPCapabilities(req.Capabilities)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	req.Capabilities = caps
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
 	// ACP Agent（M6 A2）先安装，只有安装成功的写入 T3 设置；失败不阻止启动。
@@ -390,7 +396,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 			a.cfg.Logger.Warn("agent package not available; using the CLI in the image", "agent", st.Key, "version", st.Version, "error", st.Error)
 		}
 	}
-	a.processEnv(ex.Env, substituted)
+	a.processEnv(ex.Env, substituted || mcpProxied)
 	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
 	for _, s := range req.Secrets {
 		secrets = append(secrets, oginit.SecretFile{Name: s.FileName, Content: s.Value})
@@ -437,6 +443,11 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid capabilities"})
 		return
 	}
+	subCaps, mcpProxied, err := a.substituteMCPCapabilities(&caps)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
 	runEnv, provider := a.runEnv, a.provider
@@ -446,12 +457,15 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	need := map[string]string{}
 	res := SyncResult{}
-	plan := capabilityPlan(&caps, need, func(format string, args ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...)) })
+	plan := capabilityPlan(subCaps, need, func(format string, args ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...)) })
 	plan.CodexProvider = provider
 	for k, v := range need {
 		if cur, ok := runEnv[k]; !ok || cur != v {
 			res.RestartRequired = true
 		}
+	}
+	if mcpProxied && !strings.Contains(runEnv["NO_PROXY"], "127.0.0.1") {
+		res.RestartRequired = true
 	}
 	raw, err := json.Marshal(plan)
 	if err != nil {
@@ -574,6 +588,8 @@ type StatusResponse struct {
 	// ModelGateway 表示本 Runtime Agent 能把模型网关条目（adapter.ModelProvider.Gateway）指向回环端点的 `/m/{protocol}`
 	// （M6 L）；与代换端点同时配置。旧版不报告，控制面不下发网关条目。
 	ModelGateway bool `json:"model_gateway,omitempty"`
+	// MCPGateway 表示本 Runtime Agent 能把 Gateway 代理型远程 MCP 指向回环端点的 `/mcp/{mcp_id}`（D-126）。
+	MCPGateway bool `json:"mcp_gateway,omitempty"`
 	// IDEOptions 表示 POST /v1/ide 接受租户安全策略的 IDE 设置（终端环境、扩展市场，产品负责人 2026-10-24）；旧版不报告，
 	// 设置不是默认值时控制面不打开 IDE。
 	IDEOptions bool `json:"ide_options,omitempty"`
@@ -590,7 +606,8 @@ type StatusResponse struct {
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	out := StatusResponse{
 		Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState(),
-		ModelGateway: a.cfg.CredentialEndpoint != "" && a.mdl != nil, IDEOptions: true,
+		ModelGateway: a.cfg.CredentialEndpoint != "" && a.mdl != nil,
+		MCPGateway:   a.cfg.CredentialEndpoint != "" && a.mdl != nil, IDEOptions: true,
 		SnapshotFormats: []int{snapshot.FormatV1, snapshot.FormatV2},
 	}
 	if acp := a.acp.Load(); acp != nil {

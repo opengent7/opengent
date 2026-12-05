@@ -35,11 +35,54 @@ type MCPStdio struct {
 	Install *MCPInstall `json:"install,omitempty"`
 }
 
+// 远程 MCP Server 的连接方式（D-126）：direct 由实例直连（兼容存量），gateway 经平台 Gateway mTLS 代理转发。
+const (
+	// MCPDeliveryDirect 由实例直接连接远程 MCP 地址（凭据经进程环境进入实例，需配置实例出站白名单）。
+	MCPDeliveryDirect = "direct"
+	// MCPDeliveryGateway 经 Gateway 远程 MCP 代理按次鉴权并在 Gateway 内存中注入凭据（零密钥入沙箱，无需实例出站白名单）。
+	MCPDeliveryGateway = "gateway"
+)
+
+// 远程 MCP Gateway 代理请求审计记录的终态状态与错误分类（D-126）。
+const (
+	MCPProxyStatusOK            = "ok"
+	MCPProxyStatusDenied        = "denied"
+	MCPProxyStatusUpstreamError = "upstream_error"
+	MCPProxyStatusFailed        = "failed"
+	MCPProxyStatusAborted       = "aborted"
+
+	MCPProxyErrorDenied              = "denied"
+	MCPProxyErrorForbiddenAddress    = "forbidden_address"
+	MCPProxyErrorBadRequest          = "bad_request"
+	MCPProxyErrorAuth                = "auth"
+	MCPProxyErrorRateLimited         = "rate_limited"
+	MCPProxyErrorTimeout             = "timeout"
+	MCPProxyErrorUpstreamUnreachable = "upstream_unreachable"
+	MCPProxyErrorUpstreamHTTP        = "upstream_http"
+	MCPProxyErrorMissingSecret       = "missing_secret"
+	MCPProxyErrorClientAborted       = "client_aborted"
+	MCPProxyErrorInternal            = "internal"
+)
+
 // MCPRemote 是远程 MCP Server。
 type MCPRemote struct {
-	URL       string     `json:"url"`
-	Transport string     `json:"transport"`
-	Headers   []MCPValue `json:"headers,omitempty"`
+	URL          string     `json:"url"`
+	Transport    string     `json:"transport"`
+	DeliveryMode string     `json:"delivery_mode,omitempty"`
+	Headers      []MCPValue `json:"headers,omitempty"`
+}
+
+// EffectiveDeliveryMode 返回生效的连接方式（缺省为 direct，兼容存量配置）。
+func (r *MCPRemote) EffectiveDeliveryMode() string {
+	if r != nil && r.DeliveryMode == MCPDeliveryGateway {
+		return MCPDeliveryGateway
+	}
+	return MCPDeliveryDirect
+}
+
+// IsGatewayProxied 报告远程 MCP Server 是否经 Gateway mTLS 代理转发。
+func (r *MCPRemote) IsGatewayProxied() bool {
+	return r != nil && r.EffectiveDeliveryMode() == MCPDeliveryGateway
 }
 
 // MCPConfig 是保存在 mcp_servers.config 中的配置（两者恰有一个）。
@@ -126,6 +169,9 @@ func (c MCPConfig) Validate(kind string) error {
 		if r.Transport != "streamable_http" && r.Transport != "sse" {
 			return mcpErr("remote.transport", "must be streamable_http or sse")
 		}
+		if r.DeliveryMode != "" && r.DeliveryMode != MCPDeliveryDirect && r.DeliveryMode != MCPDeliveryGateway {
+			return mcpErr("remote.delivery_mode", "must be direct or gateway")
+		}
 		if err := validValues("remote.headers", r.Headers, headerNamePattern.MatchString); err != nil {
 			return err
 		}
@@ -185,4 +231,48 @@ func IsMCPFieldError(err error) (*MCPFieldError, bool) {
 	var fe *MCPFieldError
 	ok := errors.As(err, &fe)
 	return fe, ok
+}
+
+// MCPProxyMethod 把 HTTP 方法归一为审计表允许的枚举值。
+func MCPProxyMethod(method string) string {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "GET":
+		return "GET"
+	case "POST":
+		return "POST"
+	case "DELETE":
+		return "DELETE"
+	default:
+		return "OTHER"
+	}
+}
+
+// ValidMCPProxyStatus 报告 s 是否为合法的远程 MCP 代理请求终态状态。
+func ValidMCPProxyStatus(s string) bool {
+	switch s {
+	case MCPProxyStatusOK, MCPProxyStatusDenied, MCPProxyStatusUpstreamError, MCPProxyStatusFailed, MCPProxyStatusAborted:
+		return true
+	default:
+		return false
+	}
+}
+
+// MCPProxyOutcome 根据响应状态与代理异常归类远程 MCP 代理请求的终态与错误分类。
+func MCPProxyOutcome(statusCode int, proxyFailed, panicked, clientGone bool) (status, errClass string) {
+	switch {
+	case clientGone || panicked:
+		return MCPProxyStatusAborted, MCPProxyErrorClientAborted
+	case proxyFailed:
+		return MCPProxyStatusFailed, MCPProxyErrorUpstreamUnreachable
+	case statusCode >= 200 && statusCode < 400:
+		return MCPProxyStatusOK, ""
+	case statusCode == 401 || statusCode == 403:
+		return MCPProxyStatusUpstreamError, MCPProxyErrorAuth
+	case statusCode == 429:
+		return MCPProxyStatusUpstreamError, MCPProxyErrorRateLimited
+	case statusCode >= 400:
+		return MCPProxyStatusUpstreamError, MCPProxyErrorUpstreamHTTP
+	default:
+		return MCPProxyStatusFailed, MCPProxyErrorInternal
+	}
 }

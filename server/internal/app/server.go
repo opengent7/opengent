@@ -247,6 +247,11 @@ func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
 			} else if n > 0 {
 				logger.DebugContext(ctx, "pruned egress blocks", "count", n)
 			}
+			if n, err := service.PruneMCPProxyRequests(ctx, db, clock.Real{}.Now()); err != nil {
+				logger.WarnContext(ctx, "prune mcp proxy requests", "error", err)
+			} else if n > 0 {
+				logger.DebugContext(ctx, "pruned mcp proxy requests", "count", n)
+			}
 		}
 	}
 }
@@ -381,13 +386,15 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 	}
 	providers := service.NewModelProviderService(db, rec, box).WithModelGateway(cfg.ModelGateway.Enabled)
-	// 供应商连通性测试（`:test`）经 Gateway 代换监听的内部端点执行，与模型网关开关无关。
+	var credClient *gateway.ConnectionTestClient
+	// 供应商与远程 MCP 连通性测试（`:test`）经 Gateway 代换监听的内部端点执行，与模型网关开关无关。
 	if cfg.Tunnel.CredentialAddr != "" && ca != nil {
 		cert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, 90*24*time.Hour)
 		if err != nil {
 			return nil, err
 		}
-		providers.WithTester(gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca))
+		credClient = gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca)
+		providers.WithTester(credClient)
 	}
 	// G4 之前供应商自己保存的 API Key 迁移为租户级密钥（幂等；之后的版本删除旧列）。
 	if n, err := providers.MigrateLegacyKeys(ctx); err != nil {
@@ -396,6 +403,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		logger.InfoContext(ctx, "migrated model provider keys to secrets", "count", n)
 	}
 	caps := service.NewCapabilityService(db, rec, box, &capability.Fetcher{}, logger.With("component", "capabilities"))
+	if credClient != nil {
+		caps.SetMCPTester(credClient)
+	}
 	// 受信签发方（M5 R9）：Runtime 声明 trusted_issuer 时，:connect 由控制面签发连接断言。
 	assertions, err := auth.NewAssertionSigner(seed, cfg.HTTP.PublicURL, clk)
 	if err != nil {

@@ -48,6 +48,9 @@ func TestMCPConfigValidate(t *testing.T) {
 		{"metadata url", "remote", remote(func(r *MCPRemote) { r.URL = "https://169.254.169.254/x" }), false},
 		{"private url", "remote", remote(func(r *MCPRemote) { r.URL = "https://10.0.0.5/x" }), false},
 		{"bad transport", "remote", remote(func(r *MCPRemote) { r.Transport = "ws" }), false},
+		{"delivery direct ok", "remote", remote(func(r *MCPRemote) { r.DeliveryMode = MCPDeliveryDirect }), true},
+		{"delivery gateway ok", "remote", remote(func(r *MCPRemote) { r.DeliveryMode = MCPDeliveryGateway }), true},
+		{"delivery invalid", "remote", remote(func(r *MCPRemote) { r.DeliveryMode = "tunnel" }), false},
 		{"prefix without secret", "remote", remote(func(r *MCPRemote) { r.Headers = []MCPValue{{Name: "A", Value: "v", Prefix: "x"}} }), false},
 		{"duplicate header", "remote", remote(func(r *MCPRemote) { r.Headers = []MCPValue{{Name: "A", Value: "1"}, {Name: "a", Value: "2"}} }), false},
 	}
@@ -62,5 +65,49 @@ func TestMCPConfigValidate(t *testing.T) {
 	}
 	if ids := remote(nil).SecretIDs(); !slices.Equal(ids, []string{"sec_2"}) {
 		t.Fatalf("secret ids: %v", ids)
+	}
+	if (&MCPRemote{}).EffectiveDeliveryMode() != MCPDeliveryDirect {
+		t.Fatalf("empty delivery mode should default to direct")
+	}
+	if (&MCPRemote{}).IsGatewayProxied() {
+		t.Fatalf("empty delivery mode should not be gateway proxied")
+	}
+	if !(&MCPRemote{DeliveryMode: MCPDeliveryGateway}).IsGatewayProxied() {
+		t.Fatalf("gateway delivery mode must be gateway proxied")
+	}
+}
+
+func TestMCPProxyHelpers(t *testing.T) {
+	if MCPProxyMethod("post") != "POST" || MCPProxyMethod("GET") != "GET" || MCPProxyMethod("DELETE") != "DELETE" || MCPProxyMethod("PATCH") != "OTHER" {
+		t.Fatalf("unexpected MCPProxyMethod normalization")
+	}
+	for _, s := range []string{MCPProxyStatusOK, MCPProxyStatusDenied, MCPProxyStatusUpstreamError, MCPProxyStatusFailed, MCPProxyStatusAborted} {
+		if !ValidMCPProxyStatus(s) {
+			t.Fatalf("expected valid status %s", s)
+		}
+	}
+	if ValidMCPProxyStatus("unknown") {
+		t.Fatalf("expected unknown status to be invalid")
+	}
+	cases := []struct {
+		code                     int
+		failed, panicked, gone   bool
+		wantStatus, wantErrClass string
+	}{
+		{200, false, false, false, MCPProxyStatusOK, ""},
+		{204, false, false, false, MCPProxyStatusOK, ""},
+		{401, false, false, false, MCPProxyStatusUpstreamError, MCPProxyErrorAuth},
+		{403, false, false, false, MCPProxyStatusUpstreamError, MCPProxyErrorAuth},
+		{429, false, false, false, MCPProxyStatusUpstreamError, MCPProxyErrorRateLimited},
+		{500, false, false, false, MCPProxyStatusUpstreamError, MCPProxyErrorUpstreamHTTP},
+		{502, true, false, false, MCPProxyStatusFailed, MCPProxyErrorUpstreamUnreachable},
+		{200, false, true, false, MCPProxyStatusAborted, MCPProxyErrorClientAborted},
+		{200, false, false, true, MCPProxyStatusAborted, MCPProxyErrorClientAborted},
+	}
+	for _, tc := range cases {
+		st, ec := MCPProxyOutcome(tc.code, tc.failed, tc.panicked, tc.gone)
+		if st != tc.wantStatus || ec != tc.wantErrClass {
+			t.Fatalf("outcome(%d,%v,%v,%v) = (%s,%s), want (%s,%s)", tc.code, tc.failed, tc.panicked, tc.gone, st, ec, tc.wantStatus, tc.wantErrClass)
+		}
 	}
 }

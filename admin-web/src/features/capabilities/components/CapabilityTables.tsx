@@ -1,18 +1,29 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BlocksIcon, PlugIcon, PlusIcon, ServerCogIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  BlocksIcon,
+  PlugIcon,
+  PlusIcon,
+  ServerCogIcon,
+  ShieldCheckIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { api } from "~/api/client";
+import { errorMessage, errorRequestId } from "~/api/errors";
 import { DataTable } from "~/components/DataTable";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { toast } from "~/components/ui/toast";
 import { useCan } from "~/features/access/useCan";
 import { capKeys, mcpQuery, pluginsQuery, skillsQuery } from "~/features/capabilities/api";
 import { CapabilityMenu } from "~/features/capabilities/components/CapabilityMenu";
 import { EgressConfirmDialog } from "~/features/capabilities/components/EgressConfirmDialog";
 import { McpDialog } from "~/features/capabilities/components/McpDialog";
+import { McpProxyAuditSheet } from "~/features/capabilities/components/McpProxyAuditSheet";
 import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
 import { PluginDialog } from "~/features/capabilities/components/PluginDialog";
 import { PluginReviewDialog } from "~/features/capabilities/components/PluginReviewDialog";
@@ -202,13 +213,61 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
   );
 }
 
-/** MCP Server 列表：租户公用或项目自用；远程域名未放行时提示确认。 */
+/** MCP Server 列表：租户公用或项目自用；直连型远程域名未放行时提示确认，Gateway 代理型支持连通性测试与元数据审计。 */
 export function McpTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const admin = useCan("capabilities.view");
+  const canAudit = useCan("audit.view");
   const query = useQuery(mcpQuery(tenant, projectId));
   const [editing, setEditing] = useState<Mcp | "new" | null>(null);
   const [egress, setEgress] = useState<Mcp | null>(null);
+  const [auditMcp, setAuditMcp] = useState<Mcp | null>(null);
+  const [testingIds, setTestingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const testConnection = useMutation({
+    mutationFn: (m: Mcp) => api.mcpServers.test({ path: { mcp_server: m.id } }),
+    onMutate: (m) =>
+      setTestingIds((prev) => {
+        const next = new Set(prev);
+        next.add(m.id);
+        return next;
+      }),
+    onSuccess: (res, m) => {
+      if (res.ok) {
+        toast.add({
+          type: "success",
+          title: t("capabilities:mcp.testOk", { name: m.name, ms: res.latency_ms }),
+        });
+        return;
+      }
+      const reason = res.error_class
+        ? t(`capabilities:mcp.errorClasses.${res.error_class}`, {
+            defaultValue: res.error_class,
+          })
+        : t("capabilities:mcp.errorClasses.internal");
+      toast.add({
+        type: "error",
+        title: t("capabilities:mcp.testFailed", {
+          name: m.name,
+          reason: res.status_code ? `${reason} (HTTP ${res.status_code})` : reason,
+        }),
+      });
+    },
+    onError: (err) => {
+      const id = errorRequestId(err);
+      toast.add({
+        type: "error",
+        title: errorMessage(err),
+        description: id ? `request_id: ${id}` : undefined,
+      });
+    },
+    onSettled: (_data, _err, m) =>
+      setTestingIds((prev) => {
+        if (!prev.has(m.id)) return prev;
+        const next = new Set(prev);
+        next.delete(m.id);
+        return next;
+      }),
+  });
   const rows = query.data?.items.filter((s) =>
     projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
   );
@@ -221,26 +280,46 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
     {
       id: "target",
       header: t("capabilities:mcp.kind"),
-      cell: ({ row }) => (
-        <div className="flex flex-col">
-          <span>{t(`capabilities:mcp.kinds.${row.original.kind}`)}</span>
-          <span className="max-w-64 truncate font-mono text-muted-foreground">
-            {row.original.kind === "remote"
-              ? row.original.remote?.url
-              : [row.original.stdio?.command, ...(row.original.stdio?.args ?? [])].join(" ")}
-          </span>
-          {row.original.uncovered_domains?.length ? (
-            <button
-              type="button"
-              className="flex items-center gap-1 text-warning-foreground hover:underline"
-              onClick={() => setEgress(row.original)}
-            >
-              <TriangleAlertIcon className="size-3.5" />
-              {t("capabilities:egress.uncovered", { count: row.original.uncovered_domains.length })}
-            </button>
-          ) : null}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const isGateway =
+          row.original.kind === "remote" && row.original.remote?.delivery_mode === "gateway";
+        return (
+          <div className="flex flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span>{t(`capabilities:mcp.kinds.${row.original.kind}`)}</span>
+              {row.original.kind === "remote" ? (
+                <Badge variant={isGateway ? "secondary" : "outline"}>
+                  {isGateway ? <ShieldCheckIcon className="mr-1 size-3" /> : null}
+                  {t(
+                    isGateway
+                      ? "capabilities:mcp.deliveryBadges.gateway"
+                      : "capabilities:mcp.deliveryBadges.direct",
+                  )}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t("capabilities:mcp.deliveryBadges.stdio")}</Badge>
+              )}
+            </div>
+            <span className="max-w-64 truncate font-mono text-muted-foreground">
+              {row.original.kind === "remote"
+                ? row.original.remote?.url
+                : [row.original.stdio?.command, ...(row.original.stdio?.args ?? [])].join(" ")}
+            </span>
+            {!isGateway && row.original.uncovered_domains?.length ? (
+              <button
+                type="button"
+                className="flex items-center gap-1 text-warning-foreground hover:underline"
+                onClick={() => setEgress(row.original)}
+              >
+                <TriangleAlertIcon className="size-3.5" />
+                {t("capabilities:egress.uncovered", {
+                  count: row.original.uncovered_domains.length,
+                })}
+              </button>
+            ) : null}
+          </div>
+        );
+      },
     },
     agentsColumn<Mcp>((k) => t(k as never)),
     {
@@ -271,30 +350,56 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
       meta: { className: "w-10" },
-      cell: ({ row }) => (
-        <CapabilityMenu
-          tenant={tenant}
-          kind="mcp"
-          item={row.original}
-          canBlock={admin}
-          actions={[
-            {
-              key: "edit",
-              label: t("common:actions.edit"),
-              onSelect: () => setEditing(row.original),
-            },
-            ...(row.original.kind === "remote"
-              ? [
-                  {
-                    key: "egress",
-                    label: t("capabilities:egress.open"),
-                    onSelect: () => setEgress(row.original),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      ),
+      cell: ({ row }) => {
+        const isRemote = row.original.kind === "remote";
+        const isGateway = isRemote && row.original.remote?.delivery_mode === "gateway";
+        const canSeeAudit = admin || canAudit || row.original.scope === "project";
+        return (
+          <CapabilityMenu
+            tenant={tenant}
+            kind="mcp"
+            item={row.original}
+            canBlock={admin}
+            actions={[
+              {
+                key: "edit",
+                label: t("common:actions.edit"),
+                onSelect: () => setEditing(row.original),
+              },
+              ...(isRemote
+                ? [
+                    {
+                      key: "test",
+                      label: testingIds.has(row.original.id)
+                        ? t("capabilities:mcp.testing")
+                        : t("capabilities:mcp.test"),
+                      disabled: testingIds.has(row.original.id),
+                      onSelect: () => testConnection.mutate(row.original),
+                    },
+                  ]
+                : []),
+              ...(isRemote && canSeeAudit
+                ? [
+                    {
+                      key: "audit",
+                      label: t("capabilities:proxyAudit.open"),
+                      onSelect: () => setAuditMcp(row.original),
+                    },
+                  ]
+                : []),
+              ...(isRemote && !isGateway
+                ? [
+                    {
+                      key: "egress",
+                      label: t("capabilities:egress.open"),
+                      onSelect: () => setEgress(row.original),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        );
+      },
     },
   ];
   return (
@@ -325,7 +430,7 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
           initial={editing === "new" ? null : editing}
           onClose={() => setEditing(null)}
           onCreated={(m) => {
-            if (m.uncovered_domains?.length) setEgress(m);
+            if (m.remote?.delivery_mode !== "gateway" && m.uncovered_domains?.length) setEgress(m);
           }}
         />
       ) : null}
@@ -337,6 +442,9 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
           name={egress.name}
           onClose={() => setEgress(null)}
         />
+      ) : null}
+      {auditMcp ? (
+        <McpProxyAuditSheet tenant={tenant} mcp={auditMcp} onClose={() => setAuditMcp(null)} />
       ) : null}
     </>
   );
