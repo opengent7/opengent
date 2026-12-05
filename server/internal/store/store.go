@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -179,8 +180,41 @@ func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(ru
 		}
 		conn.Release()
 	}()
+	hasDeadline := false
+	if deadline, ok := ctx.Deadline(); ok {
+		hasDeadline = true
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return fmt.Errorf("acquire advisory lock: %w", context.DeadlineExceeded)
+		}
+		// 将剩余时间透传给 PostgreSQL lock_timeout（留少量裕度使服务端先于客户端断连同步中止等待），
+		// 避免客户端超时关闭连接后服务端后端仍残留在锁队列中导致幽灵获锁或销毁健康连接。
+		ms := max(remaining.Milliseconds(), 1)
+		if ms > 50 {
+			ms -= 10
+		}
+		if _, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', $1, false)", fmt.Sprintf("%dms", ms)); err != nil {
+			closeOnRelease = true
+			return fmt.Errorf("set advisory lock timeout: %w", err)
+		}
+		defer func() {
+			if closeOnRelease {
+				return
+			}
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			if _, rerr := conn.Exec(rctx, "RESET lock_timeout"); rerr != nil {
+				closeOnRelease = true
+			}
+			cancel()
+		}()
+	}
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended($1::text, 0))", lockKey); err != nil {
-		// 请求取消与服务端授锁可能竞态：出错时一律关闭物理连接，让服务端会话结束时释放任何可能已获得的锁。
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+			// 服务端已同步中止锁等待并保证未获锁，无需销毁连接，直接映射为 DeadlineExceeded。
+			return fmt.Errorf("acquire advisory lock: %w: %w", context.DeadlineExceeded, err)
+		}
+		// 请求取消与服务端授锁可能竞态：其他错误一律关闭物理连接，让服务端会话结束时释放任何可能已获得的锁。
 		closeOnRelease = true
 		return fmt.Errorf("acquire advisory lock: %w", err)
 	}
@@ -193,6 +227,13 @@ func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(ru
 			closeOnRelease = true
 		}
 	}()
+	// 加锁成功后立即恢复默认 lock_timeout，避免影响后续事务内正常 SQL。
+	if hasDeadline {
+		if _, err := conn.Exec(ctx, "RESET lock_timeout"); err != nil {
+			closeOnRelease = true
+			return fmt.Errorf("reset advisory lock timeout: %w", err)
+		}
+	}
 	return fn(&sessionTxRunner{conn: conn})
 }
 

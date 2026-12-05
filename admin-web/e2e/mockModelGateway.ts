@@ -61,6 +61,8 @@ export type GatewayMockState = {
       sunk: boolean;
     }
   >;
+  /** 可选覆盖某路由组已发布版本的模拟 Drain 游标（按 revision_id 记录），仅当存在游标时 reset-cooldown 才返回 drain_reset=true（D-125）。 */
+  routeDrainCursors: Record<string, string>;
   /** 模拟 Gateway 在线状态（默认 true）。 */
   gatewayReachable: boolean;
 };
@@ -815,6 +817,7 @@ export async function mockModelGateway(
       },
     ],
     routeCooldowns: {},
+    routeDrainCursors: {},
     gatewayReachable: true,
     plugins: {
       opengent: { status: "enabled", status_source: "default", platform_status: "allowed" },
@@ -1475,7 +1478,17 @@ export async function mockModelGateway(
         "reset_drain",
         "drain_only",
       ]);
-      const rawText = req.postData()?.trim() ?? "";
+      const rawPost = req.postData() ?? "";
+      if (rawPost.length > 0 && rawPost.trim().length === 0) {
+        return json(400, {
+          error: {
+            code: "INVALID_ARGUMENT",
+            message: "request body must be a JSON object",
+            request_id: "req_test",
+          },
+        });
+      }
+      const rawText = rawPost.trim();
       let b: Record<string, unknown> = {};
       if (rawText.length > 0) {
         let parsed: unknown;
@@ -1499,6 +1512,10 @@ export async function mockModelGateway(
             },
           });
         }
+        const dupKey = findDuplicateTopLevelJSONKey(rawText);
+        if (dupKey !== null) {
+          return badArg(dupKey, `duplicate field: ${dupKey}`);
+        }
         b = parsed as Record<string, unknown>;
         for (const [k, v] of Object.entries(b)) {
           if (!allowedResetFields.has(k)) {
@@ -1509,9 +1526,14 @@ export async function mockModelGateway(
           }
         }
       }
-      const optFilter = (field: string): { present: boolean; value: string } | "invalid" => {
+      const optFilter = (
+        field: string,
+        maxLen: number,
+      ): { present: boolean; value: string } | "invalid" => {
         if (!(field in b) || b[field] === undefined) return { present: false, value: "" };
-        if (typeof b[field] !== "string" || !b[field].trim()) return "invalid";
+        if (typeof b[field] !== "string") return "invalid";
+        if ([...b[field]].length > maxLen) return "invalid";
+        if (!b[field].trim()) return "invalid";
         return { present: true, value: b[field].trim() };
       };
       const optBool = (field: string): boolean | "invalid" => {
@@ -1519,12 +1541,12 @@ export async function mockModelGateway(
         if (typeof b[field] !== "boolean") return "invalid";
         return b[field];
       };
-      const expectedRev = optFilter("expected_revision_id");
-      const memberF = optFilter("member_id");
-      const acctF = optFilter("account_id");
-      const provF = optFilter("provider_id");
-      const modelF = optFilter("backend_model");
-      const protoF = optFilter("protocol");
+      const expectedRev = optFilter("expected_revision_id", 64);
+      const memberF = optFilter("member_id", 64);
+      const acctF = optFilter("account_id", 64);
+      const provF = optFilter("provider_id", 64);
+      const modelF = optFilter("backend_model", 256);
+      const protoF = optFilter("protocol", 32);
       if (expectedRev === "invalid") return badArg("expected_revision_id");
       if (memberF === "invalid") return badArg("member_id");
       if (acctF === "invalid") return badArg("account_id");
@@ -1612,13 +1634,20 @@ export async function mockModelGateway(
           delete state.routeCooldowns[accountId];
         }
       }
+      let drainReset = false;
+      if (resetDrain || drainOnly) {
+        if (state.routeDrainCursors[rev.id]) {
+          delete state.routeDrainCursors[rev.id];
+          drainReset = true;
+        }
+      }
       return json(200, {
         route_group_id: g.id,
         revision_id: rev.id,
         cleared_cooldowns: cleared,
         cleared_sunk: clearedSunk,
         cleared_slow_starts: 0,
-        drain_reset: resetDrain || drainOnly,
+        drain_reset: drainReset,
         reset_at: new Date().toISOString(),
       });
     }
@@ -1653,4 +1682,87 @@ export async function mockModelGateway(
     return notFound();
   });
   return state;
+}
+
+/** 扫描合法 JSON 对象顶层键，检测重复键（与后端 strictJSONObject 保持一致）。 */
+function findDuplicateTopLevelJSONKey(raw: string): string | null {
+  const seen = new Set<string>();
+  let i = 0;
+  const n = raw.length;
+  const skipWS = () => {
+    while (i < n && (raw[i] === " " || raw[i] === "\t" || raw[i] === "\n" || raw[i] === "\r")) {
+      i += 1;
+    }
+  };
+  const readString = (): string => {
+    const start = i;
+    i += 1; // skip opening quote
+    while (i < n) {
+      const ch = raw[i];
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        i += 1;
+        return JSON.parse(raw.slice(start, i)) as string;
+      }
+      i += 1;
+    }
+    return "";
+  };
+  const skipValue = () => {
+    skipWS();
+    if (i >= n) return;
+    const ch = raw[i];
+    if (ch === '"') {
+      readString();
+      return;
+    }
+    if (ch === "{" || ch === "[") {
+      let depth = 0;
+      while (i < n) {
+        const c = raw[i];
+        if (c === '"') {
+          readString();
+          continue;
+        }
+        if (c === "{" || c === "[") depth += 1;
+        else if (c === "}" || c === "]") {
+          depth -= 1;
+          i += 1;
+          if (depth === 0) return;
+          continue;
+        }
+        i += 1;
+      }
+      return;
+    }
+    while (i < n && raw[i] !== "," && raw[i] !== "}" && raw[i] !== "]") {
+      i += 1;
+    }
+  };
+
+  skipWS();
+  if (raw[i] !== "{") return null;
+  i += 1;
+  while (i < n) {
+    skipWS();
+    if (raw[i] === "}") return null;
+    if (raw[i] !== '"') return null;
+    const key = readString();
+    if (seen.has(key)) return key;
+    seen.add(key);
+    skipWS();
+    if (raw[i] !== ":") return null;
+    i += 1;
+    skipValue();
+    skipWS();
+    if (raw[i] === ",") {
+      i += 1;
+      continue;
+    }
+    if (raw[i] === "}") return null;
+  }
+  return null;
 }

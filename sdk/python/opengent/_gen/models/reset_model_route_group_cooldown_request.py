@@ -124,6 +124,9 @@ class ResetModelRouteGroupCooldownRequest:
 
         drain_only = d.pop("drain_only", UNSET)
 
+        if d:
+            raise ValueError(f"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}")
+
         reset_model_route_group_cooldown_request = cls(
             expected_revision_id=expected_revision_id,
             member_id=member_id,

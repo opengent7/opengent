@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -32,10 +33,17 @@ const (
 	maxRouteHealthBatchBytes = 1536 << 10
 	// routeHealthBatchEnvelopeBytes 为每批请求的固定外层 JSON 字段（tenant_id、revision_id、actor_user_id 等）预留字节。
 	routeHealthBatchEnvelopeBytes = 512
+	// resetCooldownPrepareTimeout 限制获取会话级 advisory lock 与执行派发前校验及预派发审计的总时限，
+	// 避免发布方停滞时等待方长期占用共享数据库连接池（D-125）。
+	resetCooldownPrepareTimeout = 10 * time.Second
 	// resetCooldownDispatchTimeout 是派发前审计提交后调用 Gateway 执行清理的有界超时（脱离客户端断连取消，避免已完成变更却误记失败审计，D-125）。
 	resetCooldownDispatchTimeout = 15 * time.Second
 	// resetCooldownAuditTimeout 是 Gateway 变更后追记终态审计的独立超时（脱离客户端取消，防止断连丢结果审计，D-125）。
 	resetCooldownAuditTimeout = 5 * time.Second
+	// OpenAPI 声明的重置筛选字段长度上限（server/api/openapi.yaml ResetModelRouteGroupCooldownRequest）。
+	maxResetFilterIDLength    = 64
+	maxResetFilterModelLength = 256
+	maxResetFilterProtoLength = 32
 )
 
 // ModelRouteHealthClient 经 Gateway mTLS 通道读取与清理路由组的内存运行态（*gateway.ConnectionTestClient 满足，D-125）。
@@ -609,9 +617,13 @@ func splitByCountAndJSONBytes[T any](items []T, maxCount, maxBytes int) [][]T {
 	return chunks
 }
 
-func parseOptionalFilter(field string, raw *string) (val string, provided bool, err error) {
+func parseOptionalFilter(field string, raw *string, maxLen int) (val string, provided bool, err error) {
 	if raw == nil {
 		return "", false, nil
+	}
+	if maxLen > 0 && utf8.RuneCountInString(*raw) > maxLen {
+		return "", true, errs.New(errs.CodeInvalidArgument, fmt.Sprintf("%s must be at most %d characters", field, maxLen)).
+			WithDetails(map[string]any{"field": field, "max_length": maxLen})
 	}
 	v := strings.TrimSpace(*raw)
 	if v == "" {
@@ -622,7 +634,7 @@ func parseOptionalFilter(field string, raw *string) (val string, provided bool, 
 }
 
 func isOutcomeUnknownGatewayErr(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, gateway.ErrRouteRevisionConflict) {
 		return false
 	}
 	// Gateway 明确返回 4xx 拒绝时在校验阶段即中止，未施加内存副作用；其余（超时、连接中断、5xx 等）视为结果不确定。
@@ -668,6 +680,19 @@ func (s *ModelRouteGroupService) withRouteGroupLock(ctx context.Context, lockKey
 	return fn(s.store)
 }
 
+// WithResetPrepareTimeout 覆盖冷却重置的锁等待与派发前校验时限（≤ 0 时使用默认值 resetCooldownPrepareTimeout）。
+func (s *ModelRouteGroupService) WithResetPrepareTimeout(d time.Duration) *ModelRouteGroupService {
+	s.prepareTimeout = d
+	return s
+}
+
+func (s *ModelRouteGroupService) resetPrepareTimeout() time.Duration {
+	if s.prepareTimeout > 0 {
+		return s.prepareTimeout
+	}
+	return resetCooldownPrepareTimeout
+}
+
 // ResetCooldown 手动清除路由组当前发布版本中成员与账户的内存冷却、慢启动与沉底状态（租户管理员，写审计，D-125）。
 // 筛选条件必须命中当前路由组已发布版本的成员与账户，禁止借道清理未引用连接或其他租户的运行态。
 func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, in ResetRouteCooldownInput) (*ResetRouteCooldownView, error) {
@@ -679,27 +704,27 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
 	}
 
-	expectedRevID, _, err := parseOptionalFilter("expected_revision_id", in.ExpectedRevisionID)
+	expectedRevID, _, err := parseOptionalFilter("expected_revision_id", in.ExpectedRevisionID, maxResetFilterIDLength)
 	if err != nil {
 		return nil, err
 	}
-	memberID, hasMemberID, err := parseOptionalFilter("member_id", in.MemberID)
+	memberID, hasMemberID, err := parseOptionalFilter("member_id", in.MemberID, maxResetFilterIDLength)
 	if err != nil {
 		return nil, err
 	}
-	providerID, hasProviderID, err := parseOptionalFilter("provider_id", in.ProviderID)
+	providerID, hasProviderID, err := parseOptionalFilter("provider_id", in.ProviderID, maxResetFilterIDLength)
 	if err != nil {
 		return nil, err
 	}
-	accountID, hasAccountID, err := parseOptionalFilter("account_id", in.AccountID)
+	accountID, hasAccountID, err := parseOptionalFilter("account_id", in.AccountID, maxResetFilterIDLength)
 	if err != nil {
 		return nil, err
 	}
-	backendModel, hasBackendModel, err := parseOptionalFilter("backend_model", in.BackendModel)
+	backendModel, hasBackendModel, err := parseOptionalFilter("backend_model", in.BackendModel, maxResetFilterModelLength)
 	if err != nil {
 		return nil, err
 	}
-	protocol, hasProtocol, err := parseOptionalFilter("protocol", in.Protocol)
+	protocol, hasProtocol, err := parseOptionalFilter("protocol", in.Protocol, maxResetFilterProtoLength)
 	if err != nil {
 		return nil, err
 	}
@@ -726,20 +751,26 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 	}
 
 	// 单连接会话级 advisory lock 跨越“版本校验+预派发审计事务 → Gateway 派发（无未提交事务）→ 终态审计事务”：
-	// 1. 与并发 Publish / Update / Delete（使用同一锁键的 pg_advisory_xact_lock）严格串行化，防止旧版本重置落到新版本冷却上；
-	// 2. 两次短事务均复用同一物理连接顺序提交，绝不向连接池申请第二条连接，即使 max_conns=1 或并发打满连接池也绝不自锁（D-125）。
+	// 1. 获取锁与派发前数据库校验受独立的 prepareCtx 服务时限约束，防止发布方停滞时等待方长期占用共享连接池；
+	// 2. 与并发 Publish / Update / Delete 串行化，同时 Gateway 侧在施加内存清理的瞬间加 FOR SHARE 校验当前已发布版本作为终极护栏；
+	// 3. 两次短事务复用同一物理连接顺序提交，即使 max_conns=1 也绝不自锁；终态审计固定 ULID，断连补记幂等无重复（D-125）。
+	prepareCtx, prepareCancel := context.WithTimeout(ctx, s.resetPrepareTimeout())
+	defer prepareCancel()
+
 	var (
 		resultView       *ResetRouteCooldownView
 		deferredAudit    *audit.Entry
 		terminalAuditErr error
+		prepared         bool
 	)
-	runErr := s.withRouteGroupLock(ctx, routeGroupLockKey(sc.TenantID, id), func(runner store.SessionTxRunner) error {
+	runErr := s.withRouteGroupLock(prepareCtx, routeGroupLockKey(sc.TenantID, id), func(runner store.SessionTxRunner) error {
 		var (
-			group         sqlc.ModelRouteGroup
-			rev           sqlc.ModelRouteRevision
-			targets       []gateway.RouteResetCooldownTarget
-			needDispatch  bool
-			correlationID = ids.New(ids.AuditLog)
+			group           sqlc.ModelRouteGroup
+			rev             sqlc.ModelRouteRevision
+			targets         []gateway.RouteResetCooldownTarget
+			needDispatch    bool
+			correlationID   = ids.New(ids.AuditLog)
+			terminalAuditID = ids.New(ids.AuditLog)
 		)
 		baseAuditParams := func() map[string]any {
 			pMap := map[string]any{
@@ -771,16 +802,16 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		}
 
 		// 事务 1：校验已发布版本、expected_revision_id、筛选目标，并在实际派发到 Gateway 之前提交派发前审计（fail-closed）。
-		if err := runner.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if err := runner.WithScope(prepareCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 			var loadErr error
-			group, loadErr = loadRouteGroup(ctx, q, sc.TenantID, id, false)
+			group, loadErr = loadRouteGroup(prepareCtx, q, sc.TenantID, id, false)
 			if loadErr != nil {
 				return loadErr
 			}
 			if !group.PublishedRevisionID.Valid || group.PublishedRevisionID.String == "" {
 				return errs.New(errs.CodeInvalidState, "route group has no published revision")
 			}
-			rev, loadErr = q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
+			rev, loadErr = q.GetModelRouteRevision(prepareCtx, sqlc.GetModelRouteRevisionParams{
 				TenantID: sc.TenantID, RouteGroupID: group.ID, ID: group.PublishedRevisionID.String,
 			})
 			if errors.Is(loadErr, pgx.ErrNoRows) {
@@ -811,11 +842,11 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				}
 			}
 			if len(pids) > 0 {
-				providers, loadErr = q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: sc.TenantID, ProviderIds: pids})
+				providers, loadErr = q.ListModelRouteProviders(prepareCtx, sqlc.ListModelRouteProvidersParams{TenantID: sc.TenantID, ProviderIds: pids})
 				if loadErr != nil {
 					return loadErr
 				}
-				accounts, loadErr = q.ListModelRouteAccountsForHealth(ctx, sqlc.ListModelRouteAccountsForHealthParams{TenantID: sc.TenantID, ProviderIds: pids})
+				accounts, loadErr = q.ListModelRouteAccountsForHealth(prepareCtx, sqlc.ListModelRouteAccountsForHealthParams{TenantID: sc.TenantID, ProviderIds: pids})
 				if loadErr != nil {
 					return loadErr
 				}
@@ -910,7 +941,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				return nil
 			}
 			// 派发前审计随事务 1 提交：若数据库不可用或请求已取消则直接回滚，绝不向 Gateway 施加内存副作用（D-125）。
-			return s.audit.Record(ctx, q, audit.Entry{
+			return s.audit.Record(prepareCtx, q, audit.Entry{
 				Action:       "resetModelRouteGroupCooldownDispatch",
 				ResourceType: "model_route_group",
 				ResourceID:   group.ID,
@@ -920,13 +951,14 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		}); err != nil {
 			return err
 		}
+		prepared = true
 
 		// 事务 1 已提交且仍持有会话级 advisory lock（无未提交事务）：脱离客户端断连取消、使用独立有界超时执行 Gateway 变更（D-125）。
 		var gwResp gateway.RouteResetCooldownResponse
 		if needDispatch {
 			dispatchCtx, dispatchCancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownDispatchTimeout)
 			var gwErr error
-			gwResp, gwErr = s.dispatchResetCooldown(dispatchCtx, sc.TenantID, rev.ID, p.UserID, correlationID, targets, in.ResetDrain)
+			gwResp, gwErr = s.dispatchResetCooldown(dispatchCtx, sc.TenantID, group.ID, rev.ID, p.UserID, correlationID, targets, in.ResetDrain)
 			dispatchCancel()
 			if mapped := gatewayCallError(gwErr); mapped != nil {
 				failParams := baseAuditParams()
@@ -937,6 +969,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				failParams["cleared_slow_starts"] = gwResp.ClearedSlowStarts
 				failParams["drain_reset"] = gwResp.DrainReset
 				entry := audit.Entry{
+					ID:           terminalAuditID,
 					Action:       "resetModelRouteGroupCooldown",
 					ResourceType: "model_route_group",
 					ResourceID:   group.ID,
@@ -949,7 +982,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				})
 				cancel()
 				if aErr != nil {
-					// 持锁连接可能在 Gateway RPC 期间异常断开：留待锁连接关闭释放后以单连接补记一次终态审计。
+					// 持锁连接可能在 Gateway RPC 期间异常断开：留待锁连接关闭释放后按同一审计 ID 幂等补记一次终态审计。
 					deferredAudit = &entry
 				}
 				return mapped
@@ -978,6 +1011,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		params["cleared_slow_starts"] = gwResp.ClearedSlowStarts
 		params["drain_reset"] = gwResp.DrainReset
 		entry := audit.Entry{
+			ID:           terminalAuditID,
 			Action:       "resetModelRouteGroupCooldown",
 			ResourceType: "model_route_group",
 			ResourceID:   group.ID,
@@ -1012,7 +1046,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		return nil
 	})
 	if deferredAudit != nil {
-		// 此时 advisory lock 连接已释放（若断连已关闭），在连接池空闲后以单连接补记一次终态审计。
+		// 此时 advisory lock 连接已释放（若断连已关闭），在连接池空闲后按同一 ID 幂等补记一次终态审计（ON CONFLICT DO NOTHING）。
 		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
 		retryErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
 			return s.audit.Record(auditCtx, aq, *deferredAudit)
@@ -1026,6 +1060,10 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		}
 	}
 	if runErr != nil {
+		if !prepared && ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("reset model route group cooldown: %w",
+				errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", runErr))
+		}
 		return nil, fmt.Errorf("reset model route group cooldown: %w", runErr)
 	}
 	return resultView, nil
@@ -1033,13 +1071,14 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 
 func (s *ModelRouteGroupService) dispatchResetCooldown(
 	ctx context.Context,
-	tenantID, revisionID, actorUserID, correlationID string,
+	tenantID, routeGroupID, revisionID, actorUserID, correlationID string,
 	targets []gateway.RouteResetCooldownTarget,
 	resetDrain bool,
 ) (gateway.RouteResetCooldownResponse, error) {
 	if len(targets) == 0 {
 		return s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
 			TenantID:      tenantID,
+			RouteGroupID:  routeGroupID,
 			RevisionID:    revisionID,
 			ActorUserID:   actorUserID,
 			CorrelationID: correlationID,
@@ -1052,6 +1091,7 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 	for i, chunk := range chunks {
 		resp, err := s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
 			TenantID:      tenantID,
+			RouteGroupID:  routeGroupID,
 			RevisionID:    revisionID,
 			ActorUserID:   actorUserID,
 			CorrelationID: correlationID,

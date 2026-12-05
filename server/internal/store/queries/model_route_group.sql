@@ -17,6 +17,10 @@ SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_group:' || s
 -- name: GetModelRouteGroupForUpdate :one
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
+-- name: GetModelRouteGroupPublishedRevisionForShare :one
+-- Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125）。
+SELECT published_revision_id FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR SHARE;
+
 -- name: CreateModelRouteGroup :one
 INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, affinity_mode, sink_mode,
                                 first_token_timeout_sec, patience_sec, manual_member_ref, allowed_project_ids,

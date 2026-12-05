@@ -22,7 +22,34 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-var _ gateway.ModelRouteResolver = (*CredentialService)(nil)
+var (
+	_ gateway.ModelRouteResolver  = (*CredentialService)(nil)
+	_ gateway.RouteRevisionFencer = (*CredentialService)(nil)
+)
+
+// WithPublishedRevisionFence 在 Gateway 施加冷却重置的瞬间对目标路由组行加 FOR SHARE 锁并校验当前已发布版本仍等于 revisionID，
+// 通过后在持锁事务窗口内执行纯内存回调 fn；若路由组不存在、未发布或已切换到新版本，返回 gateway.ErrRouteRevisionConflict（D-125）。
+func (s *CredentialService) WithPublishedRevisionFence(ctx context.Context, tenantID, routeGroupID, revisionID string, fn func() error) error {
+	if tenantID == "" || routeGroupID == "" || revisionID == "" {
+		return gateway.ErrRouteRevisionConflict
+	}
+	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		curRev, err := q.GetModelRouteGroupPublishedRevisionForShare(ctx, sqlc.GetModelRouteGroupPublishedRevisionForShareParams{
+			TenantID: tenantID,
+			ID:       routeGroupID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return gateway.ErrRouteRevisionConflict
+		}
+		if err != nil {
+			return err
+		}
+		if !curRev.Valid || curRev.String != revisionID {
+			return gateway.ErrRouteRevisionConflict
+		}
+		return fn()
+	})
+}
 
 // ResolveModelRoute 实现 gateway.ModelRouteResolver（M6 L 阶段 1，plan §4.1 第 3–4 步）：在 caller 租户的作用域内按模型 slug
 // 读取已发布路由组的当前发布版本（不可变快照）；路由组不允许 caller 的项目时与不存在相同（ErrModelRouteNotFound）。成员按

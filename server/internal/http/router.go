@@ -213,10 +213,15 @@ func strictJSONObject[T any](
 			c.Abort()
 			return
 		}
-		trimmed := bytes.TrimSpace(raw)
-		if len(trimmed) == 0 {
+		if len(raw) == 0 {
 			c.Request.Body = io.NopCloser(bytes.NewReader(nil))
 			c.Next()
+			return
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
+			writeError(c, logger, errs.New(errs.CodeInvalidArgument, "request body must be a JSON object"))
+			c.Abort()
 			return
 		}
 		if e := validateStrictJSONObject[T](trimmed, allowed); e != nil {

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -248,6 +249,42 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("cooldown/sunk not cleared: %+v", afterResp.Candidates[0])
 	}
 
+	// 5b. P1 RevisionFencer: enforces route_group_id and rejects stale revisions with 409 without mutating state.
+	st1.Failed(cand, modelgateway.ErrorRateLimited, 90*time.Second)
+	fencer := &fakeRevisionFencer{published: map[string]string{"mrg_1": "mrr_2"}}
+	proxy.ModelGateway.RevisionFencer = fencer
+
+	// Missing route_group_id when fencer is enabled -> 400 Bad Request, cooldown untouched.
+	if rec := doReq(http.MethodPost, RouteResetCooldownPath, cpLeaf, RouteResetCooldownRequest{
+		TenantID: "tnt_1", RevisionID: "mrr_2",
+		Targets: []RouteResetCooldownTarget{{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
+	}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing route_group_id with fencer = %d, want 400", rec.Code)
+	}
+	// Stale revision mrr_1 (published is mrr_2) -> 409 Conflict decoded as ErrRouteRevisionConflict, cooldown untouched!
+	_, err = client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
+		TenantID: "tnt_1", RouteGroupID: "mrg_1", RevisionID: "mrr_1",
+		Targets: []RouteResetCooldownTarget{{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
+	})
+	if !errors.Is(err, ErrRouteRevisionConflict) {
+		t.Fatalf("stale revision reset err = %v, want ErrRouteRevisionConflict", err)
+	}
+	stillCooling, err := client.RouteGroupHealth(context.Background(), RouteHealthRequest{
+		TenantID: "tnt_1", RevisionID: "mrr_2", Strategy: route.StrategyOrder,
+		Candidates: []RouteHealthCandidateQuery{{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
+	})
+	if err != nil || stillCooling.Candidates[0].Cooldown == nil {
+		t.Fatalf("stale revision reset unexpectedly cleared cooldown: err=%v cand=%+v", err, stillCooling)
+	}
+	// Matching revision mrr_2 succeeds inside the fence and clears the cooldown.
+	fencedResp, err := client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
+		TenantID: "tnt_1", RouteGroupID: "mrg_1", RevisionID: "mrr_2",
+		Targets: []RouteResetCooldownTarget{{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
+	})
+	if err != nil || fencedResp.ClearedCooldowns != 1 {
+		t.Fatalf("matching fenced reset failed: err=%v resp=%+v", err, fencedResp)
+	}
+
 	// 6. Disabled model gateway returns 404.
 	proxy.ModelGateway = nil
 	if rec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{TenantID: "tnt_1", RevisionID: "mrr_1"}); rec.Code != http.StatusNotFound {
@@ -256,4 +293,15 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 	if rec := doReq(http.MethodPost, RouteResetCooldownPath, cpLeaf, RouteResetCooldownRequest{TenantID: "tnt_1", RevisionID: "mrr_1", ResetDrain: true}); rec.Code != http.StatusNotFound {
 		t.Fatalf("disabled gateway RouteResetCooldownPath = %d, want 404", rec.Code)
 	}
+}
+
+type fakeRevisionFencer struct {
+	published map[string]string
+}
+
+func (f *fakeRevisionFencer) WithPublishedRevisionFence(_ context.Context, _, routeGroupID, revisionID string, fn func() error) error {
+	if f.published[routeGroupID] != revisionID {
+		return ErrRouteRevisionConflict
+	}
+	return fn()
 }

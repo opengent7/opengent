@@ -51,6 +51,48 @@ func (q *Queries) InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) 
 	return err
 }
 
+const insertAuditLogIdempotent = `-- name: InsertAuditLogIdempotent :exec
+INSERT INTO audit_logs (id, tenant_id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params_digest, result, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+ON CONFLICT (id) DO NOTHING
+`
+
+type InsertAuditLogIdempotentParams struct {
+	ID           string
+	TenantID     pgtype.Text
+	ActorType    string
+	ActorID      string
+	ActorRole    string
+	Ip           string
+	UserAgent    string
+	Action       string
+	ResourceType string
+	ResourceID   string
+	ParamsDigest []byte
+	Result       string
+	CreatedAt    pgtype.Timestamptz
+}
+
+// 租户或平台作用域内的幂等审计追加（用于固定 ULID 的断连补记去重；PostgreSQL 对 ON CONFLICT 会校验 SELECT RLS 策略，因此仅在已设定租户或平台作用域的事务内调用）。
+func (q *Queries) InsertAuditLogIdempotent(ctx context.Context, arg InsertAuditLogIdempotentParams) error {
+	_, err := q.db.Exec(ctx, insertAuditLogIdempotent,
+		arg.ID,
+		arg.TenantID,
+		arg.ActorType,
+		arg.ActorID,
+		arg.ActorRole,
+		arg.Ip,
+		arg.UserAgent,
+		arg.Action,
+		arg.ResourceType,
+		arg.ResourceID,
+		arg.ParamsDigest,
+		arg.Result,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const listAuditLogsPage = `-- name: ListAuditLogsPage :many
 SELECT id, tenant_id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params_digest, result, created_at FROM audit_logs
 WHERE tenant_id = $1

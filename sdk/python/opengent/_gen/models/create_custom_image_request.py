@@ -116,6 +116,9 @@ class CreateCustomImageRequest:
 
         auto_rebuild = d.pop("auto_rebuild", UNSET)
 
+        if d:
+            raise ValueError(f"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}")
+
         create_custom_image_request = cls(
             key=key,
             name=name,

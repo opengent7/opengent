@@ -60,6 +60,9 @@ class BuildCustomImageRequest:
 
         runtime_version_id = d.pop("runtime_version_id", UNSET)
 
+        if d:
+            raise ValueError(f"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}")
+
         build_custom_image_request = cls(
             revision=revision,
             runtime_version_id=runtime_version_id,

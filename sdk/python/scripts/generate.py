@@ -137,6 +137,56 @@ def success_type(returns: ast.expr) -> str:
     return "Union[" + ", ".join(kept) + "]"
 
 
+def _collect_schema_refs(node: object, out: set[str]) -> None:
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+            out.add(ref.rsplit("/", 1)[-1])
+        for v in node.values():
+            _collect_schema_refs(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _collect_schema_refs(v, out)
+
+
+def _enforce_strict_request_models(spec: dict) -> None:
+    """对声明 additionalProperties: false 的纯请求模型在 from_dict 中拒绝未知键，避免拼写错误被静默丢弃。"""
+    schemas = (spec.get("components") or {}).get("schemas") or {}
+    resp_refs: set[str] = set()
+    for item in (spec.get("paths") or {}).values():
+        if not isinstance(item, dict):
+            continue
+        for method in METHODS:
+            op = item.get(method)
+            if isinstance(op, dict):
+                _collect_schema_refs(op.get("responses"), resp_refs)
+    changed = True
+    while changed:
+        changed = False
+        for name in list(resp_refs):
+            before = len(resp_refs)
+            _collect_schema_refs(schemas.get(name), resp_refs)
+            if len(resp_refs) > before:
+                changed = True
+
+    for name, schema in schemas.items():
+        if not isinstance(schema, dict) or schema.get("additionalProperties") is not False or name in resp_refs:
+            continue
+        stem = snake(name)
+        path = GEN / "models" / f"{stem}.py"
+        if not path.exists():
+            continue
+        text = path.read_text()
+        anchor = f"        {stem} = cls(\n"
+        if anchor not in text:
+            raise RuntimeError(f"strict request model patch anchor missing in {path}")
+        guard = (
+            "        if d:\n"
+            '            raise ValueError(f"Unexpected properties for {cls.__name__}: {\', \'.join(sorted(d))}")\n\n'
+        )
+        path.write_text(text.replace(anchor, guard + anchor, 1))
+
+
 def main() -> None:
     if GEN.exists():
         shutil.rmtree(GEN)
@@ -162,6 +212,7 @@ def main() -> None:
         ["ruff", "check", "--isolated", "--quiet", "--select", "I", "--fix", "--exit-zero", str(GEN)], check=True
     )
     spec = yaml.safe_load(SPEC.read_text())
+    _enforce_strict_request_models(spec)
 
     modules: dict[tuple[str, str], tuple[str, GenModule]] = {}
     for f in sorted((GEN / "api").glob("*/*.py")):

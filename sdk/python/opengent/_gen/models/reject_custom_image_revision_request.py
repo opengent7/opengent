@@ -42,6 +42,9 @@ class RejectCustomImageRevisionRequest:
         d = dict(src_dict)
         reason = d.pop("reason")
 
+        if d:
+            raise ValueError(f"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}")
+
         reject_custom_image_revision_request = cls(
             reason=reason,
         )

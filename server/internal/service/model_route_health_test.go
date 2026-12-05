@@ -162,7 +162,7 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 		}
 	}
 
-	res, err := s.dispatchResetCooldown(context.Background(), "tnt_1", "mrr_1", "usr_1", "aud_1", targets, true)
+	res, err := s.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "usr_1", "aud_1", targets, true)
 	if err != nil {
 		t.Fatalf("dispatchResetCooldown error: %v", err)
 	}
@@ -183,8 +183,8 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 		if i > 0 && req.ResetDrain {
 			t.Fatalf("subsequent reset batch %d must carry ResetDrain=false", i)
 		}
-		if req.ActorUserID != "usr_1" || req.CorrelationID != "aud_1" {
-			t.Fatalf("ActorUserID/CorrelationID missing on batch %d: %+v", i, req)
+		if req.RouteGroupID != "mrg_1" || req.ActorUserID != "usr_1" || req.CorrelationID != "aud_1" {
+			t.Fatalf("RouteGroupID/ActorUserID/CorrelationID missing on batch %d: %+v", i, req)
 		}
 	}
 
@@ -222,7 +222,7 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 	if !realOK || len(realSnaps) != len(cands) || realBatches < 2 {
 		t.Fatalf("real Gateway mTLS multibyte health failed: ok=%v len=%d batches=%d", realOK, len(realSnaps), realBatches)
 	}
-	if _, err := realSvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrr_1", "usr_1", "aud_1", targets, true); err != nil {
+	if _, err := realSvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "usr_1", "aud_1", targets, true); err != nil {
 		t.Fatalf("real Gateway mTLS multibyte reset failed: %v", err)
 	}
 }

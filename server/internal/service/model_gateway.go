@@ -554,6 +554,8 @@ func gatewayCallError(err error) error {
 		return nil
 	case errors.Is(err, gateway.ErrModelConnectionNotFound):
 		return errs.NotFound("model gateway provider")
+	case errors.Is(err, gateway.ErrRouteRevisionConflict):
+		return errs.New(errs.CodeConflict, "published revision changed; refresh health view and retry")
 	default:
 		return errs.Wrap(errs.CodeUnavailable, errGatewayTestUnavailable.Message, err)
 	}

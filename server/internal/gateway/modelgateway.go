@@ -136,6 +136,9 @@ type ModelGateway struct {
 	// Continuations 保存与解析有状态 continuation 的绑定（Responses 的 previous_response_id，见 modelgateway_continuation.go）；为 nil
 	// 时不登记绑定，带 previous_response_id 的请求一律 CONTINUATION_EXPIRED。
 	Continuations ContinuationResolver
+	// RevisionFencer 在 Gateway 施加冷却清理的瞬间以行级共享锁校验路由组当前已发布版本仍等于请求版本（D-125）。
+	// 为 nil 时跳过数据库校验（仅限无数据库单元测试；生产由 app.NewCredentialProxy 注入）。
+	RevisionFencer RouteRevisionFencer
 	// ContinuationTTL 是绑定的有效期（≤ 0 时为 domain.DefaultContinuationTTL）。
 	ContinuationTTL time.Duration
 	// PIIRegistry 持有按租户隔离、有界容量的纯内存 PII HMAC 密钥（D-122，不落盘，由 Host 注入）。

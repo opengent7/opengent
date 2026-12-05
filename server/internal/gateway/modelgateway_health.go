@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -10,6 +12,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
+
+// ErrRouteRevisionConflict 表示 Gateway 在施加冷却清理的瞬间检测到目标路由组的已发布版本已变更、被清除或已删除（D-125）。
+var ErrRouteRevisionConflict = errors.New("route revision conflict")
+
+const routeRevisionConflictBody = "route revision conflict"
+
+// RouteRevisionFencer 在 Gateway 真正修改内存冷却状态的瞬间校验并持行级共享锁锁定目标路由组的当前已发布版本（D-125）。
+type RouteRevisionFencer interface {
+	WithPublishedRevisionFence(ctx context.Context, tenantID, routeGroupID, revisionID string, fn func() error) error
+}
 
 // RouteHealthPath 是控制面读取已发布路由组成员与账户实时运行态（`GET /model-route-groups/{route_group}/health`，D-125）时调用的
 // Gateway 内部 mTLS 端点。只接受控制面平台证书，仅读取当前 Gateway 实例的租户隔离内存状态，不发起任何外部请求。
@@ -100,6 +112,7 @@ type RouteResetCooldownTarget struct {
 // RouteResetCooldownRequest 是 RouteResetCooldownPath 的内部请求体。
 type RouteResetCooldownRequest struct {
 	TenantID      string                     `json:"tenant_id"`
+	RouteGroupID  string                     `json:"route_group_id,omitempty"`
 	RevisionID    string                     `json:"revision_id"`
 	ActorUserID   string                     `json:"actor_user_id,omitempty"`
 	CorrelationID string                     `json:"correlation_id,omitempty"`
@@ -265,7 +278,27 @@ func (p *CredentialProxy) serveRouteResetCooldown(w http.ResponseWriter, r *http
 	if g.Registry != nil {
 		state = g.Registry.PeekTenant(req.TenantID)
 	}
-	res := state.ResetCooldowns(req.RevisionID, targets, req.ResetDrain)
+	var res route.ResetResult
+	if g.RevisionFencer != nil {
+		if req.RouteGroupID == "" {
+			http.Error(w, "route_group_id is required", http.StatusBadRequest)
+			return
+		}
+		err := g.RevisionFencer.WithPublishedRevisionFence(r.Context(), req.TenantID, req.RouteGroupID, req.RevisionID, func() error {
+			res = state.ResetCooldowns(req.RevisionID, targets, req.ResetDrain)
+			return nil
+		})
+		if errors.Is(err, ErrRouteRevisionConflict) {
+			http.Error(w, routeRevisionConflictBody, http.StatusConflict)
+			return
+		}
+		if err != nil {
+			http.Error(w, "revision fence unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	} else {
+		res = state.ResetCooldowns(req.RevisionID, targets, req.ResetDrain)
+	}
 	if p.Logger != nil {
 		p.Logger.InfoContext(r.Context(), "model gateway route cooldown reset",
 			"tenant_id", req.TenantID,

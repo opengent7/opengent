@@ -28,12 +28,13 @@ import (
 // ModelRouteGroupService 管理模型网关路由组（M6 L 阶段 1，plan-model-gateway-plugins.md §5.2、§8）：可编辑的草稿（策略、
 // 有序成员、项目范围）与写时复制的发布——校验草稿后在同一事务内插入不可变版本并切换发布指针，并发发布按预期版本返回 409。
 type ModelRouteGroupService struct {
-	store         Store
-	audit         *audit.Recorder
-	clock         clock.Clock
-	instanceSync  CapabilitySyncer
-	healthClient  ModelRouteHealthClient
-	failedPlugins []string
+	store          Store
+	audit          *audit.Recorder
+	clock          clock.Clock
+	instanceSync   CapabilitySyncer
+	healthClient   ModelRouteHealthClient
+	prepareTimeout time.Duration
+	failedPlugins  []string
 }
 
 // NewModelRouteGroupService 创建 ModelRouteGroupService。

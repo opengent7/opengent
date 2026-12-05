@@ -393,6 +393,23 @@ func (q *Queries) GetModelRouteGroupForUpdate(ctx context.Context, arg GetModelR
 	return i, err
 }
 
+const getModelRouteGroupPublishedRevisionForShare = `-- name: GetModelRouteGroupPublishedRevisionForShare :one
+SELECT published_revision_id FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR SHARE
+`
+
+type GetModelRouteGroupPublishedRevisionForShareParams struct {
+	TenantID string
+	ID       string
+}
+
+// Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125）。
+func (q *Queries) GetModelRouteGroupPublishedRevisionForShare(ctx context.Context, arg GetModelRouteGroupPublishedRevisionForShareParams) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, getModelRouteGroupPublishedRevisionForShare, arg.TenantID, arg.ID)
+	var published_revision_id pgtype.Text
+	err := row.Scan(&published_revision_id)
+	return published_revision_id, err
+}
+
 const getModelRouteRevision = `-- name: GetModelRouteRevision :one
 SELECT id, tenant_id, route_group_id, revision_no, strategy_snapshot, members_snapshot, published_by, published_at, created_at, updated_at FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2 AND id = $3
 `

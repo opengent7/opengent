@@ -451,6 +451,8 @@ type Querier interface {
 	GetModelProviderWithKey(ctx context.Context, arg GetModelProviderWithKeyParams) (GetModelProviderWithKeyRow, error)
 	GetModelRouteGroup(ctx context.Context, arg GetModelRouteGroupParams) (ModelRouteGroup, error)
 	GetModelRouteGroupForUpdate(ctx context.Context, arg GetModelRouteGroupForUpdateParams) (ModelRouteGroup, error)
+	// Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125）。
+	GetModelRouteGroupPublishedRevisionForShare(ctx context.Context, arg GetModelRouteGroupPublishedRevisionForShareParams) (pgtype.Text, error)
 	GetModelRouteRevision(ctx context.Context, arg GetModelRouteRevisionParams) (ModelRouteRevision, error)
 	// 鉴权第二段（plan §5.3）：在定位到的租户作用域内重读 Key，以及校验所需的全部状态：租户状态与安全策略、项目状态、成员的账号
 	// 与租户成员关系、是否仍是项目成员；绑定实例时实例是否仍存在及其所有者、项目与状态。定位与本次读取之间被吊销或删除时
@@ -565,6 +567,8 @@ type Querier interface {
 	// 写入对象存储前登记摘要（第 251 项）：保留期内回收跳过；同时清除回收标记。调用方在同一事务中先取该摘要的咨询锁。
 	HoldAgentArtifactObject(ctx context.Context, arg HoldAgentArtifactObjectParams) error
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
+	// 租户或平台作用域内的幂等审计追加（用于固定 ULID 的断连补记去重；PostgreSQL 对 ON CONFLICT 会校验 SELECT RLS 策略，因此仅在已设定租户或平台作用域的事务内调用）。
+	InsertAuditLogIdempotent(ctx context.Context, arg InsertAuditLogIdempotentParams) error
 	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
 	// 日志分块只追加；重复上报（相同 seq）忽略。
 	InsertImageBuildLog(ctx context.Context, arg InsertImageBuildLogParams) (int64, error)

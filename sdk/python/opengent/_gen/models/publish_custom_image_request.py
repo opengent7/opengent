@@ -73,6 +73,9 @@ class PublishCustomImageRequest:
 
 
 
+        if d:
+            raise ValueError(f"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}")
+
         publish_custom_image_request = cls(
             revision=revision,
             rollout=rollout,

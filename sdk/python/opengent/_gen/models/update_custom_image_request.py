@@ -110,6 +110,9 @@ class UpdateCustomImageRequest:
 
 
 
+        if d:
+            raise ValueError(f"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}")
+
         update_custom_image_request = cls(
             name=name,
             description=description,

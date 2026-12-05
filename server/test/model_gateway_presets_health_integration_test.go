@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -299,8 +300,10 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("acctB should be healthy with gateway defaults (12/60): %v", bView)
 	}
 
-	// 4. 重置冷却参数校验、显式 JSON null / 未知字段 / 重复键 / 类型错误拒绝、空白筛选拒绝、版本前置校验（expected_revision_id）与越权防护。
+	// 4. 重置冷却参数校验、显式 JSON null / 未知字段 / 重复键 / 空白正文 / 类型错误 / 长度超限拒绝、空白筛选拒绝、版本前置校验与越权防护。
 	for _, rawBadBody := range []string{
+		`   `,
+		"\n\t",
 		`null`,
 		`[]`,
 		`{"member_id":null}`,
@@ -320,9 +323,13 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c.h.ServeHTTP(rec, badReq)
 		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("raw invalid body %s returned %d (%s), want 400", rawBadBody, rec.Code, rec.Body.String())
+			t.Fatalf("raw invalid body %q returned %d (%s), want 400", rawBadBody, rec.Code, rec.Body.String())
 		}
 	}
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"expected_revision_id": strings.Repeat("r", 65)}, bearer(w.adminA), hA),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"backend_model": strings.Repeat("m", 257)}, bearer(w.adminA), hA),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"account_id": acctA}, bearer(w.adminA), hA),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"member_id": "   "}, bearer(w.adminA), hA),
@@ -683,6 +690,156 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}
 	if heldAdvisory != 0 {
 		t.Fatalf("expected 0 leaked advisory locks after ResetCooldown, got %d", heldAdvisory)
+	}
+
+	// 5i. P1 终极护栏回归：即使控制面丢锁或滚动升级期间旧副本绕过 advisory lock 仅持行锁发布 R3，
+	// 并在 R3 上触发新 429 冷却，已在途的 R2 重置到达 Gateway 时仍被 FOR SHARE 版本护栏拒绝（409 CONFLICT），绝不误清 R3 冷却。
+	enteredFence := make(chan struct{})
+	releaseFence := make(chan struct{})
+	fencedSvc := service.NewModelRouteGroupService(db, audit.NewRecorder(clock.Real{}), clock.Real{}).
+		WithHealthClient(&pausingResetHealthClient{inner: realHealthClient, entered: enteredFence, release: releaseFence})
+	fencedDone := make(chan error, 1)
+	go func() {
+		rCtx := auth.WithIdentity(ctx, auth.Identity{UserID: adminUID})
+		rCtx = tenant.With(rCtx, tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
+		_, fErr := fencedSvc.ResetCooldown(rCtx, gid, service.ResetRouteCooldownInput{
+			ExpectedRevisionID: &r2RevID,
+			ProviderID:         &pMain,
+			AccountID:          &acctA,
+		})
+		fencedDone <- fErr
+	}()
+	<-enteredFence
+
+	// 模拟旧副本 / 控制面断连丢锁场景：不取 advisory lock，直接通过 FOR UPDATE 切换 published_revision_id 为 R3。
+	var r3RevID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		gRow, err := q.GetModelRouteGroupForUpdate(ctx, sqlc.GetModelRouteGroupForUpdateParams{TenantID: w.tenantA, ID: gid})
+		if err != nil {
+			return err
+		}
+		prevRev, err := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{TenantID: w.tenantA, RouteGroupID: gid, ID: r2RevID})
+		if err != nil {
+			return err
+		}
+		nextNo, err := q.NextModelRouteRevisionNo(ctx, sqlc.NextModelRouteRevisionNoParams{TenantID: w.tenantA, RouteGroupID: gid})
+		if err != nil {
+			return err
+		}
+		r3RevID = ids.New(ids.ModelRouteRevision)
+		if _, err := q.CreateModelRouteRevision(ctx, sqlc.CreateModelRouteRevisionParams{
+			ID: r3RevID, TenantID: w.tenantA, RouteGroupID: gid, RevisionNo: nextNo,
+			StrategySnapshot: prevRev.StrategySnapshot, MembersSnapshot: prevRev.MembersSnapshot,
+			PublishedBy: prevRev.PublishedBy, PublishedAt: prevRev.PublishedAt,
+		}); err != nil {
+			return err
+		}
+		_, err = q.PublishModelRouteGroup(ctx, sqlc.PublishModelRouteGroupParams{
+			TenantID: w.tenantA, ID: gid, ExpectedVersion: gRow.DraftVersion,
+			RevisionID:  pgtype.Text{String: r3RevID, Valid: true},
+			PublishedAt: prevRev.PublishedAt,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("simulate legacy publish R3: %v", err)
+	}
+
+	// 在 R3 上触发一次真实 429，使 acctA 进入冷却。
+	reqBodyR3 := `{"model":"claude-health","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"fresh-session-r3-fence-check"}]}`
+	mReqR3, _ := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/anthropic/v1/messages", strings.NewReader(reqBodyR3))
+	mReqR3.Header.Set("X-Api-Key", "og-ph-placeholder")
+	mRespR3, err := instClient.Do(mReqR3)
+	if err != nil {
+		t.Fatalf("r3 inference call failed: %v", err)
+	}
+	_, _ = io.ReadAll(mRespR3.Body)
+	_ = mRespR3.Body.Close()
+
+	// 放行已在途的 R2 重置：Gateway FOR SHARE 护栏必须返回 409 CONFLICT，且 R3 的 acctA 冷却完好无损。
+	close(releaseFence)
+	fencedErr := <-fencedDone
+	if fencedErr == nil || errs.From(fencedErr).Code != errs.CodeConflict {
+		t.Fatalf("in-flight R2 reset after R3 publish err = %v, want CONFLICT", fencedErr)
+	}
+	r3Health := c.do(http.MethodGet, "/model-route-groups/"+gid+"/health", nil, bearer(w.adminA), hA)
+	expect(t, r3Health, http.StatusOK, "")
+	var r3AcctA map[string]any
+	for _, rawAcct := range r3Health.body["members"].([]any)[0].(map[string]any)["accounts"].([]any) {
+		am := rawAcct.(map[string]any)
+		if am["account_id"] == acctA {
+			r3AcctA = am
+			break
+		}
+	}
+	if r3AcctA == nil || r3AcctA["status"] != "cooling" {
+		t.Fatalf("Gateway revision fence failed: R3 acctA cooldown was cleared: %v", r3AcctA)
+	}
+
+	// 5j. P2-3（审计固定 ID 幂等补记）与 P2-4（无请求截止时间时锁等待受服务时限约束返回 503 UNAVAILABLE）。
+	fixedAuditID := ids.New(ids.AuditLog)
+	rec := audit.NewRecorder(clock.Real{})
+	for range 2 {
+		if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA, UserID: adminUID}, func(q *sqlc.Queries) error {
+			aCtx := auth.WithIdentity(ctx, auth.Identity{UserID: adminUID})
+			aCtx = tenant.With(aCtx, tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
+			return rec.Record(aCtx, q, audit.Entry{
+				ID:           fixedAuditID,
+				Action:       "resetModelRouteGroupCooldown",
+				ResourceType: "model_route_group",
+				ResourceID:   gid,
+				Result:       audit.ResultSuccess,
+				Params:       map[string]any{"idempotent_test": true},
+			})
+		}); err != nil {
+			t.Fatalf("idempotent audit record failed: %v", err)
+		}
+	}
+	var dupCount int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE id = $1`, fixedAuditID).Scan(&dupCount)
+	}); err != nil {
+		t.Fatalf("count fixedAuditID: %v", err)
+	}
+	if dupCount != 1 {
+		t.Fatalf("idempotent audit insert created %d rows, want 1", dupCount)
+	}
+
+	// 外部连接占住路由组 advisory lock，验证无 caller deadline 的 ResetCooldown 在 prepareTimeout 后快速返回 503 UNAVAILABLE 且不泄漏锁。
+	lockHolder, err := db.Pool().Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire lock holder: %v", err)
+	}
+	lockKey := "opengent.model_route_group:" + w.tenantA + ":" + gid
+	if _, err := lockHolder.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1::text, 0))`, lockKey); err != nil {
+		lockHolder.Release()
+		t.Fatalf("take external advisory lock: %v", err)
+	}
+	boundedSvc := service.NewModelRouteGroupService(db, audit.NewRecorder(clock.Real{}), clock.Real{}).
+		WithHealthClient(realHealthClient).
+		WithResetPrepareTimeout(200 * time.Millisecond)
+	noDeadlineCtx := auth.WithIdentity(context.Background(), auth.Identity{UserID: adminUID})
+	noDeadlineCtx = tenant.With(noDeadlineCtx, tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
+	startWait := time.Now()
+	_, waitErr := boundedSvc.ResetCooldown(noDeadlineCtx, gid, service.ResetRouteCooldownInput{
+		ProviderID: &pMain,
+		AccountID:  &acctA,
+	})
+	elapsedWait := time.Since(startWait)
+	if _, err := lockHolder.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended($1::text, 0))`, lockKey); err != nil {
+		t.Fatalf("release external advisory lock: %v", err)
+	}
+	lockHolder.Release()
+	if waitErr == nil || errs.From(waitErr).Code != errs.CodeUnavailable {
+		t.Fatalf("stalled lock wait err = %v, want UNAVAILABLE", waitErr)
+	}
+	if elapsedWait > 3*time.Second {
+		t.Fatalf("prepareTimeout did not bound lock wait: took %v", elapsedWait)
+	}
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted`).Scan(&heldAdvisory); err != nil {
+		t.Fatalf("check pg_locks advisory after timeout: %v", err)
+	}
+	if heldAdvisory != 0 {
+		t.Fatalf("expected 0 leaked advisory locks after lock wait timeout, got %d", heldAdvisory)
 	}
 
 	// 6. 停止 Gateway：草稿与已发布组健康读接口均返回 gateway_reachable=false；含零账户组在内重置接口均返回 503 UNAVAILABLE。

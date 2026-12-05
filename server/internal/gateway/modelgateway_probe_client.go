@@ -171,6 +171,8 @@ func (c *ConnectionTestClient) postJSON(ctx context.Context, path string, in any
 	switch {
 	case resp.StatusCode == http.StatusNotFound && strings.TrimSpace(string(raw)) == connectionNotFoundBody:
 		return ErrModelConnectionNotFound
+	case resp.StatusCode == http.StatusConflict && strings.TrimSpace(string(raw)) == routeRevisionConflictBody:
+		return ErrRouteRevisionConflict
 	case resp.StatusCode != http.StatusOK:
 		return fmt.Errorf("%w: gateway status %d", ErrModelGatewayUnavailable, resp.StatusCode)
 	}
