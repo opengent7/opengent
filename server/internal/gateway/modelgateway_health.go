@@ -16,6 +16,9 @@ import (
 // ErrRouteRevisionConflict 表示 Gateway 在施加冷却清理的瞬间检测到目标路由组的已发布版本已变更、被清除或已删除（D-125）。
 var ErrRouteRevisionConflict = errors.New("route revision conflict")
 
+// ErrGatewayReplicaMismatch 表示同一次分片健康查询或分片冷却重置在不同批次落到了不同的 Gateway 副本（D-125）。
+var ErrGatewayReplicaMismatch = errors.New("gateway replica changed mid-operation")
+
 const routeRevisionConflictBody = "route revision conflict"
 
 // RouteRevisionFencer 在 Gateway 真正修改内存冷却状态的瞬间校验并持行级共享锁锁定目标路由组的当前已发布版本（D-125）。
@@ -28,8 +31,9 @@ type RouteRevisionFencer interface {
 const RouteHealthPath = "/internal/model-gateway/route-health"
 
 // RouteResetCooldownPath 是控制面手动清除路由组成员/账户冷却与沉底状态（`POST /model-route-groups/{route_group}:reset-cooldown`，
-// D-125）时调用的 Gateway 内部 mTLS 端点。只接受控制面平台证书。
-const RouteResetCooldownPath = "/internal/model-gateway/route-cooldown/reset"
+// D-125）时调用的带版本护栏的 Gateway 内部 mTLS 端点（v2 路径确保只命中支持 FOR SHARE 版本校验的 Gateway 副本，旧版副本直接 404 拒绝）。
+// 只接受控制面平台证书。
+const RouteResetCooldownPath = "/internal/model-gateway/v2/route-cooldown/reset"
 
 const (
 	// maxRouteHealthCandidates 限制单次健康查询或冷却重置请求的候选数上限，防止控制面误发超大请求。
@@ -93,9 +97,10 @@ type RouteHealthCandidateResult struct {
 
 // RouteHealthResponse 是 RouteHealthPath 的内部响应体。
 type RouteHealthResponse struct {
-	Candidates     []RouteHealthCandidateResult `json:"candidates"`
-	DrainActiveKey string                       `json:"drain_active_key,omitempty"`
-	CheckedAt      time.Time                    `json:"checked_at"`
+	GatewayInstanceID string                       `json:"gateway_instance_id,omitempty"`
+	Candidates        []RouteHealthCandidateResult `json:"candidates"`
+	DrainActiveKey    string                       `json:"drain_active_key,omitempty"`
+	CheckedAt         time.Time                    `json:"checked_at"`
 }
 
 // RouteResetCooldownTarget 指定要在 Gateway 内存中清理冷却的单个候选。
@@ -122,6 +127,7 @@ type RouteResetCooldownRequest struct {
 
 // RouteResetCooldownResponse 是 RouteResetCooldownPath 的内部响应体。
 type RouteResetCooldownResponse struct {
+	GatewayInstanceID string    `json:"gateway_instance_id,omitempty"`
 	ClearedCooldowns  int32     `json:"cleared_cooldowns"`
 	ClearedSunk       int32     `json:"cleared_sunk"`
 	ClearedSlowStarts int32     `json:"cleared_slow_starts"`
@@ -224,9 +230,10 @@ func (p *CredentialProxy) serveRouteHealth(w http.ResponseWriter, r *http.Reques
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(RouteHealthResponse{
-		Candidates:     out,
-		DrainActiveKey: state.DrainActiveKey(req.RevisionID),
-		CheckedAt:      p.now().UTC(),
+		GatewayInstanceID: g.instanceID(),
+		Candidates:        out,
+		DrainActiveKey:    state.DrainActiveKey(req.RevisionID),
+		CheckedAt:         p.now().UTC(),
 	})
 }
 
@@ -316,6 +323,7 @@ func (p *CredentialProxy) serveRouteResetCooldown(w http.ResponseWriter, r *http
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(RouteResetCooldownResponse{
+		GatewayInstanceID: g.instanceID(),
 		ClearedCooldowns:  int32(max(res.ClearedCooldowns, 0)),  //nolint:gosec // bounded by targets
 		ClearedSunk:       int32(max(res.ClearedSunk, 0)),       //nolint:gosec // bounded by targets
 		ClearedSlowStarts: int32(max(res.ClearedSlowStarts, 0)), //nolint:gosec // bounded by targets

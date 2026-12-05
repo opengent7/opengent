@@ -956,6 +956,16 @@ func (q *Queries) PublishModelRouteGroup(ctx context.Context, arg PublishModelRo
 	return i, err
 }
 
+const setLocalLockTimeout = `-- name: SetLocalLockTimeout :exec
+SELECT set_config('lock_timeout', $1::integer || 'ms', true)
+`
+
+// 在当前事务内设置事务级 PostgreSQL lock_timeout（0 表示恢复无限制），用于给写方的锁等待施加服务端时限（D-125）。
+func (q *Queries) SetLocalLockTimeout(ctx context.Context, timeoutMs int32) error {
+	_, err := q.db.Exec(ctx, setLocalLockTimeout, timeoutMs)
+	return err
+}
+
 const updateModelRouteGroupDraft = `-- name: UpdateModelRouteGroupDraft :one
 UPDATE model_route_groups
 SET name = coalesce($1, name),

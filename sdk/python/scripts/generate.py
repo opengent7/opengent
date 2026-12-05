@@ -81,7 +81,13 @@ def operations(spec: dict) -> list[dict]:
                 prev = methods.pop(name)
                 methods[prev["operationId"]] = prev
                 name = op["operationId"]
-            methods[name] = {"method": method, "path": path, "operationId": op["operationId"], "tag": tag}
+            methods[name] = {
+                "method": method,
+                "path": path,
+                "operationId": op["operationId"],
+                "tag": tag,
+                "requestBody": op.get("requestBody"),
+            }
     out = []
     for ns in sorted(namespaces):
         for name in sorted(namespaces[ns]):
@@ -222,6 +228,7 @@ def main() -> None:
         modname = "._gen.api." + f.parent.name + "." + f.stem
         modules[(m.method, norm_path(m.url))] = (modname, m)
 
+    schemas = (spec.get("components") or {}).get("schemas") or {}
     imports: dict[str, set[str]] = {}
     plain: set[str] = set()
     aliases: list[str] = []
@@ -248,6 +255,15 @@ def main() -> None:
                 for n in node.names:
                     if node.module != "httpx":
                         imports.setdefault(node.module or "", set()).add(n.name)
+        rb = op.get("requestBody")
+        optional_empty_body = False
+        if isinstance(rb, dict) and not rb.get("required", False):
+            rb_schema = (((rb.get("content") or {}).get("application/json") or {}).get("schema")) or {}
+            ref = rb_schema.get("$ref") if isinstance(rb_schema, dict) else None
+            if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+                target_schema = schemas.get(ref.rsplit("/", 1)[-1]) or {}
+                if isinstance(target_schema, dict) and not target_schema.get("required"):
+                    optional_empty_body = True
         fn = mod.funcs["sync_detailed"]
         params: list[str] = []
         call: list[str] = []
@@ -263,6 +279,11 @@ def main() -> None:
                 call.append(f"{a.arg}=self._c._tenant_value()")
                 continue
             ann = ast.unparse(a.annotation) if a.annotation else "Any"
+            if a.arg == "body" and d is None and optional_empty_body and ann not in ("Any", ""):
+                imports.setdefault("._gen.types", set()).update(("UNSET", "Unset"))
+                kwparams.append(f"body: Union[Unset, {ann}] = UNSET")
+                call.append(f"body={ann}() if isinstance(body, Unset) else body")
+                continue
             kwparams.append(f"{a.arg}: {ann}" + (f" = {ast.unparse(d)}" if d is not None else ""))
             call.append(f"{a.arg}={a.arg}")
         # 必填的关键字参数在前，带默认值的在后。

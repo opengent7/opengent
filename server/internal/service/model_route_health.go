@@ -564,8 +564,9 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 	chunks := splitByCountAndJSONBytes(queryCands, maxRouteHealthBatchSize, maxRouteHealthBatchBytes)
 	all := make([]gateway.RouteHealthCandidateResult, 0, len(queryCands))
 	var (
-		drainKey  string
-		checkedAt time.Time
+		drainKey        string
+		checkedAt       time.Time
+		firstInstanceID string
 	)
 	for i, chunk := range chunks {
 		gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
@@ -576,6 +577,16 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 		})
 		if gwErr != nil || len(gwResp.Candidates) != len(chunk) {
 			return nil, "", time.Time{}, 0, false
+		}
+		if gwResp.GatewayInstanceID != "" {
+			if firstInstanceID == "" {
+				firstInstanceID = gwResp.GatewayInstanceID
+			} else if gwResp.GatewayInstanceID != firstInstanceID {
+				slog.WarnContext(ctx, "route group health batch hit different gateway replica; refusing to splice mixed snapshots",
+					"tenant_id", tenantID, "revision_id", revisionID, "batch", i,
+					"first_gateway_instance_id", firstInstanceID, "gateway_instance_id", gwResp.GatewayInstanceID)
+				return nil, "", time.Time{}, 0, false
+			}
 		}
 		if i == 0 {
 			drainKey = gwResp.DrainActiveKey
@@ -1086,7 +1097,10 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 			ResetDrain:    resetDrain,
 		})
 	}
-	var total gateway.RouteResetCooldownResponse
+	var (
+		total           gateway.RouteResetCooldownResponse
+		firstInstanceID string
+	)
 	chunks := splitByCountAndJSONBytes(targets, maxRouteHealthBatchSize, maxRouteHealthBatchBytes)
 	for i, chunk := range chunks {
 		resp, err := s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
@@ -1107,6 +1121,14 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 		total.DrainReset = total.DrainReset || resp.DrainReset
 		if !resp.ResetAt.IsZero() {
 			total.ResetAt = resp.ResetAt
+		}
+		if resp.GatewayInstanceID != "" {
+			if firstInstanceID == "" {
+				firstInstanceID = resp.GatewayInstanceID
+			} else if resp.GatewayInstanceID != firstInstanceID {
+				return total, fmt.Errorf("%w: batch 0 hit %s, batch %d hit %s",
+					gateway.ErrGatewayReplicaMismatch, firstInstanceID, i, resp.GatewayInstanceID)
+			}
 		}
 	}
 	return total, nil

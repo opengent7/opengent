@@ -1338,6 +1338,8 @@ type Querier interface {
 	// 首次 v2 快照时保存实例的快照密钥（被封装）；已有密钥时保持不变，返回当前密钥。
 	SetInstanceSnapshotKey(ctx context.Context, arg SetInstanceSnapshotKeyParams) ([]byte, error)
 	SetInstanceTunnelCertSerial(ctx context.Context, arg SetInstanceTunnelCertSerialParams) error
+	// 在当前事务内设置事务级 PostgreSQL lock_timeout（0 表示恢复无限制），用于给写方的锁等待施加服务端时限（D-125）。
+	SetLocalLockTimeout(ctx context.Context, timeoutMs int32) error
 	// 三级配额的管理（M1b 任务 G3）。
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)

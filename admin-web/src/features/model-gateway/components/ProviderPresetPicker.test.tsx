@@ -439,4 +439,39 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       }),
     });
   });
+
+  it("clears preset auto-selected models when switching to a manual URL while preserving manually added models (P2-3)", async () => {
+    const user = userEvent.setup();
+    const { create } = setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    // Select Volcengine Ark Coding Plan (auto-populates Coding Plan recommended models with defaultSelected=true)
+    await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
+    expect(screen.getByText("ark-code-latest")).toBeInTheDocument();
+
+    // Explicitly add a manual model before changing the endpoint URL
+    const manualModelInput = screen.getByPlaceholderText("添加模型 ID...");
+    await user.type(manualModelInput, "my-explicit-model{Enter}");
+    expect(screen.getByText("my-explicit-model")).toBeInTheDocument();
+
+    // Manually replace Base URL with another provider -> Volcengine preset models must be cleared, manual model kept
+    const baseUrlInput = screen.getByLabelText("Base URL");
+    await user.clear(baseUrlInput);
+    await user.type(baseUrlInput, "https://api.other-vendor.example/v1");
+    expect(screen.queryByText("ark-code-latest")).not.toBeInTheDocument();
+    expect(screen.queryByText("doubao-seed-2.1-pro")).not.toBeInTheDocument();
+    expect(screen.getByText("my-explicit-model")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        models: [
+          expect.objectContaining({
+            backend_model: "my-explicit-model",
+          }),
+        ],
+      }),
+    });
+  });
 });

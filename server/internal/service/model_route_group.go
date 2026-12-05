@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -130,11 +131,65 @@ func routeGroupLockKey(tenantID, id string) string {
 	return "opengent.model_route_group:" + tenantID + ":" + id
 }
 
+func isLockNotAvailable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "55P03"
+}
+
+func (s *ModelRouteGroupService) lockTimeoutMS(ctx context.Context) int32 {
+	d := s.resetPrepareTimeout()
+	if deadline, ok := ctx.Deadline(); ok {
+		if rem := time.Until(deadline); rem < d {
+			d = rem
+		}
+	}
+	ms := max(d.Milliseconds(), 1)
+	if ms > 50 {
+		ms -= 10
+	}
+	if ms > 300_000 {
+		ms = 300_000
+	}
+	return int32(ms) //nolint:gosec // bounded to [1, 300000]
+}
+
+// loadRouteGroupForUpdate 在事务内施加有界事务级 lock_timeout，按固定锁序先取 advisory lock 再取 FOR UPDATE 行锁，
+// 取锁完成后立即恢复 lock_timeout=0，锁等待超时（55P03）映射为 503 UNAVAILABLE（D-125）。
+func (s *ModelRouteGroupService) loadRouteGroupForUpdate(ctx context.Context, q *sqlc.Queries, tenantID, id string) (sqlc.ModelRouteGroup, error) {
+	var g sqlc.ModelRouteGroup
+	if err := q.SetLocalLockTimeout(ctx, s.lockTimeoutMS(ctx)); err != nil {
+		return g, err
+	}
+	if err := q.LockModelRouteGroup(ctx, sqlc.LockModelRouteGroupParams{TenantID: tenantID, ID: id}); err != nil {
+		if isLockNotAvailable(err) {
+			return g, errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err)
+		}
+		return g, err
+	}
+	g, err := q.GetModelRouteGroupForUpdate(ctx, sqlc.GetModelRouteGroupForUpdateParams{TenantID: tenantID, ID: id})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return g, errs.NotFound("model route group")
+		}
+		if isLockNotAvailable(err) {
+			return g, errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err)
+		}
+		return g, err
+	}
+	if err := q.SetLocalLockTimeout(ctx, 0); err != nil {
+		return g, err
+	}
+	return g, nil
+}
+
 func loadRouteGroup(ctx context.Context, q *sqlc.Queries, tenantID, id string, forUpdate bool) (sqlc.ModelRouteGroup, error) {
 	var g sqlc.ModelRouteGroup
 	var err error
 	if forUpdate {
 		if err = q.LockModelRouteGroup(ctx, sqlc.LockModelRouteGroupParams{TenantID: tenantID, ID: id}); err != nil {
+			if isLockNotAvailable(err) {
+				return g, errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err)
+			}
 			return g, err
 		}
 		g, err = q.GetModelRouteGroupForUpdate(ctx, sqlc.GetModelRouteGroupForUpdateParams{TenantID: tenantID, ID: id})
@@ -143,6 +198,9 @@ func loadRouteGroup(ctx context.Context, q *sqlc.Queries, tenantID, id string, f
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return g, errs.NotFound("model route group")
+	}
+	if isLockNotAvailable(err) {
+		return g, errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err)
 	}
 	return g, err
 }
@@ -493,7 +551,7 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 	}
 	var out *RouteGroup
 	err = s.changeConditional(ctx, func(q *sqlc.Queries, tenantID, userID string) (bool, error) {
-		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
+		cur, err := s.loadRouteGroupForUpdate(ctx, q, tenantID, id)
 		if err != nil {
 			return false, err
 		}
@@ -725,7 +783,7 @@ func versionConflict(current int64) error {
 // Delete 删除路由组及其版本；已发布的路由组要先停用。
 func (s *ModelRouteGroupService) Delete(ctx context.Context, id string) error {
 	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
+		cur, err := s.loadRouteGroupForUpdate(ctx, q, tenantID, id)
 		if err != nil {
 			return err
 		}
@@ -748,7 +806,7 @@ func (s *ModelRouteGroupService) Publish(ctx context.Context, id string, expecte
 	var out *RouteGroup
 	var rev *RouteRevision
 	err := s.changeConditional(ctx, func(q *sqlc.Queries, tenantID, userID string) (bool, error) {
-		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
+		cur, err := s.loadRouteGroupForUpdate(ctx, q, tenantID, id)
 		if err != nil {
 			return false, err
 		}

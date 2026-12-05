@@ -804,7 +804,8 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("idempotent audit insert created %d rows, want 1", dupCount)
 	}
 
-	// 外部连接占住路由组 advisory lock，验证无 caller deadline 的 ResetCooldown 在 prepareTimeout 后快速返回 503 UNAVAILABLE 且不泄漏锁。
+	// 外部连接占住路由组 advisory lock，验证无 caller deadline 的 ResetCooldown 与 Publish/Update/Delete
+	// 均在服务时限后快速返回 503 UNAVAILABLE，且在外部锁仍持有期间 pg_locks 中已无等待队列残留（NOT granted == 0）。
 	lockHolder, err := db.Pool().Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire lock holder: %v", err)
@@ -819,22 +820,60 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		WithResetPrepareTimeout(200 * time.Millisecond)
 	noDeadlineCtx := auth.WithIdentity(context.Background(), auth.Identity{UserID: adminUID})
 	noDeadlineCtx = tenant.With(noDeadlineCtx, tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
+
+	assertNoWaitingAdvisoryLocks := func(op string) {
+		t.Helper()
+		var waiting int64
+		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&waiting); err != nil {
+			t.Fatalf("check waiting advisory locks after %s: %v", op, err)
+		}
+		if waiting != 0 {
+			t.Fatalf("expected 0 waiting (NOT granted) advisory locks after %s timeout while holder still holds lock, got %d", op, waiting)
+		}
+	}
+
 	startWait := time.Now()
 	_, waitErr := boundedSvc.ResetCooldown(noDeadlineCtx, gid, service.ResetRouteCooldownInput{
 		ProviderID: &pMain,
 		AccountID:  &acctA,
 	})
 	elapsedWait := time.Since(startWait)
+	if waitErr == nil || errs.From(waitErr).Code != errs.CodeUnavailable {
+		t.Fatalf("stalled ResetCooldown err = %v, want UNAVAILABLE", waitErr)
+	}
+	if elapsedWait > 3*time.Second {
+		t.Fatalf("prepareTimeout did not bound ResetCooldown wait: took %v", elapsedWait)
+	}
+	assertNoWaitingAdvisoryLocks("ResetCooldown")
+
+	// Publish、Update、Delete 同样走事务级 lock_timeout，竞争锁超时必须返回 503 UNAVAILABLE 且退出锁等待队列。
+	newName := "Contended Name"
+	for _, tc := range []struct {
+		name string
+		fn   func() error
+	}{
+		{"Publish", func() error { _, _, e := boundedSvc.Publish(noDeadlineCtx, gid, 1); return e }},
+		{"Update", func() error {
+			_, e := boundedSvc.Update(noDeadlineCtx, gid, service.RouteGroupInput{Name: &newName})
+			return e
+		}},
+		{"Delete", func() error { return boundedSvc.Delete(noDeadlineCtx, gid) }},
+	} {
+		t0 := time.Now()
+		opErr := tc.fn()
+		if opErr == nil || errs.From(opErr).Code != errs.CodeUnavailable {
+			t.Fatalf("stalled %s err = %v, want UNAVAILABLE", tc.name, opErr)
+		}
+		if dt := time.Since(t0); dt > 3*time.Second {
+			t.Fatalf("lock_timeout did not bound %s wait: took %v", tc.name, dt)
+		}
+		assertNoWaitingAdvisoryLocks(tc.name)
+	}
+
 	if _, err := lockHolder.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended($1::text, 0))`, lockKey); err != nil {
 		t.Fatalf("release external advisory lock: %v", err)
 	}
 	lockHolder.Release()
-	if waitErr == nil || errs.From(waitErr).Code != errs.CodeUnavailable {
-		t.Fatalf("stalled lock wait err = %v, want UNAVAILABLE", waitErr)
-	}
-	if elapsedWait > 3*time.Second {
-		t.Fatalf("prepareTimeout did not bound lock wait: took %v", elapsedWait)
-	}
 	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted`).Scan(&heldAdvisory); err != nil {
 		t.Fatalf("check pg_locks advisory after timeout: %v", err)
 	}

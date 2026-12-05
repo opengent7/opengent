@@ -476,6 +476,27 @@ function NativeProviderEditor({
     }
   };
 
+  const clearPresetDraftModels = () => {
+    if (presetModels.length === 0) return;
+    const manualIds = new Set(manualModels.map((m) => m.id));
+    const prevPresetIds = new Set(presetModels.map((m) => m.id));
+    setPresetModels([]);
+    setSelectedOverrides((prev) => {
+      const next = { ...prev };
+      for (const id of prevPresetIds) {
+        if (!manualIds.has(id)) delete next[id];
+      }
+      return next;
+    });
+    setProtocolOverrides((prev) => {
+      const next = { ...prev };
+      for (const id of prevPresetIds) {
+        if (!manualIds.has(id)) delete next[id];
+      }
+      return next;
+    });
+  };
+
   const setProtocolUrl = (proto: Protocol, val: string) => {
     invalidateAsyncProbes();
     setUrlsTouched(true);
@@ -484,6 +505,7 @@ function NativeProviderEditor({
       setSelectedPresetId(null);
       setSelectedRegionId(null);
       setPresetUpstreamProvider(undefined);
+      clearPresetDraftModels();
     }
     const nextUrls: DraftUrls = {
       chat: proto === "chat" ? val : chatBaseUrl,
@@ -547,14 +569,19 @@ function NativeProviderEditor({
 
     const prevPresetIds = new Set(presetModels.map((m) => m.id));
     if (prevPresetIds.size > 0) {
+      const manualIds = new Set(manualModels.map((m) => m.id));
       setSelectedOverrides((prev) => {
         const next = { ...prev };
-        for (const id of prevPresetIds) delete next[id];
+        for (const id of prevPresetIds) {
+          if (!manualIds.has(id)) delete next[id];
+        }
         return next;
       });
       setProtocolOverrides((prev) => {
         const next = { ...prev };
-        for (const id of prevPresetIds) delete next[id];
+        for (const id of prevPresetIds) {
+          if (!manualIds.has(id)) delete next[id];
+        }
         return next;
       });
     }
@@ -597,6 +624,7 @@ function NativeProviderEditor({
     setSelectedPresetId(null);
     setSelectedRegionId(null);
     setPresetUpstreamProvider(undefined);
+    clearPresetDraftModels();
   };
 
   const setActiveBaseUrl = (val: string) => setProtocolUrl(baseApi, val);
@@ -2589,6 +2617,7 @@ function NativeProviderEditor({
                               setSelectedPresetId(null);
                               setSelectedRegionId(null);
                               setPresetUpstreamProvider(undefined);
+                              clearPresetDraftModels();
                             }
                             reconcileDraftKeysForUrls(
                               {

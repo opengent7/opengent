@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -224,5 +226,72 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 	}
 	if _, err := realSvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "usr_1", "aud_1", targets, true); err != nil {
 		t.Fatalf("real Gateway mTLS multibyte reset failed: %v", err)
+	}
+}
+
+type replicaDriftHealthClient struct {
+	healthCall int
+	resetCall  int
+}
+
+func (f *replicaDriftHealthClient) RouteGroupHealth(_ context.Context, req gateway.RouteHealthRequest) (gateway.RouteHealthResponse, error) {
+	f.healthCall++
+	id := "gw-pod-a"
+	if f.healthCall > 1 {
+		id = "gw-pod-b"
+	}
+	return gateway.RouteHealthResponse{
+		GatewayInstanceID: id,
+		Candidates:        make([]gateway.RouteHealthCandidateResult, len(req.Candidates)),
+		CheckedAt:         time.Now().UTC(),
+	}, nil
+}
+
+func (f *replicaDriftHealthClient) ResetRouteGroupCooldown(_ context.Context, _ gateway.RouteResetCooldownRequest) (gateway.RouteResetCooldownResponse, error) {
+	f.resetCall++
+	id := "gw-pod-a"
+	if f.resetCall > 1 {
+		id = "gw-pod-b"
+	}
+	return gateway.RouteResetCooldownResponse{
+		GatewayInstanceID: id,
+		ClearedCooldowns:  1,
+		ResetAt:           time.Now().UTC(),
+	}, nil
+}
+
+func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
+	longModel := strings.Repeat("模", 256)
+	const total = 2000
+	cands := make([]gateway.RouteHealthCandidateQuery, total)
+	targets := make([]gateway.RouteResetCooldownTarget, total)
+	for i := range total {
+		pid := fmt.Sprintf("mgw_%02d", i/100)
+		aid := fmt.Sprintf("mga_%04d", i)
+		cands[i] = gateway.RouteHealthCandidateQuery{
+			SnapshotIndex: i / 100, Usable: true, ProviderID: pid, AccountID: aid, BackendModel: longModel, Protocol: "chat",
+		}
+		targets[i] = gateway.RouteResetCooldownTarget{
+			ProviderID: pid, AccountID: aid, BackendModel: longModel, Protocol: "chat",
+		}
+	}
+
+	s := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
+		WithHealthClient(&replicaDriftHealthClient{})
+
+	_, _, _, _, ok := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "order", cands)
+	if ok {
+		t.Fatal("fetchHealthSnapshots must refuse to splice snapshots from different Gateway replicas")
+	}
+
+	res, err := s.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "usr_1", "aud_1", targets, true)
+	if !errors.Is(err, gateway.ErrGatewayReplicaMismatch) {
+		t.Fatalf("dispatchResetCooldown err = %v, want ErrGatewayReplicaMismatch", err)
+	}
+	if res.ClearedCooldowns != 2 {
+		t.Fatalf("dispatchResetCooldown must preserve partial cleared count across mismatched batches, got %+v", res)
+	}
+	if !isOutcomeUnknownGatewayErr(err) {
+		t.Fatal("replica mismatch must be recorded with outcome_unknown=true")
 	}
 }

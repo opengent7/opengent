@@ -1840,7 +1840,7 @@ class AgentPluginsResource:
         plugin: str,
         version: str,
         *,
-        body: ApproveAgentPluginVersionRequest,
+        body: Union[Unset, ApproveAgentPluginVersionRequest] = UNSET,
         idempotency_key: Union[Unset, str] = UNSET,
     ) -> AgentPlugin:
         """approveAgentPluginVersion（POST /agent-plugins/{plugin}/versions/{version}:approve）。"""
@@ -1849,7 +1849,7 @@ class AgentPluginsResource:
                 plugin,
                 version,
                 client=self._c._raw,
-                body=body,
+                body=ApproveAgentPluginVersionRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -1956,11 +1956,22 @@ class AgentsResource:
         return _ok(_deprecate_agent_version_sync(agent, version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def fetch_artifacts(
-        self, agent: str, version: str, *, body: FetchAgentArtifactsRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        agent: str,
+        version: str,
+        *,
+        body: Union[Unset, FetchAgentArtifactsRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> AgentVersion:
         """fetchAgentArtifacts（POST /agents/{agent}/versions/{version}:fetch）。"""
         return _ok(
-            _fetch_agent_artifacts_sync(agent, version, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+            _fetch_agent_artifacts_sync(
+                agent,
+                version,
+                client=self._c._raw,
+                body=FetchAgentArtifactsRequest() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
         )  # type: ignore[return-value]
 
     def get(self, agent: str) -> AgentDefinition:
@@ -2129,13 +2140,29 @@ class AuthResource:
         """login（POST /auth/login）。"""
         return _ok(_login_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
 
-    def logout(self, *, body: RefreshRequest, field_host_og_refresh: Union[Unset, str] = UNSET) -> None:
+    def logout(
+        self, *, body: Union[Unset, RefreshRequest] = UNSET, field_host_og_refresh: Union[Unset, str] = UNSET
+    ) -> None:
         """logout（POST /auth/logout）。"""
-        return _ok(_logout_sync(client=self._c._raw, body=body, field_host_og_refresh=field_host_og_refresh))  # type: ignore[return-value]
+        return _ok(
+            _logout_sync(
+                client=self._c._raw,
+                body=RefreshRequest() if isinstance(body, Unset) else body,
+                field_host_og_refresh=field_host_og_refresh,
+            )
+        )  # type: ignore[return-value]
 
-    def refresh_token(self, *, body: RefreshRequest, field_host_og_refresh: Union[Unset, str] = UNSET) -> TokenResponse:
+    def refresh_token(
+        self, *, body: Union[Unset, RefreshRequest] = UNSET, field_host_og_refresh: Union[Unset, str] = UNSET
+    ) -> TokenResponse:
         """refreshToken（POST /auth/refresh）。"""
-        return _ok(_refresh_token_sync(client=self._c._raw, body=body, field_host_og_refresh=field_host_og_refresh))  # type: ignore[return-value]
+        return _ok(
+            _refresh_token_sync(
+                client=self._c._raw,
+                body=RefreshRequest() if isinstance(body, Unset) else body,
+                field_host_og_refresh=field_host_og_refresh,
+            )
+        )  # type: ignore[return-value]
 
     def signup(self, *, body: SignupRequest) -> None:
         """signup（POST /auth/signup）。"""
@@ -2333,14 +2360,18 @@ class CustomImagesResource:
         )  # type: ignore[return-value]
 
     def build(
-        self, custom_image: str, *, body: BuildCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        custom_image: str,
+        *,
+        body: Union[Unset, BuildCustomImageRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> CustomImageBuild:
         """buildCustomImage（POST /custom-images/{custom_image}:build）。"""
         return _ok(
             _build_custom_image_sync(
                 custom_image,
                 client=self._c._raw,
-                body=body,
+                body=BuildCustomImageRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -2680,14 +2711,18 @@ class EgressResource:
         self._c = c
 
     def approve_rule_request(
-        self, egress_request: str, *, body: EgressRuleApproval, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        egress_request: str,
+        *,
+        body: Union[Unset, EgressRuleApproval] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> EgressRuleRequest:
         """approveEgressRuleRequest（POST /egress-rule-requests/{egress_request}:approve）。"""
         return _ok(
             _approve_egress_rule_request_sync(
                 egress_request,
                 client=self._c._raw,
-                body=body,
+                body=EgressRuleApproval() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -2912,11 +2947,16 @@ class InstancesResource:
             _create_gateway_ticket_sync(instance, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
         )  # type: ignore[return-value]
 
-    def create_mcp_connection(self, instance: str, *, body: CreateMcpConnectionRequest) -> McpConnection:
+    def create_mcp_connection(
+        self, instance: str, *, body: Union[Unset, CreateMcpConnectionRequest] = UNSET
+    ) -> McpConnection:
         """createMcpConnection（POST /instances/{instance}:mcp-connection）。"""
         return _ok(
             _create_mcp_connection_sync(
-                instance, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+                instance,
+                client=self._c._raw,
+                body=CreateMcpConnectionRequest() if isinstance(body, Unset) else body,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -3073,14 +3113,18 @@ class InstancesResource:
         )  # type: ignore[return-value]
 
     def rebuild(
-        self, instance: str, *, body: RebuildInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, RebuildInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> InstanceOperation:
         """rebuildInstance（POST /instances/{instance}:rebuild）。"""
         return _ok(
             _rebuild_instance_sync(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=RebuildInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -3098,14 +3142,18 @@ class InstancesResource:
         )  # type: ignore[return-value]
 
     def restore(
-        self, instance: str, *, body: RestoreInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, RestoreInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> InstanceOperation:
         """restoreInstance（POST /instances/{instance}:restore）。"""
         return _ok(
             _restore_instance_sync(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=RestoreInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -3233,14 +3281,18 @@ class InstancesResource:
         )  # type: ignore[return-value]
 
     def upgrade(
-        self, instance: str, *, body: UpgradeInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, UpgradeInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> UpgradeInstanceResponse:
         """upgradeInstance（POST /instances/{instance}:upgrade）。"""
         return _ok(
             _upgrade_instance_sync(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=UpgradeInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -3993,14 +4045,18 @@ class ModelGatewayResource:
         )  # type: ignore[return-value]
 
     def sync_provider_backend_costs(
-        self, provider: str, *, body: SyncBackendCostsRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        provider: str,
+        *,
+        body: Union[Unset, SyncBackendCostsRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> ModelGatewayBackendCostSync:
         """syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。"""
         return _ok(
             _sync_model_gateway_provider_backend_costs_sync(
                 provider,
                 client=self._c._raw,
-                body=body,
+                body=SyncBackendCostsRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -4321,14 +4377,18 @@ class ModelRouteGroupsResource:
         )  # type: ignore[return-value]
 
     def reset_cooldown(
-        self, route_group: str, *, body: ResetModelRouteGroupCooldownRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        route_group: str,
+        *,
+        body: Union[Unset, ResetModelRouteGroupCooldownRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> ResetModelRouteGroupCooldownResponse:
         """resetModelRouteGroupCooldown（POST /model-route-groups/{route_group}:reset-cooldown）。"""
         return _ok(
             _reset_model_route_group_cooldown_sync(
                 route_group,
                 client=self._c._raw,
-                body=body,
+                body=ResetModelRouteGroupCooldownRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -4418,10 +4478,17 @@ class ModelVirtualKeysResource:
             )
         )  # type: ignore[return-value]
 
-    def rotate_my_model_key(self, key: str, *, body: RotateModelVirtualKeyRequest) -> CreatedModelVirtualKey:
+    def rotate_my_model_key(
+        self, key: str, *, body: Union[Unset, RotateModelVirtualKeyRequest] = UNSET
+    ) -> CreatedModelVirtualKey:
         """rotateMyModelKey（POST /me/model-keys/{key}:rotate）。"""
         return _ok(
-            _rotate_my_model_key_sync(key, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value())
+            _rotate_my_model_key_sync(
+                key,
+                client=self._c._raw,
+                body=RotateModelVirtualKeyRequest() if isinstance(body, Unset) else body,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
         )  # type: ignore[return-value]
 
 
@@ -4991,11 +5058,20 @@ class RuntimesResource:
         return _ok(_resume_runtime_rollout_sync(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def set_default(
-        self, runtime_version: str, *, body: RuntimeVerificationOverride, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        runtime_version: str,
+        *,
+        body: Union[Unset, RuntimeVerificationOverride] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> RuntimeVersion:
         """setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。"""
         return _ok(
-            _set_default_runtime_sync(runtime_version, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+            _set_default_runtime_sync(
+                runtime_version,
+                client=self._c._raw,
+                body=RuntimeVerificationOverride() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
         )  # type: ignore[return-value]
 
     def verify(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVerification:
@@ -5560,9 +5636,18 @@ class TenantsResource:
         """restoreTenant（POST /tenants/{tenant}:restore）。"""
         return _ok(_restore_tenant_sync(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
-    def resume(self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
+    def resume(
+        self, tenant: str, *, body: Union[Unset, TenantStatusChange] = UNSET, idempotency_key: Union[Unset, str] = UNSET
+    ) -> Tenant:
         """resumeTenant（POST /tenants/{tenant}:resume）。"""
-        return _ok(_resume_tenant_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(
+            _resume_tenant_sync(
+                tenant,
+                client=self._c._raw,
+                body=TenantStatusChange() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
 
     def set_image_policy(
         self, tenant: str, *, body: TenantImagePolicy, idempotency_key: Union[Unset, str] = UNSET
@@ -5586,9 +5671,18 @@ class TenantsResource:
             _set_tenant_security_policy_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
-    def suspend(self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
+    def suspend(
+        self, tenant: str, *, body: Union[Unset, TenantStatusChange] = UNSET, idempotency_key: Union[Unset, str] = UNSET
+    ) -> Tenant:
         """suspendTenant（POST /tenants/{tenant}:suspend）。"""
-        return _ok(_suspend_tenant_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(
+            _suspend_tenant_sync(
+                tenant,
+                client=self._c._raw,
+                body=TenantStatusChange() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
 
     def test_sso(self, tenant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> SSOTestResult:
         """testTenantSSO（POST /tenants/{tenant}/sso:test）。"""
@@ -5717,7 +5811,7 @@ class AsyncAgentPluginsResource:
         plugin: str,
         version: str,
         *,
-        body: ApproveAgentPluginVersionRequest,
+        body: Union[Unset, ApproveAgentPluginVersionRequest] = UNSET,
         idempotency_key: Union[Unset, str] = UNSET,
     ) -> AgentPlugin:
         """approveAgentPluginVersion（POST /agent-plugins/{plugin}/versions/{version}:approve）。"""
@@ -5726,7 +5820,7 @@ class AsyncAgentPluginsResource:
                 plugin,
                 version,
                 client=self._c._raw,
-                body=body,
+                body=ApproveAgentPluginVersionRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -5845,12 +5939,21 @@ class AsyncAgentsResource:
         )  # type: ignore[return-value]
 
     async def fetch_artifacts(
-        self, agent: str, version: str, *, body: FetchAgentArtifactsRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        agent: str,
+        version: str,
+        *,
+        body: Union[Unset, FetchAgentArtifactsRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> AgentVersion:
         """fetchAgentArtifacts（POST /agents/{agent}/versions/{version}:fetch）。"""
         return _ok(
             await _fetch_agent_artifacts_async(
-                agent, version, client=self._c._raw, body=body, idempotency_key=idempotency_key
+                agent,
+                version,
+                client=self._c._raw,
+                body=FetchAgentArtifactsRequest() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
             )
         )  # type: ignore[return-value]
 
@@ -6028,16 +6131,28 @@ class AsyncAuthResource:
         """login（POST /auth/login）。"""
         return _ok(await _login_async(client=self._c._raw, body=body))  # type: ignore[return-value]
 
-    async def logout(self, *, body: RefreshRequest, field_host_og_refresh: Union[Unset, str] = UNSET) -> None:
+    async def logout(
+        self, *, body: Union[Unset, RefreshRequest] = UNSET, field_host_og_refresh: Union[Unset, str] = UNSET
+    ) -> None:
         """logout（POST /auth/logout）。"""
-        return _ok(await _logout_async(client=self._c._raw, body=body, field_host_og_refresh=field_host_og_refresh))  # type: ignore[return-value]
+        return _ok(
+            await _logout_async(
+                client=self._c._raw,
+                body=RefreshRequest() if isinstance(body, Unset) else body,
+                field_host_og_refresh=field_host_og_refresh,
+            )
+        )  # type: ignore[return-value]
 
     async def refresh_token(
-        self, *, body: RefreshRequest, field_host_og_refresh: Union[Unset, str] = UNSET
+        self, *, body: Union[Unset, RefreshRequest] = UNSET, field_host_og_refresh: Union[Unset, str] = UNSET
     ) -> TokenResponse:
         """refreshToken（POST /auth/refresh）。"""
         return _ok(
-            await _refresh_token_async(client=self._c._raw, body=body, field_host_og_refresh=field_host_og_refresh)
+            await _refresh_token_async(
+                client=self._c._raw,
+                body=RefreshRequest() if isinstance(body, Unset) else body,
+                field_host_og_refresh=field_host_og_refresh,
+            )
         )  # type: ignore[return-value]
 
     async def signup(self, *, body: SignupRequest) -> None:
@@ -6246,14 +6361,18 @@ class AsyncCustomImagesResource:
         )  # type: ignore[return-value]
 
     async def build(
-        self, custom_image: str, *, body: BuildCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        custom_image: str,
+        *,
+        body: Union[Unset, BuildCustomImageRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> CustomImageBuild:
         """buildCustomImage（POST /custom-images/{custom_image}:build）。"""
         return _ok(
             await _build_custom_image_async(
                 custom_image,
                 client=self._c._raw,
-                body=body,
+                body=BuildCustomImageRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -6597,14 +6716,18 @@ class AsyncEgressResource:
         self._c = c
 
     async def approve_rule_request(
-        self, egress_request: str, *, body: EgressRuleApproval, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        egress_request: str,
+        *,
+        body: Union[Unset, EgressRuleApproval] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> EgressRuleRequest:
         """approveEgressRuleRequest（POST /egress-rule-requests/{egress_request}:approve）。"""
         return _ok(
             await _approve_egress_rule_request_async(
                 egress_request,
                 client=self._c._raw,
-                body=body,
+                body=EgressRuleApproval() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -6835,11 +6958,16 @@ class AsyncInstancesResource:
             )
         )  # type: ignore[return-value]
 
-    async def create_mcp_connection(self, instance: str, *, body: CreateMcpConnectionRequest) -> McpConnection:
+    async def create_mcp_connection(
+        self, instance: str, *, body: Union[Unset, CreateMcpConnectionRequest] = UNSET
+    ) -> McpConnection:
         """createMcpConnection（POST /instances/{instance}:mcp-connection）。"""
         return _ok(
             await _create_mcp_connection_async(
-                instance, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+                instance,
+                client=self._c._raw,
+                body=CreateMcpConnectionRequest() if isinstance(body, Unset) else body,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -7002,14 +7130,18 @@ class AsyncInstancesResource:
         )  # type: ignore[return-value]
 
     async def rebuild(
-        self, instance: str, *, body: RebuildInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, RebuildInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> InstanceOperation:
         """rebuildInstance（POST /instances/{instance}:rebuild）。"""
         return _ok(
             await _rebuild_instance_async(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=RebuildInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -7027,14 +7159,18 @@ class AsyncInstancesResource:
         )  # type: ignore[return-value]
 
     async def restore(
-        self, instance: str, *, body: RestoreInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, RestoreInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> InstanceOperation:
         """restoreInstance（POST /instances/{instance}:restore）。"""
         return _ok(
             await _restore_instance_async(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=RestoreInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -7162,14 +7298,18 @@ class AsyncInstancesResource:
         )  # type: ignore[return-value]
 
     async def upgrade(
-        self, instance: str, *, body: UpgradeInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, UpgradeInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> UpgradeInstanceResponse:
         """upgradeInstance（POST /instances/{instance}:upgrade）。"""
         return _ok(
             await _upgrade_instance_async(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=UpgradeInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -7954,14 +8094,18 @@ class AsyncModelGatewayResource:
         )  # type: ignore[return-value]
 
     async def sync_provider_backend_costs(
-        self, provider: str, *, body: SyncBackendCostsRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        provider: str,
+        *,
+        body: Union[Unset, SyncBackendCostsRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> ModelGatewayBackendCostSync:
         """syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。"""
         return _ok(
             await _sync_model_gateway_provider_backend_costs_async(
                 provider,
                 client=self._c._raw,
-                body=body,
+                body=SyncBackendCostsRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -8298,14 +8442,18 @@ class AsyncModelRouteGroupsResource:
         )  # type: ignore[return-value]
 
     async def reset_cooldown(
-        self, route_group: str, *, body: ResetModelRouteGroupCooldownRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        route_group: str,
+        *,
+        body: Union[Unset, ResetModelRouteGroupCooldownRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> ResetModelRouteGroupCooldownResponse:
         """resetModelRouteGroupCooldown（POST /model-route-groups/{route_group}:reset-cooldown）。"""
         return _ok(
             await _reset_model_route_group_cooldown_async(
                 route_group,
                 client=self._c._raw,
-                body=body,
+                body=ResetModelRouteGroupCooldownRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -8395,11 +8543,16 @@ class AsyncModelVirtualKeysResource:
             )
         )  # type: ignore[return-value]
 
-    async def rotate_my_model_key(self, key: str, *, body: RotateModelVirtualKeyRequest) -> CreatedModelVirtualKey:
+    async def rotate_my_model_key(
+        self, key: str, *, body: Union[Unset, RotateModelVirtualKeyRequest] = UNSET
+    ) -> CreatedModelVirtualKey:
         """rotateMyModelKey（POST /me/model-keys/{key}:rotate）。"""
         return _ok(
             await _rotate_my_model_key_async(
-                key, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+                key,
+                client=self._c._raw,
+                body=RotateModelVirtualKeyRequest() if isinstance(body, Unset) else body,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -9010,12 +9163,19 @@ class AsyncRuntimesResource:
         return _ok(await _resume_runtime_rollout_async(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def set_default(
-        self, runtime_version: str, *, body: RuntimeVerificationOverride, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        runtime_version: str,
+        *,
+        body: Union[Unset, RuntimeVerificationOverride] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> RuntimeVersion:
         """setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。"""
         return _ok(
             await _set_default_runtime_async(
-                runtime_version, client=self._c._raw, body=body, idempotency_key=idempotency_key
+                runtime_version,
+                client=self._c._raw,
+                body=RuntimeVerificationOverride() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
             )
         )  # type: ignore[return-value]
 
@@ -9616,10 +9776,17 @@ class AsyncTenantsResource:
         return _ok(await _restore_tenant_async(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def resume(
-        self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET
+        self, tenant: str, *, body: Union[Unset, TenantStatusChange] = UNSET, idempotency_key: Union[Unset, str] = UNSET
     ) -> Tenant:
         """resumeTenant（POST /tenants/{tenant}:resume）。"""
-        return _ok(await _resume_tenant_async(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(
+            await _resume_tenant_async(
+                tenant,
+                client=self._c._raw,
+                body=TenantStatusChange() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
 
     async def set_image_policy(
         self, tenant: str, *, body: TenantImagePolicy, idempotency_key: Union[Unset, str] = UNSET
@@ -9650,10 +9817,17 @@ class AsyncTenantsResource:
         )  # type: ignore[return-value]
 
     async def suspend(
-        self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET
+        self, tenant: str, *, body: Union[Unset, TenantStatusChange] = UNSET, idempotency_key: Union[Unset, str] = UNSET
     ) -> Tenant:
         """suspendTenant（POST /tenants/{tenant}:suspend）。"""
-        return _ok(await _suspend_tenant_async(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(
+            await _suspend_tenant_async(
+                tenant,
+                client=self._c._raw,
+                body=TenantStatusChange() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
 
     async def test_sso(self, tenant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> SSOTestResult:
         """testTenantSSO（POST /tenants/{tenant}/sso:test）。"""
