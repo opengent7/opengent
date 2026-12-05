@@ -339,8 +339,16 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"drain_only": true, "provider_id": pMain}, bearer(w.adminA), hA),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
-	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"expected_revision_id": "mrr_stale_version"}, bearer(w.adminA), hA),
-		http.StatusConflict, "CONFLICT")
+	staleRevResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"expected_revision_id": "mrr_stale_version"}, bearer(w.adminA), hA)
+	expect(t, staleRevResp, http.StatusConflict, "CONFLICT")
+	if errMap, _ := staleRevResp.body["error"].(map[string]any); errMap != nil {
+		details, _ := errMap["details"].(map[string]any)
+		if details["reason"] != "revision_changed" || details["expected_revision_id"] != "mrr_stale_version" || details["current_revision_id"] == "" {
+			t.Fatalf("pre-dispatch stale revision 409 details = %+v, want reason=revision_changed with expected & current revision IDs", details)
+		}
+	} else {
+		t.Fatalf("expected error object in 409 body: %s", staleRevResp.raw())
+	}
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"expected_gateway_instance_id": strings.Repeat("g", 65)}, bearer(w.adminA), hA),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	sampledGWInstanceID := hResp.str("gateway_instance_id")

@@ -34,6 +34,7 @@ const LIVE_HEALTH: RouteGroupHealth = {
   revision_no: 2,
   strategy: "drain",
   gateway_reachable: true,
+  gateway_instance_id: "mgwinst_test_primary",
   checked_at: "2026-12-05T10:00:00Z",
   members: [
     {
@@ -157,6 +158,7 @@ describe("RouteGroupHealthPanel", () => {
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
+        expected_gateway_instance_id: "mgwinst_test_primary",
         member_id: "mrm_1",
         provider_id: "mgw_a",
         backend_model: "claude-sonnet-5",
@@ -165,13 +167,14 @@ describe("RouteGroupHealthPanel", () => {
       },
     });
 
-    // Per-member reset sends exact expected_revision_id + member_id + provider_id + backend_model + protocol (P1-3)
+    // Per-member reset sends exact expected_revision_id + expected_gateway_instance_id + member_id + provider_id + backend_model + protocol (P1-3)
     await user.click(within(panel).getByRole("button", { name: "重置成员冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
+        expected_gateway_instance_id: "mgwinst_test_primary",
         member_id: "mrm_1",
         provider_id: "mgw_a",
         backend_model: "claude-sonnet-5",
@@ -179,20 +182,28 @@ describe("RouteGroupHealthPanel", () => {
       },
     });
 
-    // Group-wide reset sends displayed expected_revision_id precondition
+    // Group-wide reset sends displayed expected_revision_id + expected_gateway_instance_id preconditions
     await user.click(within(panel).getByRole("button", { name: "重置全部冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(3));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       path: { route_group: "mrg_health" },
-      body: { expected_revision_id: "mrr_2" },
+      body: {
+        expected_revision_id: "mrr_2",
+        expected_gateway_instance_id: "mgwinst_test_primary",
+      },
     });
 
-    // Drain cursor reset sends expected_revision_id + reset_drain: true + drain_only: true so cooldowns stay intact (P1-2)
+    // Drain cursor reset sends expected_revision_id + expected_gateway_instance_id + reset_drain: true + drain_only: true so cooldowns stay intact (P1-2)
     await user.click(within(panel).getByRole("button", { name: "重置 Drain 游标" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(4));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       path: { route_group: "mrg_health" },
-      body: { expected_revision_id: "mrr_2", reset_drain: true, drain_only: true },
+      body: {
+        expected_revision_id: "mrr_2",
+        expected_gateway_instance_id: "mgwinst_test_primary",
+        reset_drain: true,
+        drain_only: true,
+      },
     });
   });
 
@@ -309,6 +320,7 @@ describe("RouteGroupHealthPanel", () => {
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
+        expected_gateway_instance_id: "mgwinst_test_primary",
         member_id: "mrm_1",
         provider_id: "mgw_a",
         backend_model: "claude-sonnet-5",
@@ -322,6 +334,7 @@ describe("RouteGroupHealthPanel", () => {
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
+        expected_gateway_instance_id: "mgwinst_test_primary",
         member_id: "mrm_1",
         provider_id: "mgw_a",
         backend_model: "claude-sonnet-5",
@@ -412,5 +425,45 @@ describe("RouteGroupHealthPanel", () => {
         title: "已清除 0 条冷却、0 条沉底状态与 2 条慢启动计数。",
       }),
     );
+  });
+
+  it("keeps live health read-only and disables all reset controls when legacy Gateway omits gateway_instance_id (P2-1)", async () => {
+    const { resetCooldown } = renderPanel({
+      ...LIVE_HEALTH,
+      gateway_instance_id: undefined,
+    });
+
+    const panel = await screen.findByTestId("route-group-health-panel");
+    // Health rows and live cooldown remain visible read-only
+    expect(within(panel).getByText("Gateway 在线")).toBeInTheDocument();
+    expect(within(panel).getByText("触发限流")).toBeInTheDocument();
+    expect(within(panel).getByText("限流沉底")).toBeInTheDocument();
+
+    // Legacy-replica banner is shown and every reset action is disabled/omitted
+    expect(screen.getByRole("alert")).toHaveTextContent("未上报实例标识");
+    expect(within(panel).getByRole("button", { name: "重置全部冷却" })).toBeDisabled();
+    expect(within(panel).getByRole("button", { name: "重置 Drain 游标" })).toBeDisabled();
+    expect(within(panel).queryByRole("button", { name: "重置成员冷却" })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "重置冷却" })).not.toBeInTheDocument();
+    expect(resetCooldown).not.toHaveBeenCalled();
+  });
+
+  it("refreshes health view and displays partial-effect warning when reset fails with outcome_unknown (P2-3)", async () => {
+    const user = userEvent.setup();
+    const { getHealth, resetCooldown } = renderPanel(LIVE_HEALTH);
+    resetCooldown.mockRejectedValueOnce(
+      new OpenGentApiError(503, "UNAVAILABLE", "cooldown reset outcome is unknown", {
+        reason: "outcome_unknown",
+        outcome_unknown: true,
+        cleared_cooldowns: 1,
+      }),
+    );
+
+    const panel = await screen.findByTestId("route-group-health-panel");
+    expect(getHealth).toHaveBeenCalledTimes(1);
+    await user.click(within(panel).getByRole("button", { name: "重置全部冷却" }));
+
+    await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("alert")).toHaveTextContent("可能已部分生效，已自动刷新运行态健康视图");
   });
 });

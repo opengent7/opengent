@@ -183,7 +183,22 @@ type DraftUrls = {
 type DiscoveredDraftModel = UpstreamModel & {
   discoveredProtocol: Protocol;
   discoveredBaseUrl: string;
+  discoveredModelsUrl: string;
 };
+
+function configuredProtocolsForUrls(urls: DraftUrls): Protocol[] {
+  const out: Protocol[] = [];
+  if (urls.chat.trim()) out.push("chat");
+  if (urls.responses.trim()) out.push("responses");
+  if (urls.anthropic.trim()) out.push("anthropic");
+  return out;
+}
+
+function protocolUrlFromDraft(urls: DraftUrls, proto: Protocol): string {
+  if (proto === "chat") return urls.chat.trim();
+  if (proto === "responses") return urls.responses.trim();
+  return urls.anthropic.trim();
+}
 
 const MANUAL_PRESET_PLAN = "__manual__";
 
@@ -497,6 +512,86 @@ function NativeProviderEditor({
     });
   };
 
+  const reconcileModelsForUrls = (nextUrls: DraftUrls) => {
+    const configured = configuredProtocolsForUrls(nextUrls);
+    const catalogIds = new Set((catalogQuery.data ?? []).map((e) => e.backend_model));
+    const manualIds = new Set(manualModels.map((m) => m.id));
+    const presetIds = new Set(presetModels.map((m) => m.id));
+    const removedDiscoveredIds = new Set<string>();
+    if (discoveredModels.length > 0) {
+      const kept: DiscoveredDraftModel[] = [];
+      for (const m of discoveredModels) {
+        const curProtoUrl = protocolUrlFromDraft(nextUrls, m.discoveredProtocol);
+        const endpointIntact =
+          curProtoUrl !== "" &&
+          curProtoUrl === m.discoveredBaseUrl &&
+          nextUrls.models.trim() === m.discoveredModelsUrl;
+        if (endpointIntact) {
+          kept.push(m);
+        } else {
+          removedDiscoveredIds.add(m.id);
+        }
+      }
+      if (removedDiscoveredIds.size > 0) {
+        setDiscoveredModels(kept);
+        setSelectedOverrides((prev) => {
+          const next = { ...prev };
+          for (const id of removedDiscoveredIds) {
+            if (!catalogIds.has(id) && !manualIds.has(id) && !presetIds.has(id)) {
+              delete next[id];
+            }
+          }
+          return next;
+        });
+      }
+    }
+    if (removedDiscoveredIds.size > 0 || configured.length > 0) {
+      setProtocolOverrides((prev) => {
+        let changed = false;
+        const next: Record<string, Protocol[]> = {};
+        for (const [id, protos] of Object.entries(prev)) {
+          if (
+            removedDiscoveredIds.has(id) &&
+            !catalogIds.has(id) &&
+            !manualIds.has(id) &&
+            !presetIds.has(id)
+          ) {
+            changed = true;
+            continue;
+          }
+          if (configured.length > 0 && !catalogIds.has(id)) {
+            const filtered = protos.filter((p) => configured.includes(p));
+            if (filtered.length !== protos.length) {
+              changed = true;
+              if (filtered.length > 0) next[id] = filtered;
+              continue;
+            }
+          }
+          next[id] = protos;
+        }
+        return changed ? next : prev;
+      });
+    }
+    if (configured.length > 0 && manualModels.length > 0) {
+      setManualModels((prev) => {
+        let changed = false;
+        const next = prev.map((m) => {
+          const filtered = m.protocols.filter((p) => configured.includes(p));
+          const updated = filtered.length > 0 ? filtered : [configured[0]!];
+          if (
+            updated.length !== m.protocols.length ||
+            updated.some((p, i) => p !== m.protocols[i])
+          ) {
+            changed = true;
+            return { ...m, protocols: updated };
+          }
+          return m;
+        });
+        return changed ? next : prev;
+      });
+    }
+  };
+
   const setProtocolUrl = (proto: Protocol, val: string) => {
     invalidateAsyncProbes();
     setUrlsTouched(true);
@@ -517,6 +612,7 @@ function NativeProviderEditor({
       nextUrls,
       wasPreset ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true } : undefined,
     );
+    reconcileModelsForUrls(nextUrls);
     if (proto === "chat") setChatBaseUrl(val);
     else if (proto === "responses") setResponsesBaseUrl(val);
     else setAnthropicBaseUrl(val);
@@ -567,20 +663,24 @@ function NativeProviderEditor({
     const defaultProtos: Protocol[] =
       configuredProtos.length > 0 ? configuredProtos : [nextBaseApi];
 
-    const prevPresetIds = new Set(presetModels.map((m) => m.id));
-    if (prevPresetIds.size > 0) {
+    const prevTransientIds = new Set([
+      ...presetModels.map((m) => m.id),
+      ...discoveredModels.map((m) => m.id),
+    ]);
+    if (prevTransientIds.size > 0) {
       const manualIds = new Set(manualModels.map((m) => m.id));
+      const catalogIds = new Set((catalogQuery.data ?? []).map((e) => e.backend_model));
       setSelectedOverrides((prev) => {
         const next = { ...prev };
-        for (const id of prevPresetIds) {
-          if (!manualIds.has(id)) delete next[id];
+        for (const id of prevTransientIds) {
+          if (!manualIds.has(id) && !catalogIds.has(id)) delete next[id];
         }
         return next;
       });
       setProtocolOverrides((prev) => {
         const next = { ...prev };
-        for (const id of prevPresetIds) {
-          if (!manualIds.has(id)) delete next[id];
+        for (const id of prevTransientIds) {
+          if (!manualIds.has(id) && !catalogIds.has(id)) delete next[id];
         }
         return next;
       });
@@ -646,13 +746,30 @@ function NativeProviderEditor({
     ).length;
     if (!targetCurrent.trim() && activeBaseUrl.trim() && otherFilledCount === 1) {
       setUrlsTouched(true);
+      const wasPreset = Boolean(selectedPresetId);
+      if (selectedPresetId) {
+        setSelectedPresetId(null);
+        setSelectedRegionId(null);
+        setPresetUpstreamProvider(undefined);
+        clearPresetDraftModels();
+      }
       const respelled = respellBaseUrl(activeBaseUrl, baseApi, nextApi);
-      if (baseApi === "chat") setChatBaseUrl("");
-      else if (baseApi === "responses") setResponsesBaseUrl("");
-      else setAnthropicBaseUrl("");
-      if (nextApi === "chat") setChatBaseUrl(respelled);
-      else if (nextApi === "responses") setResponsesBaseUrl(respelled);
-      else setAnthropicBaseUrl(respelled);
+      const nextUrls: DraftUrls = {
+        chat: nextApi === "chat" ? respelled : baseApi === "chat" ? "" : chatBaseUrl,
+        responses:
+          nextApi === "responses" ? respelled : baseApi === "responses" ? "" : responsesBaseUrl,
+        anthropic:
+          nextApi === "anthropic" ? respelled : baseApi === "anthropic" ? "" : anthropicBaseUrl,
+        models: modelsUrl,
+      };
+      reconcileDraftKeysForUrls(
+        nextUrls,
+        wasPreset ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true } : undefined,
+      );
+      reconcileModelsForUrls(nextUrls);
+      setChatBaseUrl(nextUrls.chat);
+      setResponsesBaseUrl(nextUrls.responses);
+      setAnthropicBaseUrl(nextUrls.anthropic);
     }
     setBaseApi(nextApi);
   };
@@ -815,7 +932,7 @@ function NativeProviderEditor({
 
   // Fetch upstream models mutation (pre-save or post-save; epoch-guarded and tagged with discovery protocol/endpoint)
   const fetchModelsMutation = useMutation({
-    mutationFn: (vars: { epoch: number; protocol: Protocol; baseUrl: string }) =>
+    mutationFn: (vars: { epoch: number; protocol: Protocol; baseUrl: string; modelsUrl: string }) =>
       api.modelGateway.fetchUpstreamModels({
         body: {
           provider_id: initial?.id,
@@ -824,7 +941,7 @@ function NativeProviderEditor({
           chat_base_url: sendProbeUrls ? chatBaseUrl.trim() || undefined : undefined,
           responses_base_url: sendProbeUrls ? responsesBaseUrl.trim() || undefined : undefined,
           anthropic_base_url: sendProbeUrls ? anthropicBaseUrl.trim() || undefined : undefined,
-          models_url: modelsUrl.trim() || undefined,
+          models_url: vars.modelsUrl || undefined,
           api_key: !editing && firstDraftKey ? firstDraftKey : undefined,
           auth_header: authHeader || undefined,
         },
@@ -843,7 +960,8 @@ function NativeProviderEditor({
         res.items.map((item) => ({
           ...item,
           discoveredProtocol: vars.protocol,
-          discoveredBaseUrl: vars.baseUrl,
+          discoveredBaseUrl: vars.baseUrl.trim(),
+          discoveredModelsUrl: vars.modelsUrl.trim(),
         })),
       );
       if (res.items.length === 0) {
@@ -886,12 +1004,14 @@ function NativeProviderEditor({
     }
     setUrlsTouched(true);
     invalidateAsyncProbes();
-    reconcileDraftKeysForUrls({
+    const nextUrls: DraftUrls = {
       chat: nextChat,
       responses: nextResponses,
       anthropic: nextAnthropic,
       models: modelsUrl,
-    });
+    };
+    reconcileDraftKeysForUrls(nextUrls);
+    reconcileModelsForUrls(nextUrls);
     setChatBaseUrl(nextChat);
     setResponsesBaseUrl(nextResponses);
     setAnthropicBaseUrl(nextAnthropic);
@@ -1172,8 +1292,20 @@ function NativeProviderEditor({
       }
       const workingProtosFromProbe =
         probeResult?.results.filter((r) => r.ok).map((r) => r.protocol as Protocol) ?? [];
+      const configuredProtos = configuredProtocolsForUrls(currentDraftUrls());
       const fallbackProtos: Protocol[] =
-        workingProtosFromProbe.length > 0 ? workingProtosFromProbe : [baseApi];
+        workingProtosFromProbe.length > 0
+          ? workingProtosFromProbe
+          : configuredProtos.length > 0
+            ? configuredProtos.includes(baseApi)
+              ? [baseApi]
+              : [configuredProtos[0]!]
+            : [baseApi];
+      const routableProtos = (protos: Protocol[], enforceConfigured: boolean): Protocol[] => {
+        const raw = protos.length > 0 ? protos : fallbackProtos;
+        if (!enforceConfigured || configuredProtos.length === 0) return raw;
+        return raw.filter((p) => configuredProtos.includes(p));
+      };
 
       if (!initial) {
         // Atomic create: provider + draft accounts + selected models
@@ -1197,14 +1329,20 @@ function NativeProviderEditor({
             };
           });
 
-        const modelsPayload = selectedModels.map((m) => ({
-          backend_model: m.id,
-          model_slug: m.id,
-          display_name: m.displayName || undefined,
-          protocols: m.protocols.length > 0 ? m.protocols : fallbackProtos,
-          context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
-          enabled: true,
-        }));
+        const modelsPayload = selectedModels.flatMap((m) => {
+          const protocols = routableProtos(m.protocols, true);
+          if (protocols.length === 0) return [];
+          return [
+            {
+              backend_model: m.id,
+              model_slug: m.id,
+              display_name: m.displayName || undefined,
+              protocols,
+              context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
+              enabled: true,
+            },
+          ];
+        });
 
         return api.modelGateway.createProvider({
           body: {
@@ -1286,6 +1424,8 @@ function NativeProviderEditor({
               });
             }
           } else if (m.selected && !committedCatalogRef.current.has(m.id)) {
+            const desiredProtos = routableProtos(m.protocols, sendPerProtocolUrls);
+            if (desiredProtos.length === 0) continue;
             catalogAttempted = true;
             try {
               await api.modelGateway.createModelCatalogEntry({
@@ -1294,7 +1434,7 @@ function NativeProviderEditor({
                   backend_model: m.id,
                   model_slug: m.id,
                   display_name: m.displayName || undefined,
-                  protocols: m.protocols.length > 0 ? m.protocols : fallbackProtos,
+                  protocols: desiredProtos,
                   context_tokens:
                     m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
                   enabled: true,
@@ -1310,7 +1450,6 @@ function NativeProviderEditor({
                 "code" in err &&
                 (err as { code?: unknown }).code === "CONFLICT"
               ) {
-                const desiredProtos = m.protocols.length > 0 ? m.protocols : fallbackProtos;
                 // Persist desired selection/protocols in local override state BEFORE attempting reconciliation
                 // so a failed PATCH + catalog refetch never reverts the user's chosen protocols on the next save.
                 setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
@@ -2393,6 +2532,7 @@ function NativeProviderEditor({
                         epoch: contextEpochRef.current,
                         protocol: baseApi,
                         baseUrl: activeBaseUrl.trim(),
+                        modelsUrl: modelsUrl.trim(),
                       });
                     }}
                   >
@@ -2619,17 +2759,19 @@ function NativeProviderEditor({
                               setPresetUpstreamProvider(undefined);
                               clearPresetDraftModels();
                             }
+                            const nextUrls: DraftUrls = {
+                              chat: chatBaseUrl,
+                              responses: responsesBaseUrl,
+                              anthropic: anthropicBaseUrl,
+                              models: nextVal,
+                            };
                             reconcileDraftKeysForUrls(
-                              {
-                                chat: chatBaseUrl,
-                                responses: responsesBaseUrl,
-                                anthropic: anthropicBaseUrl,
-                                models: nextVal,
-                              },
+                              nextUrls,
                               wasPreset
                                 ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true }
                                 : undefined,
                             );
+                            reconcileModelsForUrls(nextUrls);
                             setModelsUrl(nextVal);
                           }}
                           onBlur={handleUrlInputBlur}

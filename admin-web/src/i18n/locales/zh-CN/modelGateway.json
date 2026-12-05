@@ -637,6 +637,7 @@
       "CONFLICT": "路由组的已发布版本或当前命中的 Gateway 副本已变更，已自动刷新运行态，请确认后重试。",
       "INVALID_STATE": "该路由组尚未发布，暂不能重置运行态冷却。",
       "NOT_FOUND": "未找到匹配的路由成员或账户，请刷新页面后重试。",
+      "OUTCOME_UNKNOWN": "冷却重置在失败前可能已部分生效，已自动刷新运行态健康视图，请确认当前状态后再决定是否重试。",
       "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时不能重置冷却。"
     },
     "capability": {
@@ -1144,6 +1145,7 @@
     "gatewayOnline": "Gateway 在线",
     "gatewayOffline": "Gateway 暂不可达",
     "gatewayOfflineBanner": "当前无法连接 Gateway 运行态端点：下方仅显示已发布版本的静态配置与停用诊断，冷却状态与实时指标暂不可用。",
+    "legacyGatewayBanner": "当前采样的 Gateway 副本未上报实例标识（旧版 Gateway），实时健康视图保持只读；升级 Gateway 副本后即可启用冷却重置。",
     "checkedAt": "检查于 {time}",
     "revisionTag": "发布版本 v{n}",
     "autoRefresh": "每 10 秒自动刷新",

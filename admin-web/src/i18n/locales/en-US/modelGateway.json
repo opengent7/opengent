@@ -637,6 +637,7 @@
       "CONFLICT": "The published revision or active Gateway replica changed. The health view has been refreshed — review and retry.",
       "INVALID_STATE": "This route group has not been published yet and has no active cooldowns to reset.",
       "NOT_FOUND": "No matching route member or account was found. Refresh the page and try again.",
+      "OUTCOME_UNKNOWN": "The cooldown reset may have partially taken effect before the Gateway call failed. The health view has been refreshed — verify current state before retrying.",
       "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; cooldown reset is not possible right now."
     },
     "capability": {
@@ -1144,6 +1145,7 @@
     "gatewayOnline": "Gateway online",
     "gatewayOffline": "Gateway unreachable",
     "gatewayOfflineBanner": "Cannot reach the Gateway runtime endpoint right now. Showing published static topology and disabled diagnostics only — live cooldowns and metrics are unavailable.",
+    "legacyGatewayBanner": "The sampled Gateway replica did not report an instance ID (legacy Gateway version). Live health remains read-only and cooldown resets are disabled until Gateway replicas are upgraded.",
     "checkedAt": "Checked {time}",
     "revisionTag": "Revision v{n}",
     "autoRefresh": "Auto-refresh 10s",

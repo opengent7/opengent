@@ -360,11 +360,16 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 	if res3.ClearedCooldowns != 1 {
 		t.Fatalf("batch-1 legacy 403 must preserve batch-0 count=1, got %+v", res3)
 	}
-	if mapped := gatewayCallError(err3); errs.From(mapped).Code != errs.CodeUnavailable {
-		t.Fatalf("batch-1 legacy 403 mapped code = %v, want UNAVAILABLE", mapped)
-	}
-	if !isOutcomeUnknownGatewayErr(err3) {
+	unknown3, mapped3 := mapResetGatewayError(err3, res3)
+	if !unknown3 {
 		t.Fatal("batch-1 legacy 403 after batch-0 mutation must record outcome_unknown=true")
+	}
+	e3 := errs.From(mapped3)
+	if e3.Code != errs.CodeUnavailable {
+		t.Fatalf("batch-1 legacy 403 mapped code = %v, want UNAVAILABLE", e3.Code)
+	}
+	if e3.Details["reason"] != "outcome_unknown" || e3.Details["outcome_unknown"] != true || e3.Details["cleared_cooldowns"] != int32(1) {
+		t.Fatalf("batch-1 partial failure error details = %+v, want reason=outcome_unknown outcome_unknown=true cleared_cooldowns=1", e3.Details)
 	}
 
 	// P2-1: drain-only mismatch post-check + pre-v3 Gateway handler rejecting v3 path with 403 on BOTH ordinary and drain-only resets.

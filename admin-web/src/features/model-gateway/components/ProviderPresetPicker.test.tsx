@@ -474,4 +474,97 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       }),
     });
   });
+
+  it("drops discovered Anthropic models when switching an Anthropic-only preset to OpenAI-compatible tab (P2-2)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockResolvedValue({
+      items: [{ id: "claude-sonnet-5" }],
+      truncated: false,
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    const { create } = setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /Anthropic/ }));
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+
+    const modelChip = await screen.findByRole("button", { name: /claude-sonnet-5/ });
+    await user.click(modelChip);
+    expect(screen.getByText("已选 1 个")).toBeInTheDocument();
+
+    // Switching single-endpoint Anthropic preset to OpenAI-compatible respells & removes anthropic_base_url:
+    // the discovered Anthropic model must be dropped so saving cannot submit unroutable protocols: ["anthropic"].
+    await user.click(screen.getByRole("button", { name: "OpenAI 兼容" }));
+    expect(screen.queryByRole("button", { name: /claude-sonnet-5/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    const submitted = create.mock.calls[0]?.[0]?.body;
+    expect(submitted?.anthropic_base_url).toBeUndefined();
+    expect(submitted?.chat_base_url).toBeTruthy();
+    expect(submitted?.models).toBeUndefined();
+  });
+
+  it("drops discovered models when replacing Provider A URL with Provider B while keeping models whose endpoint stays intact (P2-2)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockResolvedValue({
+      items: [{ id: "vendor-a-model" }],
+      truncated: false,
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    const { create } = setup();
+
+    // Case 1: Manual Provider A -> fetch & select -> replace URL with Provider B -> discovered model dropped
+    await user.type(screen.getByLabelText("名称"), "Custom Vendor");
+    const baseUrlInput = screen.getByLabelText("Base URL");
+    await user.type(baseUrlInput, "https://vendor-a.example.com/v1");
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+    const chipA = await screen.findByRole("button", { name: /vendor-a-model/ });
+    await user.click(chipA);
+    expect(screen.getByText("已选 1 个")).toBeInTheDocument();
+
+    await user.clear(baseUrlInput);
+    await user.type(baseUrlInput, "https://vendor-b.example.com/v1");
+    expect(screen.queryByRole("button", { name: /vendor-a-model/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body?.chat_base_url).toBe("https://vendor-b.example.com/v1");
+    expect(create.mock.calls[0]?.[0]?.body?.models).toBeUndefined();
+  });
+
+  it("keeps discovered chat models when only an unrelated sibling protocol URL is removed (P2-2)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockResolvedValue({
+      items: [{ id: "openai/gpt-5" }],
+      truncated: false,
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    const { create } = setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+
+    const chip = await screen.findByRole("button", { name: /openai\/gpt-5/ });
+    await user.click(chip);
+    expect(screen.getByText("已选 1 个")).toBeInTheDocument();
+
+    // Switch to Anthropic tab and clear anthropic_base_url ONLY; chat_base_url stays intact -> model kept
+    await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
+    const baseUrlInput = screen.getByLabelText("Base URL");
+    await user.clear(baseUrlInput);
+
+    expect(screen.getByRole("button", { name: /openai\/gpt-5/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body?.chat_base_url).toBe("https://openrouter.ai/api/v1");
+    expect(create.mock.calls[0]?.[0]?.body?.anthropic_base_url).toBeUndefined();
+    expect(create.mock.calls[0]?.[0]?.body?.models).toEqual([
+      expect.objectContaining({
+        backend_model: "openai/gpt-5",
+        protocols: ["chat"],
+      }),
+    ]);
+  });
 });

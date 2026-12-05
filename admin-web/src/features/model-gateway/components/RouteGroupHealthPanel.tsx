@@ -44,7 +44,11 @@ import {
   type RouteMemberHealth,
   routeGroupHealthQuery,
 } from "~/features/model-gateway/api";
-import { gatewayErrorMessage, isVersionConflict } from "~/features/model-gateway/errors";
+import {
+  gatewayErrorMessage,
+  isResetOutcomeUnknown,
+  isVersionConflict,
+} from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { cn } from "~/lib/utils";
 
@@ -209,19 +213,20 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   }
 
   const anyResettable = data.members.some((m) => m.accounts.some(accountHasResettableState));
+  const hasReplicaId = Boolean(data.gateway_instance_id);
+  const canReset = data.gateway_reachable && hasReplicaId;
   const triggerReset = (body: ResetRouteCooldownRequest) => {
+    if (!canReset) return;
     setResetError(null);
     const payload: ResetRouteCooldownRequest = {
       ...(data.revision_id ? { expected_revision_id: data.revision_id } : {}),
-      ...(data.gateway_instance_id
-        ? { expected_gateway_instance_id: data.gateway_instance_id }
-        : {}),
+      expected_gateway_instance_id: data.gateway_instance_id,
       ...body,
     };
     resetMutation.mutate(payload, {
       onError: (err) => {
         setResetError(err);
-        if (isVersionConflict(err)) {
+        if (isVersionConflict(err) || isResetOutcomeUnknown(err)) {
           void queryClient.invalidateQueries({
             queryKey: modelGatewayKeys.routeGroupHealth(tenant, group.id),
           });
@@ -296,7 +301,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
               type="button"
               variant="outline"
               size="sm"
-              disabled={!data.gateway_reachable || resetMutation.isPending}
+              disabled={!canReset || resetMutation.isPending}
               onClick={() => triggerReset({ reset_drain: true, drain_only: true })}
             >
               <RotateCcwIcon data-icon="inline-start" />
@@ -308,7 +313,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
             type="button"
             variant="outline"
             size="sm"
-            disabled={!data.gateway_reachable || !anyResettable || resetMutation.isPending}
+            disabled={!canReset || !anyResettable || resetMutation.isPending}
             onClick={() => triggerReset({})}
           >
             {resetMutation.isPending ? (
@@ -328,6 +333,14 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
         >
           <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
           <span>{t("modelGateway:routeHealth.gatewayOfflineBanner")}</span>
+        </div>
+      ) : !hasReplicaId ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200"
+        >
+          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
+          <span>{t("modelGateway:routeHealth.legacyGatewayBanner")}</span>
         </div>
       ) : null}
 
@@ -389,7 +402,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                         : ""}
                     </span>
                   ) : null}
-                  {memberResettable && data.gateway_reachable ? (
+                  {memberResettable && canReset ? (
                     <Button
                       type="button"
                       variant="ghost"
@@ -448,6 +461,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                           account={ac}
                           elapsedSec={elapsedSec}
                           gatewayReachable={data.gateway_reachable}
+                          canReset={canReset}
                           resetPending={resetMutation.isPending}
                           onReset={() => {
                             const explicitProto =
@@ -488,6 +502,7 @@ type AccountHealthRowProps = {
   account: RouteAccountHealth;
   elapsedSec: number;
   gatewayReachable: boolean;
+  canReset: boolean;
   resetPending: boolean;
   onReset: () => void;
 };
@@ -532,11 +547,12 @@ function AccountHealthRow({
   account: ac,
   elapsedSec,
   gatewayReachable,
+  canReset: resetAllowed,
   resetPending,
   onReset,
 }: AccountHealthRowProps) {
   const { t } = useTranslation("modelGateway");
-  const canReset = gatewayReachable && accountHasResettableState(ac);
+  const canReset = resetAllowed && accountHasResettableState(ac);
 
   return (
     <TableRow>

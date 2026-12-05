@@ -661,6 +661,26 @@ func parseOptionalFilter(field string, raw *string, maxLen int) (val string, pro
 	return v, true, nil
 }
 
+func mapResetGatewayError(gwErr error, gwResp gateway.RouteResetCooldownResponse) (bool, error) {
+	mapped := gatewayCallError(gwErr)
+	if mapped == nil {
+		return false, nil
+	}
+	unknown := isOutcomeUnknownGatewayErr(gwErr)
+	if unknown {
+		mapped = errs.Wrap(errs.CodeUnavailable, "cooldown reset outcome is unknown; refresh health view to verify", gwErr).
+			WithDetails(map[string]any{
+				"reason":              "outcome_unknown",
+				"outcome_unknown":     true,
+				"cleared_cooldowns":   gwResp.ClearedCooldowns,
+				"cleared_sunk":        gwResp.ClearedSunk,
+				"cleared_slow_starts": gwResp.ClearedSlowStarts,
+				"drain_reset":         gwResp.DrainReset,
+			})
+	}
+	return unknown, mapped
+}
+
 func isOutcomeUnknownGatewayErr(err error) bool {
 	if err == nil {
 		return false
@@ -864,6 +884,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			if expectedRevID != "" && rev.ID != expectedRevID {
 				return errs.New(errs.CodeConflict, "published revision changed; refresh health view and retry").
 					WithDetails(map[string]any{
+						"reason":               "revision_changed",
 						"expected_revision_id": expectedRevID,
 						"current_revision_id":  rev.ID,
 					})
@@ -1001,10 +1022,10 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			var gwErr error
 			gwResp, gwErr = s.dispatchResetCooldown(dispatchCtx, sc.TenantID, group.ID, rev.ID, expectedGWInstanceID, p.UserID, correlationID, targets, in.ResetDrain)
 			dispatchCancel()
-			if mapped := gatewayCallError(gwErr); mapped != nil {
+			if unknown, mapped := mapResetGatewayError(gwErr, gwResp); mapped != nil {
 				failParams := baseAuditParams()
 				failParams["code"] = errs.From(mapped).Code
-				failParams["outcome_unknown"] = isOutcomeUnknownGatewayErr(gwErr)
+				failParams["outcome_unknown"] = unknown
 				failParams["cleared_cooldowns"] = gwResp.ClearedCooldowns
 				failParams["cleared_sunk"] = gwResp.ClearedSunk
 				failParams["cleared_slow_starts"] = gwResp.ClearedSlowStarts
