@@ -1407,4 +1407,140 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       expect.objectContaining({ id: "gpt-5-codex", protocols: ["responses"] }),
     ]);
   });
+
+  it("keeps Duplicate disabled after catalog load error and enables it after Retry succeeds (v14 P2-1)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    const listCatalog = vi
+      .spyOn(api.modelGateway, "listModelCatalogEntries")
+      .mockRejectedValueOnce(new Error("temporary catalog outage"))
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: "mce_retry_resp",
+            provider_id: "mgw_legacy_err",
+            backend_model: "gpt-5-codex",
+            backend_route_ref: "",
+            model_slug: "gpt-5-codex",
+            display_name: "GPT-5 Codex",
+            protocols: ["responses"],
+            source: "manual",
+            enabled: true,
+            created_at: "2026-12-05T08:00:00Z",
+            updated_at: "2026-12-05T08:00:00Z",
+          },
+        ],
+      });
+    let capturedTemplate:
+      | Parameters<NonNullable<Parameters<typeof ProviderEditorSheet>[0]["onRequestDuplicate"]>>[0]
+      | null = null;
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={{
+            ...CREATED_PROVIDER,
+            id: "mgw_legacy_err",
+            name: "Errored Legacy",
+            upstream_provider: "openai_compatible",
+            upstream_base_url: "https://legacy.example.com/api",
+            base_api: "chat",
+            chat_base_url: "",
+            responses_base_url: "",
+            anthropic_base_url: "",
+          }}
+          onClose={vi.fn()}
+          onRequestDuplicate={(tpl) => {
+            capturedTemplate = tpl;
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const retryBtn = await screen.findByRole("button", { name: "重试" });
+    const dupBtn = screen.getByRole("button", { name: "复制" });
+    expect(dupBtn).toBeDisabled();
+
+    await user.click(retryBtn);
+    await waitFor(() => expect(listCatalog).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(dupBtn).toBeEnabled());
+    await user.click(dupBtn);
+    expect(capturedTemplate).not.toBeNull();
+    expect(capturedTemplate!.responsesBaseUrl).toBe("https://legacy.example.com/api/v1");
+    expect(capturedTemplate!.models).toEqual([
+      expect.objectContaining({ id: "gpt-5-codex", protocols: ["responses"] }),
+    ]);
+  });
+
+  it("preserves official upstream_provider when editing only models_url on an official duplicate (v14 P2-2)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listPresets").mockResolvedValue({ items: SAMPLE_PRESETS });
+    const create = vi.spyOn(api.modelGateway, "createProvider").mockResolvedValue(CREATED_PROVIDER);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={null}
+          duplicateFrom={{
+            name: "OpenAI (copy)",
+            upstreamProvider: "openai",
+            baseApi: "chat",
+            chatBaseUrl: "",
+            responsesBaseUrl: "",
+            anthropicBaseUrl: "",
+            modelsUrl: "",
+            authHeader: "",
+            fetchModels: true,
+            allowedProjectIds: [],
+            effortRounding: "inherit",
+            models: [],
+          }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /更多端点/ }));
+    await user.type(screen.getByLabelText("模型列表地址"), "https://api.openai.com/v1/models");
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body).toEqual(
+      expect.objectContaining({
+        upstream_provider: "openai",
+        models_url: "https://api.openai.com/v1/models",
+      }),
+    );
+  });
+
+  it("submits Save on first click after leaving /api/v to edit Name (v14 P3-4)", async () => {
+    const user = userEvent.setup();
+    const { create } = setup();
+
+    const baseUrlInput = screen.getByLabelText("Base URL");
+    const keyInput = screen.getByLabelText("API Key 1");
+    const nameInput = screen.getByLabelText("名称");
+    await user.type(baseUrlInput, "https://relay.example.com/api");
+    await user.type(keyInput, "sk-leave-for-name");
+    await user.type(baseUrlInput, "/v");
+
+    // Leave URL input by focusing & editing Name -> blur clears key, does NOT arm stale guard
+    await user.click(nameInput);
+    expect(keyInput).toHaveValue("");
+    await user.type(nameInput, "Relay v");
+
+    // Deliberate first click on Save must submit immediately
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body?.name).toBe("Relay v");
+    expect(create.mock.calls[0]?.[0]?.body?.accounts).toBeUndefined();
+  });
 });

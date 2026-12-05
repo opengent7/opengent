@@ -466,4 +466,69 @@ describe("RouteGroupHealthPanel", () => {
     await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("alert")).toHaveTextContent("可能已部分生效，已自动刷新运行态健康视图");
   });
+
+  it("omits protocol for account-wide cooldown resets on legacy external-connector snapshots without member_id (v14 P2-3)", async () => {
+    const user = userEvent.setup();
+    const { resetCooldown } = renderPanel({
+      ...LIVE_HEALTH,
+      members: [
+        {
+          ...LIVE_HEALTH.members[0]!,
+          member_id: undefined,
+          provider_kind: "external_connector",
+          provider_name: "Sub2API Legacy",
+          protocol: "chat",
+          accounts: [
+            {
+              account_id: "",
+              account_label: "Sub2API Legacy Connection",
+              account_status: "active",
+              status: "cooling",
+              inflight: 0,
+              queued: 0,
+              decayed_tokens: 0,
+              max_concurrency: 0,
+              max_rpm: 0,
+              sunk: false,
+              slow_starts: 0,
+              cooldown: {
+                scope: "account",
+                reason: "rate_limited",
+                by: "retry-after",
+                until: new Date(Date.now() + 60_000).toISOString(),
+                remaining_seconds: 60,
+                failures: 1,
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const panel = await screen.findByTestId("route-group-health-panel");
+    const row = within(panel).getByText("Sub2API Legacy Connection").closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: "重置冷却" }));
+    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
+    expect(resetCooldown).toHaveBeenLastCalledWith({
+      path: { route_group: "mrg_health" },
+      body: {
+        expected_revision_id: "mrr_2",
+        expected_gateway_instance_id: "mgwinst_test_primary",
+        provider_id: "mgw_a",
+        backend_model: "claude-sonnet-5",
+      },
+    });
+
+    await user.click(within(panel).getByRole("button", { name: "重置成员冷却" }));
+    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
+    expect(resetCooldown).toHaveBeenLastCalledWith({
+      path: { route_group: "mrg_health" },
+      body: {
+        expected_revision_id: "mrr_2",
+        expected_gateway_instance_id: "mgwinst_test_primary",
+        provider_id: "mgw_a",
+        backend_model: "claude-sonnet-5",
+      },
+    });
+  });
 });

@@ -18,7 +18,7 @@ import {
   XCircleIcon,
   XIcon,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { type FocusEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -427,6 +427,8 @@ function NativeProviderEditor({
     enabled: editing,
   });
 
+  const catalogReady = !editing || catalogQuery.isSuccess;
+
   // Track newly created catalog entries across retries so partial failure never 409s on retry.
   const committedCatalogRef = useRef<Set<string>>(new Set());
   // Retain per-key Idempotency-Key + computed payload metadata across manual retries after a lost response.
@@ -486,8 +488,14 @@ function NativeProviderEditor({
   const keyBoundOriginsRef = useRef<Set<string> | null>(null);
   const keyBoundPresetPlanRef = useRef<string | null>(null);
   // Set when a URL input blur immediately cleared a mismatched draft API key (e.g. clicking Save/Detect
-  // directly from an incomplete `/api/v` URL), so the subsequent click in the same interaction aborts.
+  // directly from an incomplete `/api/v` URL), so only the click that caused that blur aborts.
   const blurClearedKeysRef = useRef(false);
+  const blurClearedTargetRef = useRef<HTMLButtonElement | null>(null);
+
+  const resetBlurKeyGuard = () => {
+    blurClearedKeysRef.current = false;
+    blurClearedTargetRef.current = null;
+  };
 
   const currentDraftUrls = (): DraftUrls => ({
     chat: chatBaseUrl,
@@ -575,7 +583,7 @@ function NativeProviderEditor({
     fetchModelsMutation.reset();
   };
 
-  const handleUrlInputBlur = () => {
+  const handleUrlInputBlur = (e: FocusEvent<HTMLInputElement>) => {
     if (editing) return;
     if (!draftAccounts.some((a) => a.apiKey.trim() !== "")) return;
     if (keyBoundOriginsRef.current === null) {
@@ -590,16 +598,31 @@ function NativeProviderEditor({
         upstreamProvider: presetUpstreamProvider,
       })
     ) {
-      blurClearedKeysRef.current = true;
+      const related = e.relatedTarget;
+      if (related instanceof HTMLElement) {
+        const btn = related.closest("button");
+        if (btn) {
+          blurClearedTargetRef.current = btn;
+          blurClearedKeysRef.current = true;
+        } else {
+          resetBlurKeyGuard();
+        }
+      } else {
+        blurClearedTargetRef.current = null;
+        blurClearedKeysRef.current = true;
+      }
     }
   };
 
   // Strict pre-action guard: aborts Detect/Fetch/Save if a pending URL mismatch just wiped draft keys
-  // (either on the preceding blur event or synchronously before the action).
-  const consumeKeyClearGuard = (): boolean => {
+  // (either on the preceding blur into that button or synchronously before the action).
+  const consumeKeyClearGuard = (clickedBtn?: HTMLButtonElement | null): boolean => {
     if (blurClearedKeysRef.current) {
-      blurClearedKeysRef.current = false;
-      return true;
+      const expectedBtn = blurClearedTargetRef.current;
+      resetBlurKeyGuard();
+      if (!expectedBtn || !clickedBtn || expectedBtn === clickedBtn) {
+        return true;
+      }
     }
     return reconcileDraftKeysForUrls(currentDraftUrls(), {
       upstreamProvider: presetUpstreamProvider,
@@ -703,7 +726,7 @@ function NativeProviderEditor({
   };
 
   const setProtocolUrl = (proto: Protocol, val: string) => {
-    blurClearedKeysRef.current = false;
+    resetBlurKeyGuard();
     invalidateAsyncProbes();
     setUrlsTouched(true);
     const wasPreset = Boolean(selectedPresetId);
@@ -734,7 +757,7 @@ function NativeProviderEditor({
   };
 
   const handleSelectPreset = (preset: GatewayPreset, region: GatewayPresetRegion | null) => {
-    blurClearedKeysRef.current = false;
+    resetBlurKeyGuard();
     const switchingPreset = selectedPresetId !== preset.id;
     const nextRegionId = region?.id ?? null;
     // Re-clicking the already-selected preset + plan card is a no-op so user model toggles are preserved.
@@ -874,7 +897,7 @@ function NativeProviderEditor({
   };
 
   const handleClearPreset = () => {
-    blurClearedKeysRef.current = false;
+    resetBlurKeyGuard();
     invalidateAsyncProbes();
     const urls = currentDraftUrls();
     reconcileDraftKeysForUrls(urls, {
@@ -892,7 +915,7 @@ function NativeProviderEditor({
 
   const handleProtocolTabChange = (nextApi: Protocol) => {
     if (nextApi === baseApi) return;
-    blurClearedKeysRef.current = false;
+    resetBlurKeyGuard();
     invalidateAsyncProbes();
     setFetchError(null);
     setProbeError(null);
@@ -1735,7 +1758,7 @@ function NativeProviderEditor({
   };
 
   const handleDraftKeyChange = (tempId: string, raw: string) => {
-    blurClearedKeysRef.current = false;
+    resetBlurKeyGuard();
     invalidateAsyncProbes();
     const keys = parseBulkApiKeys(raw);
     if (keys.length > 1) {
@@ -1797,7 +1820,7 @@ function NativeProviderEditor({
   };
 
   const handleDuplicateClick = () => {
-    if (!initial || !onRequestDuplicate || catalogQuery.isPending) return;
+    if (!initial || !onRequestDuplicate || !catalogReady) return;
     let dupChat = chatBaseUrl;
     let dupResponses = responsesBaseUrl;
     let dupAnthropic = anthropicBaseUrl;
@@ -1860,6 +1883,11 @@ function NativeProviderEditor({
       <SheetContent
         showCloseButton={false}
         className="flex h-full w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-3xl"
+        onFocusCapture={(e) => {
+          if (!(e.target instanceof HTMLElement) || !e.target.closest("button")) {
+            resetBlurKeyGuard();
+          }
+        }}
       >
         {/* Header: Magpie-style title + host link + top-right enable switch */}
         <SheetHeader className="border-b px-6 py-4">
@@ -1946,7 +1974,10 @@ function NativeProviderEditor({
                 id="mgw-editor-name"
                 autoFocus={!editing}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  resetBlurKeyGuard();
+                  setName(e.target.value);
+                }}
                 placeholder="OpenAI / Anthropic / TokenRhythm"
               />
             </div>
@@ -1991,8 +2022,8 @@ function NativeProviderEditor({
                     variant="outline"
                     size="sm"
                     disabled={detectMutation.isPending}
-                    onClick={() => {
-                      if (consumeKeyClearGuard()) return;
+                    onClick={(e) => {
+                      if (consumeKeyClearGuard(e.currentTarget)) return;
                       setProbeError(null);
                       detectMutation.mutate({
                         perModel: false,
@@ -2013,7 +2044,10 @@ function NativeProviderEditor({
                   <Input
                     className="h-8 min-w-44 flex-1 text-xs"
                     value={probeModel}
-                    onChange={(e) => setProbeModel(e.target.value)}
+                    onChange={(e) => {
+                      resetBlurKeyGuard();
+                      setProbeModel(e.target.value);
+                    }}
                     placeholder={t("modelGateway:providerEditor.probeModelPlaceholder")}
                   />
                   <Button
@@ -2021,8 +2055,8 @@ function NativeProviderEditor({
                     variant="outline"
                     size="sm"
                     disabled={detectMutation.isPending || selectedModels.length === 0}
-                    onClick={() => {
-                      if (consumeKeyClearGuard()) return;
+                    onClick={(e) => {
+                      if (consumeKeyClearGuard(e.currentTarget)) return;
                       setProbeError(null);
                       detectMutation.mutate({
                         perModel: true,
@@ -2651,6 +2685,28 @@ function NativeProviderEditor({
                   </div>
                 ) : null}
 
+                {editing && catalogQuery.isError ? (
+                  <div className="flex flex-col gap-2">
+                    <ErrorAlert error={catalogQuery.error} />
+                    <div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={catalogQuery.isFetching}
+                        onClick={() => void catalogQuery.refetch()}
+                      >
+                        {catalogQuery.isFetching ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <RefreshCwIcon data-icon="inline-start" />
+                        )}
+                        {t("common:actions.retry")}
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+
                 {fetchError ? (
                   <ErrorAlert
                     error={fetchError}
@@ -2780,8 +2836,8 @@ function NativeProviderEditor({
                     variant="outline"
                     size="sm"
                     disabled={fetchModelsMutation.isPending || !fetchModels}
-                    onClick={() => {
-                      if (consumeKeyClearGuard()) return;
+                    onClick={(e) => {
+                      if (consumeKeyClearGuard(e.currentTarget)) return;
                       setFetchError(null);
                       const rawTarget = effectiveFetchProtocol(baseApi, currentDraftUrls());
                       const target =
@@ -3011,14 +3067,25 @@ function NativeProviderEditor({
                           value={modelsUrl}
                           onChange={(e) => {
                             const nextVal = e.target.value;
-                            blurClearedKeysRef.current = false;
+                            resetBlurKeyGuard();
                             invalidateAsyncProbes();
                             const wasPreset = Boolean(selectedPresetId);
                             if (selectedPresetId) {
                               setSelectedPresetId(null);
                               setSelectedRegionId(null);
                             }
-                            if (presetUpstreamProvider !== undefined) {
+                            // Only clear presetUpstreamProvider when inference endpoints are already
+                            // explicitly configured; editing models_url on an official duplicate with
+                            // default inference endpoints must keep its official upstream_provider (v14 P2-2).
+                            const hasInferenceUrl = Boolean(
+                              chatBaseUrl.trim() ||
+                              responsesBaseUrl.trim() ||
+                              anthropicBaseUrl.trim(),
+                            );
+                            const nextUpstreamProvider = hasInferenceUrl
+                              ? undefined
+                              : presetUpstreamProvider;
+                            if (hasInferenceUrl && presetUpstreamProvider !== undefined) {
                               setPresetUpstreamProvider(undefined);
                             }
                             const nextUrls: DraftUrls = {
@@ -3031,7 +3098,7 @@ function NativeProviderEditor({
                               ...(wasPreset
                                 ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true }
                                 : {}),
-                              upstreamProvider: undefined,
+                              upstreamProvider: nextUpstreamProvider,
                               allowPendingVersionPrefix: true,
                             });
                             reconcileModelsForUrls(nextUrls, { clearPresets: wasPreset });
@@ -3072,9 +3139,7 @@ function NativeProviderEditor({
                 variant="ghost"
                 size="sm"
                 className="text-muted-foreground"
-                disabled={
-                  saveMutation.isPending || addExistingAccount.isPending || catalogQuery.isPending
-                }
+                disabled={saveMutation.isPending || addExistingAccount.isPending || !catalogReady}
                 onClick={handleDuplicateClick}
               >
                 <CopyIcon data-icon="inline-start" />
@@ -3096,8 +3161,8 @@ function NativeProviderEditor({
               type="button"
               size="sm"
               disabled={saveMutation.isPending || addExistingAccount.isPending}
-              onClick={() => {
-                if (consumeKeyClearGuard()) return;
+              onClick={(e) => {
+                if (consumeKeyClearGuard(e.currentTarget)) return;
                 setSaveError(null);
                 saveMutation.mutate(undefined, { onError: setSaveError });
               }}

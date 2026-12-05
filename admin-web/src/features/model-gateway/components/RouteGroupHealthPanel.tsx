@@ -414,9 +414,10 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                           ...(member.member_id ? { member_id: member.member_id } : {}),
                           provider_id: member.provider_id,
                           backend_model: member.backend_model,
-                          // For external connectors with a stable member_id, omit `protocol` on whole-member reset so
-                          // conversion=backend clears every protocol cooldown on that member rather than only one.
-                          ...(member.provider_kind !== "external_connector" || !member.member_id
+                          // For external connectors, always omit `protocol` on whole-member reset so
+                          // conversion=backend clears account-wide and all protocol-level cooldowns
+                          // (even on older snapshots that lack `member_id`).
+                          ...(member.provider_kind !== "external_connector"
                             ? { protocol: member.protocol }
                             : {}),
                         })
@@ -468,9 +469,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                               member.provider_kind === "external_connector"
                                 ? ac.cooldown?.scope === "protocol" && ac.cooldown.protocol
                                   ? ac.cooldown.protocol
-                                  : !member.member_id
-                                    ? member.protocol
-                                    : undefined
+                                  : undefined
                                 : member.protocol;
                             triggerReset({
                               ...(member.member_id ? { member_id: member.member_id } : {}),
