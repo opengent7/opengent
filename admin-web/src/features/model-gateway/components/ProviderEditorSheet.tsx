@@ -200,6 +200,25 @@ function protocolUrlFromDraft(urls: DraftUrls, proto: Protocol): string {
   return urls.anthropic.trim();
 }
 
+// Match Gateway fetchTransientModels fallback order so discovered models are always tagged with
+// the real protocol & URL that Gateway used to fetch them (D-125).
+function effectiveFetchProtocol(
+  preferred: Protocol,
+  urls: DraftUrls,
+): { protocol: Protocol; baseUrl: string } {
+  const order: Protocol[] =
+    preferred === "anthropic"
+      ? ["anthropic", "chat", "responses"]
+      : preferred === "responses"
+        ? ["responses", "chat", "anthropic"]
+        : ["chat", "responses", "anthropic"];
+  for (const proto of order) {
+    const u = protocolUrlFromDraft(urls, proto);
+    if (u) return { protocol: proto, baseUrl: u };
+  }
+  return { protocol: preferred, baseUrl: "" };
+}
+
 const MANUAL_PRESET_PLAN = "__manual__";
 
 function effectiveDestinationOrigins(urls: DraftUrls): Set<string> {
@@ -491,71 +510,66 @@ function NativeProviderEditor({
     }
   };
 
-  const clearPresetDraftModels = () => {
-    if (presetModels.length === 0) return;
-    const manualIds = new Set(manualModels.map((m) => m.id));
-    const prevPresetIds = new Set(presetModels.map((m) => m.id));
-    setPresetModels([]);
-    setSelectedOverrides((prev) => {
-      const next = { ...prev };
-      for (const id of prevPresetIds) {
-        if (!manualIds.has(id)) delete next[id];
-      }
-      return next;
-    });
-    setProtocolOverrides((prev) => {
-      const next = { ...prev };
-      for (const id of prevPresetIds) {
-        if (!manualIds.has(id)) delete next[id];
-      }
-      return next;
-    });
-  };
-
-  const reconcileModelsForUrls = (nextUrls: DraftUrls) => {
+  const reconcileModelsForUrls = (nextUrls: DraftUrls, opts?: { clearPresets?: boolean }) => {
     const configured = configuredProtocolsForUrls(nextUrls);
     const catalogIds = new Set((catalogQuery.data ?? []).map((e) => e.backend_model));
     const manualIds = new Set(manualModels.map((m) => m.id));
-    const presetIds = new Set(presetModels.map((m) => m.id));
+    const clearPresets = Boolean(opts?.clearPresets);
+    const clearedPresetIds = clearPresets
+      ? new Set(presetModels.map((m) => m.id))
+      : new Set<string>();
+    const survivingPresetIds = clearPresets
+      ? new Set<string>()
+      : new Set(presetModels.map((m) => m.id));
+    if (clearPresets && presetModels.length > 0) {
+      setPresetModels([]);
+    }
+    const keptDiscovered: DiscoveredDraftModel[] = [];
     const removedDiscoveredIds = new Set<string>();
-    if (discoveredModels.length > 0) {
-      const kept: DiscoveredDraftModel[] = [];
-      for (const m of discoveredModels) {
-        const curProtoUrl = protocolUrlFromDraft(nextUrls, m.discoveredProtocol);
-        const endpointIntact =
-          curProtoUrl !== "" &&
-          curProtoUrl === m.discoveredBaseUrl &&
-          nextUrls.models.trim() === m.discoveredModelsUrl;
-        if (endpointIntact) {
-          kept.push(m);
-        } else {
-          removedDiscoveredIds.add(m.id);
-        }
-      }
-      if (removedDiscoveredIds.size > 0) {
-        setDiscoveredModels(kept);
-        setSelectedOverrides((prev) => {
-          const next = { ...prev };
-          for (const id of removedDiscoveredIds) {
-            if (!catalogIds.has(id) && !manualIds.has(id) && !presetIds.has(id)) {
-              delete next[id];
-            }
-          }
-          return next;
-        });
+    for (const m of discoveredModels) {
+      const curProtoUrl = protocolUrlFromDraft(nextUrls, m.discoveredProtocol);
+      const endpointIntact =
+        curProtoUrl !== "" &&
+        curProtoUrl === m.discoveredBaseUrl &&
+        nextUrls.models.trim() === m.discoveredModelsUrl;
+      if (endpointIntact) {
+        keptDiscovered.push(m);
+      } else {
+        removedDiscoveredIds.add(m.id);
       }
     }
-    if (removedDiscoveredIds.size > 0 || configured.length > 0) {
+    const keptDiscoveredIds = new Set(keptDiscovered.map((m) => m.id));
+    if (removedDiscoveredIds.size > 0) {
+      setDiscoveredModels(keptDiscovered);
+    }
+    // Preserve overrides for any model still backed by catalog, manual models, surviving preset models,
+    // or discovered models whose endpoint remains intact (e.g. a discovered model that also appeared in a preset).
+    const staleIds = new Set<string>();
+    for (const id of [...removedDiscoveredIds, ...clearedPresetIds]) {
+      if (
+        !catalogIds.has(id) &&
+        !manualIds.has(id) &&
+        !keptDiscoveredIds.has(id) &&
+        !survivingPresetIds.has(id)
+      ) {
+        staleIds.add(id);
+      }
+    }
+    if (staleIds.size > 0) {
+      setSelectedOverrides((prev) => {
+        const next = { ...prev };
+        for (const id of staleIds) {
+          delete next[id];
+        }
+        return next;
+      });
+    }
+    if (staleIds.size > 0 || configured.length > 0) {
       setProtocolOverrides((prev) => {
         let changed = false;
         const next: Record<string, Protocol[]> = {};
         for (const [id, protos] of Object.entries(prev)) {
-          if (
-            removedDiscoveredIds.has(id) &&
-            !catalogIds.has(id) &&
-            !manualIds.has(id) &&
-            !presetIds.has(id)
-          ) {
+          if (staleIds.has(id)) {
             changed = true;
             continue;
           }
@@ -600,7 +614,6 @@ function NativeProviderEditor({
       setSelectedPresetId(null);
       setSelectedRegionId(null);
       setPresetUpstreamProvider(undefined);
-      clearPresetDraftModels();
     }
     const nextUrls: DraftUrls = {
       chat: proto === "chat" ? val : chatBaseUrl,
@@ -612,7 +625,7 @@ function NativeProviderEditor({
       nextUrls,
       wasPreset ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true } : undefined,
     );
-    reconcileModelsForUrls(nextUrls);
+    reconcileModelsForUrls(nextUrls, { clearPresets: wasPreset });
     if (proto === "chat") setChatBaseUrl(val);
     else if (proto === "responses") setResponsesBaseUrl(val);
     else setAnthropicBaseUrl(val);
@@ -667,9 +680,9 @@ function NativeProviderEditor({
       ...presetModels.map((m) => m.id),
       ...discoveredModels.map((m) => m.id),
     ]);
+    const manualIds = new Set(manualModels.map((m) => m.id));
+    const catalogIds = new Set((catalogQuery.data ?? []).map((e) => e.backend_model));
     if (prevTransientIds.size > 0) {
-      const manualIds = new Set(manualModels.map((m) => m.id));
-      const catalogIds = new Set((catalogQuery.data ?? []).map((e) => e.backend_model));
       setSelectedOverrides((prev) => {
         const next = { ...prev };
         for (const id of prevTransientIds) {
@@ -677,12 +690,45 @@ function NativeProviderEditor({
         }
         return next;
       });
+    }
+    if (prevTransientIds.size > 0 || configuredProtos.length > 0) {
       setProtocolOverrides((prev) => {
-        const next = { ...prev };
-        for (const id of prevTransientIds) {
-          if (!manualIds.has(id) && !catalogIds.has(id)) delete next[id];
+        let changed = false;
+        const next: Record<string, Protocol[]> = {};
+        for (const [id, protos] of Object.entries(prev)) {
+          if (prevTransientIds.has(id) && !manualIds.has(id) && !catalogIds.has(id)) {
+            changed = true;
+            continue;
+          }
+          if (configuredProtos.length > 0 && !catalogIds.has(id)) {
+            const filtered = protos.filter((p) => configuredProtos.includes(p));
+            if (filtered.length !== protos.length) {
+              changed = true;
+              if (filtered.length > 0) next[id] = filtered;
+              continue;
+            }
+          }
+          next[id] = protos;
         }
-        return next;
+        return changed ? next : prev;
+      });
+    }
+    if (configuredProtos.length > 0 && manualModels.length > 0) {
+      setManualModels((prev) => {
+        let changed = false;
+        const next = prev.map((m) => {
+          const filtered = m.protocols.filter((p) => configuredProtos.includes(p));
+          const updated = filtered.length > 0 ? filtered : [configuredProtos[0]!];
+          if (
+            updated.length !== m.protocols.length ||
+            updated.some((p, i) => p !== m.protocols[i])
+          ) {
+            changed = true;
+            return { ...m, protocols: updated };
+          }
+          return m;
+        });
+        return changed ? next : prev;
       });
     }
 
@@ -717,14 +763,15 @@ function NativeProviderEditor({
 
   const handleClearPreset = () => {
     invalidateAsyncProbes();
-    reconcileDraftKeysForUrls(currentDraftUrls(), {
+    const urls = currentDraftUrls();
+    reconcileDraftKeysForUrls(urls, {
       nextPresetPlan: MANUAL_PRESET_PLAN,
       presetOrPlanSwitched: true,
     });
     setSelectedPresetId(null);
     setSelectedRegionId(null);
     setPresetUpstreamProvider(undefined);
-    clearPresetDraftModels();
+    reconcileModelsForUrls(urls, { clearPresets: true });
   };
 
   const setActiveBaseUrl = (val: string) => setProtocolUrl(baseApi, val);
@@ -751,7 +798,6 @@ function NativeProviderEditor({
         setSelectedPresetId(null);
         setSelectedRegionId(null);
         setPresetUpstreamProvider(undefined);
-        clearPresetDraftModels();
       }
       const respelled = respellBaseUrl(activeBaseUrl, baseApi, nextApi);
       const nextUrls: DraftUrls = {
@@ -766,7 +812,7 @@ function NativeProviderEditor({
         nextUrls,
         wasPreset ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true } : undefined,
       );
-      reconcileModelsForUrls(nextUrls);
+      reconcileModelsForUrls(nextUrls, { clearPresets: wasPreset });
       setChatBaseUrl(nextUrls.chat);
       setResponsesBaseUrl(nextUrls.responses);
       setAnthropicBaseUrl(nextUrls.anthropic);
@@ -894,15 +940,22 @@ function NativeProviderEditor({
       const fallbackProbeModel = !fetchModels
         ? (selectedModels[0]?.id ?? presetModels[0]?.id)
         : undefined;
+      const probeTarget = effectiveFetchProtocol(baseApi, currentDraftUrls());
+      const trimmedModelsUrl = modelsUrl.trim();
       return api.modelGateway.detectProtocols({
         body: {
           provider_id: initial?.id,
-          base_url: sendProbeUrls ? activeBaseUrl.trim() || undefined : undefined,
-          base_api: baseApi,
+          base_url: sendProbeUrls ? probeTarget.baseUrl || undefined : undefined,
+          base_api: probeTarget.protocol,
           chat_base_url: sendProbeUrls ? chatBaseUrl.trim() || undefined : undefined,
           responses_base_url: sendProbeUrls ? responsesBaseUrl.trim() || undefined : undefined,
           anthropic_base_url: sendProbeUrls ? anthropicBaseUrl.trim() || undefined : undefined,
-          models_url: modelsUrl.trim() || undefined,
+          models_url:
+            trimmedModelsUrl !== ""
+              ? trimmedModelsUrl
+              : editing && initial?.models_url
+                ? ""
+                : undefined,
           api_key: !editing && firstDraftKey ? firstDraftKey : undefined,
           auth_header: authHeader || undefined,
           model: probeModel.trim() || fallbackProbeModel || undefined,
@@ -941,7 +994,12 @@ function NativeProviderEditor({
           chat_base_url: sendProbeUrls ? chatBaseUrl.trim() || undefined : undefined,
           responses_base_url: sendProbeUrls ? responsesBaseUrl.trim() || undefined : undefined,
           anthropic_base_url: sendProbeUrls ? anthropicBaseUrl.trim() || undefined : undefined,
-          models_url: vars.modelsUrl || undefined,
+          models_url:
+            vars.modelsUrl !== ""
+              ? vars.modelsUrl
+              : editing && initial?.models_url
+                ? ""
+                : undefined,
           api_key: !editing && firstDraftKey ? firstDraftKey : undefined,
           auth_header: authHeader || undefined,
         },
@@ -1293,14 +1351,12 @@ function NativeProviderEditor({
       const workingProtosFromProbe =
         probeResult?.results.filter((r) => r.ok).map((r) => r.protocol as Protocol) ?? [];
       const configuredProtos = configuredProtocolsForUrls(currentDraftUrls());
+      const effectiveBaseApi: Protocol =
+        configuredProtos.length > 0 && !configuredProtos.includes(baseApi)
+          ? configuredProtos[0]!
+          : baseApi;
       const fallbackProtos: Protocol[] =
-        workingProtosFromProbe.length > 0
-          ? workingProtosFromProbe
-          : configuredProtos.length > 0
-            ? configuredProtos.includes(baseApi)
-              ? [baseApi]
-              : [configuredProtos[0]!]
-            : [baseApi];
+        workingProtosFromProbe.length > 0 ? workingProtosFromProbe : [effectiveBaseApi];
       const routableProtos = (protos: Protocol[], enforceConfigured: boolean): Protocol[] => {
         const raw = protos.length > 0 ? protos : fallbackProtos;
         if (!enforceConfigured || configuredProtos.length === 0) return raw;
@@ -1351,7 +1407,7 @@ function NativeProviderEditor({
             upstream_provider: presetUpstreamProvider,
             name: trimmedName,
             status: enabled ? "active" : "disabled",
-            base_api: baseApi,
+            base_api: effectiveBaseApi,
             chat_base_url: chatBaseUrl.trim() || undefined,
             responses_base_url: responsesBaseUrl.trim() || undefined,
             anthropic_base_url: anthropicBaseUrl.trim() || undefined,
@@ -1382,7 +1438,9 @@ function NativeProviderEditor({
           name: trimmedName,
           status: enabled ? "active" : "disabled",
           base_api:
-            sendPerProtocolUrls && baseApi !== (initial.base_api ?? "") ? baseApi : undefined,
+            sendPerProtocolUrls && effectiveBaseApi !== (initial.base_api ?? "")
+              ? effectiveBaseApi
+              : undefined,
           chat_base_url: sendPerProtocolUrls
             ? changedStr(chatBaseUrl, initial.chat_base_url)
             : undefined,
@@ -1516,8 +1574,11 @@ function NativeProviderEditor({
   const handleAddManualModel = () => {
     const id = manualModelInput.trim();
     if (!id || !BACKEND_MODEL_RE.test(id)) return;
+    const configured = configuredProtocolsForUrls(currentDraftUrls());
+    const defaultProto =
+      configured.length > 0 && !configured.includes(baseApi) ? configured[0]! : baseApi;
     setManualModels((prev) =>
-      prev.some((m) => m.id === id) ? prev : [...prev, { id, protocols: [baseApi] }],
+      prev.some((m) => m.id === id) ? prev : [...prev, { id, protocols: [defaultProto] }],
     );
     setSelectedOverrides((prev) => ({ ...prev, [id]: true }));
     setManualModelInput("");
@@ -2528,10 +2589,11 @@ function NativeProviderEditor({
                     disabled={fetchModelsMutation.isPending || !fetchModels}
                     onClick={() => {
                       setFetchError(null);
+                      const target = effectiveFetchProtocol(baseApi, currentDraftUrls());
                       fetchModelsMutation.mutate({
                         epoch: contextEpochRef.current,
-                        protocol: baseApi,
-                        baseUrl: activeBaseUrl.trim(),
+                        protocol: target.protocol,
+                        baseUrl: target.baseUrl,
                         modelsUrl: modelsUrl.trim(),
                       });
                     }}
@@ -2757,7 +2819,6 @@ function NativeProviderEditor({
                               setSelectedPresetId(null);
                               setSelectedRegionId(null);
                               setPresetUpstreamProvider(undefined);
-                              clearPresetDraftModels();
                             }
                             const nextUrls: DraftUrls = {
                               chat: chatBaseUrl,
@@ -2771,7 +2832,7 @@ function NativeProviderEditor({
                                 ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true }
                                 : undefined,
                             );
-                            reconcileModelsForUrls(nextUrls);
+                            reconcileModelsForUrls(nextUrls, { clearPresets: wasPreset });
                             setModelsUrl(nextVal);
                           }}
                           onBlur={handleUrlInputBlur}

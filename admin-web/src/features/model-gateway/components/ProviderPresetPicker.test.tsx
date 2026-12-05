@@ -550,7 +550,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.click(chip);
     expect(screen.getByText("已选 1 个")).toBeInTheDocument();
 
-    // Switch to Anthropic tab and clear anthropic_base_url ONLY; chat_base_url stays intact -> model kept
+    // Switch to Anthropic tab and clear anthropic_base_url ONLY; chat_base_url stays intact -> model kept & base_api falls back to chat
     await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
     const baseUrlInput = screen.getByLabelText("Base URL");
     await user.clear(baseUrlInput);
@@ -558,11 +558,162 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     expect(screen.getByRole("button", { name: /openai\/gpt-5/ })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body?.base_api).toBe("chat");
     expect(create.mock.calls[0]?.[0]?.body?.chat_base_url).toBe("https://openrouter.ai/api/v1");
     expect(create.mock.calls[0]?.[0]?.body?.anthropic_base_url).toBeUndefined();
     expect(create.mock.calls[0]?.[0]?.body?.models).toEqual([
       expect.objectContaining({
         backend_model: "openai/gpt-5",
+        protocols: ["chat"],
+      }),
+    ]);
+  });
+
+  it("sends explicit empty models_url when clearing a saved models_url before re-fetching in edit mode (v10 P2-1)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const fetchSpy = vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockResolvedValue({
+      items: [{ id: "default-catalog-model" }],
+      truncated: false,
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={{
+            ...CREATED_PROVIDER,
+            fetch_models: true,
+            chat_base_url: "https://api.example.com/v1",
+            responses_base_url: "",
+            anthropic_base_url: "",
+            models_url: "https://api.example.com/v1/custom-list",
+          }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const modelsUrlInput = await screen.findByDisplayValue(
+      "https://api.example.com/v1/custom-list",
+    );
+    await user.clear(modelsUrlInput);
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    expect(fetchSpy).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        provider_id: CREATED_PROVIDER.id,
+        models_url: "",
+      }),
+    });
+  });
+
+  it("submits models fetched from an empty protocol tab (fallback to chat) and manual models after selecting an Anthropic-only preset (v10 P2-3)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockResolvedValue({
+      items: [{ id: "openai/gpt-5" }],
+      truncated: false,
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    const { create } = setup();
+
+    // Case A: OpenRouter -> switch to empty Responses tab -> fetch (Gateway falls back to chat) -> select -> save
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
+    await user.click(screen.getByRole("button", { name: "OpenAI Responses" }));
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+
+    const chip = await screen.findByRole("button", { name: /openai\/gpt-5/ });
+    await user.click(chip);
+    expect(screen.getByText("已选 1 个")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body?.base_api).toBe("chat");
+    expect(create.mock.calls[0]?.[0]?.body?.models).toEqual([
+      expect.objectContaining({
+        backend_model: "openai/gpt-5",
+        protocols: ["chat"],
+      }),
+    ]);
+
+    // Case B: Manual chat model added BEFORE selecting Anthropic-only preset -> remapped to anthropic and submitted
+    const manualInput = screen.getByPlaceholderText("添加模型 ID...");
+    await user.type(manualInput, "my-custom-claude{Enter}");
+    await user.click(within(picker).getByRole("button", { name: /Anthropic/ }));
+    expect(screen.getByText("已选 1 个")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(create.mock.calls[1]?.[0]?.body?.base_api).toBe("anthropic");
+    expect(create.mock.calls[1]?.[0]?.body?.models).toEqual([
+      expect.objectContaining({
+        backend_model: "my-custom-claude",
+        protocols: ["anthropic"],
+      }),
+    ]);
+  });
+
+  it("preserves selection of a discovered model that overlaps preset recommended models when clearing an unrelated endpoint (v10 P2-4)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listPresets").mockResolvedValue({
+      items: [
+        {
+          id: "tencent-token",
+          name: "Tencent Token Plan",
+          category: "vendor",
+          upstream_provider: "openai_compatible",
+          base_api: "chat",
+          chat_base_url: "https://api.lkeap.cloud.tencent.com/coding/v3",
+          anthropic_base_url: "https://api.lkeap.cloud.tencent.com/coding/anthropic",
+          fetch_models: true,
+          recommended_models: ["tc-code-latest"],
+        },
+      ],
+    });
+    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockResolvedValue({
+      items: [{ id: "tc-code-latest" }],
+      truncated: false,
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    const create = vi.spyOn(api.modelGateway, "createProvider").mockResolvedValue(CREATED_PROVIDER);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet tenant="acme" initial={null} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /Tencent Token Plan/ }));
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+
+    const chip = await screen.findByRole("button", { name: /tc-code-latest/ });
+    await user.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+
+    // Clear ONLY Anthropic URL -> Chat URL & discovered model remain intact, and selection stays pressed!
+    await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
+    await user.clear(screen.getByLabelText("Base URL"));
+
+    const chipAfter = screen.getByRole("button", { name: /tc-code-latest/ });
+    expect(chipAfter).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body?.base_api).toBe("chat");
+    expect(create.mock.calls[0]?.[0]?.body?.models).toEqual([
+      expect.objectContaining({
+        backend_model: "tc-code-latest",
         protocols: ["chat"],
       }),
     ]);

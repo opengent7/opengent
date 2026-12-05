@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -302,6 +303,7 @@ func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectMod
 		ResponsesBaseURL:    deref(b.ResponsesBaseUrl),
 		AnthropicBaseURL:    deref(b.AnthropicBaseUrl),
 		ModelsURL:           deref(b.ModelsUrl),
+		ModelsURLCleared:    b.ModelsUrl != nil && strings.TrimSpace(*b.ModelsUrl) == "",
 		APIKey:              deref(b.ApiKey),
 		AuthHeader:          deref(strPtr(b.AuthHeader)),
 		Model:               deref(b.Model),
@@ -360,6 +362,7 @@ func (a *API) FetchModelGatewayUpstreamModels(ctx context.Context, req gen.Fetch
 		ResponsesBaseURL: deref(b.ResponsesBaseUrl),
 		AnthropicBaseURL: deref(b.AnthropicBaseUrl),
 		ModelsURL:        deref(b.ModelsUrl),
+		ModelsURLCleared: b.ModelsUrl != nil && strings.TrimSpace(*b.ModelsUrl) == "",
 		APIKey:           deref(b.ApiKey),
 		AuthHeader:       deref(strPtr(b.AuthHeader)),
 	})

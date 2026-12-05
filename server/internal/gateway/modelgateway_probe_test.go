@@ -291,3 +291,59 @@ func TestConnectionTestErrorClass(t *testing.T) {
 		}
 	}
 }
+
+// TestFetchTransientModelsModelsURLCleared 验证编辑态清空已保存 models_url 后（models_url_cleared=true），
+// Gateway 不再回填数据库中的旧 models_url，而省略时仍保留旧地址。
+func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/custom-list" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"old-catalog-only"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"default-catalog-model"}]}`))
+	}))
+	defer upstream.Close()
+
+	e := newProbeEnv(t)
+	e.proxy.ModelGateway.ProbeClient = upstream.Client()
+	e.proxy.ModelGateway.AllowLoopbackProbe = true
+	baseU, _ := url.Parse(upstream.URL + "/v1")
+	e.fake.conns["mgw_saved"] = ModelConnectionProbe{
+		PluginKey:   native.PluginKey,
+		Active:      true,
+		BaseURL:     baseU,
+		ChatBaseURL: upstream.URL + "/v1",
+		ModelsURL:   upstream.URL + "/v1/custom-list",
+		BaseAPI:     "chat",
+		Protocol:    wire.Chat,
+		AccountID:   "mga_1",
+	}
+	e.fake.keys["mgw_saved/mga_1"] = "sk-saved-key"
+
+	c := e.controlClient(t, ControlPlaneComponent)
+	// Omitting models_url (ModelsURLCleared=false) keeps saved custom models_url.
+	resSaved, err := c.FetchUpstreamModels(context.Background(), FetchModelsRequest{
+		TenantID:   "tnt_x",
+		ProviderID: "mgw_saved",
+		BaseAPI:    "chat",
+	})
+	if err != nil || resSaved.ErrorClass != "" || len(resSaved.Models) != 1 || resSaved.Models[0].ID != "old-catalog-only" {
+		t.Fatalf("omitted models_url = %+v (err=%v), want old-catalog-only", resSaved, err)
+	}
+	// Explicitly clearing models_url (ModelsURLCleared=true) fetches from default /v1/models instead of /v1/custom-list.
+	resCleared, err := c.FetchUpstreamModels(context.Background(), FetchModelsRequest{
+		TenantID:         "tnt_x",
+		ProviderID:       "mgw_saved",
+		BaseAPI:          "chat",
+		ModelsURLCleared: true,
+	})
+	if err != nil || resCleared.ErrorClass != "" || len(resCleared.Models) != 1 || resCleared.Models[0].ID != "default-catalog-model" {
+		t.Fatalf("cleared models_url = %+v (err=%v), want default-catalog-model", resCleared, err)
+	}
+	if len(paths) != 2 || paths[0] != "/v1/custom-list" || paths[1] != "/v1/models" {
+		t.Fatalf("upstream paths = %v, want [/v1/custom-list /v1/models]", paths)
+	}
+}

@@ -138,6 +138,7 @@ type ProtocolDetectRequest struct {
 	ResponsesBaseURL    string   `json:"responses_base_url,omitempty"`
 	AnthropicBaseURL    string   `json:"anthropic_base_url,omitempty"`
 	ModelsURL           string   `json:"models_url,omitempty"`
+	ModelsURLCleared    bool     `json:"models_url_cleared,omitempty"`
 	APIKey              string   `json:"api_key,omitempty"`
 	AuthHeader          string   `json:"auth_header,omitempty"`
 	Model               string   `json:"model,omitempty"`
@@ -182,6 +183,7 @@ type FetchModelsRequest struct {
 	ResponsesBaseURL string `json:"responses_base_url,omitempty"`
 	AnthropicBaseURL string `json:"anthropic_base_url,omitempty"`
 	ModelsURL        string `json:"models_url,omitempty"`
+	ModelsURLCleared bool   `json:"models_url_cleared,omitempty"`
 	APIKey           string `json:"api_key,omitempty"`
 	AuthHeader       string `json:"auth_header,omitempty"`
 }
@@ -716,7 +718,7 @@ func (g *ModelGateway) resolveProbeCredential(ctx context.Context, tenantID, pro
 	return cred, ""
 }
 
-func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader string, saved *ModelConnectionProbe) (string, string, string, string, string, string) {
+func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL string, modelsURLCleared bool, authHeader string, saved *ModelConnectionProbe) (string, string, string, string, string, string) {
 	if saved == nil {
 		return baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader
 	}
@@ -732,7 +734,7 @@ func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL, aut
 	if baseURL == "" && saved.BaseURL != nil {
 		baseURL = saved.BaseURL.String()
 	}
-	if modelsURL == "" {
+	if modelsURL == "" && !modelsURLCleared {
 		modelsURL = saved.ModelsURL
 	}
 	if authHeader == "" {
@@ -782,7 +784,7 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	}
 
 	baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader := mergeSavedURLs(
-		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL, req.AuthHeader, saved,
+		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL, req.ModelsURLCleared, req.AuthHeader, saved,
 	)
 	var parsedModelsURL *url.URL
 	if modelsURL != "" {
@@ -902,7 +904,7 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 	}
 
 	baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader := mergeSavedURLs(
-		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL, req.AuthHeader, saved,
+		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL, req.ModelsURLCleared, req.AuthHeader, saved,
 	)
 	derived := native.DeriveProbeBaseURLs(baseURL, chatURL, responsesURL, anthropicURL)
 

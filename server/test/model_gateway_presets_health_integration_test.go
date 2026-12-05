@@ -339,12 +339,16 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"drain_only": true, "provider_id": pMain}, bearer(w.adminA), hA),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
+	pubRevID := hResp.str("revision_id")
+	if pubRevID == "" {
+		t.Fatalf("published health response must return non-empty revision_id: %s", hResp.raw())
+	}
 	staleRevResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"expected_revision_id": "mrr_stale_version"}, bearer(w.adminA), hA)
 	expect(t, staleRevResp, http.StatusConflict, "CONFLICT")
 	if errMap, _ := staleRevResp.body["error"].(map[string]any); errMap != nil {
 		details, _ := errMap["details"].(map[string]any)
-		if details["reason"] != "revision_changed" || details["expected_revision_id"] != "mrr_stale_version" || details["current_revision_id"] == "" {
-			t.Fatalf("pre-dispatch stale revision 409 details = %+v, want reason=revision_changed with expected & current revision IDs", details)
+		if details["reason"] != "revision_changed" || details["expected_revision_id"] != "mrr_stale_version" || details["current_revision_id"] != pubRevID {
+			t.Fatalf("pre-dispatch stale revision 409 details = %+v, want reason=revision_changed expected=mrr_stale_version current=%s", details, pubRevID)
 		}
 	} else {
 		t.Fatalf("expected error object in 409 body: %s", staleRevResp.raw())
@@ -361,7 +365,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		http.StatusNotFound, "NOT_FOUND")
 
 	// 4b. P1-2: drain_only=true（携带当前 revision_id 与 gateway_instance_id）仅重置游标，绝不能清除 acctA 正在生效的 429 冷却与沉底。
-	pubRevID := hResp.str("revision_id")
 	drainOnlyResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{
 		"expected_revision_id": pubRevID, "expected_gateway_instance_id": sampledGWInstanceID, "reset_drain": true, "drain_only": true,
 	}, bearer(w.adminA), hA)
