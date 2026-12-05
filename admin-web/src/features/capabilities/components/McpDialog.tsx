@@ -87,7 +87,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
         valueRowsValid(headers, "header"));
   const save = useApiMutation({
     mutationFn: () => {
-      const parseArgs = (text: string) =>
+      const parseCreateArgs = (text: string) =>
         text
           .split("\n")
           .map((a) => a.trim())
@@ -108,10 +108,12 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
             argsChanged ||
             JSON.stringify(env) !== JSON.stringify(initial.stdio?.env ?? []) ||
             JSON.stringify(install ?? null) !== JSON.stringify(initial.stdio?.install ?? null));
+        // 编辑已有 stdio 参数时逐行原样保留空串与前后空白，避免修改某一行参数时顺带改写兄弟参数（D-126）。
+        const editedArgs = argsText === "" ? [] : argsText.split("\n");
         const patchStdio = stdioConfigChanged
           ? {
               command: command.trim(),
-              args: argsChanged ? parseArgs(argsText) : initialArgs,
+              args: argsChanged ? editedArgs : initialArgs,
               env,
               install: install ?? undefined,
             }
@@ -126,7 +128,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
             JSON.stringify(headers) !== JSON.stringify(initial.remote?.headers ?? []) ||
             modeChanged);
 
-        // 仅在管理员主动从直连切为 Gateway 代理时调用专用新端点，避免旧编辑窗口撤销另一管理员并发切回直连的操作（D-126）。
+        // 仅在管理员主动从直连切为 Gateway 代理时调用专用新端点，并携带 expected_config_version 防止旧编辑窗口覆盖并发变更（D-126）。
         if (modeChanged && deliveryMode === "gateway") {
           const gatewayRemote = { url, transport, delivery_mode: "gateway" as const, headers };
           return api.mcpServers.updateGateway({
@@ -134,16 +136,17 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
             body: {
               ...(descriptionChanged ? { description } : {}),
               remote: gatewayRemote,
+              expected_config_version: initial.config_version,
               ...(agentsChanged ? { applicable_agents: agents } : {}),
             },
           });
         }
-        // 仅提交实际变更的字段；编辑远程连接参数但未主动切换连接方式时省略 delivery_mode，让服务端保留当前持久化模式。
+        // 仅提交实际变更的字段；编辑远程连接参数但未主动切换连接方式时省略 delivery_mode，并在任意配置写操作携带 expected_config_version。
         const patchRemote = remoteConfigChanged
           ? {
               url,
               transport,
-              ...(modeChanged ? { delivery_mode: deliveryMode } : {}),
+              ...(modeChanged ? { delivery_mode: "direct" as const } : {}),
               headers,
             }
           : undefined;
@@ -153,6 +156,9 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
             ...(descriptionChanged ? { description } : {}),
             ...(patchStdio ? { stdio: patchStdio } : {}),
             ...(patchRemote ? { remote: patchRemote } : {}),
+            ...(stdioConfigChanged || remoteConfigChanged
+              ? { expected_config_version: initial.config_version }
+              : {}),
             ...(agentsChanged ? { applicable_agents: agents } : {}),
           },
         });
@@ -161,14 +167,12 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
         kind === "stdio"
           ? {
               command: command.trim(),
-              args: parseArgs(argsText),
+              args: parseCreateArgs(argsText),
               env,
               install: install ?? undefined,
             }
           : undefined;
-      const remote =
-        kind === "remote" ? { url, transport, delivery_mode: deliveryMode, headers } : undefined;
-      if (remote && deliveryMode === "gateway") {
+      if (kind === "remote" && deliveryMode === "gateway") {
         const gatewayRemote = { url, transport, delivery_mode: "gateway" as const, headers };
         return api.mcpServers.createGateway({
           body: {
@@ -182,6 +186,10 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
           },
         });
       }
+      const directRemote =
+        kind === "remote"
+          ? { url, transport, delivery_mode: "direct" as const, headers }
+          : undefined;
       return api.mcpServers.create({
         body: {
           scope: projectId ? "project" : "tenant",
@@ -190,7 +198,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
           description,
           kind,
           stdio,
-          remote,
+          remote: directRemote,
           applicable_agents: agents,
           mode,
         },

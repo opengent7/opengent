@@ -13,6 +13,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -183,10 +184,19 @@ func (s *CapabilityService) ListMcpProxyRequests(ctx context.Context, query MCPP
 func mcpProxyQueryAuditParams(query MCPProxyRequestQuery, projectID string) map[string]any {
 	params := map[string]any{}
 	if query.MCPServerID != "" {
-		params["mcp_server_id"] = query.MCPServerID
+		// 仅记录通过类型化 ULID 校验的资源 ID；避免把搜索框中任意文本、URL 或误粘贴的令牌写入只追加审计日志（D-126）。
+		if ids.Valid(ids.MCPServer, query.MCPServerID) {
+			params["mcp_server_id"] = query.MCPServerID
+		} else {
+			params["mcp_server_id_filtered"] = true
+		}
 	}
 	if projectID != "" {
-		params["project_id"] = projectID
+		if ids.Valid(ids.Project, projectID) {
+			params["project_id"] = projectID
+		} else {
+			params["project_id_filtered"] = true
+		}
 	}
 	if query.Status != "" {
 		params["status"] = query.Status

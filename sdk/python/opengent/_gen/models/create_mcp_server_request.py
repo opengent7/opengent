@@ -21,7 +21,7 @@ from ..models.create_mcp_server_request_scope import CreateMcpServerRequestScope
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-  from ..models.mcp_remote import McpRemote
+  from ..models.direct_mcp_remote import DirectMcpRemote
   from ..models.mcp_stdio import McpStdio
 
 
@@ -42,7 +42,7 @@ class CreateMcpServerRequest:
             project_id (Union[Unset, str]):
             description (Union[Unset, str]):
             stdio (Union[Unset, McpStdio]):
-            remote (Union[Unset, McpRemote]):
+            remote (Union[Unset, DirectMcpRemote]):
             applicable_agents (Union[Unset, list[AgentKind]]):
             mode (Union[Unset, CapabilityMode]): 下发方式：default 默认启用；optional 可选
      """
@@ -53,7 +53,7 @@ class CreateMcpServerRequest:
     project_id: Union[Unset, str] = UNSET
     description: Union[Unset, str] = UNSET
     stdio: Union[Unset, 'McpStdio'] = UNSET
-    remote: Union[Unset, 'McpRemote'] = UNSET
+    remote: Union[Unset, 'DirectMcpRemote'] = UNSET
     applicable_agents: Union[Unset, list[AgentKind]] = UNSET
     mode: Union[Unset, CapabilityMode] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -63,7 +63,7 @@ class CreateMcpServerRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.mcp_remote import McpRemote
+        from ..models.direct_mcp_remote import DirectMcpRemote
         from ..models.mcp_stdio import McpStdio
         scope = self.scope.value
 
@@ -124,7 +124,7 @@ class CreateMcpServerRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.mcp_remote import McpRemote
+        from ..models.direct_mcp_remote import DirectMcpRemote
         from ..models.mcp_stdio import McpStdio
         d = dict(src_dict)
         scope = CreateMcpServerRequestScope(d.pop("scope"))
@@ -154,11 +154,11 @@ class CreateMcpServerRequest:
 
 
         _remote = d.pop("remote", UNSET)
-        remote: Union[Unset, McpRemote]
+        remote: Union[Unset, DirectMcpRemote]
         if isinstance(_remote,  Unset):
             remote = UNSET
         else:
-            remote = McpRemote.from_dict(_remote)
+            remote = DirectMcpRemote.from_dict(_remote)
 
 
 

@@ -82,6 +82,13 @@ def _parse_response(*, client: Union[AuthenticatedClient, Client], response: htt
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = ErrorBody.from_dict(response.json())
+
+
+
+        return response_409
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -110,7 +117,7 @@ def sync_detailed(
 
      将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
     专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 
     Args:
         mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -154,7 +161,7 @@ def sync(
 
      将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
     专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 
     Args:
         mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -193,7 +200,7 @@ async def asyncio_detailed(
 
      将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
     专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 
     Args:
         mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -237,7 +244,7 @@ async def asyncio(
 
      将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
     专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+    错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 
     Args:
         mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.

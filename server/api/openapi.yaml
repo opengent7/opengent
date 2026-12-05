@@ -12797,7 +12797,7 @@ paths:
       description: |
         将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
         专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-        错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+        错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -12843,6 +12843,8 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 
   /mcp-proxy/requests:
@@ -27138,7 +27140,28 @@ components:
           description: |
             远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
             真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
-            创建直连条目时省略表示 `direct`；通过 `PATCH /mcp-servers/{mcp_server}` 更新已有条目时省略表示保留原有连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+        headers:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/SecretValueRef"
+    DirectMcpRemote:
+      type: object
+      required: [url, transport]
+      properties:
+        url:
+          type: string
+          maxLength: 512
+        transport:
+          type: string
+          enum: [streamable_http, sse]
+        delivery_mode:
+          type: string
+          enum: [direct]
+          description: |
+            旧写入口（`/mcp-servers`）仅接受省略或显式 `direct`：创建时省略表示 `direct`；
+            更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+            创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
         headers:
           type: array
           maxItems: 20
@@ -27321,7 +27344,7 @@ components:
         stdio:
           $ref: "#/components/schemas/McpStdio"
         remote:
-          $ref: "#/components/schemas/McpRemote"
+          $ref: "#/components/schemas/DirectMcpRemote"
         applicable_agents:
           type: array
           items:
@@ -27337,7 +27360,12 @@ components:
         stdio:
           $ref: "#/components/schemas/McpStdio"
         remote:
-          $ref: "#/components/schemas/McpRemote"
+          $ref: "#/components/schemas/DirectMcpRemote"
+        expected_config_version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
         applicable_agents:
           type: array
           items:
@@ -27379,6 +27407,11 @@ components:
           maxLength: 500
         remote:
           $ref: "#/components/schemas/GatewayMcpRemote"
+        expected_config_version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
         applicable_agents:
           type: array
           items:

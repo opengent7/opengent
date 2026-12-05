@@ -37,12 +37,15 @@ class UpdateGatewayMcpServerRequest:
         Attributes:
             remote (GatewayMcpRemote):
             description (Union[Unset, str]):
+            expected_config_version (Union[Unset, int]): 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409
+                CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
             applicable_agents (Union[Unset, list[AgentKind]]):
             status (Union[Unset, UpdateGatewayMcpServerRequestStatus]):
      """
 
     remote: 'GatewayMcpRemote'
     description: Union[Unset, str] = UNSET
+    expected_config_version: Union[Unset, int] = UNSET
     applicable_agents: Union[Unset, list[AgentKind]] = UNSET
     status: Union[Unset, UpdateGatewayMcpServerRequestStatus] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -56,6 +59,8 @@ class UpdateGatewayMcpServerRequest:
         remote = self.remote.to_dict()
 
         description = self.description
+
+        expected_config_version = self.expected_config_version
 
         applicable_agents: Union[Unset, list[str]] = UNSET
         if not isinstance(self.applicable_agents, Unset):
@@ -79,6 +84,8 @@ class UpdateGatewayMcpServerRequest:
         })
         if description is not UNSET:
             field_dict["description"] = description
+        if expected_config_version is not UNSET:
+            field_dict["expected_config_version"] = expected_config_version
         if applicable_agents is not UNSET:
             field_dict["applicable_agents"] = applicable_agents
         if status is not UNSET:
@@ -98,6 +105,8 @@ class UpdateGatewayMcpServerRequest:
 
 
         description = d.pop("description", UNSET)
+
+        expected_config_version = d.pop("expected_config_version", UNSET)
 
         applicable_agents: Union[Unset, list[AgentKind]] = UNSET
         _applicable_agents = d.pop("applicable_agents", UNSET)
@@ -124,6 +133,7 @@ class UpdateGatewayMcpServerRequest:
         update_gateway_mcp_server_request = cls(
             remote=remote,
             description=description,
+            expected_config_version=expected_config_version,
             applicable_agents=applicable_agents,
             status=status,
         )

@@ -541,12 +541,27 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
     ).to_dict()
     assert patch_gw_empty["applicable_agents"] == []
 
-    # Legacy UpdateMcpServerRequest omitting delivery_mode and applicable_agents preserves server-side values.
+    # Legacy UpdateMcpServerRequest uses DirectMcpRemote: omitting delivery_mode/headers/applicable_agents keeps UNSET,
+    # while attempting delivery_mode="gateway" on the legacy write schema is rejected by the typed enum.
     patch_legacy = UpdateMcpServerRequest.from_dict(
         {
             "description": "updated",
+            "expected_config_version": 2,
             "remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"},
         }
     ).to_dict()
     assert "applicable_agents" not in patch_legacy
     assert "delivery_mode" not in patch_legacy["remote"]
+    assert "headers" not in patch_legacy["remote"]
+    assert patch_legacy["expected_config_version"] == 2
+
+    with pytest.raises(ValueError, match="gateway"):
+        UpdateMcpServerRequest.from_dict(
+            {
+                "remote": {
+                    "url": "https://mcp.linear.app/mcp",
+                    "transport": "streamable_http",
+                    "delivery_mode": "gateway",
+                }
+            }
+        )

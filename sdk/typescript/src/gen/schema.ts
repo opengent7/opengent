@@ -6302,7 +6302,7 @@ export interface paths {
      * 更新或切换为经 Gateway 代理的远程 MCP Server
      * @description 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
      *     专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-     *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+     *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
      */
     patch: operations["updateGatewayMcpServer"];
     trace?: never;
@@ -14745,10 +14745,22 @@ export interface components {
       /**
        * @description 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
        *     真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
-       *     创建直连条目时省略表示 `direct`；通过 `PATCH /mcp-servers/{mcp_server}` 更新已有条目时省略表示保留原有连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
        * @enum {string}
        */
       delivery_mode?: "direct" | "gateway";
+      headers?: components["schemas"]["SecretValueRef"][];
+    };
+    DirectMcpRemote: {
+      url: string;
+      /** @enum {string} */
+      transport: "streamable_http" | "sse";
+      /**
+       * @description 旧写入口（`/mcp-servers`）仅接受省略或显式 `direct`：创建时省略表示 `direct`；
+       *     更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+       *     创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
+       * @enum {string}
+       */
+      delivery_mode?: "direct";
       headers?: components["schemas"]["SecretValueRef"][];
     };
     GatewayMcpRemote: {
@@ -14859,14 +14871,19 @@ export interface components {
       /** @enum {string} */
       kind: "stdio" | "remote";
       stdio?: components["schemas"]["McpStdio"];
-      remote?: components["schemas"]["McpRemote"];
+      remote?: components["schemas"]["DirectMcpRemote"];
       applicable_agents?: components["schemas"]["AgentKind"][];
       mode?: components["schemas"]["CapabilityMode"];
     };
     UpdateMcpServerRequest: {
       description?: string;
       stdio?: components["schemas"]["McpStdio"];
-      remote?: components["schemas"]["McpRemote"];
+      remote?: components["schemas"]["DirectMcpRemote"];
+      /**
+       * Format: int32
+       * @description 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
+       */
+      expected_config_version?: number;
       applicable_agents?: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status?: "active" | "disabled" | "blocked";
@@ -14884,6 +14901,11 @@ export interface components {
     UpdateGatewayMcpServerRequest: {
       description?: string;
       remote: components["schemas"]["GatewayMcpRemote"];
+      /**
+       * Format: int32
+       * @description 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
+       */
+      expected_config_version?: number;
       applicable_agents?: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status?: "active" | "disabled" | "blocked";
@@ -30209,6 +30231,7 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   listMcpProxyRequests: {

@@ -1620,6 +1620,39 @@ func (e DetectModelGatewayProtocolsRequestBaseApi) Valid() bool {
 	}
 }
 
+// Defines values for DirectMcpRemoteDeliveryMode.
+const (
+	DirectMcpRemoteDeliveryModeDirect DirectMcpRemoteDeliveryMode = "direct"
+)
+
+// Valid indicates whether the value is a known member of the DirectMcpRemoteDeliveryMode enum.
+func (e DirectMcpRemoteDeliveryMode) Valid() bool {
+	switch e {
+	case DirectMcpRemoteDeliveryModeDirect:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DirectMcpRemoteTransport.
+const (
+	DirectMcpRemoteTransportSse            DirectMcpRemoteTransport = "sse"
+	DirectMcpRemoteTransportStreamableHttp DirectMcpRemoteTransport = "streamable_http"
+)
+
+// Valid indicates whether the value is a known member of the DirectMcpRemoteTransport enum.
+func (e DirectMcpRemoteTransport) Valid() bool {
+	switch e {
+	case DirectMcpRemoteTransportSse:
+		return true
+	case DirectMcpRemoteTransportStreamableHttp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EffectiveLifecyclePolicySources.
 const (
 	EffectiveLifecyclePolicySourcesInstance      EffectiveLifecyclePolicySources = "instance"
@@ -10627,7 +10660,7 @@ type CreateMcpServerRequest struct {
 	Mode      *CapabilityMode             `json:"mode,omitempty"`
 	Name      string                      `json:"name"`
 	ProjectId *string                     `json:"project_id,omitempty"`
-	Remote    *McpRemote                  `json:"remote,omitempty"`
+	Remote    *DirectMcpRemote            `json:"remote,omitempty"`
 	Scope     CreateMcpServerRequestScope `json:"scope"`
 	Stdio     *McpStdio                   `json:"stdio,omitempty"`
 }
@@ -11563,6 +11596,25 @@ type DetectModelGatewayProtocolsResponse struct {
 	ModelMatrix *[]ModelProtocolProbeRow `json:"model_matrix,omitempty"`
 	Results     []ProtocolProbeResult    `json:"results"`
 }
+
+// DirectMcpRemote defines model for DirectMcpRemote.
+type DirectMcpRemote struct {
+	// DeliveryMode 旧写入口（`/mcp-servers`）仅接受省略或显式 `direct`：创建时省略表示 `direct`；
+	// 更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+	// 创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
+	DeliveryMode *DirectMcpRemoteDeliveryMode `json:"delivery_mode,omitempty"`
+	Headers      *[]SecretValueRef            `json:"headers,omitempty"`
+	Transport    DirectMcpRemoteTransport     `json:"transport"`
+	Url          string                       `json:"url"`
+}
+
+// DirectMcpRemoteDeliveryMode 旧写入口（`/mcp-servers`）仅接受省略或显式 `direct`：创建时省略表示 `direct`；
+// 更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+// 创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
+type DirectMcpRemoteDeliveryMode string
+
+// DirectMcpRemoteTransport defines model for DirectMcpRemote.Transport.
+type DirectMcpRemoteTransport string
 
 // EffectiveLifecyclePolicy defines model for EffectiveLifecyclePolicy.
 type EffectiveLifecyclePolicy struct {
@@ -13050,7 +13102,6 @@ type McpProxyRequestList struct {
 type McpRemote struct {
 	// DeliveryMode 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
 	// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
-	// 创建直连条目时省略表示 `direct`；通过 `PATCH /mcp-servers/{mcp_server}` 更新已有条目时省略表示保留原有连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
 	DeliveryMode *McpRemoteDeliveryMode `json:"delivery_mode,omitempty"`
 	Headers      *[]SecretValueRef      `json:"headers,omitempty"`
 	Transport    McpRemoteTransport     `json:"transport"`
@@ -13059,7 +13110,6 @@ type McpRemote struct {
 
 // McpRemoteDeliveryMode 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
 // 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
-// 创建直连条目时省略表示 `direct`；通过 `PATCH /mcp-servers/{mcp_server}` 更新已有条目时省略表示保留原有连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
 type McpRemoteDeliveryMode string
 
 // McpRemoteTransport defines model for McpRemote.Transport.
@@ -17784,10 +17834,13 @@ type UpdateCustomImageRequest struct {
 
 // UpdateGatewayMcpServerRequest defines model for UpdateGatewayMcpServerRequest.
 type UpdateGatewayMcpServerRequest struct {
-	ApplicableAgents *[]AgentKind                         `json:"applicable_agents,omitempty"`
-	Description      *string                              `json:"description,omitempty"`
-	Remote           GatewayMcpRemote                     `json:"remote"`
-	Status           *UpdateGatewayMcpServerRequestStatus `json:"status,omitempty"`
+	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
+	Description      *string      `json:"description,omitempty"`
+
+	// ExpectedConfigVersion 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
+	ExpectedConfigVersion *int32                               `json:"expected_config_version,omitempty"`
+	Remote                GatewayMcpRemote                     `json:"remote"`
+	Status                *UpdateGatewayMcpServerRequestStatus `json:"status,omitempty"`
 }
 
 // UpdateGatewayMcpServerRequestStatus defines model for UpdateGatewayMcpServerRequest.Status.
@@ -17800,11 +17853,14 @@ type UpdateInstanceRequest struct {
 
 // UpdateMcpServerRequest defines model for UpdateMcpServerRequest.
 type UpdateMcpServerRequest struct {
-	ApplicableAgents *[]AgentKind                  `json:"applicable_agents,omitempty"`
-	Description      *string                       `json:"description,omitempty"`
-	Remote           *McpRemote                    `json:"remote,omitempty"`
-	Status           *UpdateMcpServerRequestStatus `json:"status,omitempty"`
-	Stdio            *McpStdio                     `json:"stdio,omitempty"`
+	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
+	Description      *string      `json:"description,omitempty"`
+
+	// ExpectedConfigVersion 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
+	ExpectedConfigVersion *int32                        `json:"expected_config_version,omitempty"`
+	Remote                *DirectMcpRemote              `json:"remote,omitempty"`
+	Status                *UpdateMcpServerRequestStatus `json:"status,omitempty"`
+	Stdio                 *McpStdio                     `json:"stdio,omitempty"`
 }
 
 // UpdateMcpServerRequestStatus defines model for UpdateMcpServerRequest.Status.
@@ -24124,7 +24180,7 @@ type ClientInterface interface {
 	//
 	// 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
 	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -24135,7 +24191,7 @@ type ClientInterface interface {
 	//
 	// 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
 	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -31574,7 +31630,7 @@ func (c *Client) CreateGatewayMcpServer(ctx context.Context, params *CreateGatew
 //
 // 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
 // 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -31595,7 +31651,7 @@ func (c *Client) UpdateGatewayMcpServerWithBody(ctx context.Context, mcpServer s
 //
 // 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
 // 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -64698,7 +64754,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
 	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -64709,7 +64765,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
 	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -77970,6 +78026,8 @@ type UpdateGatewayMcpServerResp struct {
 	JSON403 *Error
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -77995,6 +78053,11 @@ func (r UpdateGatewayMcpServerResp) GetJSON403() *Error {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r UpdateGatewayMcpServerResp) GetJSON404() *Error {
 	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateGatewayMcpServerResp) GetJSON409() *Error {
+	return r.JSON409
 }
 
 // GetBody returns the raw response body bytes
@@ -98333,7 +98396,7 @@ func (c *ClientWithResponses) CreateGatewayMcpServerWithResponse(ctx context.Con
 //
 // 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
 // 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -98350,7 +98413,7 @@ func (c *ClientWithResponses) UpdateGatewayMcpServerWithBodyWithResponse(ctx con
 //
 // 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
 // 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -111645,6 +111708,13 @@ func ParseUpdateGatewayMcpServerResp(rsp *http.Response) (*UpdateGatewayMcpServe
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 

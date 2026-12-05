@@ -262,7 +262,7 @@ func mcpDTO(v service.McpView) (gen.McpServer, error) {
 	return out, nil
 }
 
-func mcpConfigIn(stdio *gen.McpStdio, remote *gen.McpRemote) (*domain.MCPStdio, *domain.MCPRemote, error) {
+func mcpConfigIn(stdio *gen.McpStdio, remote *gen.DirectMcpRemote) (*domain.MCPStdio, *domain.MCPRemote, error) {
 	var s *domain.MCPStdio
 	var r *domain.MCPRemote
 	if stdio != nil {
@@ -347,7 +347,8 @@ func (a *API) UpdateMcpServer(ctx context.Context, req gen.UpdateMcpServerReques
 		return nil, err
 	}
 	v, err := a.Capabilities.UpdateMcpServer(ctx, req.McpServer, service.McpInput{
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status), Stdio: stdio, Remote: remote,
+		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status),
+		Stdio: stdio, Remote: remote, ExpectedConfigVersion: b.ExpectedConfigVersion,
 	})
 	if err != nil {
 		return nil, err
@@ -394,7 +395,8 @@ func (a *API) UpdateGatewayMcpServer(ctx context.Context, req gen.UpdateGatewayM
 		return nil, err
 	}
 	v, err := a.Capabilities.UpdateGatewayMcpServer(ctx, req.McpServer, service.McpInput{
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status), Remote: &remote,
+		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status),
+		Remote: &remote, ExpectedConfigVersion: b.ExpectedConfigVersion,
 	})
 	if err != nil {
 		return nil, err

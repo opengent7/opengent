@@ -147,7 +147,11 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
     expect(updateGatewaySpy).not.toHaveBeenCalled();
-    const body = updateSpy.mock.calls[0]?.[0]?.body as { remote?: Record<string, unknown> };
+    const body = updateSpy.mock.calls[0]?.[0]?.body as {
+      remote?: Record<string, unknown>;
+      expected_config_version?: number;
+    };
+    expect(body.expected_config_version).toBe(GATEWAY_MCP.config_version);
     expect(body.remote).toMatchObject({
       url: "https://mcp.linear.app/v2",
       transport: "streamable_http",
@@ -162,6 +166,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       ...GATEWAY_MCP,
       id: "mcp_dir_toggle",
       name: "jira",
+      config_version: 3,
       remote: {
         url: "https://mcp.jira.test/mcp",
         transport: "streamable_http",
@@ -187,6 +192,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
         delivery_mode: "gateway",
         headers: [],
       },
+      expected_config_version: 3,
     });
   });
 
@@ -230,9 +236,39 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
     expect(updateSpy.mock.calls[0]?.[0]?.body).toEqual({
+      expected_config_version: weirdStdio.config_version,
       stdio: {
         command: "uvx",
         args: ["", "  keep  "],
+        env: [],
+        install: undefined,
+      },
+    });
+  });
+
+  it("preserves sibling empty strings and whitespace when editing one stdio argument line", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const weirdStdio: Mcp = {
+      ...STDIO_MCP,
+      id: "mcp_stdio_ws3",
+      config_version: 4,
+      stdio: { command: "npx", args: ["", "  keep  ", "old"] },
+    };
+    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(weirdStdio);
+
+    wrap(<McpDialog tenant="acme" initial={weirdStdio} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
+    const argsInput = screen.getByLabelText(/参数|Arguments/);
+    await user.clear(argsInput);
+    await user.type(argsInput, "{enter}  keep  {enter}new");
+    await user.click(screen.getByRole("button", { name: /保存|Save/ }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy.mock.calls[0]?.[0]?.body).toEqual({
+      expected_config_version: 4,
+      stdio: {
+        command: "npx",
+        args: ["", "  keep  ", "new"],
         env: [],
         install: undefined,
       },

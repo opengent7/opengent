@@ -249,17 +249,15 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	isSSEEndpoint := hasSlash && strings.HasPrefix(subPath, mcpSSEEndpointPrefix)
-	// 先按全局 MCP 允许方法拦截（GET / POST / DELETE；SSE 签名端点仅允许 POST），避免对非 MCP 方法解密凭据或转发上游（D-126）。
-	if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodDelete {
-		w.Header().Set("Allow", "GET, POST, DELETE")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		p.recordMCPRejected(r, instanceID, serial, mcpID, start, http.StatusMethodNotAllowed, domain.MCPProxyStatusDenied, domain.MCPProxyErrorBadRequest)
-		return
-	}
+	// 先按路径形态与全局允许方法在解密任何密钥前拦截（SSE 签名端点仅允许 POST，其余路径按传输方式给出准确 Allow，D-126）。
 	if isSSEEndpoint && r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		p.recordMCPRejected(r, instanceID, serial, mcpID, start, http.StatusMethodNotAllowed, domain.MCPProxyStatusDenied, domain.MCPProxyErrorBadRequest)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodDelete {
+		p.rejectMCPDisallowedMethod(w, r, instanceID, serial, mcpID, start)
 		return
 	}
 	var (
@@ -348,9 +346,8 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			// 禁止把上游 3xx 重定向与原始 Location 透传给实例，防止客户端绕过 Gateway 直连外部地址并丢失凭据注入与审计（D-126）。
+			// 禁止把上游 3xx 重定向与原始 Location 透传给实例，且立即关闭响应体（不读取重定向正文，避免慢速重定向正文拖住请求与审计记录，D-126）。
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 				_ = resp.Body.Close()
 				return errUpstreamMCPRedirect
 			}
@@ -454,6 +451,63 @@ func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, seri
 	p.recordMCPRejected(r, instanceID, serial, mcpID, start, http.StatusTooManyRequests, domain.MCPProxyStatusDenied, domain.MCPProxyErrorRateLimited)
 }
 
+// rejectMCPDisallowedMethod 在不解密任何密钥的前提下，按传输方式元数据选择精确 Allow 响应头返回 405，并共用本次归属查询落账（D-126）。
+func (p *CredentialProxy) rejectMCPDisallowedMethod(w http.ResponseWriter, r *http.Request, instanceID, serial, mcpID string, start time.Time) {
+	totalBudget := p.usageTimeout()
+	lookupBudget := max(totalBudget/2, time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), totalBudget)
+	defer cancel()
+	lookupCtx, lookupCancel := context.WithTimeout(ctx, lookupBudget)
+	defer lookupCancel()
+	up, hasResolver, err := p.resolveMCPAttributionForRejection(lookupCtx, instanceID, serial, mcpID)
+	allowHdr := "GET, POST, DELETE"
+	if err == nil && up.Transport != "" {
+		if _, hdr := domain.MCPProxyMethodAllowed(up.Transport, false, r.Method); hdr != "" {
+			allowHdr = hdr
+		}
+	}
+	w.Header().Set("Allow", allowHdr)
+	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if p.MCPUsage == nil {
+		return
+	}
+	if !hasResolver {
+		p.Logger.WarnContext(ctx, "mcp proxy early rejection skipped audit: no attribution resolver configured",
+			"instance_id", instanceID, "mcp_server_id", mcpID, "status", http.StatusMethodNotAllowed)
+		return
+	}
+	if err != nil && !errors.Is(err, ErrCredentialDenied) {
+		p.Logger.WarnContext(ctx, "resolve mcp proxy attribution for rejected request",
+			"instance_id", instanceID, "mcp_server_id", mcpID, "status", http.StatusMethodNotAllowed, "error", err)
+	}
+	if up.TenantID == "" || up.ProjectID == "" || up.UserID == "" {
+		p.Logger.WarnContext(ctx, "mcp proxy early rejection skipped audit: incomplete caller attribution",
+			"instance_id", instanceID, "mcp_server_id", mcpID, "status", http.StatusMethodNotAllowed)
+		return
+	}
+	p.recordMCPRequestWithContext(ctx, r, up, instanceID, mcpID, start, http.StatusMethodNotAllowed, domain.MCPProxyStatusDenied, domain.MCPProxyErrorBadRequest, 0, 0)
+}
+
+func (p *CredentialProxy) resolveMCPAttributionForRejection(ctx context.Context, instanceID, serial, mcpID string) (MCPUpstream, bool, error) {
+	switch {
+	case p.MCPProxy != nil:
+		if ar, ok := p.MCPProxy.(MCPAttributionResolver); ok {
+			up, err := ar.ResolveMCPAttribution(ctx, instanceID, serial, mcpID)
+			return up, true, err
+		}
+		if p.Resolver != nil {
+			caller, err := p.Resolver.ResolveCaller(ctx, instanceID, serial)
+			return MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}, true, err
+		}
+		return MCPUpstream{}, false, nil
+	case p.Resolver != nil:
+		caller, err := p.Resolver.ResolveCaller(ctx, instanceID, serial)
+		return MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}, true, err
+	default:
+		return MCPUpstream{}, false, nil
+	}
+}
+
 func (p *CredentialProxy) recordMCPRejected(r *http.Request, instanceID, serial, mcpID string, start time.Time, statusCode int, outcome, errClass string) {
 	if p.MCPUsage == nil {
 		return
@@ -466,28 +520,8 @@ func (p *CredentialProxy) recordMCPRejected(r *http.Request, instanceID, serial,
 	defer cancel()
 	lookupCtx, lookupCancel := context.WithTimeout(ctx, lookupBudget)
 	defer lookupCancel()
-	var (
-		up  MCPUpstream
-		err error
-	)
-	switch {
-	case p.MCPProxy != nil:
-		if ar, ok := p.MCPProxy.(MCPAttributionResolver); ok {
-			up, err = ar.ResolveMCPAttribution(lookupCtx, instanceID, serial, mcpID)
-		} else if p.Resolver != nil {
-			var caller Upstream
-			caller, err = p.Resolver.ResolveCaller(lookupCtx, instanceID, serial)
-			up = MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}
-		} else {
-			p.Logger.WarnContext(ctx, "mcp proxy early rejection skipped audit: no attribution resolver configured",
-				"instance_id", instanceID, "mcp_server_id", mcpID, "status", statusCode)
-			return
-		}
-	case p.Resolver != nil:
-		var caller Upstream
-		caller, err = p.Resolver.ResolveCaller(lookupCtx, instanceID, serial)
-		up = MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}
-	default:
+	up, hasResolver, err := p.resolveMCPAttributionForRejection(lookupCtx, instanceID, serial, mcpID)
+	if !hasResolver {
 		p.Logger.WarnContext(ctx, "mcp proxy early rejection skipped audit: no attribution resolver configured",
 			"instance_id", instanceID, "mcp_server_id", mcpID, "status", statusCode)
 		return
@@ -761,7 +795,8 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 			return done(domain.MCPProxyErrorUpstreamUnreachable, 0)
 		}
 	}
-	eventStream := isEventStream(resp.Header.Get("Content-Type"))
+	ct := resp.Header.Get("Content-Type")
+	eventStream := isEventStream(ct)
 	// SSE 事件流不会主动结束：收到响应头后直接关闭即可；普通响应限量丢弃正文以复用连接，不解析、不回显。
 	if !eventStream {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -769,7 +804,13 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 	_ = resp.Body.Close()
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
-		if transport == "sse" && !eventStream {
+		if transport == "sse" {
+			if !eventStream {
+				return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
+			}
+			return done("", resp.StatusCode)
+		}
+		if !isJSONMediaType(ct) && !eventStream {
 			return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
 		}
 		return done("", resp.StatusCode)
@@ -785,6 +826,11 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 func isEventStream(contentType string) bool {
 	mt, _, err := mime.ParseMediaType(contentType)
 	return err == nil && strings.EqualFold(mt, "text/event-stream")
+}
+
+func isJSONMediaType(contentType string) bool {
+	mt, _, err := mime.ParseMediaType(contentType)
+	return err == nil && strings.EqualFold(mt, "application/json")
 }
 
 type errTrackingReadCloser struct {

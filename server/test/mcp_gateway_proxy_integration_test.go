@@ -474,14 +474,70 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if len(otherReqs.body["items"].([]any)) != 0 {
 		t.Fatalf("cross-tenant mcp_proxy_requests leaked: %s", otherReqs.raw())
 	}
-	// 超级管理员读取租户 A 的 MCP 代理请求明细必须写入租户 A 的 audit_logs，方便租户核对访问记录。
+	// 超级管理员读取租户 A 的 MCP 代理请求明细必须写入租户 A 的 audit_logs，方便租户核对访问记录；
+	// 并且非合法 ULID 的自由筛选文本绝不得原文落入 audit_logs.params_digest（防误粘贴令牌/URL 持久化）。
+	const arbitraryFilter = "sample-filter-secret-token-xyz"
 	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.super), hA), http.StatusOK, "")
-	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.super), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests?mcp_server_id="+arbitraryFilter+"&project_id="+arbitraryFilter, nil, bearer(w.super), hA), http.StatusOK, "")
 	if auditCount(t, "listMcpServerRequests", httpMcpID, "success") < 1 {
 		t.Fatalf("super_admin read of /mcp-servers/{id}/requests missing tenant audit log")
 	}
 	if auditCount(t, "listMcpProxyRequests", w.tenantA, "success") < 1 {
 		t.Fatalf("super_admin read of /mcp-proxy/requests missing tenant audit log")
+	}
+	// Gateway 专用创建/更新写接口成功时必须使用各自真实的 operationId 记审计，与失败审计保持同一 action 名称。
+	if auditCount(t, "createGatewayMcpServer", httpMcpID, "success") < 1 {
+		t.Fatalf("expected createGatewayMcpServer success audit log for %s", httpMcpID)
+	}
+	beforeConflict := c.do(http.MethodGet, "/mcp-servers/"+httpMcpID, nil, bearer(w.adminA), hA)
+	expect(t, beforeConflict, http.StatusOK, "")
+	curVer := int(beforeConflict.body["config_version"].(float64))
+	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+httpMcpID, map[string]any{
+		"expected_config_version": curVer,
+		"remote": map[string]any{
+			"url":           "https://mcp.example.com/mcp",
+			"transport":     "streamable_http",
+			"delivery_mode": "gateway",
+			"headers":       []map[string]any{},
+		},
+	}, bearer(w.adminA), hA), http.StatusOK, "")
+	if auditCount(t, "updateGatewayMcpServer", httpMcpID, "success") < 1 {
+		t.Fatalf("expected updateGatewayMcpServer success audit log for %s", httpMcpID)
+	}
+	// 乐观并发保护：管理员 A 已移除认证头并将 config_version 推进至 curVer+1；管理员 B 携旧版本 curVer 提交修改（企图带回旧认证头）必须返回 409 CONFLICT。
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
+		"expected_config_version": curVer,
+		"remote": map[string]any{
+			"url":       "https://mcp.example.com/mcp",
+			"transport": "sse",
+			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA), http.StatusConflict, "CONFLICT")
+	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+httpMcpID, map[string]any{
+		"expected_config_version": curVer,
+		"remote": map[string]any{
+			"url":           "https://mcp.example.com/mcp",
+			"transport":     "streamable_http",
+			"delivery_mode": "gateway",
+			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA), http.StatusConflict, "CONFLICT")
+	gotAfterConflict := c.do(http.MethodGet, "/mcp-servers/"+httpMcpID, nil, bearer(w.adminA), hA)
+	expect(t, gotAfterConflict, http.StatusOK, "")
+	if gotAfterConflict.body["config_version"] != float64(curVer+1) {
+		t.Fatalf("expected config_version=%d after rejected stale writes, got %s", curVer+1, gotAfterConflict.raw())
+	}
+	if headers, ok := gotAfterConflict.body["remote"].(map[string]any)["headers"].([]any); ok && len(headers) != 0 {
+		t.Fatalf("stale write restored removed header: %s", gotAfterConflict.raw())
+	}
+	var leakedFilterCount int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND params_digest::text LIKE $2`, w.tenantA, "%"+arbitraryFilter+"%").Scan(&leakedFilterCount)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if leakedFilterCount != 0 {
+		t.Fatalf("unvalidated filter text %q persisted into audit_logs (%d rows)", arbitraryFilter, leakedFilterCount)
 	}
 
 	// 8. 隐私红线：API 响应与 Gateway 日志均不含密钥、工具参数与响应正文。

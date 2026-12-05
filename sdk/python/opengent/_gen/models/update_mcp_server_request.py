@@ -19,7 +19,7 @@ from ..models.update_mcp_server_request_status import UpdateMcpServerRequestStat
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-  from ..models.mcp_remote import McpRemote
+  from ..models.direct_mcp_remote import DirectMcpRemote
   from ..models.mcp_stdio import McpStdio
 
 
@@ -36,14 +36,17 @@ class UpdateMcpServerRequest:
         Attributes:
             description (Union[Unset, str]):
             stdio (Union[Unset, McpStdio]):
-            remote (Union[Unset, McpRemote]):
+            remote (Union[Unset, DirectMcpRemote]):
+            expected_config_version (Union[Unset, int]): 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409
+                CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
             applicable_agents (Union[Unset, list[AgentKind]]):
             status (Union[Unset, UpdateMcpServerRequestStatus]):
      """
 
     description: Union[Unset, str] = UNSET
     stdio: Union[Unset, 'McpStdio'] = UNSET
-    remote: Union[Unset, 'McpRemote'] = UNSET
+    remote: Union[Unset, 'DirectMcpRemote'] = UNSET
+    expected_config_version: Union[Unset, int] = UNSET
     applicable_agents: Union[Unset, list[AgentKind]] = UNSET
     status: Union[Unset, UpdateMcpServerRequestStatus] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -53,7 +56,7 @@ class UpdateMcpServerRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.mcp_remote import McpRemote
+        from ..models.direct_mcp_remote import DirectMcpRemote
         from ..models.mcp_stdio import McpStdio
         description = self.description
 
@@ -64,6 +67,8 @@ class UpdateMcpServerRequest:
         remote: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.remote, Unset):
             remote = self.remote.to_dict()
+
+        expected_config_version = self.expected_config_version
 
         applicable_agents: Union[Unset, list[str]] = UNSET
         if not isinstance(self.applicable_agents, Unset):
@@ -90,6 +95,8 @@ class UpdateMcpServerRequest:
             field_dict["stdio"] = stdio
         if remote is not UNSET:
             field_dict["remote"] = remote
+        if expected_config_version is not UNSET:
+            field_dict["expected_config_version"] = expected_config_version
         if applicable_agents is not UNSET:
             field_dict["applicable_agents"] = applicable_agents
         if status is not UNSET:
@@ -101,7 +108,7 @@ class UpdateMcpServerRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.mcp_remote import McpRemote
+        from ..models.direct_mcp_remote import DirectMcpRemote
         from ..models.mcp_stdio import McpStdio
         d = dict(src_dict)
         description = d.pop("description", UNSET)
@@ -117,14 +124,16 @@ class UpdateMcpServerRequest:
 
 
         _remote = d.pop("remote", UNSET)
-        remote: Union[Unset, McpRemote]
+        remote: Union[Unset, DirectMcpRemote]
         if isinstance(_remote,  Unset):
             remote = UNSET
         else:
-            remote = McpRemote.from_dict(_remote)
+            remote = DirectMcpRemote.from_dict(_remote)
 
 
 
+
+        expected_config_version = d.pop("expected_config_version", UNSET)
 
         applicable_agents: Union[Unset, list[AgentKind]] = UNSET
         _applicable_agents = d.pop("applicable_agents", UNSET)
@@ -152,6 +161,7 @@ class UpdateMcpServerRequest:
             description=description,
             stdio=stdio,
             remote=remote,
+            expected_config_version=expected_config_version,
             applicable_agents=applicable_agents,
             status=status,
         )

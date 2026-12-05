@@ -534,6 +534,10 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, "<html>not an event stream</html>")
+		case "/http-html":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "<html>not mcp json</html>")
 		case "/429":
 			w.WriteHeader(http.StatusTooManyRequests)
 		default:
@@ -556,6 +560,8 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 				return MCPUpstream{Transport: "sse", BaseURL: mkURL("/sse")}, nil
 			case "mcp_sse_html":
 				return MCPUpstream{Transport: "sse", BaseURL: mkURL("/sse-html")}, nil
+			case "mcp_http_html":
+				return MCPUpstream{Transport: "streamable_http", BaseURL: mkURL("/http-html")}, nil
 			case "mcp_auth":
 				return MCPUpstream{Transport: "streamable_http", BaseURL: mkURL("/ok"), Headers: []MCPHeader{{Name: "Authorization", Value: "Bearer bad"}}}, nil
 			case "mcp_429":
@@ -606,6 +612,9 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 	}
 	if st, res, _ := callProbe("mcp_sse_html"); st != 200 || res.OK || res.Transport != "sse" || res.StatusCode != 200 || res.ErrorClass != domain.MCPProxyErrorUpstreamHTTP {
 		t.Fatalf("mcp_sse_html must reject 200 text/html as non-SSE: st=%d res=%+v", st, res)
+	}
+	if st, res, _ := callProbe("mcp_http_html"); st != 200 || res.OK || res.Transport != "streamable_http" || res.StatusCode != 200 || res.ErrorClass != domain.MCPProxyErrorUpstreamHTTP {
+		t.Fatalf("mcp_http_html must reject 200 text/html as non-MCP: st=%d res=%+v", st, res)
 	}
 	if st, res, _ := callProbe("mcp_auth"); st != 200 || res.OK || res.ErrorClass != domain.MCPProxyErrorAuth || res.StatusCode != 401 {
 		t.Fatalf("mcp_auth: st=%d res=%+v", st, res)
@@ -1189,18 +1198,34 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 			t.Fatalf("PUT must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
 		}
 
-		// 2. GET on signed SSE endpoint -> 405 Allow: POST before ResolveMCP, zero upstream hits.
-		reqEPGet, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, gw.URL+"/mcp/"+mcpSSEID+"/__ep/sig/messages", nil)
-		respEPGet, err := instClient.Do(reqEPGet)
+		// 2. GET and HEAD on signed SSE endpoint -> 405 Allow: POST before ResolveMCP, zero upstream hits.
+		for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodPut} {
+			reqEP, _ := http.NewRequestWithContext(context.Background(), m, gw.URL+"/mcp/"+mcpSSEID+"/__ep/sig/messages", nil)
+			respEP, err := instClient.Do(reqEP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = respEP.Body.Close()
+			if respEP.StatusCode != http.StatusMethodNotAllowed || respEP.Header.Get("Allow") != http.MethodPost {
+				t.Fatalf("%s __ep status=%d Allow=%q, want 405 POST", m, respEP.StatusCode, respEP.Header.Get("Allow"))
+			}
+		}
+		if resolveCalls != 0 || upstreamHits != 0 {
+			t.Fatalf("non-POST __ep must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
+		}
+
+		// 2b. HEAD on SSE root -> 405 Allow: GET without calling ResolveMCP (uses transport attribution only).
+		reqSSEHead, _ := http.NewRequestWithContext(context.Background(), http.MethodHead, gw.URL+"/mcp/"+mcpSSEID, nil)
+		respSSEHead, err := instClient.Do(reqSSEHead)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = respEPGet.Body.Close()
-		if respEPGet.StatusCode != http.StatusMethodNotAllowed || respEPGet.Header.Get("Allow") != http.MethodPost {
-			t.Fatalf("GET __ep status=%d Allow=%q", respEPGet.StatusCode, respEPGet.Header.Get("Allow"))
+		_ = respSSEHead.Body.Close()
+		if respSSEHead.StatusCode != http.StatusMethodNotAllowed || respSSEHead.Header.Get("Allow") != http.MethodGet {
+			t.Fatalf("HEAD sse root status=%d Allow=%q, want 405 GET", respSSEHead.StatusCode, respSSEHead.Header.Get("Allow"))
 		}
 		if resolveCalls != 0 || upstreamHits != 0 {
-			t.Fatalf("GET __ep must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
+			t.Fatalf("HEAD sse root must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
 		}
 
 		// 3. POST on SSE root -> 405 Allow: GET, zero upstream hits.
@@ -1218,13 +1243,26 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		}
 	})
 
-	t.Run("blocks upstream 3xx redirects without leaking Location", func(t *testing.T) {
+	t.Run("blocks upstream 3xx redirects immediately without leaking Location or draining slow body", func(t *testing.T) {
 		const redirectTarget = "https://direct-bypass.example.com/mcp/"
-		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		releaseRedirect := make(chan struct{})
+		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Location", redirectTarget)
 			w.WriteHeader(http.StatusTemporaryRedirect)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			// 模拟上游发出 307 响应头后拖住正文不结束：Gateway 必须立即关闭响应体并返回 502，不得等待正文。
+			select {
+			case <-releaseRedirect:
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
 		}))
-		defer upstream.Close()
+		defer func() {
+			close(releaseRedirect)
+			upstream.Close()
+		}()
 		upURL, _ := url.Parse(upstream.URL + "/mcp")
 
 		var logBuf syncLogBuf
@@ -1245,14 +1283,19 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
 		instClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
+		started := time.Now()
 		resp, err := instClient.Post(gw.URL+"/mcp/"+mcpID, "application/json", strings.NewReader(`{}`))
 		if err != nil {
 			t.Fatal(err)
 		}
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
+		elapsed := time.Since(started)
 		if resp.StatusCode != http.StatusBadGateway {
 			t.Fatalf("redirect status = %d, want 502 (body=%q)", resp.StatusCode, string(body))
+		}
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("redirect rejection waited %v for slow redirect body, expected immediate close", elapsed)
 		}
 		if loc := resp.Header.Get("Location"); loc != "" {
 			t.Fatalf("upstream Location leaked to instance: %q", loc)

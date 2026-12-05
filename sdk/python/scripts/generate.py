@@ -203,6 +203,7 @@ def _preserve_unset_optional_lists(spec: dict) -> None:
         "UpdateMcpServerRequest",
         "UpdateGatewayMcpServerRequest",
         "McpRemote",
+        "DirectMcpRemote",
         "GatewayMcpRemote",
     )
     for name in targets:

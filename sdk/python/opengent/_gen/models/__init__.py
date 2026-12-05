@@ -215,6 +215,9 @@ from .detect_model_gateway_protocols_request_base_api import (
     DetectModelGatewayProtocolsRequestBaseApi,
 )
 from .detect_model_gateway_protocols_response import DetectModelGatewayProtocolsResponse
+from .direct_mcp_remote import DirectMcpRemote
+from .direct_mcp_remote_delivery_mode import DirectMcpRemoteDeliveryMode
+from .direct_mcp_remote_transport import DirectMcpRemoteTransport
 from .effective_lifecycle_policy import EffectiveLifecyclePolicy
 from .effective_lifecycle_policy_member_idle_timeout import (
     EffectiveLifecyclePolicyMemberIdleTimeout,
@@ -1347,6 +1350,9 @@ __all__ = (
     "DetectModelGatewayProtocolsRequestAuthHeader",
     "DetectModelGatewayProtocolsRequestBaseApi",
     "DetectModelGatewayProtocolsResponse",
+    "DirectMcpRemote",
+    "DirectMcpRemoteDeliveryMode",
+    "DirectMcpRemoteTransport",
     "EffectiveLifecyclePolicy",
     "EffectiveLifecyclePolicyMemberIdleTimeout",
     "EffectiveLifecyclePolicySources",

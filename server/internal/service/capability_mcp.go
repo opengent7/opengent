@@ -94,6 +94,7 @@ type McpInput struct {
 	Status                             *string
 	Stdio                              *domain.MCPStdio
 	Remote                             *domain.MCPRemote
+	ExpectedConfigVersion              *int32
 }
 
 // CreateMcpServer 新建 MCP Server（stdio 或直连远程 MCP；Gateway 代理型远程 MCP 须通过专用端点 CreateGatewayMcpServer 创建，
@@ -102,7 +103,7 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
 		return McpView{}, invalidArgument("remote.delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
 	}
-	return s.createMcpServer(ctx, in)
+	return s.createMcpServer(ctx, in, "createMcpServer")
 }
 
 // CreateGatewayMcpServer 创建经 Gateway 代理的远程 MCP Server（专用端点，旧版控制面直接 404，D-126）。
@@ -118,10 +119,10 @@ func (s *CapabilityService) CreateGatewayMcpServer(ctx context.Context, in McpIn
 	in.Kind = "remote"
 	in.Stdio = nil
 	in.Remote = &rm
-	return s.createMcpServer(ctx, in)
+	return s.createMcpServer(ctx, in, "createGatewayMcpServer")
 }
 
-func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput) (McpView, error) {
+func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, auditAction string) (McpView, error) {
 	mode, err := validMode(in.Mode)
 	if err != nil {
 		return McpView{}, err
@@ -167,7 +168,7 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput) (M
 		}
 		out = views[0]
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "createMcpServer", ResourceType: "mcp_server", ResourceID: r.ID,
+			Action: auditAction, ResourceType: "mcp_server", ResourceID: r.ID,
 			Params: map[string]any{"scope": r.Scope, "project_id": r.ProjectID, "name": r.Name, "kind": r.Kind, "secret_ids": secretIDs, "mode": out.Mode},
 		})
 	})
@@ -240,7 +241,7 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
 		return McpView{}, invalidArgument("remote.delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
 	}
-	return s.updateMcpServer(ctx, id, in, false)
+	return s.updateMcpServer(ctx, id, in, false, "updateMcpServer")
 }
 
 // UpdateGatewayMcpServer 更新或切换已有远程 MCP Server 为 Gateway 代理模式（专用端点，旧版控制面直接 404，D-126）。
@@ -255,18 +256,25 @@ func (s *CapabilityService) UpdateGatewayMcpServer(ctx context.Context, id strin
 	rm.DeliveryMode = domain.MCPDeliveryGateway
 	in.Stdio = nil
 	in.Remote = &rm
-	return s.updateMcpServer(ctx, id, in, true)
+	return s.updateMcpServer(ctx, id, in, true, "updateGatewayMcpServer")
 }
 
-func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in McpInput, requireRemote bool) (McpView, error) {
+func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in McpInput, requireRemote bool, auditAction string) (McpView, error) {
 	if in.Description != nil && utf8.RuneCountInString(*in.Description) > 500 {
 		return McpView{}, invalidArgument("description", errors.New("must be at most 500 characters"))
+	}
+	if in.ExpectedConfigVersion != nil && *in.ExpectedConfigVersion < 1 {
+		return McpView{}, invalidArgument("expected_config_version", errors.New("must be at least 1"))
 	}
 	var out McpView
 	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadMcp(ctx, q, a, id, true)
 		if err != nil {
 			return err
+		}
+		if in.ExpectedConfigVersion != nil && *in.ExpectedConfigVersion != cur.ConfigVersion {
+			return errs.New(errs.CodeConflict, "mcp server configuration was modified concurrently; refresh and retry").
+				WithDetails(map[string]any{"expected_config_version": *in.ExpectedConfigVersion, "current_config_version": cur.ConfigVersion})
 		}
 		if requireRemote && cur.Kind != "remote" {
 			return invalidArgument("kind", errors.New("gateway proxy is only supported for remote MCP servers"))
@@ -335,7 +343,7 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			return err
 		}
 		out = views[0]
-		return s.audit.Record(ctx, q, audit.Entry{Action: "updateMcpServer", ResourceType: "mcp_server", ResourceID: id, Params: changed})
+		return s.audit.Record(ctx, q, audit.Entry{Action: auditAction, ResourceType: "mcp_server", ResourceID: id, Params: changed})
 	})
 	if err != nil {
 		return McpView{}, fmt.Errorf("update mcp server: %w", err)
