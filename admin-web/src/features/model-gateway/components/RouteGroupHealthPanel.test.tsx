@@ -603,4 +603,33 @@ describe("RouteGroupHealthPanel", () => {
     expect(await screen.findByTestId("route-group-health-panel")).toBeInTheDocument();
     expect(getHealth).toHaveBeenCalledTimes(3);
   });
+
+  it("exposes Refresh in the unpublished view and transitions to live health after another admin publishes (v19 P3)", async () => {
+    const user = userEvent.setup();
+    const draftHealth = {
+      ...LIVE_HEALTH,
+      published: false,
+      route_group_status: "draft" as const,
+      revision_id: undefined,
+      revision_no: undefined,
+      members: [],
+    };
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const getHealth = vi
+      .spyOn(api.modelRouteGroups, "getHealth")
+      .mockResolvedValueOnce(draftHealth)
+      .mockResolvedValueOnce(LIVE_HEALTH);
+    render(
+      <QueryClientProvider client={qc}>
+        <RouteGroupHealthPanel tenant="acme" group={BASE_GROUP} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("尚未发布，暂无运行态健康数据")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByTestId("route-group-health-panel")).toBeInTheDocument();
+    expect(getHealth).toHaveBeenCalledTimes(2);
+  });
 });

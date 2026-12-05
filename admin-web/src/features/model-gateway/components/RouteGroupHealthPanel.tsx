@@ -18,6 +18,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -251,6 +252,22 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
               {t("modelGateway:routeHealth.unpublishedDescription")}
             </EmptyDescription>
           </EmptyHeader>
+          <EmptyContent>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              {query.isFetching ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <RefreshCwIcon data-icon="inline-start" />
+              )}
+              {t("modelGateway:routeHealth.refresh")}
+            </Button>
+          </EmptyContent>
         </Empty>
       </div>
     );
