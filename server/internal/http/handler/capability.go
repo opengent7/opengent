@@ -365,13 +365,13 @@ func (a *API) CreateGatewayMcpServer(ctx context.Context, req gen.CreateGatewayM
 		return nil, errInvalidBody
 	}
 	b := req.Body
-	_, remote, err := mcpConfigIn(nil, &b.Remote)
+	remote, err := recast[domain.MCPRemote](b.Remote)
 	if err != nil {
 		return nil, err
 	}
 	v, err := a.Capabilities.CreateGatewayMcpServer(ctx, service.McpInput{
 		Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Kind: "remote", Mode: deref(strPtr(b.Mode)),
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Remote: remote,
+		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Remote: &remote,
 	})
 	if err != nil {
 		return nil, err
@@ -389,12 +389,12 @@ func (a *API) UpdateGatewayMcpServer(ctx context.Context, req gen.UpdateGatewayM
 		return nil, errInvalidBody
 	}
 	b := req.Body
-	_, remote, err := mcpConfigIn(nil, &b.Remote)
+	remote, err := recast[domain.MCPRemote](b.Remote)
 	if err != nil {
 		return nil, err
 	}
 	v, err := a.Capabilities.UpdateGatewayMcpServer(ctx, req.McpServer, service.McpInput{
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status), Remote: remote,
+		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status), Remote: &remote,
 	})
 	if err != nil {
 		return nil, err

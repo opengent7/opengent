@@ -73,6 +73,8 @@ export const idempotentWrites: readonly (readonly [string, string])[] = [
   ["DELETE", "/instances/{instance}/snapshots/{snapshot}"],
   ["DELETE", "/lifecycle-policies/{level}/{scope_id}"],
   ["PUT", "/lifecycle-policies/{level}/{scope_id}"],
+  ["POST", "/mcp-proxy/servers"],
+  ["PATCH", "/mcp-proxy/servers/{mcp_server}"],
   ["POST", "/mcp-servers"],
   ["DELETE", "/mcp-servers/{mcp_server}"],
   ["PATCH", "/mcp-servers/{mcp_server}"],

@@ -123,20 +123,26 @@ func (s *CredentialService) ResolveMCPAttribution(ctx context.Context, instanceI
 	if err != nil {
 		return up, err
 	}
-	_ = s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+	metaErr := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		r, gerr := q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: inst.TenantID, ID: mcpID})
+		if errors.Is(gerr, pgx.ErrNoRows) {
+			return nil
+		}
 		if gerr != nil {
-			return gerr
+			return fmt.Errorf("load mcp server metadata %s: %w", mcpID, gerr)
 		}
 		up.MCPServerName = r.Name
 		up.ConfigVersion = r.ConfigVersion
 		var cfg domain.MCPConfig
-		if json.Unmarshal(r.Config, &cfg) == nil && cfg.Remote != nil {
+		if uerr := json.Unmarshal(r.Config, &cfg); uerr != nil {
+			return fmt.Errorf("decode mcp server metadata %s: %w", r.ID, uerr)
+		}
+		if cfg.Remote != nil {
 			up.Transport = cfg.Remote.Transport
 		}
 		return nil
 	})
-	return up, nil
+	return up, metaErr
 }
 
 // MCPServerProbe 为控制面发起的连通性探测加载远程 MCP Server 配置并解密凭据（D-126）。

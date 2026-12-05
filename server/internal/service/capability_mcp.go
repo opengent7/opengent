@@ -289,18 +289,22 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 		if in.Status != nil {
 			arg.Status, changed["status"] = text(*in.Status), *in.Status
 		}
+		explicitGatewayDowngrade := false
 		if in.Stdio != nil || in.Remote != nil {
 			remoteIn := in.Remote
-			if remoteIn != nil && remoteIn.DeliveryMode == "" {
-				// 保留原有连接方式，避免旧版客户端提交省略 delivery_mode 的完整 remote 对象时把 Gateway 条目静默降级为 direct。
+			if remoteIn != nil {
 				var curCfg domain.MCPConfig
 				if err := json.Unmarshal(cur.Config, &curCfg); err != nil {
 					return fmt.Errorf("decode existing mcp %s: %w", cur.ID, err)
 				}
-				if curCfg.Remote != nil {
+				switch {
+				case remoteIn.DeliveryMode == "" && curCfg.Remote != nil:
+					// 保留原有连接方式，避免旧版客户端提交省略 delivery_mode 的完整 remote 对象时把 Gateway 条目静默降级为 direct。
 					rm := *remoteIn
 					rm.DeliveryMode = curCfg.Remote.EffectiveDeliveryMode()
 					remoteIn = &rm
+				case remoteIn.DeliveryMode == domain.MCPDeliveryDirect && curCfg.Remote.IsGatewayProxied():
+					explicitGatewayDowngrade = true
 				}
 			}
 			cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: remoteIn}
@@ -315,6 +319,12 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 				return err
 			}
 			arg.SecretIds, changed["config"], changed["secret_ids"] = secretIDs, true, secretIDs
+		}
+		if explicitGatewayDowngrade {
+			// 调用方显式提交 delivery_mode=direct，在当前事务内放行数据库触发器（防旧版副本误覆写 gateway_v1，D-126）。
+			if err := q.AllowMcpGatewayDowngrade(ctx); err != nil {
+				return err
+			}
 		}
 		r, err := q.UpdateMcpServer(ctx, arg)
 		if err != nil {

@@ -1905,7 +1905,7 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		}); err != nil {
 			return err
 		}
-		if len(skippedGateway) > 0 && !slices.Equal(skippedGateway, cur.McpGatewayUnsupportedServers) {
+		if capsRev > cur.CapabilitySyncRevision && len(skippedGateway) > 0 && !slices.Equal(skippedGateway, cur.McpGatewayUnsupportedServers) {
 			return c.emitMCPGatewayUnsupportedTx(ctx, q, cur, skippedGateway)
 		}
 		return nil
@@ -2312,45 +2312,13 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 			continue
 		}
 		skippedGateway := sortedUniqueStrings(caps.SkippedGatewayMCPs)
-		if len(skippedGateway) > 0 || len(inst.McpGatewayUnsupportedServers) > 0 {
-			if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-				cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
-				if errors.Is(err, pgx.ErrNoRows) {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				if caps.Revision <= cur.McpGatewayUnsupportedRevision {
-					return nil
-				}
-				changed := !slices.Equal(skippedGateway, cur.McpGatewayUnsupportedServers)
-				updated, err := q.SetInstanceMCPGatewayUnsupportedServers(ctx, sqlc.SetInstanceMCPGatewayUnsupportedServersParams{
-					TenantID:                     cur.TenantID,
-					ID:                           cur.ID,
-					McpGatewayUnsupportedServers: skippedGateway,
-					Revision:                     caps.Revision,
-				})
-				if err != nil {
-					return err
-				}
-				if updated > 0 && changed && len(skippedGateway) > 0 {
-					return c.emitMCPGatewayUnsupportedTx(ctx, q, cur, skippedGateway)
-				}
-				return nil
-			}); err != nil {
-				failures = append(failures, fmt.Errorf("record skipped gateway MCPs for %s: %w", inst.ID, err))
-			}
-		}
-		tracked := directMCPDeliveryTracked(inst)
-		staleDirectMCP := hasStaleDirectMCP(tracked, inst.DeliveredDirectMcpEnvKeys, directSecretMCPEnvKeys(caps), !opts.MCPGateway)
-		needRestart := res.RestartRequired || staleDirectMCP
-		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", needRestart,
-			"stale_direct_mcp", staleDirectMCP, "direct_mcp_tracked", tracked, "skipped_gateway_mcps", len(skippedGateway), "warnings", len(res.Warnings))
-		restarted, err := c.handleCapabilityRestart(ctx, inst, needRestart)
+		curDirectKeys := directSecretMCPEnvKeys(caps)
+		restarted, applied, err := c.applyCapabilitySyncResult(ctx, inst, caps.Revision, skippedGateway, curDirectKeys, opts, res.RestartRequired)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("record capability restart state for %s: %w", inst.ID, err))
+			failures = append(failures, fmt.Errorf("apply capability sync state for %s: %w", inst.ID, err))
 		}
+		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "revision", caps.Revision,
+			"applied", applied, "restarted", restarted, "skipped_gateway_mcps", len(skippedGateway), "warnings", len(res.Warnings))
 		if restarted {
 			continue
 		}
@@ -2361,29 +2329,33 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 	return errors.Join(failures...)
 }
 
-// handleCapabilityRestart 处理能力热同步返回的重启需求（D-126，例如从直连 MCP 切换为 Gateway 代理后清理进程环境中的旧明文凭据，
-// 或旧版 Runtime 跳过代理型 MCP）：
-// 1. 不再需要重启时清空标记；
-// 2. 需要重启且实例当前空闲、未固定（且未触发 24 小时平台重启频率上限）时，由平台自动发起 OpRestart 立即彻底清理旧进程环境凭据；
-// 3. 实例正忙、已固定、已有冲突操作或触发频率上限时，持久化 capability_restart_required_at 并在首次标记时同时发出 capability_restart_required 实例警告与站内通知。
-func (c *Controller) handleCapabilityRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired bool) (bool, error) {
-	if !restartRequired {
-		if !inst.CapabilityRestartRequiredAt.Valid {
-			return false, nil
-		}
-		return false, c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-			return q.ClearInstanceCapabilityRestartRequired(ctx, sqlc.ClearInstanceCapabilityRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID})
-		})
+// applyCapabilitySyncResult 在单个实例行锁事务内原子校验启动轮次与同步版本（caps.Revision），单调推进
+// capability_sync_revision 与 mcp_gateway_unsupported_servers，并据此决定重启标记与自动清理重启（D-126）：
+//   - 若实例已重启进入新的启动轮次（environment_id_run_op_id 变化）或收到乱序旧同步版本（revision <= capability_sync_revision），
+//     直接忽略，绝不覆写告警集合、不清空有效重启标记、不触发多余重启；
+//   - 空集合同样单调推进 capability_sync_revision，防止迟到的非空旧响应回写并重复发通知；
+//   - 需要重启且实例当前空闲、未固定（且未触发 24 小时平台重启频率上限）时自动发起 OpRestart，否则标记 capability_restart_required_at 并发出告警与所有者通知。
+func (c *Controller) applyCapabilitySyncResult(
+	ctx context.Context,
+	inst sqlc.AgentInstance,
+	revision int64,
+	skippedGateway, curDirectKeys []string,
+	opts ConfigOptions,
+	runtimeRestartRequired bool,
+) (restarted, applied bool, err error) {
+	preTracked := directMCPDeliveryTracked(inst)
+	preNeedRestart := runtimeRestartRequired || hasStaleDirectMCP(preTracked, inst.DeliveredDirectMcpEnvKeys, curDirectKeys, !opts.MCPGateway)
+	if revision == 0 && !preNeedRestart && !inst.CapabilityRestartRequiredAt.Valid && len(skippedGateway) == 0 && len(inst.McpGatewayUnsupportedServers) == 0 {
+		return false, true, nil
 	}
 	allowAutoRestart := c.queue != nil && !inst.Pinned && domain.ModelPlatformRestartAllowed(timePtr(inst.CapabilityPlatformRestartedAt), timeNow())
 	inUse := true
-	if allowAutoRestart {
+	if preNeedRestart && allowAutoRestart {
 		// 网络调用不在数据库行锁事务内进行；读不到活动或状态未知时按活跃处理，绝不中断正在进行的回合（D-030）。
-		a, err := c.Activity(ctx, inst)
-		inUse = ActivityInUse(a, err)
+		a, aerr := c.Activity(ctx, inst)
+		inUse = ActivityInUse(a, aerr)
 	}
-	restarted := false
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+	err = c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -2393,6 +2365,44 @@ func (c *Controller) handleCapabilityRestart(ctx context.Context, inst sqlc.Agen
 		}
 		if cur.State != string(domain.StateRunning) {
 			return nil
+		}
+		// 若实例在热同步在途期间已重启进入新的启动轮次，旧轮次的响应必须直接丢弃。
+		if cur.EnvironmentIDRunOpID != inst.EnvironmentIDRunOpID {
+			return nil
+		}
+		// 乱序旧同步版本必须整体拒绝：既不回写告警集合，也不操作重启标记或发起重启。
+		if revision > 0 {
+			if revision <= cur.CapabilitySyncRevision {
+				return nil
+			}
+			prevSkipped := cur.McpGatewayUnsupportedServers
+			updated, err := q.AdvanceInstanceCapabilitySync(ctx, sqlc.AdvanceInstanceCapabilitySyncParams{
+				TenantID:                     cur.TenantID,
+				ID:                           cur.ID,
+				McpGatewayUnsupportedServers: skippedGateway,
+				Revision:                     revision,
+			})
+			if err != nil {
+				return err
+			}
+			if updated == 0 {
+				return nil
+			}
+			if len(skippedGateway) > 0 && !slices.Equal(skippedGateway, prevSkipped) {
+				if err := c.emitMCPGatewayUnsupportedTx(ctx, q, cur, skippedGateway); err != nil {
+					return err
+				}
+			}
+		}
+		applied = true
+
+		tracked := directMCPDeliveryTracked(cur)
+		needRestart := runtimeRestartRequired || hasStaleDirectMCP(tracked, cur.DeliveredDirectMcpEnvKeys, curDirectKeys, !opts.MCPGateway)
+		if !needRestart {
+			if !cur.CapabilityRestartRequiredAt.Valid {
+				return nil
+			}
+			return q.ClearInstanceCapabilityRestartRequired(ctx, sqlc.ClearInstanceCapabilityRestartRequiredParams{TenantID: cur.TenantID, ID: cur.ID})
 		}
 		marked, err := q.MarkInstanceCapabilityRestartRequired(ctx, sqlc.MarkInstanceCapabilityRestartRequiredParams{TenantID: cur.TenantID, ID: cur.ID})
 		if err != nil {
@@ -2434,7 +2444,7 @@ func (c *Controller) handleCapabilityRestart(ctx context.Context, inst sqlc.Agen
 		return c.notifyInstanceOwner(ctx, q, cur, "capability_restart_required", "instance.capability_restart_required",
 			map[string]any{"Instance": cur.Name}, map[string]any{"instance_id": cur.ID})
 	})
-	return restarted, err
+	return restarted, applied, err
 }
 
 // directSecretMCPEnvKeys 返回能力快照中通过直连模式向实例下发的所有密钥请求头元数据键（排序去重，永不返回 nil，不含任何密钥明文）。

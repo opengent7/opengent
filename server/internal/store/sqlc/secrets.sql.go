@@ -360,7 +360,6 @@ SET name = coalesce($1, name),
     file_name = coalesce($3, file_name),
     description = coalesce($4, description),
     value_enc = coalesce($5, value_enc),
-    value_version = CASE WHEN $5 IS NOT NULL THEN value_version + 1 ELSE value_version END,
     last4 = coalesce($6, last4),
     allowed_project_ids = coalesce($7::text[], allowed_project_ids),
     updated_at = now()

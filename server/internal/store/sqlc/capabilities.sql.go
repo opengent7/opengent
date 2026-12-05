@@ -11,6 +11,45 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const advanceInstanceCapabilitySync = `-- name: AdvanceInstanceCapabilitySync :execrows
+UPDATE agent_instances
+SET mcp_gateway_unsupported_servers = $1::text[],
+    capability_sync_revision = $2
+WHERE tenant_id = $3 AND id = $4
+  AND capability_sync_revision < $2
+`
+
+type AdvanceInstanceCapabilitySyncParams struct {
+	McpGatewayUnsupportedServers []string
+	Revision                     int64
+	TenantID                     string
+	ID                           string
+}
+
+// 按同步版本单调推进实例的 capability_sync_revision 与被跳过 Gateway MCP 集合（含空集合），拒绝乱序旧响应回写或操作重启标记（D-126）。
+func (q *Queries) AdvanceInstanceCapabilitySync(ctx context.Context, arg AdvanceInstanceCapabilitySyncParams) (int64, error) {
+	result, err := q.db.Exec(ctx, advanceInstanceCapabilitySync,
+		arg.McpGatewayUnsupportedServers,
+		arg.Revision,
+		arg.TenantID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const allowMcpGatewayDowngrade = `-- name: AllowMcpGatewayDowngrade :exec
+SELECT set_config('app.allow_mcp_gateway_downgrade', 'on', true)
+`
+
+// 在当前事务内显式放行把 gateway_v1 远程 MCP 配置切回直连模式（配合数据库触发器防御旧版副本静默覆盖，D-126）。
+func (q *Queries) AllowMcpGatewayDowngrade(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, allowMcpGatewayDowngrade)
+	return err
+}
+
 const approveAgentPluginVersion = `-- name: ApproveAgentPluginVersion :exec
 UPDATE agent_plugin_versions SET approved_by = $3, approved_at = now(), updated_at = now()
 WHERE tenant_id = $1 AND id = $2
@@ -1150,7 +1189,7 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 }
 
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, mcp_gateway_unsupported_revision FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision FROM agent_instances
 WHERE tenant_id = $1 AND state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
   AND ($2::text IS NULL OR id = $2)
 `
@@ -1236,7 +1275,7 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 			&i.DeliveredDirectMcpRunOpID,
 			&i.DeliveredDirectMcpEnvKeys,
 			&i.McpGatewayUnsupportedServers,
-			&i.McpGatewayUnsupportedRevision,
+			&i.CapabilitySyncRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -1549,60 +1588,38 @@ const setInstanceDeliveredDirectMCPEnvKeys = `-- name: SetInstanceDeliveredDirec
 UPDATE agent_instances
 SET delivered_direct_mcp_run_op_id = $1,
     delivered_direct_mcp_env_keys = $2::text[],
-    mcp_gateway_unsupported_servers = $3::text[],
-    mcp_gateway_unsupported_revision = greatest(mcp_gateway_unsupported_revision, $4::bigint)
+    mcp_gateway_unsupported_servers = CASE
+        WHEN $3::bigint > capability_sync_revision THEN $4::text[]
+        ELSE mcp_gateway_unsupported_servers
+    END,
+    capability_sync_revision = CASE
+        WHEN $3::bigint > capability_sync_revision THEN $3::bigint
+        ELSE capability_sync_revision
+    END
 WHERE tenant_id = $5 AND id = $6
 `
 
 type SetInstanceDeliveredDirectMCPEnvKeysParams struct {
 	RunOpID                      pgtype.Text
 	DeliveredDirectMcpEnvKeys    []string
-	McpGatewayUnsupportedServers []string
 	Revision                     int64
+	McpGatewayUnsupportedServers []string
 	TenantID                     string
 	ID                           string
 }
 
-// 实例启动配置完成后将本次进程下发的直连密钥请求头元数据键与跳过的 Gateway MCP 集合绑定到本次启动操作 ID（D-126）。
+// 实例启动配置完成后将本次进程下发的直连密钥请求头元数据键绑定到本次启动操作 ID；
+// 告警集合与同步版本按同一条件（revision > capability_sync_revision）单调前进，低版本绝不覆盖高版本已写入的告警集合（D-126）。
 func (q *Queries) SetInstanceDeliveredDirectMCPEnvKeys(ctx context.Context, arg SetInstanceDeliveredDirectMCPEnvKeysParams) error {
 	_, err := q.db.Exec(ctx, setInstanceDeliveredDirectMCPEnvKeys,
 		arg.RunOpID,
 		arg.DeliveredDirectMcpEnvKeys,
-		arg.McpGatewayUnsupportedServers,
 		arg.Revision,
+		arg.McpGatewayUnsupportedServers,
 		arg.TenantID,
 		arg.ID,
 	)
 	return err
-}
-
-const setInstanceMCPGatewayUnsupportedServers = `-- name: SetInstanceMCPGatewayUnsupportedServers :execrows
-UPDATE agent_instances
-SET mcp_gateway_unsupported_servers = $1::text[],
-    mcp_gateway_unsupported_revision = $2
-WHERE tenant_id = $3 AND id = $4
-  AND mcp_gateway_unsupported_revision < $2
-`
-
-type SetInstanceMCPGatewayUnsupportedServersParams struct {
-	McpGatewayUnsupportedServers []string
-	Revision                     int64
-	TenantID                     string
-	ID                           string
-}
-
-// 按同步版本单调更新实例已报告过的被跳过 Gateway MCP 名称集合，拒绝乱序旧响应回写（D-126）。
-func (q *Queries) SetInstanceMCPGatewayUnsupportedServers(ctx context.Context, arg SetInstanceMCPGatewayUnsupportedServersParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setInstanceMCPGatewayUnsupportedServers,
-		arg.McpGatewayUnsupportedServers,
-		arg.Revision,
-		arg.TenantID,
-		arg.ID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const skillVersionNumbers = `-- name: SkillVersionNumbers :many

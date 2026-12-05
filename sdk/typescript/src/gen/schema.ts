@@ -14744,11 +14744,22 @@ export interface components {
       transport: "streamable_http" | "sse";
       /**
        * @description 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-       *     真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址（默认，兼容存量条目）。
-       * @default direct
+       *     真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+       *     创建直连条目时省略表示 `direct`；通过 `PATCH /mcp-servers/{mcp_server}` 更新已有条目时省略表示保留原有连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
        * @enum {string}
        */
-      delivery_mode: "direct" | "gateway";
+      delivery_mode?: "direct" | "gateway";
+      headers?: components["schemas"]["SecretValueRef"][];
+    };
+    GatewayMcpRemote: {
+      url: string;
+      /** @enum {string} */
+      transport: "streamable_http" | "sse";
+      /**
+       * @description 经平台 Gateway mTLS 代理转发，可省略（服务端固定保存为 `gateway`）。
+       * @enum {string}
+       */
+      delivery_mode?: "gateway";
       headers?: components["schemas"]["SecretValueRef"][];
     };
     McpServer: {
@@ -14818,7 +14829,7 @@ export interface components {
       mcp_server_id: string;
       mcp_server_name: string;
       /** @enum {string} */
-      transport: "streamable_http" | "sse";
+      transport: "streamable_http" | "sse" | "unknown";
       /** @enum {string} */
       method: "GET" | "POST" | "DELETE" | "OTHER";
       /** @enum {string} */
@@ -14866,13 +14877,13 @@ export interface components {
       project_id?: string;
       name: string;
       description?: string;
-      remote: components["schemas"]["McpRemote"];
+      remote: components["schemas"]["GatewayMcpRemote"];
       applicable_agents?: components["schemas"]["AgentKind"][];
       mode?: components["schemas"]["CapabilityMode"];
     };
     UpdateGatewayMcpServerRequest: {
       description?: string;
-      remote: components["schemas"]["McpRemote"];
+      remote: components["schemas"]["GatewayMcpRemote"];
       applicable_agents?: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status?: "active" | "disabled" | "blocked";
@@ -30073,6 +30084,8 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
       cookie?: never;
@@ -30100,6 +30113,28 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "scope": "tenant",
+           *       "name": "linear",
+           *       "description": "",
+           *       "kind": "remote",
+           *       "remote": {
+           *         "url": "https://mcp.linear.app/mcp",
+           *         "transport": "streamable_http",
+           *         "delivery_mode": "gateway"
+           *       },
+           *       "applicable_agents": [],
+           *       "status": "active",
+           *       "mode": "default",
+           *       "config_version": 1,
+           *       "uncovered_domains": [],
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-12-06T08:00:00Z",
+           *       "updated_at": "2026-12-06T08:00:00Z"
+           *     }
+           */
           "application/json": components["schemas"]["McpServer"];
         };
       };
@@ -30116,6 +30151,8 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
         mcp_server: string;
@@ -30143,6 +30180,28 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "scope": "tenant",
+           *       "name": "linear",
+           *       "description": "",
+           *       "kind": "remote",
+           *       "remote": {
+           *         "url": "https://mcp.linear.app/mcp",
+           *         "transport": "streamable_http",
+           *         "delivery_mode": "gateway"
+           *       },
+           *       "applicable_agents": [],
+           *       "status": "active",
+           *       "mode": "default",
+           *       "config_version": 2,
+           *       "uncovered_domains": [],
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-12-06T08:00:00Z",
+           *       "updated_at": "2026-12-06T08:05:00Z"
+           *     }
+           */
           "application/json": components["schemas"]["McpServer"];
         };
       };

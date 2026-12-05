@@ -37,14 +37,14 @@ class McpRemote:
             transport (McpRemoteTransport):
             delivery_mode (Union[Unset, McpRemoteDeliveryMode]): 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在
                 Gateway 内存中注入凭据并记录元数据审计，
-                真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址（默认，兼容存量条目）。
-                 Default: McpRemoteDeliveryMode.DIRECT.
+                真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+                创建直连条目时省略表示 `direct`；通过 `PATCH /mcp-servers/{mcp_server}` 更新已有条目时省略表示保留原有连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
             headers (Union[Unset, list['SecretValueRef']]):
      """
 
     url: str
     transport: McpRemoteTransport
-    delivery_mode: Union[Unset, McpRemoteDeliveryMode] = McpRemoteDeliveryMode.DIRECT
+    delivery_mode: Union[Unset, McpRemoteDeliveryMode] = UNSET
     headers: Union[Unset, list['SecretValueRef']] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

@@ -265,6 +265,9 @@ from .fetch_model_gateway_upstream_models_request_auth_header import (
 from .fetch_model_gateway_upstream_models_request_base_api import (
     FetchModelGatewayUpstreamModelsRequestBaseApi,
 )
+from .gateway_mcp_remote import GatewayMcpRemote
+from .gateway_mcp_remote_delivery_mode import GatewayMcpRemoteDeliveryMode
+from .gateway_mcp_remote_transport import GatewayMcpRemoteTransport
 from .gateway_ticket import GatewayTicket
 from .get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
 from .get_custom_image_build_scan_severity import GetCustomImageBuildScanSeverity
@@ -1382,6 +1385,9 @@ __all__ = (
     "FetchModelGatewayUpstreamModelsRequest",
     "FetchModelGatewayUpstreamModelsRequestAuthHeader",
     "FetchModelGatewayUpstreamModelsRequestBaseApi",
+    "GatewayMcpRemote",
+    "GatewayMcpRemoteDeliveryMode",
+    "GatewayMcpRemoteTransport",
     "GatewayTicket",
     "GetCustomImageBuildScanLayer",
     "GetCustomImageBuildScanSeverity",

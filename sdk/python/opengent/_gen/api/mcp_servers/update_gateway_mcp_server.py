@@ -8,17 +8,21 @@ from ...client import AuthenticatedClient, Client
 from ...models.error_body import ErrorBody
 from ...models.mcp_server import McpServer
 from ...models.update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
-from ...types import UNSET, Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     mcp_server: str,
     *,
     body: UpdateGatewayMcpServerRequest,
+    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = idempotency_key
+
     headers["X-OpenGent-Tenant"] = x_open_gent_tenant
 
 
@@ -98,6 +102,7 @@ def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     body: UpdateGatewayMcpServerRequest,
+    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[ErrorBody, McpServer]]:
@@ -109,6 +114,7 @@ def sync_detailed(
 
     Args:
         mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (UpdateGatewayMcpServerRequest):
 
@@ -124,6 +130,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         mcp_server=mcp_server,
 body=body,
+idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -139,6 +146,7 @@ def sync(
     *,
     client: Union[AuthenticatedClient, Client],
     body: UpdateGatewayMcpServerRequest,
+    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[ErrorBody, McpServer]]:
@@ -150,6 +158,7 @@ def sync(
 
     Args:
         mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (UpdateGatewayMcpServerRequest):
 
@@ -166,6 +175,7 @@ def sync(
         mcp_server=mcp_server,
 client=client,
 body=body,
+idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     ).parsed
@@ -175,6 +185,7 @@ async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     body: UpdateGatewayMcpServerRequest,
+    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[ErrorBody, McpServer]]:
@@ -186,6 +197,7 @@ async def asyncio_detailed(
 
     Args:
         mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (UpdateGatewayMcpServerRequest):
 
@@ -201,6 +213,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         mcp_server=mcp_server,
 body=body,
+idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -216,6 +229,7 @@ async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
     body: UpdateGatewayMcpServerRequest,
+    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[ErrorBody, McpServer]]:
@@ -227,6 +241,7 @@ async def asyncio(
 
     Args:
         mcp_server (str):  Example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (UpdateGatewayMcpServerRequest):
 
@@ -243,6 +258,7 @@ async def asyncio(
         mcp_server=mcp_server,
 client=client,
 body=body,
+idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )).parsed

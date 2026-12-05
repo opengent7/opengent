@@ -1035,6 +1035,29 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		if !cancelCalled || attrCalls != 2 || len(sink.events) != 2 {
 			t.Fatalf("canceled request must still record rate_limited audit: attrCalls=%d events=%d", attrCalls, len(sink.events))
 		}
+
+		// 当 MCP 元数据查库失败（仅保留调用方归属且 Transport 为空）时，必须记录 transport="unknown" 而非误标 streamable_http。
+		var unknownSink fakeMCPUsageSink
+		proxyUnknown := &CredentialProxy{
+			Logger:  slog.New(slog.DiscardHandler),
+			Limiter: denyLimiter{retry: time.Second},
+			MCPProxy: fakeMCPAttributionResolver{
+				resolveMCP: func(_ context.Context, _, _, _ string) (MCPUpstream, error) {
+					t.Fatal("ResolveMCP must never be called on a rate-limited request")
+					return MCPUpstream{}, nil
+				},
+				resolveAttr: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
+					return MCPUpstream{
+						TenantID: "tnt_rl", ProjectID: "prj_rl", UserID: "usr_rl", MCPServerID: mcpID,
+					}, errors.New("temporary metadata db error")
+				},
+			},
+			MCPUsage: &unknownSink,
+		}
+		proxyUnknown.recordMCPRateLimited(httptest.NewRequest(http.MethodPost, "/mcp/"+mcpRLID, nil), "ins_unk", "serial-2", mcpRLID, time.Now())
+		if len(unknownSink.events) != 1 || unknownSink.events[0].Transport != "unknown" {
+			t.Fatalf("unresolved metadata 429 audit must record transport=unknown, got %+v", unknownSink.events)
+		}
 	})
 }
 

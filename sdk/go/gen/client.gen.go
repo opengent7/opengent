@@ -1887,6 +1887,39 @@ func (e FetchModelGatewayUpstreamModelsRequestBaseApi) Valid() bool {
 	}
 }
 
+// Defines values for GatewayMcpRemoteDeliveryMode.
+const (
+	GatewayMcpRemoteDeliveryModeGateway GatewayMcpRemoteDeliveryMode = "gateway"
+)
+
+// Valid indicates whether the value is a known member of the GatewayMcpRemoteDeliveryMode enum.
+func (e GatewayMcpRemoteDeliveryMode) Valid() bool {
+	switch e {
+	case GatewayMcpRemoteDeliveryModeGateway:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GatewayMcpRemoteTransport.
+const (
+	GatewayMcpRemoteTransportSse            GatewayMcpRemoteTransport = "sse"
+	GatewayMcpRemoteTransportStreamableHttp GatewayMcpRemoteTransport = "streamable_http"
+)
+
+// Valid indicates whether the value is a known member of the GatewayMcpRemoteTransport enum.
+func (e GatewayMcpRemoteTransport) Valid() bool {
+	switch e {
+	case GatewayMcpRemoteTransportSse:
+		return true
+	case GatewayMcpRemoteTransportStreamableHttp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImageBuildSettingsPlatforms.
 const (
 	ImageBuildSettingsPlatformsLinuxamd64 ImageBuildSettingsPlatforms = "linux/amd64"
@@ -2890,6 +2923,7 @@ func (e McpProxyRequestStatus) Valid() bool {
 const (
 	McpProxyRequestTransportSse            McpProxyRequestTransport = "sse"
 	McpProxyRequestTransportStreamableHttp McpProxyRequestTransport = "streamable_http"
+	McpProxyRequestTransportUnknown        McpProxyRequestTransport = "unknown"
 )
 
 // Valid indicates whether the value is a known member of the McpProxyRequestTransport enum.
@@ -2898,6 +2932,8 @@ func (e McpProxyRequestTransport) Valid() bool {
 	case McpProxyRequestTransportSse:
 		return true
 	case McpProxyRequestTransportStreamableHttp:
+		return true
+	case McpProxyRequestTransportUnknown:
 		return true
 	default:
 		return false
@@ -10522,7 +10558,7 @@ type CreateGatewayMcpServerRequest struct {
 	Mode      *CapabilityMode                    `json:"mode,omitempty"`
 	Name      string                             `json:"name"`
 	ProjectId *string                            `json:"project_id,omitempty"`
-	Remote    McpRemote                          `json:"remote"`
+	Remote    GatewayMcpRemote                   `json:"remote"`
 	Scope     CreateGatewayMcpServerRequestScope `json:"scope"`
 }
 
@@ -11827,6 +11863,21 @@ type FetchModelGatewayUpstreamModelsRequestAuthHeader string
 // FetchModelGatewayUpstreamModelsRequestBaseApi defines model for FetchModelGatewayUpstreamModelsRequest.BaseApi.
 type FetchModelGatewayUpstreamModelsRequestBaseApi string
 
+// GatewayMcpRemote defines model for GatewayMcpRemote.
+type GatewayMcpRemote struct {
+	// DeliveryMode 经平台 Gateway mTLS 代理转发，可省略（服务端固定保存为 `gateway`）。
+	DeliveryMode *GatewayMcpRemoteDeliveryMode `json:"delivery_mode,omitempty"`
+	Headers      *[]SecretValueRef             `json:"headers,omitempty"`
+	Transport    GatewayMcpRemoteTransport     `json:"transport"`
+	Url          string                        `json:"url"`
+}
+
+// GatewayMcpRemoteDeliveryMode 经平台 Gateway mTLS 代理转发，可省略（服务端固定保存为 `gateway`）。
+type GatewayMcpRemoteDeliveryMode string
+
+// GatewayMcpRemoteTransport defines model for GatewayMcpRemote.Transport.
+type GatewayMcpRemoteTransport string
+
 // GatewayTicket defines model for GatewayTicket.
 type GatewayTicket struct {
 	ExpiresAt time.Time `json:"expires_at"`
@@ -12998,7 +13049,8 @@ type McpProxyRequestList struct {
 // McpRemote defines model for McpRemote.
 type McpRemote struct {
 	// DeliveryMode 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-	// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址（默认，兼容存量条目）。
+	// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+	// 创建直连条目时省略表示 `direct`；通过 `PATCH /mcp-servers/{mcp_server}` 更新已有条目时省略表示保留原有连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
 	DeliveryMode *McpRemoteDeliveryMode `json:"delivery_mode,omitempty"`
 	Headers      *[]SecretValueRef      `json:"headers,omitempty"`
 	Transport    McpRemoteTransport     `json:"transport"`
@@ -13006,7 +13058,8 @@ type McpRemote struct {
 }
 
 // McpRemoteDeliveryMode 远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址（默认，兼容存量条目）。
+// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+// 创建直连条目时省略表示 `direct`；通过 `PATCH /mcp-servers/{mcp_server}` 更新已有条目时省略表示保留原有连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
 type McpRemoteDeliveryMode string
 
 // McpRemoteTransport defines model for McpRemote.Transport.
@@ -17733,7 +17786,7 @@ type UpdateCustomImageRequest struct {
 type UpdateGatewayMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind                         `json:"applicable_agents,omitempty"`
 	Description      *string                              `json:"description,omitempty"`
-	Remote           McpRemote                            `json:"remote"`
+	Remote           GatewayMcpRemote                     `json:"remote"`
 	Status           *UpdateGatewayMcpServerRequestStatus `json:"status,omitempty"`
 }
 
@@ -19480,12 +19533,18 @@ type ListMcpProxyRequestsParamsStatus string
 
 // CreateGatewayMcpServerParams defines parameters for CreateGatewayMcpServer.
 type CreateGatewayMcpServerParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateGatewayMcpServerParams defines parameters for UpdateGatewayMcpServer.
 type UpdateGatewayMcpServerParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -47011,14 +47070,25 @@ func NewCreateGatewayMcpServerRequestWithBody(server string, params *CreateGatew
 
 	if params != nil {
 
-		var headerParam0 string
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
 
 	}
 
@@ -47071,14 +47141,25 @@ func NewUpdateGatewayMcpServerRequestWithBody(server string, mcpServer string, p
 
 	if params != nil {
 
-		var headerParam0 string
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
 
 	}
 

@@ -3606,10 +3606,17 @@ class McpServersResource:
             )
         )  # type: ignore[return-value]
 
-    def create_gateway(self, *, body: CreateGatewayMcpServerRequest) -> McpServer:
+    def create_gateway(
+        self, *, body: CreateGatewayMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
         """createGatewayMcpServer（POST /mcp-proxy/servers）。"""
         return _ok(
-            _create_gateway_mcp_server_sync(client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value())
+            _create_gateway_mcp_server_sync(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
         )  # type: ignore[return-value]
 
     def delete(self, mcp_server: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
@@ -3708,11 +3715,17 @@ class McpServersResource:
             )
         )  # type: ignore[return-value]
 
-    def update_gateway(self, mcp_server: str, *, body: UpdateGatewayMcpServerRequest) -> McpServer:
+    def update_gateway(
+        self, mcp_server: str, *, body: UpdateGatewayMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
         """updateGatewayMcpServer（PATCH /mcp-proxy/servers/{mcp_server}）。"""
         return _ok(
             _update_gateway_mcp_server_sync(
-                mcp_server, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+                mcp_server,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -7696,11 +7709,16 @@ class AsyncMcpServersResource:
             )
         )  # type: ignore[return-value]
 
-    async def create_gateway(self, *, body: CreateGatewayMcpServerRequest) -> McpServer:
+    async def create_gateway(
+        self, *, body: CreateGatewayMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
         """createGatewayMcpServer（POST /mcp-proxy/servers）。"""
         return _ok(
             await _create_gateway_mcp_server_async(
-                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -7804,11 +7822,17 @@ class AsyncMcpServersResource:
             )
         )  # type: ignore[return-value]
 
-    async def update_gateway(self, mcp_server: str, *, body: UpdateGatewayMcpServerRequest) -> McpServer:
+    async def update_gateway(
+        self, mcp_server: str, *, body: UpdateGatewayMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
         """updateGatewayMcpServer（PATCH /mcp-proxy/servers/{mcp_server}）。"""
         return _ok(
             await _update_gateway_mcp_server_async(
-                mcp_server, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+                mcp_server,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 

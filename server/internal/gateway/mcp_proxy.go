@@ -503,8 +503,8 @@ func (p *CredentialProxy) recordMCPRequestWithContext(
 		return
 	}
 	transport := up.Transport
-	if transport != "sse" {
-		transport = "streamable_http"
+	if transport != "streamable_http" && transport != "sse" {
+		transport = "unknown"
 	}
 	serverID := up.MCPServerID
 	if serverID == "" {

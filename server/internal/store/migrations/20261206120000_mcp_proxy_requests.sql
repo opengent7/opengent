@@ -10,7 +10,7 @@ CREATE TABLE mcp_proxy_requests (
     instance_id text NOT NULL,
     mcp_server_id text NOT NULL,
     mcp_server_name text NOT NULL DEFAULT '',
-    transport text NOT NULL CHECK (transport IN ('streamable_http', 'sse')),
+    transport text NOT NULL CHECK (transport IN ('streamable_http', 'sse', 'unknown')),
     method text NOT NULL CHECK (method IN ('GET', 'POST', 'DELETE', 'OTHER')),
     status text NOT NULL CHECK (status IN ('ok', 'denied', 'upstream_error', 'failed', 'aborted')),
     error_class text NOT NULL DEFAULT '',
@@ -29,8 +29,50 @@ ALTER TABLE mcp_proxy_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mcp_proxy_requests FORCE ROW LEVEL SECURITY;
 CREATE POLICY mcp_proxy_requests_scope ON mcp_proxy_requests USING (app_platform_scope() OR tenant_id = app_tenant_id());
 
--- 密钥值版本号：仅在修改 value_enc（轮换密钥明文）时递增；只改描述或名称不改变版本号（D-126）。
+-- 密钥值版本号：通过数据库触发器在所有写入方（含滚动升级期间的旧版副本）真正改变 value_enc 时自动递增；
+-- 只修改描述、名称或允许项目范围不改变 value_version，避免触发误重启（D-126）。
 ALTER TABLE secrets ADD COLUMN value_version bigint NOT NULL DEFAULT 1;
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION og_secrets_bump_value_version() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.value_enc IS DISTINCT FROM OLD.value_enc THEN
+        NEW.value_version := OLD.value_version + 1;
+    ELSE
+        NEW.value_version := OLD.value_version;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER og_secrets_bump_value_version_trg
+BEFORE UPDATE ON secrets
+FOR EACH ROW EXECUTE FUNCTION og_secrets_bump_value_version();
+
+-- 防止滚动升级期间旧版控制面副本把已保存的 Gateway 代理配置（remote="gateway_v1"）静默覆盖回直连格式；
+-- 仅当新版控制面在事务内显式启用 app.allow_mcp_gateway_downgrade='on'（调用方显式提交 delivery_mode=direct）时放行切回直连（D-126）。
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION og_mcp_servers_guard_gateway_downgrade() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF jsonb_typeof(OLD.config->'remote') = 'string'
+       AND OLD.config->>'remote' = 'gateway_v1'
+       AND NOT (jsonb_typeof(NEW.config->'remote') = 'string' AND NEW.config->>'remote' = 'gateway_v1')
+       AND coalesce(current_setting('app.allow_mcp_gateway_downgrade', true), '') <> 'on'
+    THEN
+        RAISE EXCEPTION 'cannot overwrite gateway-proxied mcp_server config without explicit delivery_mode=direct'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER og_mcp_servers_guard_gateway_downgrade_trg
+BEFORE UPDATE OF config ON mcp_servers
+FOR EACH ROW EXECUTE FUNCTION og_mcp_servers_guard_gateway_downgrade();
 
 -- 运行中实例的能力凭据变更（如从直连 MCP 切换为 Gateway 代理后需清理进程环境中的旧明文凭据）需要重启时记下时间，
 -- 空闲时由平台自动重启清理并记录 capability_platform_restarted_at（24 小时至多一次防循环），忙碌时发出 capability_restart_required
@@ -38,20 +80,24 @@ ALTER TABLE secrets ADD COLUMN value_version bigint NOT NULL DEFAULT 1;
 -- delivered_direct_mcp_run_op_id 将交付快照绑定到具体启动轮次（须与 agent_instances.environment_id_run_op_id 一致）；
 -- 升级前已运行（NULL）或回滚后由旧控制面重启（run_op_id 不匹配）的旧版实例视作交付历史未知，触发一次清理重启并重建快照。
 -- delivered_direct_mcp_env_keys 记录本次启动已向实例下发过的直连远程 MCP 密钥请求头元数据键（MCP ID + 环境变量名 + secret_id@value_version，不含任何密钥明文）。
--- mcp_gateway_unsupported_servers 与 mcp_gateway_unsupported_revision 在同一事务中按 caps.Revision 单调更新，防止乱序成功响应或自动重启重复发通知。
+-- mcp_gateway_unsupported_servers 与 capability_sync_revision 在同一事务中按 caps.Revision 单调更新，防止乱序成功响应覆盖告警集合或操作重启标记。
 ALTER TABLE agent_instances ADD COLUMN capability_restart_required_at timestamptz;
 ALTER TABLE agent_instances ADD COLUMN capability_platform_restarted_at timestamptz;
 ALTER TABLE agent_instances ADD COLUMN delivered_direct_mcp_run_op_id text;
 ALTER TABLE agent_instances ADD COLUMN delivered_direct_mcp_env_keys text[] NOT NULL DEFAULT '{}';
 ALTER TABLE agent_instances ADD COLUMN mcp_gateway_unsupported_servers text[] NOT NULL DEFAULT '{}';
-ALTER TABLE agent_instances ADD COLUMN mcp_gateway_unsupported_revision bigint NOT NULL DEFAULT 0;
+ALTER TABLE agent_instances ADD COLUMN capability_sync_revision bigint NOT NULL DEFAULT 0;
 
 -- +goose Down
-ALTER TABLE agent_instances DROP COLUMN mcp_gateway_unsupported_revision;
+ALTER TABLE agent_instances DROP COLUMN capability_sync_revision;
 ALTER TABLE agent_instances DROP COLUMN mcp_gateway_unsupported_servers;
 ALTER TABLE agent_instances DROP COLUMN delivered_direct_mcp_env_keys;
 ALTER TABLE agent_instances DROP COLUMN delivered_direct_mcp_run_op_id;
 ALTER TABLE agent_instances DROP COLUMN capability_platform_restarted_at;
 ALTER TABLE agent_instances DROP COLUMN capability_restart_required_at;
+DROP TRIGGER IF EXISTS og_mcp_servers_guard_gateway_downgrade_trg ON mcp_servers;
+DROP FUNCTION IF EXISTS og_mcp_servers_guard_gateway_downgrade();
+DROP TRIGGER IF EXISTS og_secrets_bump_value_version_trg ON secrets;
+DROP FUNCTION IF EXISTS og_secrets_bump_value_version();
 ALTER TABLE secrets DROP COLUMN value_version;
 DROP TABLE mcp_proxy_requests;

@@ -152,7 +152,11 @@ export function McpProxyAuditSheet({ tenant, mcp, onClose }: McpProxyAuditSheetP
                         <TableCell className="whitespace-nowrap text-xs">
                           <span className="font-mono font-medium">{row.method}</span>
                           <span className="ml-1.5 text-muted-foreground">
-                            {row.transport === "sse" ? "SSE" : "HTTP"}
+                            {row.transport === "sse"
+                              ? "SSE"
+                              : row.transport === "streamable_http"
+                                ? "HTTP"
+                                : "—"}
                           </span>
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-xs">

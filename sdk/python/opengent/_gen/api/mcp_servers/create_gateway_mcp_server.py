@@ -8,16 +8,20 @@ from ...client import AuthenticatedClient, Client
 from ...models.create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
 from ...models.error_body import ErrorBody
 from ...models.mcp_server import McpServer
-from ...types import UNSET, Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     *,
     body: CreateGatewayMcpServerRequest,
+    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = idempotency_key
+
     headers["X-OpenGent-Tenant"] = x_open_gent_tenant
 
 
@@ -103,6 +107,7 @@ def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateGatewayMcpServerRequest,
+    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[ErrorBody, McpServer]]:
@@ -113,6 +118,7 @@ def sync_detailed(
     错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
+        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (CreateGatewayMcpServerRequest):
 
@@ -127,6 +133,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         body=body,
+idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -141,6 +148,7 @@ def sync(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateGatewayMcpServerRequest,
+    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[ErrorBody, McpServer]]:
@@ -151,6 +159,7 @@ def sync(
     错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
+        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (CreateGatewayMcpServerRequest):
 
@@ -166,6 +175,7 @@ def sync(
     return sync_detailed(
         client=client,
 body=body,
+idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     ).parsed
@@ -174,6 +184,7 @@ async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateGatewayMcpServerRequest,
+    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[ErrorBody, McpServer]]:
@@ -184,6 +195,7 @@ async def asyncio_detailed(
     错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
+        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (CreateGatewayMcpServerRequest):
 
@@ -198,6 +210,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         body=body,
+idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -212,6 +225,7 @@ async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateGatewayMcpServerRequest,
+    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[ErrorBody, McpServer]]:
@@ -222,6 +236,7 @@ async def asyncio(
     错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
+        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (CreateGatewayMcpServerRequest):
 
@@ -237,6 +252,7 @@ async def asyncio(
     return (await asyncio_detailed(
         client=client,
 body=body,
+idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )).parsed

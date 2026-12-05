@@ -12730,6 +12730,8 @@ paths:
         创建 `kind = remote` 且 `delivery_mode = gateway` 的远程 MCP Server（D-126）：
         专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会静默降级为直连模式。
         错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -12750,6 +12752,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/McpServer"
+              example:
+                id: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: linear
+                description: ""
+                kind: remote
+                remote:
+                  url: https://mcp.linear.app/mcp
+                  transport: streamable_http
+                  delivery_mode: gateway
+                applicable_agents: []
+                status: active
+                mode: default
+                config_version: 1
+                uncovered_domains: []
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-12-06T08:00:00Z"
+                updated_at: "2026-12-06T08:00:00Z"
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -12778,6 +12798,8 @@ paths:
         将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
         专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
         错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -12796,6 +12818,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/McpServer"
+              example:
+                id: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: linear
+                description: ""
+                kind: remote
+                remote:
+                  url: https://mcp.linear.app/mcp
+                  transport: streamable_http
+                  delivery_mode: gateway
+                applicable_agents: []
+                status: active
+                mode: default
+                config_version: 2
+                uncovered_domains: []
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-12-06T08:00:00Z"
+                updated_at: "2026-12-06T08:05:00Z"
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -27095,10 +27135,29 @@ components:
         delivery_mode:
           type: string
           enum: [direct, gateway]
-          default: direct
           description: |
             远程 MCP 的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-            真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址（默认，兼容存量条目）。
+            真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+            创建直连条目时省略表示 `direct`；通过 `PATCH /mcp-servers/{mcp_server}` 更新已有条目时省略表示保留原有连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
+        headers:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/SecretValueRef"
+    GatewayMcpRemote:
+      type: object
+      required: [url, transport]
+      properties:
+        url:
+          type: string
+          maxLength: 512
+        transport:
+          type: string
+          enum: [streamable_http, sse]
+        delivery_mode:
+          type: string
+          enum: [gateway]
+          description: 经平台 Gateway mTLS 代理转发，可省略（服务端固定保存为 `gateway`）。
         headers:
           type: array
           maxItems: 20
@@ -27205,7 +27264,7 @@ components:
           type: string
         transport:
           type: string
-          enum: [streamable_http, sse]
+          enum: [streamable_http, sse, unknown]
         method:
           type: string
           enum: [GET, POST, DELETE, OTHER]
@@ -27304,7 +27363,7 @@ components:
           type: string
           maxLength: 500
         remote:
-          $ref: "#/components/schemas/McpRemote"
+          $ref: "#/components/schemas/GatewayMcpRemote"
         applicable_agents:
           type: array
           items:
@@ -27319,7 +27378,7 @@ components:
           type: string
           maxLength: 500
         remote:
-          $ref: "#/components/schemas/McpRemote"
+          $ref: "#/components/schemas/GatewayMcpRemote"
         applicable_agents:
           type: array
           items:

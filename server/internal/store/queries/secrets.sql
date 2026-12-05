@@ -26,7 +26,6 @@ SET name = coalesce(sqlc.narg('name'), name),
     file_name = coalesce(sqlc.narg('file_name'), file_name),
     description = coalesce(sqlc.narg('description'), description),
     value_enc = coalesce(sqlc.narg('value_enc'), value_enc),
-    value_version = CASE WHEN sqlc.narg('value_enc') IS NOT NULL THEN value_version + 1 ELSE value_version END,
     last4 = coalesce(sqlc.narg('last4'), last4),
     allowed_project_ids = coalesce(sqlc.narg('allowed_project_ids')::text[], allowed_project_ids),
     updated_at = now()

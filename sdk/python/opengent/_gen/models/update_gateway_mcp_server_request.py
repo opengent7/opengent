@@ -21,7 +21,7 @@ from ..models.update_gateway_mcp_server_request_status import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-  from ..models.mcp_remote import McpRemote
+  from ..models.gateway_mcp_remote import GatewayMcpRemote
 
 
 
@@ -35,13 +35,13 @@ T = TypeVar("T", bound="UpdateGatewayMcpServerRequest")
 class UpdateGatewayMcpServerRequest:
     """ 
         Attributes:
-            remote (McpRemote):
+            remote (GatewayMcpRemote):
             description (Union[Unset, str]):
             applicable_agents (Union[Unset, list[AgentKind]]):
             status (Union[Unset, UpdateGatewayMcpServerRequestStatus]):
      """
 
-    remote: 'McpRemote'
+    remote: 'GatewayMcpRemote'
     description: Union[Unset, str] = UNSET
     applicable_agents: Union[Unset, list[AgentKind]] = UNSET
     status: Union[Unset, UpdateGatewayMcpServerRequestStatus] = UNSET
@@ -52,7 +52,7 @@ class UpdateGatewayMcpServerRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.mcp_remote import McpRemote
+        from ..models.gateway_mcp_remote import GatewayMcpRemote
         remote = self.remote.to_dict()
 
         description = self.description
@@ -90,9 +90,9 @@ class UpdateGatewayMcpServerRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.mcp_remote import McpRemote
+        from ..models.gateway_mcp_remote import GatewayMcpRemote
         d = dict(src_dict)
-        remote = McpRemote.from_dict(d.pop("remote"))
+        remote = GatewayMcpRemote.from_dict(d.pop("remote"))
 
 
 

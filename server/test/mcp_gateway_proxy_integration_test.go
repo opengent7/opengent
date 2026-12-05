@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
@@ -168,8 +169,10 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if uncovered, _ := httpMcpResp.body["uncovered_domains"].([]any); len(uncovered) != 0 {
 		t.Fatalf("gateway MCP must not require instance egress rules, got %v", uncovered)
 	}
-	// 兼容性保护：旧版客户端调用 PATCH /mcp-servers/{id} 提交省略 delivery_mode 的完整 remote 时，
-	// 必须保留原有的 gateway 模式，绝不静默降级为 direct。
+	// 兼容性保护：
+	// 1) 旧版客户端调用 PATCH /mcp-servers/{id} 提交省略 delivery_mode 的完整 remote 时，新版服务端保留 gateway 模式；
+	// 2) 滚动升级期间旧版控制面直接执行 UPDATE mcp_servers SET config = <直连格式>（不设事务标志）时，数据库触发器直接拒绝；
+	// 3) 显式提交 delivery_mode=direct 时通过事务内 AllowMcpGatewayDowngrade 放行切回直连，再切回 gateway。
 	legacyPatch := c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
 		"description": "edited-by-old-client",
 		"remote": map[string]any{
@@ -181,6 +184,26 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if rem := legacyPatch.body["remote"].(map[string]any); rem["delivery_mode"] != "gateway" {
 		t.Fatalf("legacy PATCH omitting delivery_mode downgraded gateway MCP: %v", rem)
 	}
+	// 模拟旧控制面副本绕过新逻辑直接以直连 JSON 覆写 gateway_v1 行：数据库触发器必须阻止！
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, uerr := tx.Exec(ctx, `UPDATE mcp_servers SET config = '{"remote":{"url":"https://mcp.example.com/mcp","transport":"streamable_http"}}'::jsonb WHERE tenant_id = $1 AND id = $2`, w.tenantA, httpMcpID)
+		return uerr
+	}); err == nil {
+		t.Fatalf("database trigger MUST block old-replica overwrite of gateway_v1 config back to direct")
+	}
+	// 显式传 delivery_mode=direct 允许切回直连，再通过专用 /mcp-proxy/servers/{id} 切回 gateway。
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
+		"remote": map[string]any{
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "direct",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+httpMcpID, map[string]any{
+		"remote": map[string]any{
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA), http.StatusOK, "")
 
 	sseMcpResp := c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "tenant", "name": "gw-sse",
@@ -739,26 +762,54 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	lp.waitState(t, legacyDirectInstID, "running")
 	eventually(t, "pre-upgrade marker cleared after one-time restart", func() bool { return !markerFor(legacyDirectInstID) })
 
-	// 乱序旧同步版本不得把 mcp_gateway_unsupported_servers 回写为旧子集（防止重复刷屏通知）。
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		rows, uerr := q.SetInstanceMCPGatewayUnsupportedServers(ctx, sqlc.SetInstanceMCPGatewayUnsupportedServersParams{
+	// 乱序旧同步版本不得把 mcp_gateway_unsupported_servers 回写为旧子集（含 configure 与热同步空集合两条路径）。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		var curRev int64
+		var curServers []string
+		if err := tx.QueryRow(ctx, `SELECT capability_sync_revision, mcp_gateway_unsupported_servers FROM agent_instances WHERE id = $1`, legacyDirectInstID).Scan(&curRev, &curServers); err != nil {
+			return err
+		}
+		// 1) configure SQL 以更低 revision 写入时，告警集合与 revision 必须保持原高版本值不变。
+		if err := q.SetInstanceDeliveredDirectMCPEnvKeys(ctx, sqlc.SetInstanceDeliveredDirectMCPEnvKeysParams{
 			TenantID:                     w.tenantA,
 			ID:                           legacyDirectInstID,
-			McpGatewayUnsupportedServers: []string{"switchable-mcp"},
-			Revision:                     1,
+			RunOpID:                      pgtype.Text{String: "op_keep", Valid: true},
+			DeliveredDirectMcpEnvKeys:    []string{},
+			McpGatewayUnsupportedServers: []string{"older-set"},
+			Revision:                     curRev - 1,
+		}); err != nil {
+			return err
+		}
+		var afterRev int64
+		var afterServers []string
+		if err := tx.QueryRow(ctx, `SELECT capability_sync_revision, mcp_gateway_unsupported_servers FROM agent_instances WHERE id = $1`, legacyDirectInstID).Scan(&afterRev, &afterServers); err != nil {
+			return err
+		}
+		if afterRev != curRev || strings.Join(afterServers, ",") != strings.Join(curServers, ",") {
+			t.Fatalf("lower-revision configure SQL corrupted unsupported set: got rev=%d servers=%v, want rev=%d servers=%v", afterRev, afterServers, curRev, curServers)
+		}
+		// 2) 热同步 SQL 即使推进到空集合也会推进 revision，后续迟到的低版本非空结果返回 0 行。
+		rowsEmpty, err := q.AdvanceInstanceCapabilitySync(ctx, sqlc.AdvanceInstanceCapabilitySyncParams{
+			TenantID: w.tenantA, ID: legacyDirectInstID, McpGatewayUnsupportedServers: []string{}, Revision: curRev + 10,
 		})
-		if uerr != nil {
-			return uerr
+		if err != nil || rowsEmpty != 1 {
+			t.Fatalf("empty-set sync must advance revision: rows=%d err=%v", rowsEmpty, err)
 		}
-		if rows != 0 {
-			t.Fatalf("stale revision update must affect 0 rows, got %d", rows)
+		rowsStale, err := q.AdvanceInstanceCapabilitySync(ctx, sqlc.AdvanceInstanceCapabilitySyncParams{
+			TenantID: w.tenantA, ID: legacyDirectInstID, McpGatewayUnsupportedServers: []string{"stale-nonempty"}, Revision: curRev + 5,
+		})
+		if err != nil || rowsStale != 0 {
+			t.Fatalf("stale non-empty sync after empty advance must affect 0 rows: rows=%d err=%v", rowsStale, err)
 		}
-		return nil
+		// 恢复实际 revision 供后续步骤继续。
+		_, err = tx.Exec(ctx, `UPDATE agent_instances SET capability_sync_revision = $1, mcp_gateway_unsupported_servers = $2 WHERE id = $3`, curRev, curServers, legacyDirectInstID)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// 8. 只改密钥描述不递增 value_version、不触发误重启；真正移除同一 MCP 的两个密钥请求头之一才标记 capability_restart_required_at。
+	// 8. 数据库触发器驱动 secrets.value_version（仅在 value_enc 变化时递增，兼容混部旧副本轮换）；
+	// 只改密钥描述不递增 value_version、不触发误重启；真正移除同一 MCP 的两个密钥请求头之一才标记 capability_restart_required_at。
 	expect(t, c.do(http.MethodPost, "/instances/"+legacyDirectInstID+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, legacyDirectInstID, "stopped")
 
@@ -787,13 +838,41 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	lp.waitState(t, legacyDirectInstID, "running")
 	dualInstID := legacyDirectInstID
 
-	// 只修改密钥描述并触发一次同步：密钥值未变，绝不得误标 capability_restart_required_at。
+	// 只修改密钥描述并触发一次同步：value_version 保持不变，绝不得误标 capability_restart_required_at。
 	expect(t, c.do(http.MethodPatch, "/secrets/"+sec2ID, map[string]any{"description": "metadata-only-edit"}, bearer(w.adminA), h), http.StatusOK, "")
 	beforeDescPush := f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+dualMcpID, map[string]any{"description": "sync-after-secret-desc"}, bearer(w.adminA), h), http.StatusOK, "")
 	waitCapabilitySyncSettled(beforeDescPush)
 	if markerFor(dualInstID) {
 		t.Fatalf("updating only a secret's description must NOT mark capability_restart_required_at")
+	}
+	// 模拟混部旧版控制面直接 UPDATE secrets SET value_enc = ...（不显式改 value_version）：触发器必须自动递增 value_version！
+	var vBefore, vAfter int64
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT value_version FROM secrets WHERE tenant_id = $1 AND id = $2`, w.tenantA, sec2ID).Scan(&vBefore); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE secrets SET value_enc = value_enc || '\x00'::bytea WHERE tenant_id = $1 AND id = $2`, w.tenantA, sec2ID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT value_version FROM secrets WHERE tenant_id = $1 AND id = $2`, w.tenantA, sec2ID).Scan(&vAfter); err != nil {
+			return err
+		}
+		// 恢复原密文（仅演示触发器递增，保持合法密文供后续步骤解密）
+		_, err := tx.Exec(ctx, `UPDATE secrets SET value_enc = substring(value_enc from 1 for octet_length(value_enc)-1) WHERE tenant_id = $1 AND id = $2`, w.tenantA, sec2ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if vAfter != vBefore+1 {
+		t.Fatalf("old-replica UPDATE of secrets.value_enc must bump value_version via trigger: before=%d after=%d", vBefore, vAfter)
+	}
+	// 复原 value_version 以独立验证下面仅移除单个密钥头的重启判定。
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE secrets SET value_version = $1 WHERE id = $2`, vBefore, sec2ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	beforePartialPush := f.rt.pushes.Load()
