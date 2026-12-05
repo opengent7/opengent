@@ -133,6 +133,7 @@ type ProtocolDetectRequest struct {
 	TenantID                string   `json:"tenant_id"`
 	ProviderID              string   `json:"provider_id,omitempty"`
 	BaseURL                 string   `json:"base_url,omitempty"`
+	BaseURLCleared          bool     `json:"base_url_cleared,omitempty"`
 	BaseAPI                 string   `json:"base_api,omitempty"`
 	ChatBaseURL             string   `json:"chat_base_url,omitempty"`
 	ChatBaseURLCleared      bool     `json:"chat_base_url_cleared,omitempty"`
@@ -181,6 +182,7 @@ type FetchModelsRequest struct {
 	TenantID                string `json:"tenant_id"`
 	ProviderID              string `json:"provider_id,omitempty"`
 	BaseURL                 string `json:"base_url,omitempty"`
+	BaseURLCleared          bool   `json:"base_url_cleared,omitempty"`
 	BaseAPI                 string `json:"base_api,omitempty"`
 	ChatBaseURL             string `json:"chat_base_url,omitempty"`
 	ChatBaseURLCleared      bool   `json:"chat_base_url_cleared,omitempty"`
@@ -725,7 +727,7 @@ func (g *ModelGateway) resolveProbeCredential(ctx context.Context, tenantID, pro
 }
 
 type probeClearedURLs struct {
-	chat, responses, anthropic, models bool
+	base, chat, responses, anthropic, models bool
 }
 
 func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL string, cleared probeClearedURLs, authHeader string, saved *ModelConnectionProbe) (string, string, string, string, string, string) {
@@ -746,8 +748,10 @@ func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL stri
 	if anthropicURL == "" && !cleared.anthropic {
 		anthropicURL = saved.AnthropicBaseURL
 	}
+	// 任一协议槽位或 base_url 被显式清空时，禁止再把已保存的 saved.BaseURL 回填为通用推导基址，
+	// 防止 DeriveProbeBaseURLs 将已清空的协议重新推导回旧地址（D-125）。
 	anyProtoCleared := cleared.chat || cleared.responses || cleared.anthropic
-	if baseURL == "" && saved.BaseURL != nil && (!anyProtoCleared || chatURL != "" || responsesURL != "" || anthropicURL != "") {
+	if baseURL == "" && !cleared.base && !anyProtoCleared && saved.BaseURL != nil {
 		baseURL = saved.BaseURL.String()
 	}
 	if modelsURL == "" && !cleared.models {
@@ -757,6 +761,21 @@ func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL stri
 		authHeader = saved.AuthHeader
 	}
 	return baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader
+}
+
+// deriveProbeURLs 推导各协议的探测地址，并剔除调用方显式清空的协议槽位，避免从其他存活协议或 base_url 复活已删除端点。
+func deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL string, cleared probeClearedURLs) map[wire.Protocol]string {
+	derived := native.DeriveProbeBaseURLs(baseURL, chatURL, responsesURL, anthropicURL)
+	if cleared.chat && chatURL == "" {
+		delete(derived, wire.Chat)
+	}
+	if cleared.responses && responsesURL == "" {
+		delete(derived, wire.Responses)
+	}
+	if cleared.anthropic && anthropicURL == "" {
+		delete(derived, wire.Anthropic)
+	}
+	return derived
 }
 
 func (g *ModelGateway) validateProbeURL(raw string) (*url.URL, bool) {
@@ -799,15 +818,16 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		}
 	}
 
+	cleared := probeClearedURLs{
+		base:      req.BaseURLCleared,
+		chat:      req.ChatBaseURLCleared,
+		responses: req.ResponsesBaseURLCleared,
+		anthropic: req.AnthropicBaseURLCleared,
+		models:    req.ModelsURLCleared,
+	}
 	baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader := mergeSavedURLs(
 		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
-		probeClearedURLs{
-			chat:      req.ChatBaseURLCleared,
-			responses: req.ResponsesBaseURLCleared,
-			anthropic: req.AnthropicBaseURLCleared,
-			models:    req.ModelsURLCleared,
-		},
-		req.AuthHeader, saved,
+		cleared, req.AuthHeader, saved,
 	)
 	var parsedModelsURL *url.URL
 	if modelsURL != "" {
@@ -817,7 +837,7 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		}
 		parsedModelsURL = u
 	}
-	derived := native.DeriveProbeBaseURLs(baseURL, chatURL, responsesURL, anthropicURL)
+	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, cleared)
 	preferred := wire.Protocol(req.BaseAPI)
 	if preferred == "" && saved != nil && saved.BaseAPI != "" {
 		preferred = wire.Protocol(saved.BaseAPI)
@@ -926,17 +946,18 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		savedPrimary, hasSavedPrimary = savedSet.PrimaryConfiguredURL()
 	}
 
+	cleared := probeClearedURLs{
+		base:      req.BaseURLCleared,
+		chat:      req.ChatBaseURLCleared,
+		responses: req.ResponsesBaseURLCleared,
+		anthropic: req.AnthropicBaseURLCleared,
+		models:    req.ModelsURLCleared,
+	}
 	baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader := mergeSavedURLs(
 		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
-		probeClearedURLs{
-			chat:      req.ChatBaseURLCleared,
-			responses: req.ResponsesBaseURLCleared,
-			anthropic: req.AnthropicBaseURLCleared,
-			models:    req.ModelsURLCleared,
-		},
-		req.AuthHeader, saved,
+		cleared, req.AuthHeader, saved,
 	)
-	derived := native.DeriveProbeBaseURLs(baseURL, chatURL, responsesURL, anthropicURL)
+	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, cleared)
 
 	cred, credErr := g.resolveProbeCredential(ctx, req.TenantID, req.ProviderID, authHeader, transientKey, saved)
 	if credErr != "" {

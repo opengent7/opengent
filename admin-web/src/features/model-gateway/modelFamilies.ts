@@ -31,6 +31,36 @@ export function respellBaseUrl(raw: string, fromApi: Protocol, toApi: Protocol):
   }
 }
 
+/**
+ * Converts a legacy `upstream_base_url` (which routed via `joinUnder` by appending `v1/...`
+ * unless the path already ended with `/v1`) into an equivalent per-protocol versioned base URL
+ * (`joinEndpoint`) so duplicating a legacy provider preserves exact wire paths (e.g. `/api` ->
+ * `/api/v1` for Chat/Responses so requests still target `/api/v1/responses`, while Anthropic stays
+ * `/api` so requests still target `/api/v1/messages`).
+ */
+export function legacyBaseToVersionedUrl(raw: string, proto: Protocol): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  try {
+    const u = new URL(trimmed);
+    const p = u.pathname.replace(/\/+$/, "");
+    if (proto === "anthropic") {
+      if (p === "/v1") {
+        u.pathname = "";
+      } else if (p.endsWith("/v1")) {
+        u.pathname = p.slice(0, -3);
+      } else {
+        u.pathname = p;
+      }
+      return u.toString().replace(/\/+$/, "");
+    }
+    u.pathname = p.endsWith("/v1") ? p : `${p}/v1`;
+    return u.toString().replace(/\/+$/, "");
+  } catch {
+    return trimmed;
+  }
+}
+
 /** Extract clean host label for the editor header link (e.g. `tokenrhythm.studio`). */
 export function displayHost(raw: string | undefined): string {
   if (!raw?.trim()) return "";

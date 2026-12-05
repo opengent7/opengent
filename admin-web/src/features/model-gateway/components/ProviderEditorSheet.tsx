@@ -68,6 +68,7 @@ import {
   formatContextTokens,
   groupByModelFamily,
   latestPerFamily,
+  legacyBaseToVersionedUrl,
   parseBulkApiKeys,
   respellBaseUrl,
 } from "~/features/model-gateway/modelFamilies";
@@ -163,7 +164,7 @@ function protoShortTag(p: Protocol): string {
  * and collapsible Advanced / More Endpoints sections.
  * When creating new, also provides a top switch to open the External Connector form.
  */
-function urlDestinationKey(raw: string): string | null {
+function urlDestinationKey(raw: string, allowPendingVersionPrefix = false): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   try {
@@ -173,11 +174,28 @@ function urlDestinationKey(raw: string): string | null {
     // sibling protocol paths on the same backend stay grouped (/api/v1 vs /api) while
     // distinct billing-plan or tenant prefixes on the same host (/api/coding/v3 vs /api/v3)
     // produce distinct keys and clear unsaved draft API keys (D-125).
-    const cleanPath = u.pathname.replace(/\/+$/, "").replace(/\/v\d+(?:beta)?$/i, "");
+    // During active typing, also tolerate incomplete version prefixes (/v, /v1b, /v1be, /v1bet)
+    // so typing `/v1` or `/v1beta` character-by-character does not wipe keys mid-keystroke;
+    // strict reconciliation runs on blur and before any probe/fetch/save action.
+    const versionRe = allowPendingVersionPrefix
+      ? /\/v(?:\d+(?:b(?:e(?:t(?:a)?)?)?)?)?$/i
+      : /\/v\d+(?:beta)?$/i;
+    const cleanPath = u.pathname.replace(/\/+$/, "").replace(versionRe, "");
     return `${u.origin}${cleanPath}`;
   } catch {
     return null;
   }
+}
+
+function officialDestinationUrls(
+  upstreamProvider: GatewayPreset["upstream_provider"] | undefined,
+): string[] {
+  if (upstreamProvider === "anthropic") return ["https://api.anthropic.com"];
+  if (upstreamProvider === "openai") return ["https://api.openai.com/v1"];
+  if (upstreamProvider === "gemini") {
+    return ["https://generativelanguage.googleapis.com/v1beta/openai"];
+  }
+  return [];
 }
 
 type DraftUrls = {
@@ -228,11 +246,22 @@ function effectiveFetchProtocol(
 
 const MANUAL_PRESET_PLAN = "__manual__";
 
-function effectiveDestinationOrigins(urls: DraftUrls): Set<string> {
+function effectiveDestinationOrigins(
+  urls: DraftUrls,
+  upstreamProvider?: GatewayPreset["upstream_provider"],
+  allowPendingVersionPrefix = false,
+): Set<string> {
   const out = new Set<string>();
+  const hasProtoUrl = Boolean(urls.chat.trim() || urls.responses.trim() || urls.anthropic.trim());
   for (const raw of [urls.chat, urls.responses, urls.anthropic, urls.models]) {
-    const key = urlDestinationKey(raw);
+    const key = urlDestinationKey(raw, allowPendingVersionPrefix);
     if (key) out.add(key);
+  }
+  if (!hasProtoUrl && upstreamProvider) {
+    for (const raw of officialDestinationUrls(upstreamProvider)) {
+      const key = urlDestinationKey(raw, allowPendingVersionPrefix);
+      if (key) out.add(key);
+    }
   }
   return out;
 }
@@ -446,10 +475,11 @@ function NativeProviderEditor({
     urls: DraftUrls,
     presetId: string | null,
     regionId: string | null,
+    upstreamProvider?: GatewayPreset["upstream_provider"],
   ) => {
     if (editing) return;
-    const origins = effectiveDestinationOrigins(urls);
-    // Keep refs null when the editor has neither a preset nor any URL configured yet (genuinely unbound).
+    const origins = effectiveDestinationOrigins(urls, upstreamProvider);
+    // Keep refs null when the editor has neither a preset nor any URL/official fallback configured yet.
     if (origins.size === 0 && !presetId) return;
     if (origins.size > 0) {
       keyBoundOriginsRef.current = origins;
@@ -457,29 +487,39 @@ function NativeProviderEditor({
     keyBoundPresetPlanRef.current = presetId ? `${presetId}:${regionId ?? ""}` : MANUAL_PRESET_PLAN;
   };
 
-  const clearDraftKeysIfPresent = () => {
-    if (editing) return;
+  const clearDraftKeysIfPresent = (): boolean => {
+    if (editing) return false;
     keyBoundOriginsRef.current = null;
     keyBoundPresetPlanRef.current = null;
-    if (!draftAccounts.some((a) => a.apiKey.trim() !== "")) return;
+    if (!draftAccounts.some((a) => a.apiKey.trim() !== "")) return false;
     setDraftAccounts((prev) => prev.map((a) => (a.apiKey ? { ...a, apiKey: "" } : a)));
     toast.add({
       type: "info",
       title: t("modelGateway:providerPresets.keysCleared"),
     });
+    return true;
   };
 
   const reconcileDraftKeysForUrls = (
     nextUrls: DraftUrls,
-    opts?: { nextPresetPlan?: string | null; presetOrPlanSwitched?: boolean },
-  ) => {
-    if (editing) return;
+    opts?: {
+      nextPresetPlan?: string | null;
+      presetOrPlanSwitched?: boolean;
+      upstreamProvider?: GatewayPreset["upstream_provider"];
+      allowPendingVersionPrefix?: boolean;
+    },
+  ): boolean => {
+    if (editing) return false;
     if (!draftAccounts.some((a) => a.apiKey.trim() !== "")) {
       keyBoundOriginsRef.current = null;
       keyBoundPresetPlanRef.current = null;
-      return;
+      return false;
     }
-    const nextOrigins = effectiveDestinationOrigins(nextUrls);
+    const nextOrigins = effectiveDestinationOrigins(
+      nextUrls,
+      opts?.upstreamProvider,
+      opts?.allowPendingVersionPrefix ?? false,
+    );
     const boundOrigins = keyBoundOriginsRef.current;
     const planChanged =
       opts?.presetOrPlanSwitched === true &&
@@ -489,8 +529,7 @@ function NativeProviderEditor({
     const originsChanged =
       boundOrigins !== null && nextOrigins.size > 0 && !originSetsEqual(nextOrigins, boundOrigins);
     if (planChanged || originsChanged) {
-      clearDraftKeysIfPresent();
-      return;
+      return clearDraftKeysIfPresent();
     }
     // If key was typed while all URLs were empty and unbound, bind it to the first selected preset/plan.
     if (
@@ -502,6 +541,7 @@ function NativeProviderEditor({
       keyBoundOriginsRef.current = nextOrigins;
       keyBoundPresetPlanRef.current = opts.nextPresetPlan;
     }
+    return false;
   };
 
   const invalidateAsyncProbes = () => {
@@ -512,8 +552,18 @@ function NativeProviderEditor({
 
   const handleUrlInputBlur = () => {
     if (editing) return;
-    if (draftAccounts.some((a) => a.apiKey.trim() !== "") && keyBoundOriginsRef.current === null) {
-      bindDraftKeyDestinations(currentDraftUrls(), selectedPresetId, selectedRegionId);
+    if (!draftAccounts.some((a) => a.apiKey.trim() !== "")) return;
+    if (keyBoundOriginsRef.current === null) {
+      bindDraftKeyDestinations(
+        currentDraftUrls(),
+        selectedPresetId,
+        selectedRegionId,
+        presetUpstreamProvider,
+      );
+    } else {
+      reconcileDraftKeysForUrls(currentDraftUrls(), {
+        upstreamProvider: presetUpstreamProvider,
+      });
     }
   };
 
@@ -620,6 +670,10 @@ function NativeProviderEditor({
     if (selectedPresetId) {
       setSelectedPresetId(null);
       setSelectedRegionId(null);
+    }
+    // Any manual URL edit clears inherited preset/duplicate upstream_provider so clearing the last
+    // custom endpoint can never silently fall back to an official vendor URL (v12 P1).
+    if (presetUpstreamProvider !== undefined) {
       setPresetUpstreamProvider(undefined);
     }
     const nextUrls: DraftUrls = {
@@ -628,10 +682,11 @@ function NativeProviderEditor({
       anthropic: proto === "anthropic" ? val : anthropicBaseUrl,
       models: modelsUrl,
     };
-    reconcileDraftKeysForUrls(
-      nextUrls,
-      wasPreset ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true } : undefined,
-    );
+    reconcileDraftKeysForUrls(nextUrls, {
+      ...(wasPreset ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true } : {}),
+      upstreamProvider: undefined,
+      allowPendingVersionPrefix: true,
+    });
     reconcileModelsForUrls(nextUrls, { clearPresets: wasPreset });
     if (proto === "chat") setChatBaseUrl(val);
     else if (proto === "responses") setResponsesBaseUrl(val);
@@ -671,7 +726,11 @@ function NativeProviderEditor({
       mUrl !== modelsUrl;
     reconcileDraftKeysForUrls(
       { chat, responses, anthropic, models: mUrl },
-      { nextPresetPlan, presetOrPlanSwitched: destinationChanged },
+      {
+        nextPresetPlan,
+        presetOrPlanSwitched: destinationChanged,
+        upstreamProvider: preset.upstream_provider,
+      },
     );
     invalidateAsyncProbes();
 
@@ -779,6 +838,7 @@ function NativeProviderEditor({
     reconcileDraftKeysForUrls(urls, {
       nextPresetPlan: MANUAL_PRESET_PLAN,
       presetOrPlanSwitched: true,
+      upstreamProvider: undefined,
     });
     setSelectedPresetId(null);
     setSelectedRegionId(null);
@@ -809,6 +869,8 @@ function NativeProviderEditor({
       if (selectedPresetId) {
         setSelectedPresetId(null);
         setSelectedRegionId(null);
+      }
+      if (presetUpstreamProvider !== undefined) {
         setPresetUpstreamProvider(undefined);
       }
       const respelled = respellBaseUrl(activeBaseUrl, baseApi, nextApi);
@@ -820,10 +882,10 @@ function NativeProviderEditor({
           nextApi === "anthropic" ? respelled : baseApi === "anthropic" ? "" : anthropicBaseUrl,
         models: modelsUrl,
       };
-      reconcileDraftKeysForUrls(
-        nextUrls,
-        wasPreset ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true } : undefined,
-      );
+      reconcileDraftKeysForUrls(nextUrls, {
+        ...(wasPreset ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true } : {}),
+        upstreamProvider: undefined,
+      });
       reconcileModelsForUrls(nextUrls, { clearPresets: wasPreset });
       setChatBaseUrl(nextUrls.chat);
       setResponsesBaseUrl(nextUrls.responses);
@@ -945,6 +1007,11 @@ function NativeProviderEditor({
   const probeStale = probeResult !== null && probeResultSig !== probeConfigSig;
 
   const sendProbeUrls = !editing || !isLegacyUpstreamOnly || urlsTouched;
+  const initialAnyBaseUrl =
+    initial?.upstream_base_url ||
+    initial?.chat_base_url ||
+    initial?.responses_base_url ||
+    initial?.anthropic_base_url;
 
   // Protocol detect mutation (epoch-guarded so stale responses from a prior preset never overwrite current state)
   const detectMutation = useMutation({
@@ -961,7 +1028,9 @@ function NativeProviderEditor({
       return api.modelGateway.detectProtocols({
         body: {
           provider_id: initial?.id,
-          base_url: sendProbeUrls ? probeTarget.baseUrl || undefined : undefined,
+          base_url: sendProbeUrls
+            ? probeUrlField(probeTarget.baseUrl, initialAnyBaseUrl)
+            : undefined,
           base_api: probeTarget.protocol,
           chat_base_url: sendProbeUrls
             ? probeUrlField(chatBaseUrl, initial?.chat_base_url)
@@ -1016,7 +1085,7 @@ function NativeProviderEditor({
       return api.modelGateway.fetchUpstreamModels({
         body: {
           provider_id: initial?.id,
-          base_url: sendProbeUrls ? vars.baseUrl || undefined : undefined,
+          base_url: sendProbeUrls ? probeUrlField(vars.baseUrl, initialAnyBaseUrl) : undefined,
           base_api: vars.protocol,
           chat_base_url: sendProbeUrls
             ? probeUrlField(chatBaseUrl, initial?.chat_base_url)
@@ -1097,7 +1166,7 @@ function NativeProviderEditor({
       anthropic: nextAnthropic,
       models: modelsUrl,
     };
-    reconcileDraftKeysForUrls(nextUrls);
+    reconcileDraftKeysForUrls(nextUrls, { upstreamProvider: presetUpstreamProvider });
     reconcileModelsForUrls(nextUrls);
     setChatBaseUrl(nextChat);
     setResponsesBaseUrl(nextResponses);
@@ -1618,7 +1687,12 @@ function NativeProviderEditor({
     const keys = parseBulkApiKeys(raw);
     if (keys.length > 1) {
       if (keyBoundOriginsRef.current === null) {
-        bindDraftKeyDestinations(currentDraftUrls(), selectedPresetId, selectedRegionId);
+        bindDraftKeyDestinations(
+          currentDraftUrls(),
+          selectedPresetId,
+          selectedRegionId,
+          presetUpstreamProvider,
+        );
       }
       setDraftAccounts((prev) => {
         const idx = prev.findIndex((a) => a.tempId === tempId);
@@ -1655,7 +1729,12 @@ function NativeProviderEditor({
     );
     if (raw.trim() !== "") {
       if (keyBoundOriginsRef.current === null) {
-        bindDraftKeyDestinations(currentDraftUrls(), selectedPresetId, selectedRegionId);
+        bindDraftKeyDestinations(
+          currentDraftUrls(),
+          selectedPresetId,
+          selectedRegionId,
+          presetUpstreamProvider,
+        );
       }
     } else if (!nextAccounts.some((a) => a.apiKey.trim() !== "")) {
       keyBoundOriginsRef.current = null;
@@ -1669,25 +1748,32 @@ function NativeProviderEditor({
     let dupChat = chatBaseUrl;
     let dupResponses = responsesBaseUrl;
     let dupAnthropic = anthropicBaseUrl;
-    // When duplicating a legacy upstream_base_url-only provider, expand its URL across every
-    // protocol used by selected catalog models so copied models stay routable in create mode.
+    // When duplicating a legacy upstream_base_url-only provider, convert its base URL via
+    // legacyBaseToVersionedUrl across baseApi and every protocol used by selected catalog models
+    // so both routability AND exact wire paths (/api -> /api/v1 for Chat/Responses, /api for
+    // Anthropic) stay identical after saving in per-protocol versioned mode (v12 P2-4).
     if (isLegacyUpstreamOnly && !urlsTouched && initial.upstream_base_url) {
       const legacyUrl = initial.upstream_base_url;
+      const needed = new Set<Protocol>([baseApi]);
       for (const m of selectedModels) {
         for (const p of m.protocols) {
-          if (p === "chat" && !dupChat) {
-            dupChat = respellBaseUrl(legacyUrl, "anthropic", "chat");
-          } else if (p === "responses" && !dupResponses) {
-            dupResponses = respellBaseUrl(legacyUrl, "anthropic", "responses");
-          } else if (p === "anthropic" && !dupAnthropic) {
-            dupAnthropic = respellBaseUrl(legacyUrl, "chat", "anthropic");
-          }
+          needed.add(p);
         }
       }
+      dupChat = needed.has("chat") ? legacyBaseToVersionedUrl(legacyUrl, "chat") : "";
+      dupResponses = needed.has("responses")
+        ? legacyBaseToVersionedUrl(legacyUrl, "responses")
+        : "";
+      dupAnthropic = needed.has("anthropic")
+        ? legacyBaseToVersionedUrl(legacyUrl, "anthropic")
+        : "";
     }
+    const hasCustomUrl = Boolean(dupChat.trim() || dupResponses.trim() || dupAnthropic.trim());
     onRequestDuplicate({
       name: `${name.trim() || initial.name} (copy)`,
-      upstreamProvider: initial.upstream_provider || undefined,
+      // Only carry official upstream_provider when the duplicate relies on official URL fallback
+      // (no custom protocol URLs), preventing accidental official fallback if URLs are cleared.
+      upstreamProvider: hasCustomUrl ? undefined : initial.upstream_provider || undefined,
       baseApi,
       chatBaseUrl: dupChat,
       responsesBaseUrl: dupResponses,
@@ -1850,6 +1936,13 @@ function NativeProviderEditor({
                     size="sm"
                     disabled={detectMutation.isPending}
                     onClick={() => {
+                      if (
+                        reconcileDraftKeysForUrls(currentDraftUrls(), {
+                          upstreamProvider: presetUpstreamProvider,
+                        })
+                      ) {
+                        return;
+                      }
                       setProbeError(null);
                       detectMutation.mutate({
                         perModel: false,
@@ -1879,6 +1972,13 @@ function NativeProviderEditor({
                     size="sm"
                     disabled={detectMutation.isPending || selectedModels.length === 0}
                     onClick={() => {
+                      if (
+                        reconcileDraftKeysForUrls(currentDraftUrls(), {
+                          upstreamProvider: presetUpstreamProvider,
+                        })
+                      ) {
+                        return;
+                      }
                       setProbeError(null);
                       detectMutation.mutate({
                         perModel: true,
@@ -2637,6 +2737,13 @@ function NativeProviderEditor({
                     size="sm"
                     disabled={fetchModelsMutation.isPending || !fetchModels}
                     onClick={() => {
+                      if (
+                        reconcileDraftKeysForUrls(currentDraftUrls(), {
+                          upstreamProvider: presetUpstreamProvider,
+                        })
+                      ) {
+                        return;
+                      }
                       setFetchError(null);
                       const target = effectiveFetchProtocol(baseApi, currentDraftUrls());
                       fetchModelsMutation.mutate({
@@ -2867,6 +2974,8 @@ function NativeProviderEditor({
                             if (selectedPresetId) {
                               setSelectedPresetId(null);
                               setSelectedRegionId(null);
+                            }
+                            if (presetUpstreamProvider !== undefined) {
                               setPresetUpstreamProvider(undefined);
                             }
                             const nextUrls: DraftUrls = {
@@ -2875,12 +2984,13 @@ function NativeProviderEditor({
                               anthropic: anthropicBaseUrl,
                               models: nextVal,
                             };
-                            reconcileDraftKeysForUrls(
-                              nextUrls,
-                              wasPreset
+                            reconcileDraftKeysForUrls(nextUrls, {
+                              ...(wasPreset
                                 ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true }
-                                : undefined,
-                            );
+                                : {}),
+                              upstreamProvider: undefined,
+                              allowPendingVersionPrefix: true,
+                            });
                             reconcileModelsForUrls(nextUrls, { clearPresets: wasPreset });
                             setModelsUrl(nextVal);
                           }}
@@ -2942,6 +3052,13 @@ function NativeProviderEditor({
               size="sm"
               disabled={saveMutation.isPending || addExistingAccount.isPending}
               onClick={() => {
+                if (
+                  reconcileDraftKeysForUrls(currentDraftUrls(), {
+                    upstreamProvider: presetUpstreamProvider,
+                  })
+                ) {
+                  return;
+                }
                 setSaveError(null);
                 saveMutation.mutate(undefined, { onError: setSaveError });
               }}

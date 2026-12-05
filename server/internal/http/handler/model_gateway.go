@@ -303,13 +303,15 @@ func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectMod
 	if b.Models != nil {
 		models = append([]string(nil), (*b.Models)...)
 	}
+	baseURL, baseCleared := trimmedOptStr(b.BaseUrl)
 	chatURL, chatCleared := trimmedOptStr(b.ChatBaseUrl)
 	responsesURL, responsesCleared := trimmedOptStr(b.ResponsesBaseUrl)
 	anthropicURL, anthropicCleared := trimmedOptStr(b.AnthropicBaseUrl)
 	modelsURL, modelsCleared := trimmedOptStr(b.ModelsUrl)
 	res, err := a.ModelGateway.DetectProtocols(ctx, gateway.ProtocolDetectRequest{
 		ProviderID:              deref(b.ProviderId),
-		BaseURL:                 strings.TrimSpace(deref(b.BaseUrl)),
+		BaseURL:                 baseURL,
+		BaseURLCleared:          baseCleared,
 		BaseAPI:                 deref(strPtr(b.BaseApi)),
 		ChatBaseURL:             chatURL,
 		ChatBaseURLCleared:      chatCleared,
@@ -369,13 +371,15 @@ func (a *API) FetchModelGatewayUpstreamModels(ctx context.Context, req gen.Fetch
 		return nil, errInvalidBody
 	}
 	b := req.Body
+	baseURL, baseCleared := trimmedOptStr(b.BaseUrl)
 	chatURL, chatCleared := trimmedOptStr(b.ChatBaseUrl)
 	responsesURL, responsesCleared := trimmedOptStr(b.ResponsesBaseUrl)
 	anthropicURL, anthropicCleared := trimmedOptStr(b.AnthropicBaseUrl)
 	modelsURL, modelsCleared := trimmedOptStr(b.ModelsUrl)
 	res, err := a.ModelGateway.FetchUpstreamModels(ctx, gateway.FetchModelsRequest{
 		ProviderID:              deref(b.ProviderId),
-		BaseURL:                 strings.TrimSpace(deref(b.BaseUrl)),
+		BaseURL:                 baseURL,
+		BaseURLCleared:          baseCleared,
 		BaseAPI:                 deref(strPtr(b.BaseApi)),
 		ChatBaseURL:             chatURL,
 		ChatBaseURLCleared:      chatCleared,

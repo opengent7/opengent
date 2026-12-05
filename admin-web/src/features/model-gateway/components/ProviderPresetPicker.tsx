@@ -162,7 +162,10 @@ export function ProviderPresetPicker({
                 key={preset.id}
                 type="button"
                 disabled={disabled}
-                onClick={() => onSelectPreset(preset, preset.regions?.[0] ?? null)}
+                onClick={() => {
+                  if (selected) return;
+                  onSelectPreset(preset, preset.regions?.[0] ?? null);
+                }}
                 className={cn(
                   "flex items-center justify-between gap-1.5 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
                   selected

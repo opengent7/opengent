@@ -891,4 +891,248 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       expect.objectContaining({ backend_model: "doubao-seed-2.1-pro" }),
     ]);
   });
+
+  it("drops inherited official upstream_provider when duplicating custom URLs or clearing the last custom URL (v12 P1)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listPresets").mockResolvedValue({ items: SAMPLE_PRESETS });
+    const create = vi.spyOn(api.modelGateway, "createProvider").mockResolvedValue(CREATED_PROVIDER);
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={null}
+          duplicateFrom={{
+            name: "Anthropic Proxy (copy)",
+            upstreamProvider: "anthropic",
+            baseApi: "anthropic",
+            chatBaseUrl: "",
+            responsesBaseUrl: "",
+            anthropicBaseUrl: "https://proxy.example.com",
+            modelsUrl: "",
+            authHeader: "",
+            fetchModels: true,
+            allowedProjectIds: [],
+            effortRounding: "inherit",
+            models: [],
+          }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const keyInput = screen.getByLabelText("API Key 1");
+    await user.type(keyInput, "sk-proxy-secret-key");
+    const urlInput = screen.getByLabelText("Base URL");
+    await user.clear(urlInput);
+
+    // Clearing the last custom URL must drop inherited upstream_provider="anthropic" so Save never
+    // falls back to official https://api.anthropic.com with the proxy key.
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body?.upstream_provider).toBeUndefined();
+    expect(create.mock.calls[0]?.[0]?.body?.anthropic_base_url).toBeUndefined();
+    unmount();
+
+    // Pure official duplicate (empty URLs): key binds to official Anthropic origin, so typing a
+    // custom URL clears both the draft key and upstream_provider.
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={null}
+          duplicateFrom={{
+            name: "Official Anthropic (copy)",
+            upstreamProvider: "anthropic",
+            baseApi: "anthropic",
+            chatBaseUrl: "",
+            responsesBaseUrl: "",
+            anthropicBaseUrl: "",
+            modelsUrl: "",
+            authHeader: "",
+            fetchModels: true,
+            allowedProjectIds: [],
+            effortRounding: "inherit",
+            models: [],
+          }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    const officialKey = screen.getByLabelText("API Key 1");
+    await user.type(officialKey, "sk-ant-official-key");
+    expect(officialKey).toHaveValue("sk-ant-official-key");
+    await user.type(screen.getByLabelText("Base URL"), "https://relay.example.com");
+    expect(officialKey).toHaveValue("");
+  });
+
+  it("sends explicit empty base_url on detect and fetch after clearing a legacy upstream_base_url-only provider (v12 P2-3)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const detectSpy = vi.spyOn(api.modelGateway, "detectProtocols").mockResolvedValue({
+      results: [{ protocol: "chat", base_url: "", ok: false, error_class: "no_address" }],
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    const fetchSpy = vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockResolvedValue({
+      items: [],
+      truncated: false,
+      error_class: "no_address",
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={{
+            ...CREATED_PROVIDER,
+            id: "mgw_legacy_clear",
+            upstream_base_url: "https://legacy.example.com/v1",
+            base_api: "chat",
+            chat_base_url: "",
+            responses_base_url: "",
+            anthropic_base_url: "",
+            fetch_models: true,
+          }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const urlInput = await screen.findByLabelText("Base URL");
+    expect(urlInput).toHaveValue("https://legacy.example.com/v1");
+    await user.clear(urlInput);
+
+    await user.click(screen.getByRole("button", { name: "检测协议" }));
+    await waitFor(() => expect(detectSpy).toHaveBeenCalledTimes(1));
+    expect(detectSpy.mock.calls[0]?.[0]?.body?.base_url).toBe("");
+
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    expect(fetchSpy.mock.calls[0]?.[0]?.body?.base_url).toBe("");
+  });
+
+  it("preserves /api/v1/responses wire path when duplicating a legacy path-prefixed provider (v12 P2-4)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({
+      items: [
+        {
+          id: "mce_legacy_resp",
+          provider_id: "mgw_legacy_prefix",
+          backend_model: "gpt-5-codex",
+          backend_route_ref: "",
+          model_slug: "gpt-5-codex",
+          display_name: "GPT-5 Codex",
+          protocols: ["responses"],
+          source: "manual",
+          enabled: true,
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+        {
+          id: "mce_legacy_anth",
+          provider_id: "mgw_legacy_prefix",
+          backend_model: "claude-sonnet-5",
+          backend_route_ref: "",
+          model_slug: "claude-sonnet-5",
+          display_name: "Claude Sonnet 5",
+          protocols: ["anthropic"],
+          source: "manual",
+          enabled: true,
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    let capturedTemplate:
+      | Parameters<NonNullable<Parameters<typeof ProviderEditorSheet>[0]["onRequestDuplicate"]>>[0]
+      | null = null;
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={{
+            ...CREATED_PROVIDER,
+            id: "mgw_legacy_prefix",
+            name: "Prefix Legacy",
+            upstream_provider: "anthropic",
+            upstream_base_url: "https://legacy.example.com/api",
+            base_api: "responses",
+            chat_base_url: "",
+            responses_base_url: "",
+            anthropic_base_url: "",
+          }}
+          onClose={vi.fn()}
+          onRequestDuplicate={(tpl) => {
+            capturedTemplate = tpl;
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("button", { name: /gpt-5-codex/ });
+    await user.click(screen.getByRole("button", { name: "复制" }));
+    expect(capturedTemplate).not.toBeNull();
+    // Under versioned joinEndpoint, /api/v1 + v1/responses -> /api/v1/responses (matching legacy joinUnder(/api)),
+    // while Anthropic keeps /api so /api + v1/messages -> /api/v1/messages.
+    expect(capturedTemplate!.responsesBaseUrl).toBe("https://legacy.example.com/api/v1");
+    expect(capturedTemplate!.anthropicBaseUrl).toBe("https://legacy.example.com/api");
+    expect(capturedTemplate!.chatBaseUrl).toBe("");
+    // Custom URL duplicate must not inherit official upstream_provider.
+    expect(capturedTemplate!.upstreamProvider).toBeUndefined();
+  });
+
+  it("keeps non-default selected plan when re-clicking the already-selected preset card (v12 P3-5)", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
+    await user.click(within(picker).getByRole("button", { name: "Pay as you go" }));
+    expect(screen.getByLabelText("Base URL")).toHaveValue(
+      "https://ark.cn-beijing.volces.com/api/v3",
+    );
+
+    // Re-clicking the selected Volcengine card must NOT reset back to Coding Plan (/api/coding/v3).
+    await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
+    expect(screen.getByLabelText("Base URL")).toHaveValue(
+      "https://ark.cn-beijing.volces.com/api/v3",
+    );
+  });
+
+  it("preserves draft API key when typing equivalent /v1 suffix character-by-character, and clears on blur if stopped at /v (v12 P3-6)", async () => {
+    const user = userEvent.setup();
+    const { create } = setup();
+
+    const baseUrlInput = screen.getByLabelText("Base URL");
+    const keyInput = screen.getByLabelText("API Key 1");
+    await user.type(baseUrlInput, "https://relay.example.com/api");
+    await user.type(keyInput, "sk-keep-during-version-edit");
+    expect(keyInput).toHaveValue("sk-keep-during-version-edit");
+
+    // Append /v1 one character at a time (passes through intermediate /api/v) -> key must survive
+    await user.type(baseUrlInput, "/v1");
+    expect(baseUrlInput).toHaveValue("https://relay.example.com/api/v1");
+    expect(keyInput).toHaveValue("sk-keep-during-version-edit");
+
+    // Backspace "1" leaving "/api/v" and blur -> strict check clears key so it cannot target /api/v
+    await user.type(baseUrlInput, "{Backspace}");
+    expect(baseUrlInput).toHaveValue("https://relay.example.com/api/v");
+    await user.tab();
+    expect(keyInput).toHaveValue("");
+    expect(create).not.toHaveBeenCalled();
+  });
 });
