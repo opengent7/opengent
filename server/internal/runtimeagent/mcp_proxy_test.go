@@ -189,6 +189,32 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 	if syncRes.RestartRequired {
 		t.Fatalf("expected hot sync without restart when OG_MCP_GATEWAY_AUTH already exists")
 	}
+	// NO_PROXY 含近似前缀（如 127.0.0.10）或缺 localhost 时不得误判为已覆盖回环地址，必须标记 RestartRequired。
+	for _, tc := range []struct {
+		noProxy     string
+		wantRestart bool
+	}{
+		{"127.0.0.10,example.com", true},
+		{"127.0.0.1", true},
+		{"localhost", true},
+		{"example.com, 127.0.0.1 , localhost", false},
+		{"127.0.0.0/8,LOCALHOST", false},
+		{"*", false},
+	} {
+		agent.applyMu.Lock()
+		agent.runEnv = map[string]string{MCPGatewayAuthEnv: "Bearer " + ph, "NO_PROXY": tc.noProxy}
+		agent.applyMu.Unlock()
+		rec := httptest.NewRecorder()
+		agent.putCapabilities(rec, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(syncBody))))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("putCapabilities(NO_PROXY=%q) status = %d", tc.noProxy, rec.Code)
+		}
+		var out SyncResult
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		if out.RestartRequired != tc.wantRestart {
+			t.Fatalf("NO_PROXY=%q: restart_required=%v, want %v", tc.noProxy, out.RestartRequired, tc.wantRestart)
+		}
+	}
 	// 运行中首次添加 Gateway MCP（runEnv 不含 OG_MCP_GATEWAY_AUTH）必须标记 RestartRequired。
 	agent.applyMu.Lock()
 	agent.runEnv = map[string]string{}

@@ -14776,6 +14776,7 @@ export interface components {
       /** Format: date-time */
       occurred_at: string;
     };
+    /** @description 远程 MCP Gateway 代理元数据审计记录分页列表。 */
     McpProxyRequestList: {
       items: components["schemas"]["McpProxyRequest"][];
       next_page_token?: string;

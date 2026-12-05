@@ -27139,6 +27139,7 @@ components:
           format: date-time
     McpProxyRequestList:
       type: object
+      description: 远程 MCP Gateway 代理元数据审计记录分页列表。
       required: [items]
       properties:
         items:

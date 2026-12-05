@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
+import * as access from "~/features/access/useCan";
 import { McpTable } from "~/features/capabilities/components/CapabilityTables";
 import { McpDialog } from "~/features/capabilities/components/McpDialog";
 import { McpProxyAuditSheet } from "~/features/capabilities/components/McpProxyAuditSheet";
@@ -14,10 +15,13 @@ type Mcp = components["schemas"]["McpServer"];
 type ProxyReq = components["schemas"]["McpProxyRequest"];
 
 vi.mock("~/features/access/useCan", () => ({
-  useCan: () => true,
+  useCan: vi.fn(() => true),
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.mocked(access.useCan).mockReset().mockReturnValue(true);
+});
 
 function wrap(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -186,5 +190,58 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       path: { mcp_server: "mcp_gw1" },
       query: { status: undefined, page_token: "tok_2", page_size: 50 },
     });
+  });
+
+  it("hides audit and test menu items from project members on project-scoped MCPs", async () => {
+    const user = userEvent.setup();
+    const projectMcp: Mcp = {
+      ...GATEWAY_MCP,
+      id: "mcp_prj1",
+      scope: "project",
+      project_id: "prj_1",
+      name: "project-linear",
+    };
+    vi.spyOn(api.mcpServers, "list").mockResolvedValue({ items: [projectMcp] });
+    vi.mocked(access.useCan).mockReturnValue(false);
+
+    wrap(<McpTable tenant="acme" projectId="prj_1" />);
+    await screen.findByText("project-linear");
+    await user.click(
+      within(screen.getByRole("row", { name: /project-linear/ })).getByRole("button", {
+        name: /project-linear 的操作|Actions for project-linear/,
+      }),
+    );
+    await screen.findByRole("menuitem", { name: /编辑|Edit/ });
+    expect(screen.queryByRole("menuitem", { name: /代理审计|Proxy audit/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /测试连通性|Test connection/ })).toBeNull();
+  });
+
+  it("shows audit and test menu items to project admins on their managed project MCPs", async () => {
+    const user = userEvent.setup();
+    const projectMcp: Mcp = {
+      ...GATEWAY_MCP,
+      id: "mcp_prj1",
+      scope: "project",
+      project_id: "prj_1",
+      name: "project-linear",
+    };
+    vi.spyOn(api.mcpServers, "list").mockResolvedValue({ items: [projectMcp] });
+    vi.mocked(access.useCan).mockImplementation(
+      (action, res) => action === "project.manage" && res?.projectId === "prj_1",
+    );
+
+    wrap(<McpTable tenant="acme" projectId="prj_1" />);
+    await screen.findByText("project-linear");
+    await user.click(
+      within(screen.getByRole("row", { name: /project-linear/ })).getByRole("button", {
+        name: /project-linear 的操作|Actions for project-linear/,
+      }),
+    );
+    expect(
+      await screen.findByRole("menuitem", { name: /代理审计|Proxy audit/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: /测试连通性|Test connection/ }),
+    ).toBeInTheDocument();
   });
 });

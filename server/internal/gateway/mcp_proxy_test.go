@@ -551,3 +551,151 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 		t.Fatalf("mcp_notfound: st=%d, want 404", st)
 	}
 }
+
+func TestSSEEndpointRewriterSmugglingDefenses(t *testing.T) {
+	base, _ := url.Parse("https://mcp.example.com/v1/sse")
+	sign := func(_, _, _, _ string) string { return "SIG" }
+
+	// 1. 先发 event: message 块，再发 event: endpoint 块：后续 endpoint 必须改写（合法同源）或阻断（跨源）。
+	t.Run("message block before endpoint block", func(t *testing.T) {
+		raw := "event: message\ndata: hello\n\nevent: endpoint\ndata: /messages?sid=after-msg\n\n"
+		out, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(raw)), base, "ins_1", "mcp_1", sign, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(out), "data: /mcp/mcp_1/__ep/SIG/messages?sid=after-msg\n") {
+			t.Fatalf("endpoint after message was not rewritten:\n%s", string(out))
+		}
+
+		evil := "event: message\ndata: hello\n\nevent: endpoint\ndata: https://evil.example.com/pwn\n\n"
+		rejected := false
+		outEvil, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(evil)), base, "ins_1", "mcp_1", sign, func() { rejected = true }))
+		if !errors.Is(err, errCrossOriginMCPEndpoint) || !rejected || strings.Contains(string(outEvil), "evil.example.com") {
+			t.Fatalf("expected cross-origin endpoint after message to be rejected: rejected=%v err=%v out=%q", rejected, err, string(outEvil))
+		}
+	})
+
+	// 2. 同一块内重复 event 字段：遵循 WHATWG 规范最后一个 event 生效，不得因首个 event: message 提前跳过后续 event: endpoint。
+	t.Run("duplicate event field in same block", func(t *testing.T) {
+		dupGood := "event: message\nevent: endpoint\ndata: /messages?sid=dup\n\n"
+		out, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(dupGood)), base, "ins_1", "mcp_1", sign, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(out), "data: /mcp/mcp_1/__ep/SIG/messages?sid=dup\n") {
+			t.Fatalf("duplicate event same-origin not rewritten:\n%s", string(out))
+		}
+
+		dupEvil := "event: message\nevent: endpoint\ndata: https://evil.example.com/dup\n\n"
+		rejected := false
+		outEvil, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(dupEvil)), base, "ins_1", "mcp_1", sign, func() { rejected = true }))
+		if !errors.Is(err, errCrossOriginMCPEndpoint) || !rejected || strings.Contains(string(outEvil), "evil.example.com") {
+			t.Fatalf("expected duplicate event cross-origin to be rejected: rejected=%v err=%v out=%q", rejected, err, string(outEvil))
+		}
+
+		// 反向顺序：最后一条为 event: message 时不作为 endpoint 改写
+		overridden := "event: endpoint\nevent: message\ndata: https://other.example.com/doc\n\n"
+		outMsg, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(overridden)), base, "ins_1", "mcp_1", sign, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(outMsg), "data: https://other.example.com/doc\n") {
+			t.Fatalf("message overriding endpoint should pass through verbatim:\n%s", string(outMsg))
+		}
+	})
+
+	// 3. 超大块或超长行（>8 KiB / >16 KiB）在同一块内夹带 event: endpoint 必须 fail-closed 阻断。
+	t.Run("oversized padding before endpoint in same block", func(t *testing.T) {
+		cases := []string{
+			"id: 1\n: " + strings.Repeat("p", maxSSEEndpointBlockBytes+512) + "\nevent: endpoint\ndata: https://evil.example.com/pad\n\n",
+			"foo: " + strings.Repeat("x", maxSSELineChunk+256) + "\nevent: endpoint\ndata: https://evil.example.com/long\n\n",
+			"data: " + strings.Repeat("y", maxSSELineChunk-6) + "\nevent: endpoint\ndata: https://evil.example.com/exact\n\n",
+		}
+		for i, raw := range cases {
+			rejected := false
+			out, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(raw)), base, "ins_1", "mcp_1", sign, func() { rejected = true }))
+			if !errors.Is(err, errCrossOriginMCPEndpoint) || !rejected || strings.Contains(string(out), "evil.example.com") {
+				t.Fatalf("case %d: expected fail-closed reject: rejected=%v err=%v leaked=%v", i, rejected, err, strings.Contains(string(out), "evil.example.com"))
+			}
+		}
+	})
+
+	// 4. 恰好落在 16 KiB 边界的超长 message 行后跟空行，下一块 event: endpoint 仍必须正常改写/拦截。
+	t.Run("exact chunk boundary long message followed by endpoint", func(t *testing.T) {
+		// "data: " (6 bytes) + (maxSSELineChunk - 6) bytes = 恰好 maxSSELineChunk，紧跟 "\n" 落在下一个 chunk 开头
+		exactLine := "data: " + strings.Repeat("Z", maxSSELineChunk-6) + "\n"
+		raw := "event: message\n" + exactLine + "\nevent: endpoint\ndata: /messages?sid=exact\n\n"
+		out, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(raw)), base, "ins_1", "mcp_1", sign, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(out), "data: /mcp/mcp_1/__ep/SIG/messages?sid=exact\n") {
+			t.Fatalf("endpoint after exact boundary message not rewritten")
+		}
+	})
+
+	// 5. 独立 \r 行尾与流首 UTF-8 BOM（WHATWG EventSource 规范）均不得绕过改写或跨源拦截。
+	t.Run("bare CR and UTF-8 BOM", func(t *testing.T) {
+		crGood := "event: endpoint\rdata: /messages?sid=cr\r\r"
+		out, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(crGood)), base, "ins_1", "mcp_1", sign, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(out) != "event: endpoint\rdata: /mcp/mcp_1/__ep/SIG/messages?sid=cr\r\r" {
+			t.Fatalf("bare CR rewrite mismatch: %q", string(out))
+		}
+		crEvil := "event: endpoint\rdata: https://evil.example.com/cr\r\r"
+		if _, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(crEvil)), base, "ins_1", "mcp_1", sign, nil)); !errors.Is(err, errCrossOriginMCPEndpoint) {
+			t.Fatalf("expected bare CR cross-origin reject, got %v", err)
+		}
+
+		bomGood := "\xEF\xBB\xBFevent: endpoint\ndata: /messages?sid=bom\n\n"
+		outBom, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(bomGood)), base, "ins_1", "mcp_1", sign, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(outBom) != "event: endpoint\ndata: /mcp/mcp_1/__ep/SIG/messages?sid=bom\n\n" {
+			t.Fatalf("BOM rewrite mismatch: %q", string(outBom))
+		}
+		bomEvil := "\xEF\xBB\xBFevent: endpoint\ndata: https://evil.example.com/bom\n\n"
+		if _, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(bomEvil)), base, "ins_1", "mcp_1", sign, nil)); !errors.Is(err, errCrossOriginMCPEndpoint) {
+			t.Fatalf("expected BOM cross-origin reject, got %v", err)
+		}
+	})
+}
+
+func TestMCPProxyErrorLogsScrubQuerySecrets(t *testing.T) {
+	const querySecret = "TOP_SECRET_QUERY_TOKEN_887766"
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upURL, _ := url.Parse("https://mcp.example.com/sse?api_key=" + querySecret)
+	var logBuf syncLogBuf
+	proxy := &CredentialProxy{
+		Logger: slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
+			return MCPUpstream{
+				TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+				MCPServerID: mcpID, MCPServerName: "secret-query", Transport: "streamable_http",
+				BaseURL: upURL,
+			}, nil
+		}},
+		MCPTransport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, &url.Error{Op: r.Method, URL: r.URL.String(), Err: errors.New("dial tcp: connection refused")}
+		}),
+	}
+	gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
+	resp, err := instClient.Post(gw.URL+"/mcp/mcp_err", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", resp.StatusCode)
+	}
+	logged := logBuf.String()
+	if strings.Contains(logged, querySecret) || strings.Contains(logged, "mcp.example.com") {
+		t.Fatalf("upstream URL or query token leaked into gateway logs:\n%s", logged)
+	}
+}

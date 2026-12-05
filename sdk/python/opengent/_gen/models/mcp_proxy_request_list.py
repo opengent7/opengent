@@ -29,7 +29,8 @@ T = TypeVar("T", bound="McpProxyRequestList")
 
 @_attrs_define
 class McpProxyRequestList:
-    """ 
+    """ 远程 MCP Gateway 代理元数据审计记录分页列表。
+
         Attributes:
             items (list['McpProxyRequest']):
             next_page_token (Union[Unset, str]):

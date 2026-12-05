@@ -218,6 +218,7 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const admin = useCan("capabilities.view");
   const canAudit = useCan("audit.view");
+  const canManageProject = useCan("project.manage", { projectId });
   const query = useQuery(mcpQuery(tenant, projectId));
   const [editing, setEditing] = useState<Mcp | "new" | null>(null);
   const [egress, setEgress] = useState<Mcp | null>(null);
@@ -353,7 +354,8 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
       cell: ({ row }) => {
         const isRemote = row.original.kind === "remote";
         const isGateway = isRemote && row.original.remote?.delivery_mode === "gateway";
-        const canSeeAudit = admin || canAudit || row.original.scope === "project";
+        const canManageMcp = admin || (row.original.scope === "project" && canManageProject);
+        const canSeeAudit = canManageMcp || canAudit;
         return (
           <CapabilityMenu
             tenant={tenant}
@@ -366,7 +368,7 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
                 label: t("common:actions.edit"),
                 onSelect: () => setEditing(row.original),
               },
-              ...(isRemote
+              ...(isRemote && canManageMcp
                 ? [
                     {
                       key: "test",
@@ -387,7 +389,7 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
                     },
                   ]
                 : []),
-              ...(isRemote && !isGateway
+              ...(isRemote && !isGateway && canManageMcp
                 ? [
                     {
                       key: "egress",

@@ -12931,7 +12931,7 @@ type McpProxyRequestStatus string
 // McpProxyRequestTransport defines model for McpProxyRequest.Transport.
 type McpProxyRequestTransport string
 
-// McpProxyRequestList defines model for McpProxyRequestList.
+// McpProxyRequestList 远程 MCP Gateway 代理元数据审计记录分页列表。
 type McpProxyRequestList struct {
 	Items         []McpProxyRequest `json:"items"`
 	NextPageToken *string           `json:"next_page_token,omitempty"`

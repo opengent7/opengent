@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -233,6 +234,27 @@ func noProxyLoopback(env map[string]string) {
 		parts = append([]string{v}, parts...)
 	}
 	env["NO_PROXY"] = strings.Join(parts, ",")
+}
+
+// hasNoProxyEntry 判断逗号分隔的 NO_PROXY 值中是否包含指定主机（精确条目、通配 "*" 或包含该 IP 的 CIDR），
+// 避免 strings.Contains 将 "127.0.0.10" 误判为包含 "127.0.0.1"。
+func hasNoProxyEntry(raw, host string) bool {
+	targetIP, isIP := netip.ParseAddr(host)
+	for _, entry := range strings.Split(raw, ",") {
+		e := strings.TrimSpace(entry)
+		if e == "" {
+			continue
+		}
+		if e == "*" || strings.EqualFold(e, host) {
+			return true
+		}
+		if isIP == nil {
+			if pfx, err := netip.ParsePrefix(e); err == nil && pfx.Contains(targetIP) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // agentProxyEnv 让 Agent 进程经 proxy 出站：管理员在环境变量中已设置的代理优先。Node.js 的 fetch 只在

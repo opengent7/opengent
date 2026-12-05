@@ -464,7 +464,7 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 			res.RestartRequired = true
 		}
 	}
-	if mcpProxied && !strings.Contains(runEnv["NO_PROXY"], "127.0.0.1") {
+	if mcpProxied && (!hasNoProxyEntry(runEnv["NO_PROXY"], "127.0.0.1") || !hasNoProxyEntry(runEnv["NO_PROXY"], "localhost")) {
 		res.RestartRequired = true
 	}
 	raw, err := json.Marshal(plan)

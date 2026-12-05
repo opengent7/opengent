@@ -13,7 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
+	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
@@ -38,6 +38,7 @@ const MCPTestTimeout = 10 * time.Second
 const (
 	mcpSSEEndpointPrefix     = "__ep/"
 	maxSSEEndpointBlockBytes = 8 << 10
+	maxSSELineChunk          = 16 << 10
 	mcpSSEKeyLabel           = "opengent-mcp-sse-endpoint-v1"
 	forbiddenMCPAddressMsg   = "remote MCP server address is not allowed: private, loopback, link-local, and cloud metadata destinations are blocked"
 )
@@ -265,7 +266,7 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, egress.ErrForbiddenDestination) {
 				p.Logger.WarnContext(r.Context(), "remote mcp server resolves to a forbidden destination",
-					"instance_id", instanceID, "mcp_server_id", mcpID, "error", err)
+					"instance_id", instanceID, "mcp_server_id", mcpID, "error", sanitizeMCPError(err))
 				forbidden = true
 				cw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 				cw.Header().Set("X-Content-Type-Options", "nosniff")
@@ -274,10 +275,11 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 				return
 			}
 			proxyFailed = true
-			p.Logger.WarnContext(r.Context(), "remote mcp server unreachable", "instance_id", instanceID, "mcp_server_id", mcpID, "error", err)
+			p.Logger.WarnContext(r.Context(), "remote mcp server unreachable", "instance_id", instanceID, "mcp_server_id", mcpID, "error", sanitizeMCPError(err))
 			w.WriteHeader(http.StatusBadGateway)
 		},
-		ErrorLog: slog.NewLogLogger(p.Logger.Handler(), slog.LevelDebug),
+		// 错误与状态已由 ErrorHandler 与 defer 结构化日志记录，禁用 ReverseProxy 原始文本日志避免输出上游 URL 或查询参数（D-126）。
+		ErrorLog: log.New(io.Discard, "", 0),
 	}
 	body := &countingReader{ReadCloser: r.Body}
 	r.Body = body
@@ -632,8 +634,45 @@ func rewriteSSEEndpointURL(rawData string, baseURL *url.URL, instanceID, mcpID s
 	return rewritten, nil
 }
 
-// sseEndpointRewriter 在流式透传 SSE 响应时仅检查与改写 `event: endpoint` 事件块；
-// 所有 `event: message` 及超过 8 KiB 的行零缓冲直通，绝不缓存或记录消息正文（D-076 / D-126）。
+// sanitizeMCPError 剥离 *url.Error 中携带的上游完整地址与查询参数，避免远程 MCP URL 中的令牌进入 Gateway 日志（D-126）。
+func sanitizeMCPError(err error) string {
+	if err == nil {
+		return ""
+	}
+	op := ""
+	cur := err
+	for {
+		var ue *url.Error
+		if !errors.As(cur, &ue) || ue.Err == nil {
+			break
+		}
+		if op == "" && ue.Op != "" {
+			op = ue.Op
+		}
+		cur = ue.Err
+	}
+	if op != "" {
+		return op + ": " + cur.Error()
+	}
+	return cur.Error()
+}
+
+// parseSSEField 按 WHATWG EventSource 规范解析单行字段（已去除行尾 \r/\n）。
+// 注释行与空行返回 ok=false；无冒号行视为值为空的字段名；冒号后最多剥离一个 U+0020 空格。
+func parseSSEField(line string) (name, value string, ok bool) {
+	if line == "" || line[0] == ':' {
+		return "", "", false
+	}
+	if idx := strings.IndexByte(line, ':'); idx >= 0 {
+		return line[:idx], strings.TrimPrefix(line[idx+1:], " "), true
+	}
+	return line, "", true
+}
+
+// sseEndpointRewriter 在流式透传 SSE 响应时严格遵循 WHATWG EventSource 块语义检查与改写 `event: endpoint`：
+// 1. 支持 \r\n、\n、独立 \r 行尾与流首 UTF-8 BOM；
+// 2. 块内遵循"最后一个 event 字段生效"，不会在看到非 endpoint 事件时提前关闭对后续字段的检查；
+// 3. 体积超过 8 KiB 的非 endpoint 块切入零缓冲直通（支持任意大块 message），但直通期间仍在每个行首拦截被夹带的 `event: endpoint` 并立即 fail-closed 中断流，空行后对下一块恢复正常检查（D-076 / D-126）。
 type sseEndpointRewriter struct {
 	src        io.ReadCloser
 	br         *bufio.Reader
@@ -646,8 +685,10 @@ type sseEndpointRewriter struct {
 	out              bytes.Buffer
 	pending          [][]byte
 	pendingBytes     int
+	eventType        string
 	blockPassthrough bool
-	sawEndpoint      bool
+	inLongLine       bool
+	started          bool
 	eof              bool
 	err              error
 }
@@ -661,7 +702,7 @@ func newSSEEndpointRewriter(
 ) *sseEndpointRewriter {
 	return &sseEndpointRewriter{
 		src:        src,
-		br:         bufio.NewReaderSize(src, 16<<10),
+		br:         bufio.NewReaderSize(src, maxSSELineChunk),
 		baseURL:    baseURL,
 		instanceID: instanceID,
 		mcpID:      mcpID,
@@ -671,6 +712,13 @@ func newSSEEndpointRewriter(
 }
 
 func (s *sseEndpointRewriter) Close() error { return s.src.Close() }
+
+func (s *sseEndpointRewriter) reject() error {
+	if s.onReject != nil {
+		s.onReject()
+	}
+	return errCrossOriginMCPEndpoint
+}
 
 func (s *sseEndpointRewriter) Read(p []byte) (int, error) {
 	for s.out.Len() == 0 {
@@ -701,27 +749,52 @@ func (s *sseEndpointRewriter) flushPending() {
 	}
 	s.pending = nil
 	s.pendingBytes = 0
-	s.sawEndpoint = false
+	s.eventType = ""
+}
+
+// readSSELine 按 WHATWG EventSource 规范读取一行（支持 \r\n、\n、独立 \r 行尾），单次最多返回 maxSSELineChunk 字节。
+// 仅在尚未遇到行尾就达到单次上限时返回 hitLimit=true，便于区分超长行续片与真实空行。
+func (s *sseEndpointRewriter) readSSELine() (chunk []byte, hitLimit bool, err error) {
+	var out []byte
+	for len(out) < maxSSELineChunk {
+		b, rerr := s.br.ReadByte()
+		if rerr != nil {
+			return out, false, rerr
+		}
+		out = append(out, b)
+		if b == '\n' {
+			return out, false, nil
+		}
+		if b == '\r' {
+			next, perr := s.br.Peek(1)
+			if perr == nil && len(next) == 1 && next[0] == '\n' {
+				_, _ = s.br.ReadByte()
+				out = append(out, '\n')
+			}
+			return out, false, nil
+		}
+	}
+	return out, true, nil
 }
 
 func (s *sseEndpointRewriter) pump() error {
-	line, err := s.br.ReadSlice('\n')
-	if errors.Is(err, bufio.ErrBufferFull) {
-		// 单行超出缓冲：不可能是短 endpoint URL，立即直通以支持任意大块 message 行。
-		s.flushPending()
-		s.blockPassthrough = true
-		s.out.Write(line)
-		return nil
-	}
-	if len(line) > 0 {
-		if perr := s.processLine(line); perr != nil {
-			return perr
+	chunk, hitLimit, err := s.readSSELine()
+	if len(chunk) > 0 {
+		if !s.started {
+			s.started = true
+			// WHATWG EventSource 规范要求忽略流开头的单个 UTF-8 BOM，避免借 BOM 绕过 `event: endpoint` 识别。
+			chunk = bytes.TrimPrefix(chunk, []byte{0xEF, 0xBB, 0xBF})
+		}
+		if len(chunk) > 0 {
+			if perr := s.processChunk(chunk, hitLimit); perr != nil {
+				return perr
+			}
 		}
 	}
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			if len(s.pending) > 0 {
-				if s.sawEndpoint {
+				if s.eventType == "endpoint" {
 					if rerr := s.emitEndpointBlock(nil); rerr != nil {
 						return rerr
 					}
@@ -736,54 +809,69 @@ func (s *sseEndpointRewriter) pump() error {
 	return nil
 }
 
-func (s *sseEndpointRewriter) processLine(line []byte) error {
-	isBlank := bytes.Equal(line, []byte("\n")) || bytes.Equal(line, []byte("\r\n"))
+func isSSEBlankLine(line []byte) bool {
+	return bytes.Equal(line, []byte("\n")) || bytes.Equal(line, []byte("\r\n")) || bytes.Equal(line, []byte("\r"))
+}
+
+func (s *sseEndpointRewriter) processChunk(chunk []byte, hitLimit bool) error {
+	atLineStart := !s.inLongLine
+	s.inLongLine = hitLimit
+	isBlank := atLineStart && !hitLimit && isSSEBlankLine(chunk)
+
 	if s.blockPassthrough {
-		s.out.Write(line)
 		if isBlank {
+			s.out.Write(chunk)
 			s.blockPassthrough = false
-		}
-		return nil
-	}
-	if isBlank {
-		if s.sawEndpoint {
-			return s.emitEndpointBlock(line)
-		}
-		s.flushPending()
-		s.out.Write(line)
-		return nil
-	}
-	if !s.sawEndpoint && len(s.pending) == 0 && bytes.HasPrefix(line, []byte(":")) {
-		// SSE 保活注释行立即刷出，不在缓冲区滞留。
-		s.out.Write(line)
-		return nil
-	}
-	trimmed := strings.TrimRight(string(line), "\r\n")
-	if ev, ok := strings.CutPrefix(trimmed, "event:"); ok {
-		evName := strings.TrimPrefix(ev, " ")
-		if evName == "endpoint" {
-			s.sawEndpoint = true
-		} else {
-			// 非 endpoint 事件（如 message、ping）立即切换到零缓冲直通。
-			s.flushPending()
-			s.blockPassthrough = true
-			s.out.Write(line)
+			s.eventType = ""
 			return nil
 		}
-	}
-	if s.pendingBytes+len(line) > maxSSEEndpointBlockBytes {
-		if s.sawEndpoint {
-			if s.onReject != nil {
-				s.onReject()
+		if atLineStart && !hitLimit {
+			trimmed := strings.TrimRight(string(chunk), "\r\n")
+			if name, val, ok := parseSSEField(trimmed); ok && name == "event" && val == "endpoint" {
+				// 已切入超长块直通后在同一块内夹带 event: endpoint：无法安全改写已刷出的块，立即 fail-closed 阻断流。
+				return s.reject()
 			}
-			return errCrossOriginMCPEndpoint
+		}
+		s.out.Write(chunk)
+		return nil
+	}
+
+	if isBlank {
+		if s.eventType == "endpoint" {
+			return s.emitEndpointBlock(chunk)
+		}
+		s.flushPending()
+		s.out.Write(chunk)
+		return nil
+	}
+	if hitLimit {
+		if s.eventType == "endpoint" {
+			return s.reject()
 		}
 		s.flushPending()
 		s.blockPassthrough = true
-		s.out.Write(line)
+		s.out.Write(chunk)
 		return nil
 	}
-	cp := append([]byte(nil), line...)
+	if len(s.pending) == 0 && bytes.HasPrefix(chunk, []byte(":")) {
+		// SSE 保活注释行立即刷出，不在缓冲区滞留。
+		s.out.Write(chunk)
+		return nil
+	}
+	trimmed := strings.TrimRight(string(chunk), "\r\n")
+	if name, val, ok := parseSSEField(trimmed); ok && name == "event" {
+		s.eventType = val
+	}
+	if s.pendingBytes+len(chunk) > maxSSEEndpointBlockBytes {
+		if s.eventType == "endpoint" {
+			return s.reject()
+		}
+		s.flushPending()
+		s.blockPassthrough = true
+		s.out.Write(chunk)
+		return nil
+	}
+	cp := append([]byte(nil), chunk...)
 	s.pending = append(s.pending, cp)
 	s.pendingBytes += len(cp)
 	return nil
@@ -794,19 +882,22 @@ func (s *sseEndpointRewriter) emitEndpointBlock(blank []byte) error {
 	var otherLines [][]byte
 	eol := "\n"
 	for _, ln := range s.pending {
-		if bytes.HasSuffix(ln, []byte("\r\n")) {
+		switch {
+		case bytes.HasSuffix(ln, []byte("\r\n")):
 			eol = "\r\n"
+		case bytes.HasSuffix(ln, []byte("\r")):
+			eol = "\r"
 		}
 		trimmed := strings.TrimRight(string(ln), "\r\n")
-		if val, ok := strings.CutPrefix(trimmed, "data:"); ok {
-			dataParts = append(dataParts, strings.TrimPrefix(val, " "))
+		if name, val, ok := parseSSEField(trimmed); ok && name == "data" {
+			dataParts = append(dataParts, val)
 			continue
 		}
 		otherLines = append(otherLines, ln)
 	}
 	s.pending = nil
 	s.pendingBytes = 0
-	s.sawEndpoint = false
+	s.eventType = ""
 	if len(dataParts) == 0 {
 		for _, ln := range otherLines {
 			s.out.Write(ln)
@@ -816,10 +907,7 @@ func (s *sseEndpointRewriter) emitEndpointBlock(blank []byte) error {
 	}
 	rewritten, err := rewriteSSEEndpointURL(strings.Join(dataParts, "\n"), s.baseURL, s.instanceID, s.mcpID, s.sign)
 	if err != nil {
-		if s.onReject != nil {
-			s.onReject()
-		}
-		return err
+		return s.reject()
 	}
 	for _, ln := range otherLines {
 		s.out.Write(ln)
