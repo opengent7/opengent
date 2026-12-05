@@ -22,6 +22,13 @@ type GatewayProvider struct {
 	Conversion                string
 	UpstreamProvider          string
 	UpstreamBaseURL           string
+	BaseAPI                   string
+	ChatBaseURL               string
+	ResponsesBaseURL          string
+	AnthropicBaseURL          string
+	ModelsURL                 string
+	AuthHeader                string
+	FetchModels               bool
 	BackendVersion            string
 	InferenceBaseURL          string
 	ManagementBaseURL         string
@@ -55,6 +62,8 @@ func newGatewayProvider(p sqlc.ModelGatewayProvider, inferenceLast4, managementL
 	return &GatewayProvider{
 		ID: p.ID, PluginKey: p.PluginKey, PluginVersion: p.PluginVersion, ProviderKind: p.ProviderKind, Name: p.Name,
 		Conversion: p.Conversion, UpstreamProvider: p.UpstreamProvider, UpstreamBaseURL: p.UpstreamBaseUrl,
+		BaseAPI: p.BaseApi, ChatBaseURL: p.ChatBaseUrl, ResponsesBaseURL: p.ResponsesBaseUrl,
+		AnthropicBaseURL: p.AnthropicBaseUrl, ModelsURL: p.ModelsUrl, AuthHeader: p.AuthHeader, FetchModels: p.FetchModels,
 		BackendVersion: p.BackendVersion, InferenceBaseURL: p.InferenceBaseUrl, ManagementBaseURL: p.ManagementBaseUrl,
 		ExternalScopeRef: p.ExternalScopeRef, Status: p.Status, AllowedProjectIDs: p.AllowedProjectIds,
 		ModelSync: p.ModelSync, AutoDisableMissing: p.AutoDisableMissing, DisableOnEmptyList: p.DisableOnEmptyList,
@@ -204,29 +213,51 @@ func newModelProvider(p sqlc.ModelProvider, models []domain.ProviderModel, keyLa
 
 // RouteGroup 是路由组与其草稿成员。PublishedRevisionID 为空表示没有发布版本（此时 PublishedAt 为 nil）。
 type RouteGroup struct {
-	ID                  string
-	Name                string
-	ModelSlug           string
-	Description         string
-	Strategy            string
-	Status              string
-	DraftVersion        int64
-	PublishedRevisionID string
-	PublishedAt         *time.Time
-	AllowedProjectIDs   []string
-	Members             []domain.RouteMember
-	ContentRouting      *domain.ContentRoutingPolicy
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
+	ID                    string
+	Name                  string
+	ModelSlug             string
+	Description           string
+	Strategy              string
+	AffinityMode          string
+	SinkMode              string
+	FirstTokenTimeoutSec  int32
+	PatienceSec           int32
+	ManualMemberRef       string
+	Status                string
+	DraftVersion          int64
+	PublishedDraftVersion *int64
+	HasUnpublishedChanges bool
+	PublishedRevisionID   string
+	PublishedAt           *time.Time
+	AllowedProjectIDs     []string
+	Members               []domain.RouteMember
+	ContentRouting        *domain.ContentRoutingPolicy
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 func newRouteGroup(g sqlc.ModelRouteGroup, members []domain.RouteMember) *RouteGroup {
 	cr, _ := domain.ParseContentRouting(g.ContentRouting)
+	affinity := g.AffinityMode
+	if affinity == "" {
+		affinity = domain.RouteAffinitySession
+	}
+	sink := g.SinkMode
+	if sink == "" {
+		sink = domain.RouteSinkSink
+	}
 	v := &RouteGroup{
-		ID: g.ID, Name: g.Name, ModelSlug: g.ModelSlug, Description: g.Description, Strategy: g.Strategy, Status: g.Status,
-		DraftVersion: g.DraftVersion, AllowedProjectIDs: g.AllowedProjectIds, Members: members, ContentRouting: cr,
+		ID: g.ID, Name: g.Name, ModelSlug: g.ModelSlug, Description: g.Description, Strategy: g.Strategy,
+		AffinityMode: affinity, SinkMode: sink, FirstTokenTimeoutSec: g.FirstTokenTimeoutSec,
+		PatienceSec: g.PatienceSec, ManualMemberRef: g.ManualMemberRef,
+		Status: g.Status, DraftVersion: g.DraftVersion, AllowedProjectIDs: g.AllowedProjectIds, Members: members, ContentRouting: cr,
 		CreatedAt: g.CreatedAt.Time.UTC(), UpdatedAt: g.UpdatedAt.Time.UTC(),
 	}
+	if g.PublishedDraftVersion.Valid {
+		pv := g.PublishedDraftVersion.Int64
+		v.PublishedDraftVersion = &pv
+	}
+	v.HasUnpublishedChanges = g.Status != domain.RouteGroupPublished || !g.PublishedDraftVersion.Valid || g.PublishedDraftVersion.Int64 != g.DraftVersion
 	if g.PublishedRevisionID.Valid {
 		v.PublishedRevisionID = g.PublishedRevisionID.String
 		at := g.PublishedAt.Time.UTC()
@@ -237,21 +268,29 @@ func newRouteGroup(g sqlc.ModelRouteGroup, members []domain.RouteMember) *RouteG
 
 // RouteRevision 是路由组的一个发布版本。
 type RouteRevision struct {
-	ID             string
-	RouteGroupID   string
-	RevisionNo     int32
-	Strategy       string
-	Members        []domain.RouteMember
-	ContentRouting *domain.ContentRoutingPolicy
-	PublishedBy    string
-	PublishedAt    time.Time
+	ID                   string
+	RouteGroupID         string
+	RevisionNo           int32
+	Strategy             string
+	AffinityMode         string
+	SinkMode             string
+	FirstTokenTimeoutSec int32
+	PatienceSec          int32
+	ManualMemberRef      string
+	Members              []domain.RouteMember
+	ContentRouting       *domain.ContentRoutingPolicy
+	PublishedBy          string
+	PublishedAt          time.Time
 	// ActiveContinuations 是仍有效、绑定到这个版本的 continuation 数（第 189 项）；为 nil 时不返回（发布接口）。
 	ActiveContinuations *int64
 }
 
-func newRouteRevision(r sqlc.ModelRouteRevision, strategy string, members []domain.RouteMember, cr *domain.ContentRoutingPolicy) *RouteRevision {
+func newRouteRevision(r sqlc.ModelRouteRevision, snap domain.RouteStrategySnapshot, members []domain.RouteMember) *RouteRevision {
 	return &RouteRevision{
-		ID: r.ID, RouteGroupID: r.RouteGroupID, RevisionNo: r.RevisionNo, Strategy: strategy, Members: members, ContentRouting: cr,
+		ID: r.ID, RouteGroupID: r.RouteGroupID, RevisionNo: r.RevisionNo,
+		Strategy: snap.EffectiveStrategy(), AffinityMode: snap.EffectiveAffinity(), SinkMode: snap.EffectiveSink(),
+		FirstTokenTimeoutSec: snap.FirstTokenTimeoutSec, PatienceSec: snap.PatienceSec, ManualMemberRef: snap.ManualMemberRef,
+		Members: members, ContentRouting: snap.ContentRouting,
 		PublishedBy: r.PublishedBy.String, PublishedAt: r.PublishedAt.Time.UTC(),
 	}
 }

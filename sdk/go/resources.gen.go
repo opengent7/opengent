@@ -2229,6 +2229,30 @@ func (r *ModelGatewayResource) DeleteProvider(ctx context.Context, provider gen.
 	return resp.JSON200, nil
 }
 
+// DetectProtocols 调用 detectModelGatewayProtocols（POST /model-gateway/providers:detect-protocols）。
+func (r *ModelGatewayResource) DetectProtocols(ctx context.Context, body gen.DetectModelGatewayProtocolsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.DetectModelGatewayProtocolsResponse, error) {
+	resp, err := r.c.raw.DetectModelGatewayProtocolsWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// FetchUpstreamModels 调用 fetchModelGatewayUpstreamModels（POST /model-gateway/providers:fetch-models）。
+func (r *ModelGatewayResource) FetchUpstreamModels(ctx context.Context, body gen.FetchModelGatewayUpstreamModelsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayUpstreamModelList, error) {
+	resp, err := r.c.raw.FetchModelGatewayUpstreamModelsWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetAccount 调用 getModelGatewayAccount（GET /model-gateway/providers/{provider}/accounts/{account}）。
 func (r *ModelGatewayResource) GetAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, account string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
 	resp, err := r.c.raw.GetModelGatewayAccountWithResponse(ctx, provider, account, nil, reqEditors...)
@@ -4701,6 +4725,7 @@ var operationTable = map[string]struct {
 	"deprecateAgentVersion":                    {"POST", "/agents/{agent}/versions/{version}:deprecate", true},
 	"deprecateCustomImage":                     {"POST", "/custom-images/{custom_image}:deprecate", true},
 	"deprecateRuntime":                         {"POST", "/runtimes/{runtime_version}:deprecate", true},
+	"detectModelGatewayProtocols":              {"POST", "/model-gateway/providers:detect-protocols", false},
 	"disableModelGatewayPlugin":                {"POST", "/model-gateway/plugins/{plugin}:disable", true},
 	"disableTenantMember":                      {"DELETE", "/tenants/{tenant}/members/{user}", true},
 	"drainNode":                                {"POST", "/targets/{target}/nodes/{node}:drain", true},
@@ -4711,6 +4736,7 @@ var operationTable = map[string]struct {
 	"exportTenantData":                         {"GET", "/tenants/{tenant}/export", false},
 	"exportUsageReport":                        {"GET", "/usage/report/export", false},
 	"fetchAgentArtifacts":                      {"POST", "/agents/{agent}/versions/{version}:fetch", true},
+	"fetchModelGatewayUpstreamModels":          {"POST", "/model-gateway/providers:fetch-models", false},
 	"getAgent":                                 {"GET", "/agents/{agent}", false},
 	"getAgentPackageSettings":                  {"GET", "/platform/agent-package-settings", false},
 	"getAgentPlugin":                           {"GET", "/agent-plugins/{plugin}", false},

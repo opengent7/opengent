@@ -1,24 +1,61 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
-import { PlusIcon, RouteIcon } from "lucide-react";
-import { useState } from "react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  PencilIcon,
+  PlusIcon,
+  RouteIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "~/components/DataTable";
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { type RouteGroup, routeGroupsPageQuery } from "~/features/model-gateway/api";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+import { Input } from "~/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Switch } from "~/components/ui/switch";
+import { toast } from "~/components/ui/toast";
+import {
+  allGatewayProvidersQuery,
+  modelGatewayKeys,
+  ROUTE_STRATEGIES,
+  type RouteGroup,
+  type RouteStrategy,
+  routeGroupsPageQuery,
+} from "~/features/model-gateway/api";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
-import { RouteGroupDialog } from "~/features/model-gateway/components/RouteGroupDialog";
+import { RouteGroupEditorSheet } from "~/features/model-gateway/components/RouteGroupEditorSheet";
+import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
+import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { cn } from "~/lib/utils";
 
 type RouteGroupsPageProps = { tenant: string; cursor?: string };
 
-/** 模型路由组：对外模型名 → 有序成员；草稿修改后发布为不可变版本（plan-model-gateway-plugins.md §5.5、§8）。 */
+/**
+ * 模型路由组列表（Magpie 卡片式布局，D-124）：
+ * 支持行内启停开关、11 种路由模式一键切换发布（带未发布草稿保护）、手动模式下点击成员胶囊直切，
+ * 以及打开一体化 Magpie 路由组编辑器抽屉。
+ */
 export function RouteGroupsPage({ tenant, cursor }: RouteGroupsPageProps) {
   const { t } = useTranslation("nav");
   return (
@@ -26,19 +63,20 @@ export function RouteGroupsPage({ tenant, cursor }: RouteGroupsPageProps) {
       <PageHeader title={t("items.routeGroups")} />
       <ModelGatewayGate>
         <GatewayDisabledNotice tenant={tenant} />
-        <RouteGroupsTable tenant={tenant} cursor={cursor} />
+        <RouteGroupsBoard tenant={tenant} cursor={cursor} />
       </ModelGatewayGate>
     </div>
   );
 }
 
-function RouteGroupsTable({ tenant, cursor }: RouteGroupsPageProps) {
+function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
-  const { formatDateTime } = useTimeZoneFormats();
   const navigate = useNavigate();
   const setCursor = (c: string | undefined) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, cursor: c }), replace: true });
+
   const query = useQuery(routeGroupsPageQuery(tenant, cursor));
+  const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
   const pagination = useCursorPage(
     cursor,
     setCursor,
@@ -46,100 +84,434 @@ function RouteGroupsTable({ tenant, cursor }: RouteGroupsPageProps) {
     query.isPlaceholderData,
     { list: "route_groups", tenant },
   );
-  const [creating, setCreating] = useState(false);
-  const columns: ColumnDef<RouteGroup>[] = [
-    {
-      id: "name",
-      header: t("modelGateway:routeGroups.fields.name"),
-      cell: ({ row }) => (
-        <div className="flex flex-col">
-          <Link
-            to="/t/$tenantSlug/config/route-groups/$routeGroupId"
-            params={{ tenantSlug: tenant, routeGroupId: row.original.id }}
-            className="font-medium hover:underline"
-          >
-            {row.original.name}
-          </Link>
-          {row.original.description ? (
-            <span className="line-clamp-1 text-muted-foreground">{row.original.description}</span>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      id: "slug",
-      header: t("modelGateway:routeGroups.fields.slug"),
-      cell: ({ row }) => <span className="font-mono">{row.original.model_slug}</span>,
-    },
-    {
-      id: "status",
-      header: t("modelGateway:routeGroups.fields.status"),
-      cell: ({ row }) => <StatusBadge kind="routeGroup" status={row.original.status} />,
-    },
-    {
-      id: "members",
-      header: t("modelGateway:routeGroups.fields.members"),
-      meta: { label: t("modelGateway:routeGroups.fields.members"), className: "text-right" },
-      cell: ({ row }) => <span className="tabular-nums">{row.original.members.length}</span>,
-    },
-    {
-      id: "version",
-      header: t("modelGateway:routeGroups.fields.draftVersion"),
-      meta: { label: t("modelGateway:routeGroups.fields.draftVersion") },
-      cell: ({ row }) => (
-        <span className="font-mono tabular-nums">
-          {t("modelGateway:routeGroups.version", { n: row.original.draft_version })}
-        </span>
-      ),
-    },
-    {
-      id: "published",
-      header: t("modelGateway:routeGroups.fields.publishedAt"),
-      meta: { label: t("modelGateway:routeGroups.fields.publishedAt") },
-      cell: ({ row }) => (
-        <span className="text-muted-foreground tabular-nums">
-          {row.original.published_at
-            ? formatDateTime(row.original.published_at)
-            : t("modelGateway:routeGroups.neverPublished")}
-        </span>
-      ),
-    },
-  ];
+
+  const [filter, setFilter] = useState("");
+  const [editorTarget, setEditorTarget] = useState<"create" | RouteGroup | null>(null);
+
+  const providerNames = useMemo(
+    () => new Map((providersQuery.data ?? []).map((p) => [p.id, p.name])),
+    [providersQuery.data],
+  );
+
+  const filteredItems = useMemo(() => {
+    const items = query.data?.items ?? [];
+    const q = filter.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (g) =>
+        g.name.toLowerCase().includes(q) ||
+        g.model_slug.toLowerCase().includes(q) ||
+        g.description.toLowerCase().includes(q),
+    );
+  }, [query.data?.items, filter]);
+
   return (
-    <>
-      <DataTable
-        columns={columns}
-        data={query.data?.items}
-        isPending={query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        getRowId={(g) => g.id}
-        pagination={pagination}
-        toolbar={
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <PlusIcon data-icon="inline-start" />
-            {t("modelGateway:routeGroups.create")}
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative min-w-56 flex-1 sm:max-w-sm">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="h-9 pl-8"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder={t("modelGateway:routeEditor.filterPlaceholder")}
+          />
+        </div>
+        <Button size="sm" onClick={() => setEditorTarget("create")}>
+          <PlusIcon data-icon="inline-start" />
+          {t("modelGateway:routeGroups.create")}
+        </Button>
+      </div>
+
+      {query.isPending ? (
+        <div className="flex flex-col gap-3" aria-busy="true">
+          <Skeleton className="h-32 rounded-xl" />
+          <Skeleton className="h-32 rounded-xl" />
+          <Skeleton className="h-32 rounded-xl" />
+        </div>
+      ) : query.isError ? (
+        <div className="flex flex-col gap-2">
+          <ErrorAlert error={query.error} />
+          <div>
+            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+              {t("common:actions.retry")}
+            </Button>
+          </div>
+        </div>
+      ) : (query.data?.items.length ?? 0) === 0 ? (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <RouteIcon />
+            </EmptyMedia>
+            <EmptyTitle>{t("modelGateway:routeGroups.empty")}</EmptyTitle>
+            <EmptyDescription>{t("modelGateway:routeGroups.emptyDescription")}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button size="sm" onClick={() => setEditorTarget("create")}>
+              <PlusIcon data-icon="inline-start" />
+              {t("modelGateway:routeGroups.create")}
+            </Button>
+          </EmptyContent>
+        </Empty>
+      ) : filteredItems.length === 0 ? (
+        <p className="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground">
+          {t("modelGateway:upstreamModels.noMatch")}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {filteredItems.map((group) => (
+            <RouteGroupCard
+              key={group.id}
+              tenant={tenant}
+              group={group}
+              providerNames={providerNames}
+              onEdit={() => setEditorTarget(group)}
+            />
+          ))}
+        </div>
+      )}
+
+      {pagination.hasPrev || pagination.hasNext ? (
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!pagination.hasPrev || query.isFetching}
+            onClick={pagination.onPrev}
+          >
+            {t("common:table.prev")}
           </Button>
-        }
-        empty={{
-          icon: RouteIcon,
-          title: t("modelGateway:routeGroups.empty"),
-          description: t("modelGateway:routeGroups.emptyDescription"),
-        }}
-      />
-      {creating ? (
-        <RouteGroupDialog
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!pagination.hasNext || query.isFetching}
+            onClick={pagination.onNext}
+          >
+            {t("common:table.next")}
+          </Button>
+        </div>
+      ) : null}
+
+      {editorTarget !== null ? (
+        <RouteGroupEditorSheet
           tenant={tenant}
-          initial={null}
-          onClose={() => setCreating(false)}
-          onSaved={(g) =>
-            void navigate({
-              to: "/t/$tenantSlug/config/route-groups/$routeGroupId",
-              params: { tenantSlug: tenant, routeGroupId: g.id },
-            })
-          }
+          initial={editorTarget === "create" ? null : editorTarget}
+          onClose={() => setEditorTarget(null)}
         />
       ) : null}
-    </>
+    </div>
+  );
+}
+
+type RouteGroupCardProps = {
+  tenant: string;
+  group: RouteGroup;
+  providerNames: Map<string, string>;
+  onEdit: () => void;
+};
+
+function RouteGroupCard({ tenant, group: g, providerNames, onEdit }: RouteGroupCardProps) {
+  const { t } = useTranslation(["modelGateway", "common"]);
+  const { formatDateTime } = useTimeZoneFormats();
+  const [strategyOpen, setStrategyOpen] = useState(false);
+
+  const disabled = g.status === "disabled";
+  const hasDirtyDraft = Boolean(g.has_unpublished_changes);
+  const enabledMembers = g.members.filter((m) => m.enabled !== false);
+  const firstEnabledId = enabledMembers[0]?.id ?? "";
+  const activeManualId = g.manual_member_ref || firstEnabledId;
+  const rulesCount = g.content_routing?.rules?.length ?? 0;
+
+  const invalidateKeys = [
+    modelGatewayKeys.routeGroups(tenant),
+    modelGatewayKeys.routeGroup(tenant, g.id),
+    modelGatewayKeys.revisions(tenant, g.id),
+  ];
+
+  const toggleStatus = useApiMutation({
+    mutationFn: (enable: boolean) =>
+      api.modelRouteGroups.update({
+        path: { route_group: g.id },
+        body: {
+          status: enable ? (g.published_revision_id ? "published" : "draft") : "disabled",
+          expected_version: g.draft_version,
+        },
+      }),
+    invalidate: invalidateKeys,
+    success: (_res, enable) =>
+      enable ? t("modelGateway:routeGroups.enabled") : t("modelGateway:routeGroups.disabled"),
+    error: (err) => gatewayErrorMessage(err, "routeGroupDraft"),
+  });
+
+  const quickUpdate = useApiMutation({
+    mutationFn: (patch: { strategy?: RouteStrategy; manual_member_ref?: string }) =>
+      api.modelRouteGroups.update({
+        path: { route_group: g.id },
+        body: {
+          ...patch,
+          expected_version: g.draft_version,
+          publish: Boolean(g.published_revision_id) && g.status !== "disabled",
+        },
+      }),
+    invalidate: invalidateKeys,
+    success: () =>
+      g.published_revision_id && g.status !== "disabled"
+        ? t("modelGateway:routeEditor.publishedSuccess")
+        : t("modelGateway:members.saved"),
+    error: (err) => gatewayErrorMessage(err, "publish"),
+  });
+
+  const handleSelectStrategy = (next: RouteStrategy) => {
+    setStrategyOpen(false);
+    if (next === g.strategy) return;
+    if (hasDirtyDraft) {
+      toast.add({ type: "info", title: t("modelGateway:routeEditor.dirtyQuickSwitchWarn") });
+      onEdit();
+      return;
+    }
+    quickUpdate.mutate({
+      strategy: next,
+      ...(next === "manual" && firstEnabledId ? { manual_member_ref: firstEnabledId } : {}),
+    });
+  };
+
+  const handleManualPick = (memberId: string) => {
+    if (!memberId || memberId === activeManualId) return;
+    if (hasDirtyDraft) {
+      toast.add({ type: "info", title: t("modelGateway:routeEditor.dirtyQuickSwitchWarn") });
+      onEdit();
+      return;
+    }
+    quickUpdate.mutate({ manual_member_ref: memberId });
+  };
+
+  const protoTag = (proto: string) =>
+    proto === "anthropic" ? "A" : proto === "responses" ? "R" : "C";
+
+  return (
+    <div
+      data-testid={`route-group-card-${g.id}`}
+      className={cn(
+        "flex flex-col gap-3 rounded-xl border bg-card p-4 transition-colors hover:border-foreground/20",
+        disabled && "opacity-75",
+      )}
+    >
+      {/* Top row: Name + slug + status + dirty badge + edit & enable switch */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/t/$tenantSlug/config/route-groups/$routeGroupId"
+              params={{ tenantSlug: tenant, routeGroupId: g.id }}
+              className="text-base font-semibold hover:underline"
+            >
+              {g.name}
+            </Link>
+            <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+              {g.model_slug}
+            </span>
+            <StatusBadge kind="routeGroup" status={g.status} />
+            {hasDirtyDraft ? (
+              <Badge
+                variant="outline"
+                className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+              >
+                {t("modelGateway:routeGroups.unpublishedChanges")}
+              </Badge>
+            ) : null}
+          </div>
+          {g.description ? (
+            <p className="line-clamp-1 text-xs text-muted-foreground">{g.description}</p>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2.5">
+          <Button variant="outline" size="sm" onClick={onEdit}>
+            <PencilIcon data-icon="inline-start" />
+            {t("common:actions.edit")}
+          </Button>
+          <Switch
+            aria-label={
+              disabled
+                ? t("modelGateway:routeGroups.enable")
+                : t("modelGateway:routeGroups.disable")
+            }
+            checked={!disabled}
+            disabled={toggleStatus.isPending}
+            onCheckedChange={(checked) => toggleStatus.mutate(checked)}
+          />
+        </div>
+      </div>
+
+      {/* Middle row: Member pills (clickable 1-click switch in manual mode) */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {g.members.length === 0 ? (
+          <span className="text-xs text-muted-foreground">{t("modelGateway:members.empty")}</span>
+        ) : (
+          g.members.map((m, idx) => {
+            const mEnabled = m.enabled !== false;
+            const provName = providerNames.get(m.provider_id) ?? m.provider_id;
+            const isManualActive =
+              g.strategy === "manual" && mEnabled && Boolean(m.id) && m.id === activeManualId;
+            const clickableManual = g.strategy === "manual" && mEnabled && Boolean(m.id);
+
+            const content = (
+              <>
+                {isManualActive ? <CheckIcon className="size-3 text-primary" /> : null}
+                <span className="font-medium">{provName}</span>
+                <span className="text-muted-foreground">/</span>
+                <span className="font-mono">{m.backend_model}</span>
+                <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground">
+                  {protoTag(m.protocol)}
+                </span>
+                {g.strategy === "weighted" && mEnabled ? (
+                  <span className="text-[10px] text-muted-foreground tabular-nums">
+                    ×{m.weight ?? 1}
+                  </span>
+                ) : null}
+                {m.reasoning_effort ? (
+                  <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground">
+                    {t(`modelGateway:effort.${m.reasoning_effort}` as never)}
+                  </span>
+                ) : null}
+                {!mEnabled ? (
+                  <span className="text-[10px] text-muted-foreground">
+                    ({t("modelGateway:routeEditor.memberDisabledTag")})
+                  </span>
+                ) : null}
+              </>
+            );
+
+            if (clickableManual) {
+              return (
+                <button
+                  key={m.id || `${idx}-${m.provider_id}-${m.backend_model}`}
+                  type="button"
+                  disabled={quickUpdate.isPending}
+                  onClick={() => handleManualPick(m.id!)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                    isManualActive
+                      ? "border-primary/60 bg-primary/10 text-foreground"
+                      : "border-border bg-background hover:border-foreground/30",
+                  )}
+                >
+                  {content}
+                </button>
+              );
+            }
+
+            return (
+              <span
+                key={m.id || `${idx}-${m.provider_id}-${m.backend_model}`}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs",
+                  mEnabled
+                    ? "border-border bg-muted/25 text-foreground"
+                    : "border-dashed bg-muted/10 text-muted-foreground line-through opacity-60",
+                )}
+              >
+                {content}
+              </span>
+            );
+          })
+        )}
+      </div>
+
+      {/* Bottom row: Inline 11-strategy routing switcher + policy summary tags */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Popover open={strategyOpen} onOpenChange={setStrategyOpen}>
+            <PopoverTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 gap-1.5 px-2.5 text-xs"
+                  disabled={quickUpdate.isPending}
+                  aria-label={t("modelGateway:routeEditor.routingMode")}
+                />
+              }
+            >
+              <SlidersHorizontalIcon className="size-3 text-muted-foreground" />
+              <span>{t(`modelGateway:strategies.${g.strategy}`)}</span>
+              <ChevronDownIcon className="size-3 text-muted-foreground" />
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-80 p-1.5">
+              <div className="flex max-h-80 flex-col gap-0.5 overflow-y-auto">
+                {ROUTE_STRATEGIES.map((s) => {
+                  const active = s === g.strategy;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => handleSelectStrategy(s)}
+                      className={cn(
+                        "flex items-start gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted",
+                        active && "bg-muted/70",
+                      )}
+                    >
+                      <CheckIcon
+                        className={cn(
+                          "mt-0.5 size-3.5 shrink-0",
+                          active ? "opacity-100" : "opacity-0",
+                        )}
+                      />
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-xs font-medium text-foreground">
+                          {t(`modelGateway:strategies.${s}`)}
+                        </span>
+                        <span className="text-[11px] leading-snug text-muted-foreground">
+                          {t(`modelGateway:strategyHints.${s}`)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          {g.affinity_mode && g.affinity_mode !== "session" ? (
+            <Badge variant="secondary" className="text-[11px] font-normal">
+              {t("modelGateway:affinity.label")}: {t(`modelGateway:affinity.${g.affinity_mode}`)}
+            </Badge>
+          ) : null}
+          {isSinkableStrategy(g.strategy) && g.sink_mode === "keep" ? (
+            <Badge variant="secondary" className="text-[11px] font-normal">
+              {t("modelGateway:sink.keep")}
+            </Badge>
+          ) : null}
+          {(g.first_token_timeout_sec ?? 0) > 0 ? (
+            <Badge variant="secondary" className="text-[11px] font-normal tabular-nums">
+              {t("modelGateway:firstToken.label")} {g.first_token_timeout_sec}s
+            </Badge>
+          ) : null}
+          {(g.patience_sec ?? 0) > 0 ? (
+            <Badge variant="secondary" className="text-[11px] font-normal tabular-nums">
+              {t("modelGateway:patience.label")} {g.patience_sec}s
+            </Badge>
+          ) : null}
+          {rulesCount > 0 ? (
+            <Badge variant="secondary" className="text-[11px] font-normal tabular-nums">
+              {t("modelGateway:routeEditor.rulesCount", { count: rulesCount })}
+            </Badge>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-2 text-muted-foreground tabular-nums">
+          <span className="font-mono">
+            {t("modelGateway:routeGroups.version", { n: g.draft_version })}
+          </span>
+          <span>·</span>
+          <span>
+            {g.published_at
+              ? formatDateTime(g.published_at)
+              : t("modelGateway:routeGroups.neverPublished")}
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }

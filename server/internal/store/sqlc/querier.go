@@ -297,6 +297,7 @@ type Querier interface {
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	// 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
 	EmitInstanceEvent(ctx context.Context, arg EmitInstanceEventParams) error
+	EnsureModelGatewayProbeBucket(ctx context.Context, arg EnsureModelGatewayProbeBucketParams) error
 	// 实例就绪进入 running 时原子更新状态与环境 ID 运行标识，避免先发出携带上一次运行确认结果的中间事件。
 	EnterInstanceRunning(ctx context.Context, arg EnterInstanceRunningParams) (AgentInstance, error)
 	// 轮换：旧 Key 在给定时间失效（已更早过期的保持不变）。
@@ -437,6 +438,7 @@ type Querier interface {
 	GetModelGatewayManagementProbeState(ctx context.Context, arg GetModelGatewayManagementProbeStateParams) (GetModelGatewayManagementProbeStateRow, error)
 	GetModelGatewayOperation(ctx context.Context, arg GetModelGatewayOperationParams) (ModelGatewayOperation, error)
 	GetModelGatewayPlugin(ctx context.Context, id string) (ModelGatewayPlugin, error)
+	GetModelGatewayProbeBucketForUpdate(ctx context.Context, tenantID string) (GetModelGatewayProbeBucketForUpdateRow, error)
 	GetModelGatewayProvider(ctx context.Context, arg GetModelGatewayProviderParams) (ModelGatewayProvider, error)
 	GetModelGatewayProviderForUpdate(ctx context.Context, arg GetModelGatewayProviderForUpdateParams) (ModelGatewayProvider, error)
 	GetModelGatewaySecretLast4(ctx context.Context, arg GetModelGatewaySecretLast4Params) (string, error)
@@ -680,7 +682,7 @@ type Querier interface {
 	// 周期任务（平台作用域）：开启了 model_provider_auto_test 的有效租户中，从未测试或上次测试早于 due_before 的供应商。
 	ListDueModelProviderTests(ctx context.Context, arg ListDueModelProviderTestsParams) ([]ListDueModelProviderTestsRow, error)
 	// scope: platform 周期任务扫描到期的模型目录同步连接。
-	// 到期的定期同步（平台作用域，跨租户）：开启同步、连接启用、从未同步或上次尝试早于 due_before。
+	// 到期的定期同步（平台作用域，跨租户）：开启同步、允许拉取模型列表、连接启用、从未同步或上次尝试早于 due_before。
 	ListDueModelSyncProviders(ctx context.Context, arg ListDueModelSyncProvidersParams) ([]ListDueModelSyncProvidersRow, error)
 	// scope: platform 清扫任务扫描同一镜像下存在多条不同产物声明同一排查标签的记录，先修复仓库标签再清理旧声明。
 	ListDuplicateImageBuildTagWinners(ctx context.Context, arg ListDuplicateImageBuildTagWinnersParams) ([]ListDuplicateImageBuildTagWinnersRow, error)
@@ -797,7 +799,7 @@ type Querier interface {
 	ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error)
 	// 路由成员连接下启用的、有上游凭据的账户及其调度限制（为空时用配置的默认值），按连接中的创建顺序。
 	ListModelRouteAccounts(ctx context.Context, arg ListModelRouteAccountsParams) ([]ListModelRouteAccountsRow, error)
-	// 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 是请求时的价格，写入用量事件估算费用。
+	// 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 与 context_tokens 用于计价与策略调度。
 	ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error)
 	// 模型网关路由组：草稿、有序成员与不可变发布版本（M6 L 阶段 1，plan-model-gateway-plugins.md §5.2）。
 	ListModelRouteGroups(ctx context.Context, arg ListModelRouteGroupsParams) ([]ModelRouteGroup, error)
@@ -1190,6 +1192,7 @@ type Querier interface {
 	PruneUsageRecords(ctx context.Context, periodStart pgtype.Timestamptz) (int64, error)
 	PublishCustomImage(ctx context.Context, arg PublishCustomImageParams) (CustomImage, error)
 	// 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
+	// published_draft_version 记录发布后的 draft_version，供前端判断是否还有未发布的草稿改动。
 	PublishModelRouteGroup(ctx context.Context, arg PublishModelRouteGroupParams) (ModelRouteGroup, error)
 	// 系统触发的构建（Runtime 发布、发布计划等待、Runtime 拉黑）：同一（镜像、修订、Runtime、架构）已有进行中的构建时不重复
 	// 排队（得到 no rows）。
@@ -1526,6 +1529,7 @@ type Querier interface {
 	// 同一后端请求只有一行：重复同步更新金额与同步时间（不重复计算）。
 	UpsertLLMBackendCost(ctx context.Context, arg UpsertLLMBackendCostParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
+	UpsertModelGatewayProbeBucket(ctx context.Context, arg UpsertModelGatewayProbeBucketParams) error
 	// 登记中继的续期请求（cert_renewal = manual）：没有未结束的申请时新建 pending；已有时累计请求次数。中继的私钥（SPKI）变化时
 	// 已有的批准作废，回到 pending，请求次数从 1 重新计（service 据此写一条新的申请审计）。
 	UpsertRelayCertRenewal(ctx context.Context, arg UpsertRelayCertRenewalParams) (RelayCertRenewal, error)

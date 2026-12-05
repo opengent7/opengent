@@ -50,7 +50,191 @@
   },
   "strategies": {
     "order": "In order",
-    "weighted": "Weighted"
+    "weighted": "Weighted",
+    "rotate": "Rotate",
+    "least_used": "Least used",
+    "fastest": "Fastest",
+    "cheapest": "Cheapest",
+    "free_first": "Free first",
+    "free_cheapest": "Free, then cheapest",
+    "small_context_first": "Smallest context first",
+    "drain": "Drain",
+    "manual": "Manual"
+  },
+  "strategyHints": {
+    "order": "Tries members in list order, automatically failing over when one is unavailable or rate-limited.",
+    "weighted": "Spreads traffic with smooth weighted round-robin by member weight and fails over in order.",
+    "rotate": "Advances to the next available member on each new turn to balance load evenly.",
+    "least_used": "Prefers the member with the lowest decayed token usage over the past hour.",
+    "fastest": "Ranks members by recent time-to-first-content (TTFT) and output tokens/sec, probing unmeasured members every 5 turns.",
+    "cheapest": "Orders members by catalog price per million tokens from lowest to highest (unpriced members last).",
+    "free_first": "Prefers $0 catalog models first, then falls back to paid models in list order.",
+    "free_cheapest": "Prefers free models first, then orders paid models from cheapest to most expensive.",
+    "small_context_first": "Picks the smallest context window that fits the estimated request size.",
+    "drain": "Stays on the current member until upstream reports quota exhaustion, then advances (transient rate limits only cool down).",
+    "manual": "Always routes to the single manually selected member and its accounts; content rules are paused."
+  },
+  "affinity": {
+    "label": "Stays",
+    "auto": "Auto",
+    "session": "Session",
+    "turn": "Turn",
+    "off": "Off",
+    "strict": "Strict"
+  },
+  "affinityHints": {
+    "auto": "Stays within tool-call turns; on a new user turn stays only while prompt cache is fresh (<5m), else re-routes.",
+    "session": "Keeps the whole session on the last candidate that answered, switching only if it rests or becomes unavailable.",
+    "turn": "Stays on the same candidate during a single tool-call turn and re-routes on every new user turn.",
+    "off": "Re-evaluates the routing strategy on every request without session stickiness.",
+    "strict": "Pins the session strictly to its first answering candidate without failing over to other members."
+  },
+  "sink": {
+    "label": "Rate limited",
+    "sink": "Sink to back",
+    "keep": "Keep order"
+  },
+  "sinkHints": {
+    "sink": "Moves a 429 rate-limited candidate to the back of the route group order so it isn't hammered right after cooldown.",
+    "keep": "Keeps the candidate's original priority position once its cooldown expires."
+  },
+  "firstToken": {
+    "label": "Slow to start",
+    "wait": "Wait",
+    "s30": "30s",
+    "m1": "1m",
+    "m2": "2m",
+    "custom": "Custom (sec)",
+    "hint": "Cancels a streaming candidate and fails over if no content event arrives in time (the last candidate always waits)."
+  },
+  "patience": {
+    "label": "Every member busy",
+    "off": "Off",
+    "m1": "1m",
+    "m2": "2m",
+    "m4": "4m",
+    "custom": "Custom (sec)",
+    "hint": "Silently waits and retries before the first byte when every candidate is temporarily busy or rate-limited (never retries auth or quota exhaustion)."
+  },
+  "effort": {
+    "label": "Reasoning effort",
+    "default": "Follow request",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra high",
+    "max": "Max"
+  },
+  "authHeader": {
+    "label": "Auth header",
+    "default": "Default (by protocol)",
+    "x-api-key": "x-api-key only",
+    "bearer": "Authorization Bearer only",
+    "both": "Send both (Anthropic relay)",
+    "hint": "Defaults to x-api-key for Anthropic and Bearer for others; send both only for third-party Anthropic relays that require it."
+  },
+  "providerEditor": {
+    "nativeMode": "Built-in direct",
+    "externalMode": "External connector",
+    "createTitle": "Add provider",
+    "baseUrl": "Base URL",
+    "protocolTabs": {
+      "chat": "OpenAI compatible",
+      "responses": "OpenAI Responses",
+      "anthropic": "Anthropic compatible"
+    },
+    "detectProtocols": "Detect protocols",
+    "detecting": "Detecting…",
+    "probeModelPlaceholder": "Probe model · leave blank to pick from provider models",
+    "probeSelectedModels": "Probe selected models",
+    "useDetected": "Use detected results",
+    "appliedDetected": "Applied detected endpoint URLs and model protocols",
+    "probeStaleNotice": "Endpoints or auth header changed since the last probe; re-detect before applying.",
+    "deleteAccountTitle": "Delete account",
+    "deleteAccountDescription": "Delete account {name} (••••{last4}) and its encrypted credential? This cannot be undone.",
+    "maxBulkKeys": "You can bulk-add at most {max} keys at once.",
+    "latencyMs": "{ms} ms",
+    "probeMatrixTitle": "Per-model protocol compatibility (up to 12 selected models)",
+    "accountsTitle": "Accounts",
+    "addAnotherKey": "Add another key",
+    "keyLabelPlaceholder": "Account label (e.g. Key 1)",
+    "keyInputPlaceholder": "Enter API key, or paste newline/comma-separated keys to add in bulk",
+    "keyWriteOnlyNote": "Keys are write-only and envelope-encrypted; only the last 4 characters are shown after saving.",
+    "bulkKeysAdded": "Parsed and added {count} keys",
+    "accountActive": "Active",
+    "accountDisabled": "Disabled",
+    "limitsUnlimited": "Unlimited concurrency · Unlimited RPM",
+    "modelsTitle": "Models",
+    "modelTabs": {
+      "all": "Provider list",
+      "selected": "Selected only",
+      "latest": "Latest per family"
+    },
+    "filterModelsPlaceholder": "Filter {count} models…",
+    "selectAll": "Select all",
+    "selectNone": "Clear selection",
+    "showMore": "Show {count} more",
+    "showLess": "Show less",
+    "addModelPlaceholder": "Add model ID...",
+    "addModelButton": "Add model",
+    "fetchModels": "Fetch models",
+    "refetchModels": "Refetch models",
+    "fetchingModels": "Fetching…",
+    "clearModels": "Clear",
+    "fetchModelsToggle": "Fetch model list",
+    "routeGroupOnlyHint": "In platform mode, agents only see published route groups and never access raw provider models directly.",
+    "advanced": "Advanced",
+    "moreEndpoints": "More endpoints",
+    "chatUrlLabel": "OpenAI Chat URL",
+    "responsesUrlLabel": "Responses URL",
+    "anthropicUrlLabel": "Anthropic URL",
+    "modelsUrlLabel": "Models list URL",
+    "duplicate": "Duplicate",
+    "remove": "Remove",
+    "close": "Close",
+    "add": "Add",
+    "save": "Save",
+    "otherFamily": "Other",
+    "noModelsHint": "Click \"Fetch models\" to load from upstream, or type a model ID below.",
+    "modelSelectedCount": "{count} selected"
+  },
+  "routeEditor": {
+    "createTitle": "New route group",
+    "editTitle": "Edit {name}",
+    "namePlaceholder": "Primary Coding Route",
+    "saveAndPublish": "Save & publish",
+    "saveDraftOnly": "Save draft only",
+    "publishedSuccess": "Saved and published",
+    "routingMode": "Routing mode",
+    "membersTitle": "Members",
+    "addMemberPlaceholder": "Search and add provider model…",
+    "noCatalogModels": "No enabled catalog models found. Add and enable models on a provider first.",
+    "weightShare": "~{pct}%",
+    "manualActive": "Selected",
+    "manualPick": "Use this",
+    "manualPausedNotice": "Manual mode sends traffic directly to the selected member; content rules and decision model are paused.",
+    "advanced": "Advanced",
+    "rulesTitle": "Routing rules",
+    "rulesEmpty": "No content routing rules yet. Match tools, images, message size, or keywords to prioritize a specific member.",
+    "addRule": "Add rule",
+    "ruleWhen": "When",
+    "ruleThen": "Route to",
+    "ruleHasTools": "Has tools",
+    "ruleNoTools": "No tools",
+    "ruleHasImages": "Has images",
+    "ruleMinChars": "Chars ≥",
+    "ruleMaxChars": "Chars ≤",
+    "ruleKeywords": "Keywords",
+    "ruleKeywordsPlaceholder": "Comma-separated, e.g. translate,summary",
+    "ruleNamePlaceholder": "Rule name",
+    "decisionTitle": "Decision model (optional)",
+    "decisionHint": "When no rule matches, invoke a tenant-owned native model to pick a member (billed independently).",
+    "decisionNone": "No decision model",
+    "decisionTimeout": "Timeout (ms)",
+    "dirtyQuickSwitchWarn": "This route group has unpublished draft changes. Open the editor to review and publish.",
+    "filterPlaceholder": "Filter route groups by name or public model slug…",
+    "rulesCount": "{count} rules",
+    "memberDisabledTag": "Disabled"
   },
   "providerTabs": {
     "accounts": "Accounts",
@@ -313,7 +497,7 @@
       "protocol": "Protocol",
       "weight": "Weight"
     },
-    "helpWeighted": "Requests are spread by weight: every account of a member takes part in a smooth weighted round robin with the member's weight; on failure the next members are tried in order. Changes only affect the draft until published.",
+    "helpWeighted": "Requests are spread by weight at the member level with smooth weighted round robin (accounts under a member share its weight); on failure the next members are tried in order. Changes only affect the draft until published.",
     "weightLabel": "Weight of member {n}"
   },
   "projects": {
@@ -421,7 +605,10 @@
       "INVALID_ARGUMENT": "The draft is incomplete (for example it has no members) and cannot be published."
     },
     "providerTest": {
-      "UNAVAILABLE": "The model gateway is not enabled in this deployment, or the Gateway is unreachable; the connection cannot be tested."
+      "UNAVAILABLE": "The model gateway is not enabled in this deployment, or the Gateway is unreachable; the connection cannot be tested.",
+      "RATE_LIMITED": "Too many probe requests; please wait a moment and try again.",
+      "ADDRESS_NOT_ALLOWED": "This address points to cloud metadata, link-local, or reserved space and is blocked.",
+      "INVALID_ARGUMENT": "Enter a valid http(s) URL (loopback is not allowed) and API key."
     },
     "upstreamModels": {
       "UNAVAILABLE": "The model gateway isn't enabled in this deployment, or the Gateway is temporarily unreachable, so upstream models can't be fetched."

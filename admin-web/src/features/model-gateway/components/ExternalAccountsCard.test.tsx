@@ -29,6 +29,7 @@ const PROVIDER: GatewayProvider = {
   status: "active",
   allowed_project_ids: [],
   model_sync: "off",
+  fetch_models: true,
   auto_disable_missing: false,
   disable_on_empty_list: false,
   notify_email: false,

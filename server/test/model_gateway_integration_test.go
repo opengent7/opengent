@@ -369,6 +369,47 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 		t.Fatalf("the published revision keeps its strategy: %v", r.body)
 	}
 
+	// Swapping two supplied member IDs while keeping field values at each position
+	// MUST mark the published route group draft dirty (draft_version != published_draft_version).
+	r = c.do(http.MethodPost, "/model-route-groups", map[string]any{
+		"name": "swap-clean", "model_slug": "swap-clean", "strategy": "manual",
+		"members": []any{member(pB), member(pC)},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	sid := r.str("id")
+	sms := r.body["members"].([]any)
+	m0ID := sms[0].(map[string]any)["id"].(string)
+	m1ID := sms[1].(map[string]any)["id"].(string)
+	r = c.do(http.MethodPatch, "/model-route-groups/"+sid, map[string]any{
+		"expected_version": 1, "manual_member_ref": m0ID, "publish": true,
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	pubVer := r.body["draft_version"].(float64)
+	if r.body["published_draft_version"] != pubVer {
+		t.Fatalf("expected published_draft_version=%v after publish, got %v", pubVer, r.body)
+	}
+	// Ordinary rename with unchanged members & manual_member_ref keeps published_draft_version clean.
+	r = c.do(http.MethodPatch, "/model-route-groups/"+sid, map[string]any{
+		"expected_version": int(pubVer), "name": "swap-clean-renamed",
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	pubVer = r.body["draft_version"].(float64)
+	if r.body["published_draft_version"] != pubVer {
+		t.Fatalf("rename-only must keep published_draft_version clean: %v", r.body)
+	}
+	// Swapping supplied IDs across positions (pB gets m1ID, pC gets m0ID) remaps manual_member_ref m0ID->m1ID -> MUST mark dirty.
+	mSwap0 := member(pB)
+	mSwap0["id"] = m1ID
+	mSwap1 := member(pC)
+	mSwap1["id"] = m0ID
+	r = c.do(http.MethodPatch, "/model-route-groups/"+sid, map[string]any{
+		"expected_version": int(pubVer), "members": []any{mSwap0, mSwap1},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if r.str("manual_member_ref") != m1ID || r.body["published_draft_version"] == r.body["draft_version"] {
+		t.Fatalf("swapped member IDs remapping manual_member_ref must mark draft dirty: %v", r.body)
+	}
+
 	// 跨租户。
 	rb := c.do(http.MethodPost, "/model-route-groups", map[string]any{"name": "b", "model_slug": "b"}, bearer(w.super), tenantHeader(w.slugB))
 	expect(t, rb, http.StatusCreated, "")

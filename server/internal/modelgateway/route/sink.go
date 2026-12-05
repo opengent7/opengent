@@ -46,8 +46,9 @@ func (k *sinks) seq(who string) uint64 {
 	return k.m[who].n
 }
 
-// sinkLast is cs (in priority order) with, within each member, the accounts that sank moved behind the
-// others, the one that sank first first; the others keep their order.
+// sinkLast moves rate-limited candidates behind candidates that have not been rate limited since,
+// preserving the routing strategy's relative order among non-sunk candidates and ordering sunk
+// candidates earliest-sunk first — matching Magpie's internal/gateway/sink.go across the full group.
 func (s *State) sinkLast(cs []Candidate) []Candidate {
 	if len(cs) < 2 {
 		return cs
@@ -58,9 +59,6 @@ func (s *State) sinkLast(cs []Candidate) []Candidate {
 	}
 	out := slices.Clone(cs)
 	slices.SortStableFunc(out, func(a, b Candidate) int {
-		if c := cmp.Or(cmp.Compare(a.Priority, b.Priority), cmp.Compare(a.Member, b.Member)); c != 0 {
-			return c
-		}
 		switch sa, sb := seq[a.Who()], seq[b.Who()]; {
 		case sa == sb:
 			return 0

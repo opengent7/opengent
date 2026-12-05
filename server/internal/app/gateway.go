@@ -489,8 +489,9 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			Clock: clk, Logger: logger, DigestMismatch: mg.PluginDigestMismatch,
 			// 外部后端管理请求连续被拒后的暂停：默认直到重启，cooldown 时 30 分钟后自动解除（第 172 项）。
 			ManagementLockoutCooldown: mg.ManagementLockoutCooldownDuration(),
-			// 上游与外部后端：连接时拒绝云元数据、链路本地等红线地址，不跟随重定向（与 `/p/` 相同的出站规则）。
-			Client: egress.NewGuardedClient(nil),
+			// 上游与外部后端：连接时拒绝云元数据与链路本地地址，并阻断主机名 DNS 解析到回环的 SSRF，不跟随重定向
+			// （字面量回环仅对运维或测试显式写入的同机后端放行；公共 API 保存层拒绝字面量回环，瞬态探测使用独立禁回环直连客户端）。
+			Client: egress.NewDNSNoLoopbackGuardedClient(nil),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("model gateway plugin catalog: %w", err)

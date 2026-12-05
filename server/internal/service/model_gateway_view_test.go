@@ -130,7 +130,7 @@ func TestNewRouteGroupPublished(t *testing.T) {
 		assert.Equal(t, time.UTC, v.PublishedAt.Location())
 	}
 
-	rev := newRouteRevision(sqlc.ModelRouteRevision{ID: "mrr_1", PublishedAt: gatewayViewTS(gatewayViewTime)}, "priority", nil, nil)
+	rev := newRouteRevision(sqlc.ModelRouteRevision{ID: "mrr_1", PublishedAt: gatewayViewTS(gatewayViewTime)}, domain.RouteStrategySnapshot{Strategy: "order"}, nil)
 	assert.Empty(t, rev.PublishedBy)
 	assert.Equal(t, time.UTC, rev.PublishedAt.Location())
 }

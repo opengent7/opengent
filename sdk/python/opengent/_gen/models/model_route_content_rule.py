@@ -25,7 +25,7 @@ T = TypeVar("T", bound="ModelRouteContentRule")
 
 @_attrs_define
 class ModelRouteContentRule:
-    """ 规则意图路由条目（D-122）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
+    """ 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
 
         Attributes:
             name (str):
@@ -35,6 +35,7 @@ class ModelRouteContentRule:
             min_message_chars (Union[Unset, int]):
             max_message_chars (Union[Unset, int]):
             keywords (Union[Unset, list[str]]):
+            target_member_ref (Union[Unset, str]): 可选的稳定成员 ID 引用（`mrm_...`）；存在时优先于 `target_member_index`，并在发布时编译为快照下标（D-124）
             reasoning_effort (Union[Unset, ModelRouteContentRuleReasoningEffort]):
      """
 
@@ -45,6 +46,7 @@ class ModelRouteContentRule:
     min_message_chars: Union[Unset, int] = UNSET
     max_message_chars: Union[Unset, int] = UNSET
     keywords: Union[Unset, list[str]] = UNSET
+    target_member_ref: Union[Unset, str] = UNSET
     reasoning_effort: Union[Unset, ModelRouteContentRuleReasoningEffort] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -71,6 +73,8 @@ class ModelRouteContentRule:
 
 
 
+        target_member_ref = self.target_member_ref
+
         reasoning_effort: Union[Unset, str] = UNSET
         if not isinstance(self.reasoning_effort, Unset):
             reasoning_effort = self.reasoning_effort.value
@@ -93,6 +97,8 @@ class ModelRouteContentRule:
             field_dict["max_message_chars"] = max_message_chars
         if keywords is not UNSET:
             field_dict["keywords"] = keywords
+        if target_member_ref is not UNSET:
+            field_dict["target_member_ref"] = target_member_ref
         if reasoning_effort is not UNSET:
             field_dict["reasoning_effort"] = reasoning_effort
 
@@ -118,6 +124,8 @@ class ModelRouteContentRule:
         keywords = cast(list[str], d.pop("keywords", UNSET))
 
 
+        target_member_ref = d.pop("target_member_ref", UNSET)
+
         _reasoning_effort = d.pop("reasoning_effort", UNSET)
         reasoning_effort: Union[Unset, ModelRouteContentRuleReasoningEffort]
         if isinstance(_reasoning_effort,  Unset):
@@ -136,6 +144,7 @@ class ModelRouteContentRule:
             min_message_chars=min_message_chars,
             max_message_chars=max_message_chars,
             keywords=keywords,
+            target_member_ref=target_member_ref,
             reasoning_effort=reasoning_effort,
         )
 

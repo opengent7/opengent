@@ -42,17 +42,19 @@ test.describe("model gateway administration", () => {
     await expect(page.getByText("还没有供应商配置或外部连接", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("combobox", { name: "类型" })).toContainText("OpenGent 内置");
-    await dialog.getByLabel("名称").fill("Anthropic 自有");
-    await expect(dialog.getByRole("combobox", { name: "上游供应商" })).toContainText("Anthropic");
-    await dialog.getByRole("button", { name: "保存" }).click();
+    const sheet = page.getByRole("dialog");
+    await sheet.getByLabel("名称", { exact: true }).fill("Anthropic 自有");
+    await sheet.getByRole("button", { name: "Anthropic 兼容" }).click();
+    await sheet.getByLabel("Base URL").fill("https://api.anthropic.com");
+    await sheet.getByRole("button", { name: "添加", exact: true }).last().click();
+    await page.getByRole("link", { name: "Anthropic 自有" }).click();
     await expect(page).toHaveURL(/\/config\/model-gateway\/mgw_\d+$/);
     await expect(page.getByRole("heading", { name: "Anthropic 自有" })).toBeVisible();
     expect(gw.writes.find((w) => w.key === "POST /model-gateway/providers")?.body).toMatchObject({
       plugin_key: "opengent",
       name: "Anthropic 自有",
-      upstream_provider: "anthropic",
+      base_api: "anthropic",
+      anthropic_base_url: "https://api.anthropic.com",
     });
 
     // 账户：API Key 只写不读，保存后只显示末 4 位。
@@ -126,6 +128,7 @@ test.describe("model gateway administration", () => {
     // 外部连接（CLIProxyAPI）：推理凭据同样只显示末 4 位，账户由外部平台管理。
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "CLIProxyAPI" }).click();
@@ -161,7 +164,8 @@ test.describe("model gateway administration", () => {
     const create = page.getByRole("dialog", { name: "新建路由组" });
     await create.getByLabel("名称").fill("Claude 主路由");
     await create.getByLabel("对外模型名").fill("claude-sonnet");
-    await create.getByRole("button", { name: "保存" }).click();
+    await create.getByRole("button", { name: "仅保存草稿" }).click();
+    await page.getByRole("link", { name: "Claude 主路由" }).click();
     await expect(page.getByRole("heading", { name: "Claude 主路由" })).toBeVisible();
 
     for (const [provider, backend] of [
@@ -179,7 +183,7 @@ test.describe("model gateway administration", () => {
       await expect(add).toHaveCount(0);
     }
     await expect(page.getByText("有未保存的修改。保存草稿后才能发布。")).toBeVisible();
-    await expect(page.getByRole("button", { name: "发布" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "发布", exact: true })).toBeDisabled();
     await page.getByRole("button", { name: "保存草稿" }).click();
     await expect(page.getByText("v2")).toBeVisible();
     const draft = gw.writes.find((w) => w.key.startsWith("PATCH /model-route-groups/"))!.body;
@@ -191,7 +195,7 @@ test.describe("model gateway administration", () => {
       ],
     });
 
-    await page.getByRole("button", { name: "发布" }).click();
+    await page.getByRole("button", { name: "发布", exact: true }).click();
     const confirm = page.getByRole("alertdialog");
     await expect(confirm).toContainText("2 个成员");
     await confirm.getByRole("button", { name: "发布" }).click();
@@ -262,6 +266,7 @@ test.describe("model gateway administration", () => {
 
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "New API" }).click();
@@ -450,6 +455,7 @@ test.describe("model gateway administration", () => {
 
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "CLIProxyAPI" }).click();
@@ -543,6 +549,7 @@ test.describe("model gateway administration", () => {
     // 未启用时新建该插件的连接被拒绝，并提示先启用。
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "New API" }).click();
@@ -560,6 +567,7 @@ test.describe("model gateway administration", () => {
     await enablePlugin(page, "New API");
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
     const again = page.getByRole("dialog");
     await again.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "New API" }).click();

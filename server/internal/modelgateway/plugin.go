@@ -125,6 +125,11 @@ type Upstream struct {
 	Protocol   wire.Protocol
 	Model      string
 	Credential Credential
+	// PathStyle 控制路径拼接规则（D-124）："" 或 "legacy" 沿用 joinUnder（自动去重 /v1）；
+	// "versioned" 按 Magpie 规则（chat/responses 直接拼 /chat/completions 或 /responses，anthropic 拼 /v1/messages）。
+	PathStyle string
+	// ModelsURL 可选的自定义模型列表 URL；非空时 ListModels 直接请求该地址（D-124）。
+	ModelsURL *url.URL
 	// EffortRoundDown 是协议转换时推理强度的取舍方向（连接覆盖或平台设置，D-084 第 155 项）：上游模型家族不接受客户端的
 	// 取值、两个最近的取值距离相同时取较低的；false（默认）取较高的。只影响 translate，同协议直通不改写。
 	EffortRoundDown bool
@@ -154,6 +159,9 @@ type CallRequest struct {
 	// StreamContinuation 表示租户开启了跨协议流中断有界续写（D-122，默认 false）：仅在 translate 流式路径、同账户、
 	// 支持前缀续写的模型且输入 Token 未超限时生效，最多续写 2 次，所有轮次 Token 汇总入账。
 	StreamContinuation bool
+	// FirstTokenTimeout > 0 时为流式非末尾候选启用首内容超时（D-124）：在收到首个文本/思考/工具调用增量事件前
+	// 暂存前置事件；超时仍无内容时取消上游并返回 SlowStart=true、Wrote=false 供调度器切换下一个候选。
+	FirstTokenTimeout time.Duration
 }
 
 // CallResult 是一次调用的终态元数据（不含正文）。
@@ -167,6 +175,8 @@ type CallResult struct {
 	StreamFailed bool
 	// Wrote 表示已经向客户端写出了字节：此后 Host 不能再切换上游。
 	Wrote bool
+	// FirstContentAt 是流式回复中首次看到内容（文本/思考/工具调用）的时间，供 fastest 路由测速（D-124）。
+	FirstContentAt time.Time
 	// BackendTraceID 是外部后端在响应头报告的请求 ID（connector 声明的头，已清理，CleanTraceID），用于之后按请求对账；没有时为空。
 	// 错误回复上同样采集。
 	BackendTraceID string

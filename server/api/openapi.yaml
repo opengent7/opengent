@@ -8735,6 +8735,121 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /model-gateway/providers:detect-protocols:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    post:
+      operationId: detectModelGatewayProtocols
+      tags: [model-gateway]
+      summary: 探测上游支持的协议与逐模型协议兼容性
+      description: |
+        租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
+        以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
+        探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+        返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
+        响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DetectModelGatewayProtocolsRequest"
+            example:
+              base_url: "https://api.example.com/v1"
+              base_api: chat
+              model: gpt-5-mini
+      responses:
+        "200":
+          description: 协议探测结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DetectModelGatewayProtocolsResponse"
+              example:
+                results:
+                  - protocol: chat
+                    base_url: "https://api.example.com/v1"
+                    suggested_base_url: "https://api.example.com/v1"
+                    ok: true
+                    status_code: 200
+                    latency_ms: 420
+                    model: gpt-5-mini
+                  - protocol: responses
+                    base_url: "https://api.example.com/v1"
+                    suggested_base_url: "https://api.example.com/v1"
+                    ok: true
+                    status_code: 200
+                    latency_ms: 480
+                    model: gpt-5-mini
+                  - protocol: anthropic
+                    base_url: "https://api.example.com"
+                    ok: false
+                    status_code: 404
+                    error_class: upstream_http
+                    model: gpt-5-mini
+                checked_at: "2026-12-05T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/providers:fetch-models:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    post:
+      operationId: fetchModelGatewayUpstreamModels
+      tags: [model-gateway]
+      summary: 保存前或按当前表单拉取上游模型列表
+      description: |
+        租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
+        供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+        写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FetchModelGatewayUpstreamModelsRequest"
+            example:
+              base_url: "https://api.example.com/v1"
+              base_api: chat
+      responses:
+        "200":
+          description: 上游模型列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayUpstreamModelList"
+              example:
+                items:
+                  - id: deepseek-v4-flash
+                    display_name: DeepSeek V4 Flash
+                    context_tokens: 1000000
+                truncated: false
+                checked_at: "2026-12-05T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /model-gateway/providers/{provider}:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -22989,6 +23104,30 @@ components:
         upstream_base_url:
           type: string
           description: 自有类型的上游地址；为空表示官方地址
+        base_api:
+          type: string
+          enum: ["", chat, responses, anthropic]
+          description: 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
+        chat_base_url:
+          type: string
+          description: 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124）
+        responses_base_url:
+          type: string
+          description: 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124）
+        anthropic_base_url:
+          type: string
+          description: 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124）
+        models_url:
+          type: string
+          description: 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124）
+        auth_header:
+          type: string
+          enum: ["", x-api-key, bearer, both]
+          description: 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+        fetch_models:
+          type: boolean
+          default: true
+          description: 是否允许拉取与定期同步上游模型列表（D-124；为 false 时跳过手动/定时模型同步）
         backend_version:
           type: string
           description: 外部后端版本
@@ -24667,10 +24806,49 @@ components:
         upstream_provider:
           type: string
           enum: [anthropic, openai, gemini, openai_compatible]
-          description: 自有类型必填
+          description: 自有类型上游分类；提供按协议独立基址（`chat_base_url` / `responses_base_url` / `anthropic_base_url`）时可省略，由服务端自动推断
         upstream_base_url:
           type: string
           maxLength: 512
+        base_api:
+          type: string
+          enum: ["", chat, responses, anthropic]
+          description: 自有类型主协议页签（D-124）
+        chat_base_url:
+          type: string
+          maxLength: 512
+          description: 自有类型的 OpenAI Chat 独立基址（D-124）
+        responses_base_url:
+          type: string
+          maxLength: 512
+          description: 自有类型的 OpenAI Responses 独立基址（D-124）
+        anthropic_base_url:
+          type: string
+          maxLength: 512
+          description: 自有类型的 Anthropic Messages 独立基址（D-124）
+        models_url:
+          type: string
+          maxLength: 512
+          description: 可选的自定义上游模型列表地址（D-124）
+        auth_header:
+          type: string
+          enum: ["", x-api-key, bearer, both]
+          description: 自有类型的认证头模式（D-124）
+        fetch_models:
+          type: boolean
+          description: 是否允许拉取上游模型列表（默认 true，D-124）
+        accounts:
+          type: array
+          maxItems: 20
+          description: 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124）
+          items:
+            $ref: "#/components/schemas/CreateModelGatewayAccountRequest"
+        models:
+          type: array
+          maxItems: 500
+          description: 可选：在创建自有供应商的同一事务中同时登记初始模型目录条目（最多 500 个，仅用于自有类型，D-124）
+          items:
+            $ref: "#/components/schemas/CreateModelCatalogEntryRequest"
         backend_version:
           type: string
           maxLength: 64
@@ -24763,6 +24941,33 @@ components:
         upstream_base_url:
           type: string
           maxLength: 512
+        base_api:
+          type: string
+          enum: ["", chat, responses, anthropic]
+          description: 自有类型主协议页签（D-124）
+        chat_base_url:
+          type: string
+          maxLength: 512
+          description: 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124）
+        responses_base_url:
+          type: string
+          maxLength: 512
+          description: 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124）
+        anthropic_base_url:
+          type: string
+          maxLength: 512
+          description: 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124）
+        models_url:
+          type: string
+          maxLength: 512
+          description: 自定义上游模型列表地址（设为空串清除，D-124）
+        auth_header:
+          type: string
+          enum: ["", x-api-key, bearer, both]
+          description: 自有类型的认证头模式（D-124）
+        fetch_models:
+          type: boolean
+          description: 是否允许拉取与同步上游模型列表（D-124）
         backend_version:
           type: string
           maxLength: 64
@@ -24840,6 +25045,137 @@ components:
             确认这个连接的模型在后端只有一个上游账户，登记 Responses 的 continuation 绑定（第 195 项），见
             `ModelGatewayProvider.single_upstream_account`；省略时新建为 false、修改时不变。只能对 New API 与 Sub2API 的外部连接开启
             （否则 `INVALID_ARGUMENT`，`details.field=single_upstream_account`）。写入审计参数。
+    DetectModelGatewayProtocolsRequest:
+      type: object
+      description: 探测上游支持的协议（可选对已选模型逐个探测，D-124）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。
+      properties:
+        provider_id:
+          type: string
+          maxLength: 64
+          description: 可选：已保存的自有供应商 ID；省略 `api_key` 或对应地址时复用已保存配置
+        base_url:
+          type: string
+          maxLength: 512
+          description: 编辑器当前输入的主 Base URL；将按协议自动推导各协议探测地址
+        base_api:
+          type: string
+          enum: ["", chat, responses, anthropic]
+        chat_base_url:
+          type: string
+          maxLength: 512
+        responses_base_url:
+          type: string
+          maxLength: 512
+        anthropic_base_url:
+          type: string
+          maxLength: 512
+        models_url:
+          type: string
+          maxLength: 512
+        api_key:
+          type: string
+          maxLength: 4096
+          description: 可选：瞬态 API Key（仅用于本次探测，不落盘不记录，返回前清零）
+        auth_header:
+          type: string
+          enum: ["", x-api-key, bearer, both]
+        model:
+          type: string
+          maxLength: 256
+          description: 可选：用于探测的模型 ID；留空时优先从 `models` 或上游模型列表中挑选
+        models:
+          type: array
+          maxItems: 12
+          description: 可选：逐个探测的已选模型 ID 列表（最多 12 个）
+          items:
+            type: string
+            maxLength: 256
+        per_model:
+          type: boolean
+          description: 为 true 时按 `models` 逐模型输出各协议的兼容性矩阵
+    ProtocolProbeResult:
+      type: object
+      required: [protocol, base_url, ok]
+      properties:
+        protocol:
+          type: string
+          enum: [chat, responses, anthropic]
+        base_url:
+          type: string
+        suggested_base_url:
+          type: string
+          description: 探测成功时建议回填到表单的规范基址（可能自动补全 `/v1`）
+        ok:
+          type: boolean
+        status_code:
+          type: integer
+          format: int32
+        latency_ms:
+          type: integer
+          format: int64
+          description: "仅在 `ok: true` 时返回耗时（毫秒）"
+        error_class:
+          type: string
+          description: 失败时的脱敏错误分类（不回显上游错误正文）
+        model:
+          type: string
+          description: 实际用于本次探测的模型 ID
+    ModelProtocolProbeRow:
+      type: object
+      required: [model, results]
+      properties:
+        model:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProtocolProbeResult"
+    DetectModelGatewayProtocolsResponse:
+      type: object
+      required: [results, checked_at]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProtocolProbeResult"
+        model_matrix:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelProtocolProbeRow"
+        checked_at:
+          type: string
+          format: date-time
+    FetchModelGatewayUpstreamModelsRequest:
+      type: object
+      description: 保存前或按当前表单拉取上游模型目录的请求（D-124）。
+      properties:
+        provider_id:
+          type: string
+          maxLength: 64
+        base_url:
+          type: string
+          maxLength: 512
+        base_api:
+          type: string
+          enum: ["", chat, responses, anthropic]
+        chat_base_url:
+          type: string
+          maxLength: 512
+        responses_base_url:
+          type: string
+          maxLength: 512
+        anthropic_base_url:
+          type: string
+          maxLength: 512
+        models_url:
+          type: string
+          maxLength: 512
+        api_key:
+          type: string
+          maxLength: 4096
+        auth_header:
+          type: string
+          enum: ["", x-api-key, bearer, both]
     ModelGatewayAccount:
       type: object
       required: [id, provider_id, account_label, auth_kind, status, credential_last4, external_account_ref, limits, created_at, updated_at]
@@ -25065,6 +25401,9 @@ components:
       type: object
       required: [provider_id, backend_model, backend_route_ref, protocol, priority, weight]
       properties:
+        id:
+          type: string
+          description: 草稿成员行的稳定标识（`mrm_...`），供手动指定成员与内容路由规则稳定引用（D-124）
         provider_id:
           type: string
         plugin_key:
@@ -25085,10 +25424,22 @@ components:
           type: integer
           format: int32
           description: 1–100；`weighted` 策略的权重
+        enabled:
+          type: boolean
+          default: true
+          description: 该成员是否启用；停用后留在草稿中但发布时不参与路由（D-124）
+        reasoning_effort:
+          type: string
+          enum: ["", low, medium, high, xhigh, max]
+          description: 可选的成员级默认推理强度覆盖（D-124）
     ModelRouteMemberInput:
       type: object
       required: [provider_id, backend_model, protocol]
       properties:
+        id:
+          type: string
+          maxLength: 64
+          description: 可选：编辑已有成员时传入原成员 ID 以保持稳定引用（`manual_member_ref` / 规则 `target_member_ref` 不因排序失效）
         provider_id:
           type: string
         backend_model:
@@ -25106,10 +25457,17 @@ components:
           format: int32
           minimum: 1
           maximum: 100
-          description: 缺省为 1；`weighted` 策略按权重比例分配请求（成员下的每个账户都按成员权重计），`order` 策略下不使用
+          description: 缺省为 1；`weighted` 策略在成员级按权重平滑加权轮转分配请求（成员下多账户轮转共享该成员权重）
+        enabled:
+          type: boolean
+          description: 缺省为 true；为 false 时成员保留在草稿中但不进入发布快照
+        reasoning_effort:
+          type: string
+          enum: ["", low, medium, high, xhigh, max]
+          description: 可选的成员级默认推理强度覆盖
     ModelRouteContentRule:
       type: object
-      description: 规则意图路由条目（D-122）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
+      description: 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
       required: [name, target_member_index]
       properties:
         name:
@@ -25136,9 +25494,13 @@ components:
         target_member_index:
           type: integer
           minimum: 0
+        target_member_ref:
+          type: string
+          maxLength: 64
+          description: 可选的稳定成员 ID 引用（`mrm_...`）；存在时优先于 `target_member_index`，并在发布时编译为快照下标（D-124）
         reasoning_effort:
           type: string
-          enum: ["", none, low, medium, high, max]
+          enum: ["", none, low, medium, high, xhigh, max]
     ModelRouteDecisionModel:
       type: object
       description: 可选的决策模型配置（D-122）：限定本租户已授权给该项目的自有原生连接（排除外部后端），决策调用独立记账、不落盘回合判定。
@@ -25176,6 +25538,30 @@ components:
             $ref: "#/components/schemas/ModelRouteContentRule"
         decision_model:
           $ref: "#/components/schemas/ModelRouteDecisionModel"
+    ModelRouteStrategy:
+      type: string
+      enum: [order, weighted, rotate, least_used, fastest, cheapest, free_first, free_cheapest, small_context_first, drain, manual]
+      description: |
+        路由模式（D-124，与 Magpie 对齐）：
+        - `order`：按顺序依次尝试
+        - `weighted`：按成员权重平滑加权轮转
+        - `rotate`：轮询，每个新回合轮换到下一候选
+        - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+        - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
+        - `cheapest`：最便宜优先（按目录价格排序）
+        - `free_first`：免费优先（$0 目录条目优先）
+        - `free_cheapest`：免费优先，再按最便宜
+        - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
+        - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
+        - `manual`：手动指定（固定发往 `manual_member_ref` 对应成员及其账户，暂不评估规则）
+    ModelRouteAffinityMode:
+      type: string
+      enum: [auto, session, turn, off, strict]
+      description: 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+    ModelRouteSinkMode:
+      type: string
+      enum: [sink, keep]
+      description: 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
     ModelRouteGroup:
       type: object
       required: [id, name, model_slug, description, strategy, status, draft_version, members, allowed_project_ids, created_at, updated_at]
@@ -25190,9 +25576,26 @@ components:
         description:
           type: string
         strategy:
+          $ref: "#/components/schemas/ModelRouteStrategy"
+        affinity_mode:
+          $ref: "#/components/schemas/ModelRouteAffinityMode"
+        sink_mode:
+          $ref: "#/components/schemas/ModelRouteSinkMode"
+        first_token_timeout_sec:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 600
+          description: 流式请求非末尾候选等待首内容事件的超时秒数（0 表示始终等待，D-124）
+        patience_sec:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 240
+          description: 全部候选临时繁忙时首字节前静默重试的最长秒数（0 表示不重试，D-124）
+        manual_member_ref:
           type: string
-          enum: [order, weighted]
-          description: "`order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选"
+          description: "`manual` 模式下选中的成员 ID（`mrm_...`）"
         status:
           type: string
           enum: [draft, published, disabled]
@@ -25200,6 +25603,13 @@ components:
           type: integer
           format: int64
           description: 草稿版本，每次修改与发布时递增；修改与发布时作为 `expected_version`
+        published_draft_version:
+          type: integer
+          format: int64
+          description: 最近一次发布对应的草稿版本；未发布时省略
+        has_unpublished_changes:
+          type: boolean
+          description: 草稿是否包含尚未发布到线上版本的改动（D-124）
         members:
           type: array
           description: 草稿成员（按优先级排序）；请求路由只读取发布版本
@@ -25249,9 +25659,24 @@ components:
           type: string
           maxLength: 1000
         strategy:
+          $ref: "#/components/schemas/ModelRouteStrategy"
+        affinity_mode:
+          $ref: "#/components/schemas/ModelRouteAffinityMode"
+        sink_mode:
+          $ref: "#/components/schemas/ModelRouteSinkMode"
+        first_token_timeout_sec:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 600
+        patience_sec:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 240
+        manual_member_ref:
           type: string
-          enum: [order, weighted]
-          description: "`order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选"
+          maxLength: 64
         members:
           type: array
           maxItems: 20
@@ -25264,6 +25689,9 @@ components:
             type: string
         content_routing:
           $ref: "#/components/schemas/ModelRouteContentRouting"
+        publish:
+          type: boolean
+          description: 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124）
     UpdateModelRouteGroupRequest:
       type: object
       properties:
@@ -25278,9 +25706,24 @@ components:
           type: string
           maxLength: 1000
         strategy:
+          $ref: "#/components/schemas/ModelRouteStrategy"
+        affinity_mode:
+          $ref: "#/components/schemas/ModelRouteAffinityMode"
+        sink_mode:
+          $ref: "#/components/schemas/ModelRouteSinkMode"
+        first_token_timeout_sec:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 600
+        patience_sec:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 240
+        manual_member_ref:
           type: string
-          enum: [order, weighted]
-          description: "`order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选"
+          maxLength: 64
         status:
           type: string
           enum: [draft, published, disabled]
@@ -25300,6 +25743,9 @@ components:
           type: integer
           format: int64
           description: 提供时要求等于当前 `draft_version`
+        publish:
+          type: boolean
+          description: 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124）
     PublishModelRouteGroupRequest:
       type: object
       required: [expected_version]
@@ -25329,9 +25775,19 @@ components:
           type: integer
           format: int32
         strategy:
+          $ref: "#/components/schemas/ModelRouteStrategy"
+        affinity_mode:
+          $ref: "#/components/schemas/ModelRouteAffinityMode"
+        sink_mode:
+          $ref: "#/components/schemas/ModelRouteSinkMode"
+        first_token_timeout_sec:
+          type: integer
+          format: int32
+        patience_sec:
+          type: integer
+          format: int32
+        manual_member_ref:
           type: string
-          enum: [order, weighted]
-          description: "`order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选"
         members:
           type: array
           items:

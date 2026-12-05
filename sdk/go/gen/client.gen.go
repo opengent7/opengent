@@ -717,6 +717,54 @@ func (e CreateModelGatewayAccountRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for CreateModelGatewayProviderRequestAuthHeader.
+const (
+	CreateModelGatewayProviderRequestAuthHeaderBearer  CreateModelGatewayProviderRequestAuthHeader = "bearer"
+	CreateModelGatewayProviderRequestAuthHeaderBoth    CreateModelGatewayProviderRequestAuthHeader = "both"
+	CreateModelGatewayProviderRequestAuthHeaderEmpty   CreateModelGatewayProviderRequestAuthHeader = ""
+	CreateModelGatewayProviderRequestAuthHeaderXApiKey CreateModelGatewayProviderRequestAuthHeader = "x-api-key"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestAuthHeader enum.
+func (e CreateModelGatewayProviderRequestAuthHeader) Valid() bool {
+	switch e {
+	case CreateModelGatewayProviderRequestAuthHeaderBearer:
+		return true
+	case CreateModelGatewayProviderRequestAuthHeaderBoth:
+		return true
+	case CreateModelGatewayProviderRequestAuthHeaderEmpty:
+		return true
+	case CreateModelGatewayProviderRequestAuthHeaderXApiKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateModelGatewayProviderRequestBaseApi.
+const (
+	CreateModelGatewayProviderRequestBaseApiAnthropic CreateModelGatewayProviderRequestBaseApi = "anthropic"
+	CreateModelGatewayProviderRequestBaseApiChat      CreateModelGatewayProviderRequestBaseApi = "chat"
+	CreateModelGatewayProviderRequestBaseApiEmpty     CreateModelGatewayProviderRequestBaseApi = ""
+	CreateModelGatewayProviderRequestBaseApiResponses CreateModelGatewayProviderRequestBaseApi = "responses"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestBaseApi enum.
+func (e CreateModelGatewayProviderRequestBaseApi) Valid() bool {
+	switch e {
+	case CreateModelGatewayProviderRequestBaseApiAnthropic:
+		return true
+	case CreateModelGatewayProviderRequestBaseApiChat:
+		return true
+	case CreateModelGatewayProviderRequestBaseApiEmpty:
+		return true
+	case CreateModelGatewayProviderRequestBaseApiResponses:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateModelGatewayProviderRequestConversion.
 const (
 	CreateModelGatewayProviderRequestConversionBackend  CreateModelGatewayProviderRequestConversion = "backend"
@@ -909,24 +957,6 @@ func (e CreateModelProviderRequestType) Valid() bool {
 	case CreateModelProviderRequestTypeAnthropic:
 		return true
 	case CreateModelProviderRequestTypeOpenai:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for CreateModelRouteGroupRequestStrategy.
-const (
-	CreateModelRouteGroupRequestStrategyOrder    CreateModelRouteGroupRequestStrategy = "order"
-	CreateModelRouteGroupRequestStrategyWeighted CreateModelRouteGroupRequestStrategy = "weighted"
-)
-
-// Valid indicates whether the value is a known member of the CreateModelRouteGroupRequestStrategy enum.
-func (e CreateModelRouteGroupRequestStrategy) Valid() bool {
-	switch e {
-	case CreateModelRouteGroupRequestStrategyOrder:
-		return true
-	case CreateModelRouteGroupRequestStrategyWeighted:
 		return true
 	default:
 		return false
@@ -1524,6 +1554,54 @@ func (e DesktopReleasePlatform) Valid() bool {
 	}
 }
 
+// Defines values for DetectModelGatewayProtocolsRequestAuthHeader.
+const (
+	DetectModelGatewayProtocolsRequestAuthHeaderBearer  DetectModelGatewayProtocolsRequestAuthHeader = "bearer"
+	DetectModelGatewayProtocolsRequestAuthHeaderBoth    DetectModelGatewayProtocolsRequestAuthHeader = "both"
+	DetectModelGatewayProtocolsRequestAuthHeaderEmpty   DetectModelGatewayProtocolsRequestAuthHeader = ""
+	DetectModelGatewayProtocolsRequestAuthHeaderXApiKey DetectModelGatewayProtocolsRequestAuthHeader = "x-api-key"
+)
+
+// Valid indicates whether the value is a known member of the DetectModelGatewayProtocolsRequestAuthHeader enum.
+func (e DetectModelGatewayProtocolsRequestAuthHeader) Valid() bool {
+	switch e {
+	case DetectModelGatewayProtocolsRequestAuthHeaderBearer:
+		return true
+	case DetectModelGatewayProtocolsRequestAuthHeaderBoth:
+		return true
+	case DetectModelGatewayProtocolsRequestAuthHeaderEmpty:
+		return true
+	case DetectModelGatewayProtocolsRequestAuthHeaderXApiKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DetectModelGatewayProtocolsRequestBaseApi.
+const (
+	DetectModelGatewayProtocolsRequestBaseApiAnthropic DetectModelGatewayProtocolsRequestBaseApi = "anthropic"
+	DetectModelGatewayProtocolsRequestBaseApiChat      DetectModelGatewayProtocolsRequestBaseApi = "chat"
+	DetectModelGatewayProtocolsRequestBaseApiEmpty     DetectModelGatewayProtocolsRequestBaseApi = ""
+	DetectModelGatewayProtocolsRequestBaseApiResponses DetectModelGatewayProtocolsRequestBaseApi = "responses"
+)
+
+// Valid indicates whether the value is a known member of the DetectModelGatewayProtocolsRequestBaseApi enum.
+func (e DetectModelGatewayProtocolsRequestBaseApi) Valid() bool {
+	switch e {
+	case DetectModelGatewayProtocolsRequestBaseApiAnthropic:
+		return true
+	case DetectModelGatewayProtocolsRequestBaseApiChat:
+		return true
+	case DetectModelGatewayProtocolsRequestBaseApiEmpty:
+		return true
+	case DetectModelGatewayProtocolsRequestBaseApiResponses:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EffectiveLifecyclePolicySources.
 const (
 	EffectiveLifecyclePolicySourcesInstance      EffectiveLifecyclePolicySources = "instance"
@@ -1737,6 +1815,54 @@ func (e FetchAgentArtifactsRequestPlatforms) Valid() bool {
 	case FetchAgentArtifactsRequestPlatformsLinuxArm64:
 		return true
 	case FetchAgentArtifactsRequestPlatformsLinuxX64:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FetchModelGatewayUpstreamModelsRequestAuthHeader.
+const (
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderBearer  FetchModelGatewayUpstreamModelsRequestAuthHeader = "bearer"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderBoth    FetchModelGatewayUpstreamModelsRequestAuthHeader = "both"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderEmpty   FetchModelGatewayUpstreamModelsRequestAuthHeader = ""
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderXApiKey FetchModelGatewayUpstreamModelsRequestAuthHeader = "x-api-key"
+)
+
+// Valid indicates whether the value is a known member of the FetchModelGatewayUpstreamModelsRequestAuthHeader enum.
+func (e FetchModelGatewayUpstreamModelsRequestAuthHeader) Valid() bool {
+	switch e {
+	case FetchModelGatewayUpstreamModelsRequestAuthHeaderBearer:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestAuthHeaderBoth:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestAuthHeaderEmpty:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestAuthHeaderXApiKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FetchModelGatewayUpstreamModelsRequestBaseApi.
+const (
+	FetchModelGatewayUpstreamModelsRequestBaseApiAnthropic FetchModelGatewayUpstreamModelsRequestBaseApi = "anthropic"
+	FetchModelGatewayUpstreamModelsRequestBaseApiChat      FetchModelGatewayUpstreamModelsRequestBaseApi = "chat"
+	FetchModelGatewayUpstreamModelsRequestBaseApiEmpty     FetchModelGatewayUpstreamModelsRequestBaseApi = ""
+	FetchModelGatewayUpstreamModelsRequestBaseApiResponses FetchModelGatewayUpstreamModelsRequestBaseApi = "responses"
+)
+
+// Valid indicates whether the value is a known member of the FetchModelGatewayUpstreamModelsRequestBaseApi enum.
+func (e FetchModelGatewayUpstreamModelsRequestBaseApi) Valid() bool {
+	switch e {
+	case FetchModelGatewayUpstreamModelsRequestBaseApiAnthropic:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestBaseApiChat:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestBaseApiEmpty:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestBaseApiResponses:
 		return true
 	default:
 		return false
@@ -3831,6 +3957,54 @@ func (e ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus) Valid() bool 
 	}
 }
 
+// Defines values for ModelGatewayProviderAuthHeader.
+const (
+	ModelGatewayProviderAuthHeaderBearer  ModelGatewayProviderAuthHeader = "bearer"
+	ModelGatewayProviderAuthHeaderBoth    ModelGatewayProviderAuthHeader = "both"
+	ModelGatewayProviderAuthHeaderEmpty   ModelGatewayProviderAuthHeader = ""
+	ModelGatewayProviderAuthHeaderXApiKey ModelGatewayProviderAuthHeader = "x-api-key"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderAuthHeader enum.
+func (e ModelGatewayProviderAuthHeader) Valid() bool {
+	switch e {
+	case ModelGatewayProviderAuthHeaderBearer:
+		return true
+	case ModelGatewayProviderAuthHeaderBoth:
+		return true
+	case ModelGatewayProviderAuthHeaderEmpty:
+		return true
+	case ModelGatewayProviderAuthHeaderXApiKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderBaseApi.
+const (
+	ModelGatewayProviderBaseApiAnthropic ModelGatewayProviderBaseApi = "anthropic"
+	ModelGatewayProviderBaseApiChat      ModelGatewayProviderBaseApi = "chat"
+	ModelGatewayProviderBaseApiEmpty     ModelGatewayProviderBaseApi = ""
+	ModelGatewayProviderBaseApiResponses ModelGatewayProviderBaseApi = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderBaseApi enum.
+func (e ModelGatewayProviderBaseApi) Valid() bool {
+	switch e {
+	case ModelGatewayProviderBaseApiAnthropic:
+		return true
+	case ModelGatewayProviderBaseApiChat:
+		return true
+	case ModelGatewayProviderBaseApiEmpty:
+		return true
+	case ModelGatewayProviderBaseApiResponses:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayProviderConversion.
 const (
 	ModelGatewayProviderConversionBackend  ModelGatewayProviderConversion = "backend"
@@ -4584,6 +4758,33 @@ func (e ModelProviderType) Valid() bool {
 	}
 }
 
+// Defines values for ModelRouteAffinityMode.
+const (
+	ModelRouteAffinityModeAuto    ModelRouteAffinityMode = "auto"
+	ModelRouteAffinityModeOff     ModelRouteAffinityMode = "off"
+	ModelRouteAffinityModeSession ModelRouteAffinityMode = "session"
+	ModelRouteAffinityModeStrict  ModelRouteAffinityMode = "strict"
+	ModelRouteAffinityModeTurn    ModelRouteAffinityMode = "turn"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteAffinityMode enum.
+func (e ModelRouteAffinityMode) Valid() bool {
+	switch e {
+	case ModelRouteAffinityModeAuto:
+		return true
+	case ModelRouteAffinityModeOff:
+		return true
+	case ModelRouteAffinityModeSession:
+		return true
+	case ModelRouteAffinityModeStrict:
+		return true
+	case ModelRouteAffinityModeTurn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelRouteContentRuleReasoningEffort.
 const (
 	ModelRouteContentRuleReasoningEffortEmpty  ModelRouteContentRuleReasoningEffort = ""
@@ -4592,6 +4793,7 @@ const (
 	ModelRouteContentRuleReasoningEffortMax    ModelRouteContentRuleReasoningEffort = "max"
 	ModelRouteContentRuleReasoningEffortMedium ModelRouteContentRuleReasoningEffort = "medium"
 	ModelRouteContentRuleReasoningEffortNone   ModelRouteContentRuleReasoningEffort = "none"
+	ModelRouteContentRuleReasoningEffortXhigh  ModelRouteContentRuleReasoningEffort = "xhigh"
 )
 
 // Valid indicates whether the value is a known member of the ModelRouteContentRuleReasoningEffort enum.
@@ -4608,6 +4810,8 @@ func (e ModelRouteContentRuleReasoningEffort) Valid() bool {
 	case ModelRouteContentRuleReasoningEffortMedium:
 		return true
 	case ModelRouteContentRuleReasoningEffortNone:
+		return true
+	case ModelRouteContentRuleReasoningEffortXhigh:
 		return true
 	default:
 		return false
@@ -4656,24 +4860,6 @@ func (e ModelRouteGroupStatus) Valid() bool {
 	}
 }
 
-// Defines values for ModelRouteGroupStrategy.
-const (
-	ModelRouteGroupStrategyOrder    ModelRouteGroupStrategy = "order"
-	ModelRouteGroupStrategyWeighted ModelRouteGroupStrategy = "weighted"
-)
-
-// Valid indicates whether the value is a known member of the ModelRouteGroupStrategy enum.
-func (e ModelRouteGroupStrategy) Valid() bool {
-	switch e {
-	case ModelRouteGroupStrategyOrder:
-		return true
-	case ModelRouteGroupStrategyWeighted:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for ModelRouteMemberProtocol.
 const (
 	ModelRouteMemberProtocolAnthropic ModelRouteMemberProtocol = "anthropic"
@@ -4689,6 +4875,36 @@ func (e ModelRouteMemberProtocol) Valid() bool {
 	case ModelRouteMemberProtocolChat:
 		return true
 	case ModelRouteMemberProtocolResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteMemberReasoningEffort.
+const (
+	ModelRouteMemberReasoningEffortEmpty  ModelRouteMemberReasoningEffort = ""
+	ModelRouteMemberReasoningEffortHigh   ModelRouteMemberReasoningEffort = "high"
+	ModelRouteMemberReasoningEffortLow    ModelRouteMemberReasoningEffort = "low"
+	ModelRouteMemberReasoningEffortMax    ModelRouteMemberReasoningEffort = "max"
+	ModelRouteMemberReasoningEffortMedium ModelRouteMemberReasoningEffort = "medium"
+	ModelRouteMemberReasoningEffortXhigh  ModelRouteMemberReasoningEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteMemberReasoningEffort enum.
+func (e ModelRouteMemberReasoningEffort) Valid() bool {
+	switch e {
+	case ModelRouteMemberReasoningEffortEmpty:
+		return true
+	case ModelRouteMemberReasoningEffortHigh:
+		return true
+	case ModelRouteMemberReasoningEffortLow:
+		return true
+	case ModelRouteMemberReasoningEffortMax:
+		return true
+	case ModelRouteMemberReasoningEffortMedium:
+		return true
+	case ModelRouteMemberReasoningEffortXhigh:
 		return true
 	default:
 		return false
@@ -4716,18 +4932,93 @@ func (e ModelRouteMemberInputProtocol) Valid() bool {
 	}
 }
 
-// Defines values for ModelRouteRevisionStrategy.
+// Defines values for ModelRouteMemberInputReasoningEffort.
 const (
-	ModelRouteRevisionStrategyOrder    ModelRouteRevisionStrategy = "order"
-	ModelRouteRevisionStrategyWeighted ModelRouteRevisionStrategy = "weighted"
+	ModelRouteMemberInputReasoningEffortEmpty  ModelRouteMemberInputReasoningEffort = ""
+	ModelRouteMemberInputReasoningEffortHigh   ModelRouteMemberInputReasoningEffort = "high"
+	ModelRouteMemberInputReasoningEffortLow    ModelRouteMemberInputReasoningEffort = "low"
+	ModelRouteMemberInputReasoningEffortMax    ModelRouteMemberInputReasoningEffort = "max"
+	ModelRouteMemberInputReasoningEffortMedium ModelRouteMemberInputReasoningEffort = "medium"
+	ModelRouteMemberInputReasoningEffortXhigh  ModelRouteMemberInputReasoningEffort = "xhigh"
 )
 
-// Valid indicates whether the value is a known member of the ModelRouteRevisionStrategy enum.
-func (e ModelRouteRevisionStrategy) Valid() bool {
+// Valid indicates whether the value is a known member of the ModelRouteMemberInputReasoningEffort enum.
+func (e ModelRouteMemberInputReasoningEffort) Valid() bool {
 	switch e {
-	case ModelRouteRevisionStrategyOrder:
+	case ModelRouteMemberInputReasoningEffortEmpty:
 		return true
-	case ModelRouteRevisionStrategyWeighted:
+	case ModelRouteMemberInputReasoningEffortHigh:
+		return true
+	case ModelRouteMemberInputReasoningEffortLow:
+		return true
+	case ModelRouteMemberInputReasoningEffortMax:
+		return true
+	case ModelRouteMemberInputReasoningEffortMedium:
+		return true
+	case ModelRouteMemberInputReasoningEffortXhigh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteSinkMode.
+const (
+	Keep ModelRouteSinkMode = "keep"
+	Sink ModelRouteSinkMode = "sink"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteSinkMode enum.
+func (e ModelRouteSinkMode) Valid() bool {
+	switch e {
+	case Keep:
+		return true
+	case Sink:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteStrategy.
+const (
+	ModelRouteStrategyCheapest          ModelRouteStrategy = "cheapest"
+	ModelRouteStrategyDrain             ModelRouteStrategy = "drain"
+	ModelRouteStrategyFastest           ModelRouteStrategy = "fastest"
+	ModelRouteStrategyFreeCheapest      ModelRouteStrategy = "free_cheapest"
+	ModelRouteStrategyFreeFirst         ModelRouteStrategy = "free_first"
+	ModelRouteStrategyLeastUsed         ModelRouteStrategy = "least_used"
+	ModelRouteStrategyManual            ModelRouteStrategy = "manual"
+	ModelRouteStrategyOrder             ModelRouteStrategy = "order"
+	ModelRouteStrategyRotate            ModelRouteStrategy = "rotate"
+	ModelRouteStrategySmallContextFirst ModelRouteStrategy = "small_context_first"
+	ModelRouteStrategyWeighted          ModelRouteStrategy = "weighted"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteStrategy enum.
+func (e ModelRouteStrategy) Valid() bool {
+	switch e {
+	case ModelRouteStrategyCheapest:
+		return true
+	case ModelRouteStrategyDrain:
+		return true
+	case ModelRouteStrategyFastest:
+		return true
+	case ModelRouteStrategyFreeCheapest:
+		return true
+	case ModelRouteStrategyFreeFirst:
+		return true
+	case ModelRouteStrategyLeastUsed:
+		return true
+	case ModelRouteStrategyManual:
+		return true
+	case ModelRouteStrategyOrder:
+		return true
+	case ModelRouteStrategyRotate:
+		return true
+	case ModelRouteStrategySmallContextFirst:
+		return true
+	case ModelRouteStrategyWeighted:
 		return true
 	default:
 		return false
@@ -5364,6 +5655,27 @@ func (e ProjectUpdateModelKeyIssuers) Valid() bool {
 	case ProjectUpdateModelKeyIssuersInherit:
 		return true
 	case ProjectUpdateModelKeyIssuersProjectAdmins:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProtocolProbeResultProtocol.
+const (
+	ProtocolProbeResultProtocolAnthropic ProtocolProbeResultProtocol = "anthropic"
+	ProtocolProbeResultProtocolChat      ProtocolProbeResultProtocol = "chat"
+	ProtocolProbeResultProtocolResponses ProtocolProbeResultProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ProtocolProbeResultProtocol enum.
+func (e ProtocolProbeResultProtocol) Valid() bool {
+	switch e {
+	case ProtocolProbeResultProtocolAnthropic:
+		return true
+	case ProtocolProbeResultProtocolChat:
+		return true
+	case ProtocolProbeResultProtocolResponses:
 		return true
 	default:
 		return false
@@ -7599,6 +7911,54 @@ func (e UpdateModelGatewayAccountRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelGatewayProviderRequestAuthHeader.
+const (
+	UpdateModelGatewayProviderRequestAuthHeaderBearer  UpdateModelGatewayProviderRequestAuthHeader = "bearer"
+	UpdateModelGatewayProviderRequestAuthHeaderBoth    UpdateModelGatewayProviderRequestAuthHeader = "both"
+	UpdateModelGatewayProviderRequestAuthHeaderEmpty   UpdateModelGatewayProviderRequestAuthHeader = ""
+	UpdateModelGatewayProviderRequestAuthHeaderXApiKey UpdateModelGatewayProviderRequestAuthHeader = "x-api-key"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestAuthHeader enum.
+func (e UpdateModelGatewayProviderRequestAuthHeader) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestAuthHeaderBearer:
+		return true
+	case UpdateModelGatewayProviderRequestAuthHeaderBoth:
+		return true
+	case UpdateModelGatewayProviderRequestAuthHeaderEmpty:
+		return true
+	case UpdateModelGatewayProviderRequestAuthHeaderXApiKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateModelGatewayProviderRequestBaseApi.
+const (
+	UpdateModelGatewayProviderRequestBaseApiAnthropic UpdateModelGatewayProviderRequestBaseApi = "anthropic"
+	UpdateModelGatewayProviderRequestBaseApiChat      UpdateModelGatewayProviderRequestBaseApi = "chat"
+	UpdateModelGatewayProviderRequestBaseApiEmpty     UpdateModelGatewayProviderRequestBaseApi = ""
+	UpdateModelGatewayProviderRequestBaseApiResponses UpdateModelGatewayProviderRequestBaseApi = "responses"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestBaseApi enum.
+func (e UpdateModelGatewayProviderRequestBaseApi) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestBaseApiAnthropic:
+		return true
+	case UpdateModelGatewayProviderRequestBaseApiChat:
+		return true
+	case UpdateModelGatewayProviderRequestBaseApiEmpty:
+		return true
+	case UpdateModelGatewayProviderRequestBaseApiResponses:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelGatewayProviderRequestConversion.
 const (
 	UpdateModelGatewayProviderRequestConversionBackend  UpdateModelGatewayProviderRequestConversion = "backend"
@@ -7746,24 +8106,6 @@ func (e UpdateModelRouteGroupRequestStatus) Valid() bool {
 	case UpdateModelRouteGroupRequestStatusDraft:
 		return true
 	case UpdateModelRouteGroupRequestStatusPublished:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for UpdateModelRouteGroupRequestStrategy.
-const (
-	UpdateModelRouteGroupRequestStrategyOrder    UpdateModelRouteGroupRequestStrategy = "order"
-	UpdateModelRouteGroupRequestStrategyWeighted UpdateModelRouteGroupRequestStrategy = "weighted"
-)
-
-// Valid indicates whether the value is a known member of the UpdateModelRouteGroupRequestStrategy enum.
-func (e UpdateModelRouteGroupRequestStrategy) Valid() bool {
-	switch e {
-	case UpdateModelRouteGroupRequestStrategyOrder:
-		return true
-	case UpdateModelRouteGroupRequestStrategyWeighted:
 		return true
 	default:
 		return false
@@ -9608,11 +9950,25 @@ type CreateModelGatewayAccountRequestStatus string
 
 // CreateModelGatewayProviderRequest defines model for CreateModelGatewayProviderRequest.
 type CreateModelGatewayProviderRequest struct {
-	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+	// Accounts 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124）
+	Accounts          *[]CreateModelGatewayAccountRequest `json:"accounts,omitempty"`
+	AllowedProjectIds *[]string                           `json:"allowed_project_ids,omitempty"`
+
+	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（D-124）
+	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
+
+	// AuthHeader 自有类型的认证头模式（D-124）
+	AuthHeader *CreateModelGatewayProviderRequestAuthHeader `json:"auth_header,omitempty"`
 
 	// AutoDisableMissing 同步时自动停用上游已没有的模型对应的目录条目
 	AutoDisableMissing *bool   `json:"auto_disable_missing,omitempty"`
 	BackendVersion     *string `json:"backend_version,omitempty"`
+
+	// BaseApi 自有类型主协议页签（D-124）
+	BaseApi *CreateModelGatewayProviderRequestBaseApi `json:"base_api,omitempty"`
+
+	// ChatBaseUrl 自有类型的 OpenAI Chat 独立基址（D-124）
+	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
 	// Conversion 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent 执行），自有内核只能为 `opengent`
 	Conversion *CreateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
@@ -9627,6 +9983,9 @@ type CreateModelGatewayProviderRequest struct {
 	// EffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
 	EffortRounding   *CreateModelGatewayProviderRequestEffortRounding `json:"effort_rounding,omitempty"`
 	ExternalScopeRef *string                                          `json:"external_scope_ref,omitempty"`
+
+	// FetchModels 是否允许拉取上游模型列表（默认 true，D-124）
+	FetchModels *bool `json:"fetch_models,omitempty"`
 
 	// InferenceApiKey 外部连接必填；只写不读
 	InferenceApiKey *string `json:"inference_api_key,omitempty"`
@@ -9649,7 +10008,13 @@ type CreateModelGatewayProviderRequest struct {
 
 	// ModelSync 是否定期同步上游模型列表
 	ModelSync *CreateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
-	Name      string                                      `json:"name"`
+
+	// Models 可选：在创建自有供应商的同一事务中同时登记初始模型目录条目（最多 500 个，仅用于自有类型，D-124）
+	Models *[]CreateModelCatalogEntryRequest `json:"models,omitempty"`
+
+	// ModelsUrl 可选的自定义上游模型列表地址（D-124）
+	ModelsUrl *string `json:"models_url,omitempty"`
+	Name      string  `json:"name"`
 
 	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	NotifyEmail *bool                                      `json:"notify_email,omitempty"`
@@ -9661,6 +10026,9 @@ type CreateModelGatewayProviderRequest struct {
 	// ReconcileScope 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
 	ReconcileScope *CreateModelGatewayProviderRequestReconcileScope `json:"reconcile_scope,omitempty"`
 
+	// ResponsesBaseUrl 自有类型的 OpenAI Responses 独立基址（D-124）
+	ResponsesBaseUrl *string `json:"responses_base_url,omitempty"`
+
 	// RotationDeleteOriginalKey 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变
 	RotationDeleteOriginalKey *bool `json:"rotation_delete_original_key,omitempty"`
 
@@ -9671,9 +10039,15 @@ type CreateModelGatewayProviderRequest struct {
 	Status                *CreateModelGatewayProviderRequestStatus `json:"status,omitempty"`
 	UpstreamBaseUrl       *string                                  `json:"upstream_base_url,omitempty"`
 
-	// UpstreamProvider 自有类型必填
+	// UpstreamProvider 自有类型上游分类；提供按协议独立基址（`chat_base_url` / `responses_base_url` / `anthropic_base_url`）时可省略，由服务端自动推断
 	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
+
+// CreateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124）
+type CreateModelGatewayProviderRequestAuthHeader string
+
+// CreateModelGatewayProviderRequestBaseApi 自有类型主协议页签（D-124）
+type CreateModelGatewayProviderRequestBaseApi string
 
 // CreateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent 执行），自有内核只能为 `opengent`
 type CreateModelGatewayProviderRequestConversion string
@@ -9702,7 +10076,7 @@ type CreateModelGatewayProviderRequestReconcileScope string
 // CreateModelGatewayProviderRequestStatus defines model for CreateModelGatewayProviderRequest.Status.
 type CreateModelGatewayProviderRequestStatus string
 
-// CreateModelGatewayProviderRequestUpstreamProvider 自有类型必填
+// CreateModelGatewayProviderRequestUpstreamProvider 自有类型上游分类；提供按协议独立基址（`chat_base_url` / `responses_base_url` / `anthropic_base_url`）时可省略，由服务端自动推断
 type CreateModelGatewayProviderRequestUpstreamProvider string
 
 // CreateModelProviderRequest `api_key` 与 `secret_id` 二选一：提供 `api_key` 时自动创建租户级 `api_key` 密钥并引用它
@@ -9731,21 +10105,40 @@ type CreateModelProviderRequestType string
 
 // CreateModelRouteGroupRequest defines model for CreateModelRouteGroupRequest.
 type CreateModelRouteGroupRequest struct {
-	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+	// AffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+	AffinityMode      *ModelRouteAffinityMode `json:"affinity_mode,omitempty"`
+	AllowedProjectIds *[]string               `json:"allowed_project_ids,omitempty"`
 
 	// ContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
-	ContentRouting *ModelRouteContentRouting `json:"content_routing,omitempty"`
-	Description    *string                   `json:"description,omitempty"`
-	Members        *[]ModelRouteMemberInput  `json:"members,omitempty"`
-	ModelSlug      string                    `json:"model_slug"`
-	Name           string                    `json:"name"`
+	ContentRouting       *ModelRouteContentRouting `json:"content_routing,omitempty"`
+	Description          *string                   `json:"description,omitempty"`
+	FirstTokenTimeoutSec *int32                    `json:"first_token_timeout_sec,omitempty"`
+	ManualMemberRef      *string                   `json:"manual_member_ref,omitempty"`
+	Members              *[]ModelRouteMemberInput  `json:"members,omitempty"`
+	ModelSlug            string                    `json:"model_slug"`
+	Name                 string                    `json:"name"`
+	PatienceSec          *int32                    `json:"patience_sec,omitempty"`
 
-	// Strategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-	Strategy *CreateModelRouteGroupRequestStrategy `json:"strategy,omitempty"`
+	// Publish 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124）
+	Publish *bool `json:"publish,omitempty"`
+
+	// SinkMode 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+	SinkMode *ModelRouteSinkMode `json:"sink_mode,omitempty"`
+
+	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// - `order`：按顺序依次尝试
+	// - `weighted`：按成员权重平滑加权轮转
+	// - `rotate`：轮询，每个新回合轮换到下一候选
+	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
+	// - `cheapest`：最便宜优先（按目录价格排序）
+	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_cheapest`：免费优先，再按最便宜
+	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
+	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
+	// - `manual`：手动指定（固定发往 `manual_member_ref` 对应成员及其账户，暂不评估规则）
+	Strategy *ModelRouteStrategy `json:"strategy,omitempty"`
 }
-
-// CreateModelRouteGroupRequestStrategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-type CreateModelRouteGroupRequestStrategy string
 
 // CreateModelVirtualKeyRequest defines model for CreateModelVirtualKeyRequest.
 type CreateModelVirtualKeyRequest struct {
@@ -10397,6 +10790,47 @@ type DesktopReleaseList struct {
 	NextPageToken *string          `json:"next_page_token,omitempty"`
 }
 
+// DetectModelGatewayProtocolsRequest 探测上游支持的协议（可选对已选模型逐个探测，D-124）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。
+type DetectModelGatewayProtocolsRequest struct {
+	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
+
+	// ApiKey 可选：瞬态 API Key（仅用于本次探测，不落盘不记录，返回前清零）
+	ApiKey     *string                                       `json:"api_key,omitempty"`
+	AuthHeader *DetectModelGatewayProtocolsRequestAuthHeader `json:"auth_header,omitempty"`
+	BaseApi    *DetectModelGatewayProtocolsRequestBaseApi    `json:"base_api,omitempty"`
+
+	// BaseUrl 编辑器当前输入的主 Base URL；将按协议自动推导各协议探测地址
+	BaseUrl     *string `json:"base_url,omitempty"`
+	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
+
+	// Model 可选：用于探测的模型 ID；留空时优先从 `models` 或上游模型列表中挑选
+	Model *string `json:"model,omitempty"`
+
+	// Models 可选：逐个探测的已选模型 ID 列表（最多 12 个）
+	Models    *[]string `json:"models,omitempty"`
+	ModelsUrl *string   `json:"models_url,omitempty"`
+
+	// PerModel 为 true 时按 `models` 逐模型输出各协议的兼容性矩阵
+	PerModel *bool `json:"per_model,omitempty"`
+
+	// ProviderId 可选：已保存的自有供应商 ID；省略 `api_key` 或对应地址时复用已保存配置
+	ProviderId       *string `json:"provider_id,omitempty"`
+	ResponsesBaseUrl *string `json:"responses_base_url,omitempty"`
+}
+
+// DetectModelGatewayProtocolsRequestAuthHeader defines model for DetectModelGatewayProtocolsRequest.AuthHeader.
+type DetectModelGatewayProtocolsRequestAuthHeader string
+
+// DetectModelGatewayProtocolsRequestBaseApi defines model for DetectModelGatewayProtocolsRequest.BaseApi.
+type DetectModelGatewayProtocolsRequestBaseApi string
+
+// DetectModelGatewayProtocolsResponse defines model for DetectModelGatewayProtocolsResponse.
+type DetectModelGatewayProtocolsResponse struct {
+	CheckedAt   time.Time                `json:"checked_at"`
+	ModelMatrix *[]ModelProtocolProbeRow `json:"model_matrix,omitempty"`
+	Results     []ProtocolProbeResult    `json:"results"`
+}
+
 // EffectiveLifecyclePolicy defines model for EffectiveLifecyclePolicy.
 type EffectiveLifecyclePolicy struct {
 	// HibernateAt 按 instance_id 查询且实例运行中、会自动休眠时，按最近活跃时间与存活时间预计的休眠时间；实例内仍有回合、终端命令等活跃时会推迟
@@ -10676,6 +11110,25 @@ type FetchAgentArtifactsRequest struct {
 
 // FetchAgentArtifactsRequestPlatforms defines model for FetchAgentArtifactsRequest.Platforms.
 type FetchAgentArtifactsRequestPlatforms string
+
+// FetchModelGatewayUpstreamModelsRequest 保存前或按当前表单拉取上游模型目录的请求（D-124）。
+type FetchModelGatewayUpstreamModelsRequest struct {
+	AnthropicBaseUrl *string                                           `json:"anthropic_base_url,omitempty"`
+	ApiKey           *string                                           `json:"api_key,omitempty"`
+	AuthHeader       *FetchModelGatewayUpstreamModelsRequestAuthHeader `json:"auth_header,omitempty"`
+	BaseApi          *FetchModelGatewayUpstreamModelsRequestBaseApi    `json:"base_api,omitempty"`
+	BaseUrl          *string                                           `json:"base_url,omitempty"`
+	ChatBaseUrl      *string                                           `json:"chat_base_url,omitempty"`
+	ModelsUrl        *string                                           `json:"models_url,omitempty"`
+	ProviderId       *string                                           `json:"provider_id,omitempty"`
+	ResponsesBaseUrl *string                                           `json:"responses_base_url,omitempty"`
+}
+
+// FetchModelGatewayUpstreamModelsRequestAuthHeader defines model for FetchModelGatewayUpstreamModelsRequest.AuthHeader.
+type FetchModelGatewayUpstreamModelsRequestAuthHeader string
+
+// FetchModelGatewayUpstreamModelsRequestBaseApi defines model for FetchModelGatewayUpstreamModelsRequest.BaseApi.
+type FetchModelGatewayUpstreamModelsRequestBaseApi string
 
 // GatewayTicket defines model for GatewayTicket.
 type GatewayTicket struct {
@@ -12628,11 +13081,23 @@ type ModelGatewayProvider struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
 	AllowedProjectIds []string `json:"allowed_project_ids"`
 
+	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124）
+	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
+
+	// AuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+	AuthHeader *ModelGatewayProviderAuthHeader `json:"auth_header,omitempty"`
+
 	// AutoDisableMissing 同步时把上游已没有的模型对应的目录条目自动停用（上游重新出现时不自动启用）
 	AutoDisableMissing bool `json:"auto_disable_missing"`
 
 	// BackendVersion 外部后端版本
 	BackendVersion string `json:"backend_version"`
+
+	// BaseApi 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
+	BaseApi *ModelGatewayProviderBaseApi `json:"base_api,omitempty"`
+
+	// ChatBaseUrl 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124）
+	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
 	// Conversion 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
 	Conversion ModelGatewayProviderConversion `json:"conversion"`
@@ -12654,7 +13119,10 @@ type ModelGatewayProvider struct {
 
 	// ExternalScopeRef 外部平台的隔离范围引用（例如专用分组）；管理级别为 `self` 时是管理凭据所属的后端用户（New API 用户 ID 或用户名），级别探测与它比对
 	ExternalScopeRef string `json:"external_scope_ref"`
-	Id               string `json:"id"`
+
+	// FetchModels 是否允许拉取与定期同步上游模型列表（D-124；为 false 时跳过手动/定时模型同步）
+	FetchModels *bool  `json:"fetch_models,omitempty"`
+	Id          string `json:"id"`
 
 	// InferenceBaseUrl 外部连接的推理地址
 	InferenceBaseUrl string `json:"inference_base_url"`
@@ -12693,7 +13161,10 @@ type ModelGatewayProvider struct {
 
 	// ModelSync 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6 小时）；同步不新增目录条目
 	ModelSync ModelGatewayProviderModelSync `json:"model_sync"`
-	Name      string                        `json:"name"`
+
+	// ModelsUrl 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124）
+	ModelsUrl *string `json:"models_url,omitempty"`
+	Name      string  `json:"name"`
 
 	// NotifyEmail 自动停用时另给租户管理员发邮件（默认否；站内通知始终发送）
 	NotifyEmail bool `json:"notify_email"`
@@ -12715,6 +13186,9 @@ type ModelGatewayProvider struct {
 	// 后端缺失（报告注明 `rotated_tokens_missing`）。总是返回。
 	ReconcileScope *ModelGatewayProviderReconcileScope `json:"reconcile_scope,omitempty"`
 
+	// ResponsesBaseUrl 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124）
+	ResponsesBaseUrl *string `json:"responses_base_url,omitempty"`
+
 	// RotationDeleteOriginalKey 第一次托管轮换后删除管理员原有的推理 Key（第 182 项，默认 `true`）。`false` 时原 Key 留在后端照常可用（操作带警告
 	// `original_key_kept`），之后的轮换与删除连接都只删除 OpenGent 新建的 Key。总是返回。
 	RotationDeleteOriginalKey *bool `json:"rotation_delete_original_key,omitempty"`
@@ -12735,6 +13209,12 @@ type ModelGatewayProvider struct {
 	// UpstreamProvider 自有类型的上游供应商；外部连接为空
 	UpstreamProvider ModelGatewayProviderUpstreamProvider `json:"upstream_provider"`
 }
+
+// ModelGatewayProviderAuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+type ModelGatewayProviderAuthHeader string
+
+// ModelGatewayProviderBaseApi 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
+type ModelGatewayProviderBaseApi string
 
 // ModelGatewayProviderConversion 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
 type ModelGatewayProviderConversion string
@@ -13254,6 +13734,12 @@ type ModelPrice struct {
 // ModelPriceCurrency 估算费用统一使用美元；省略时为 `USD`
 type ModelPriceCurrency string
 
+// ModelProtocolProbeRow defines model for ModelProtocolProbeRow.
+type ModelProtocolProbeRow struct {
+	Model   string                `json:"model"`
+	Results []ProtocolProbeResult `json:"results"`
+}
+
 // ModelProvider defines model for ModelProvider.
 type ModelProvider struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
@@ -13318,6 +13804,9 @@ type ModelProviderSettingsUpdate struct {
 	AutoTest bool `json:"auto_test"`
 }
 
+// ModelRouteAffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+type ModelRouteAffinityMode string
+
 // ModelRouteContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
 type ModelRouteContentRouting struct {
 	// DecisionModel 可选的决策模型配置（D-122）：限定本租户已授权给该项目的自有原生连接（排除外部后端），决策调用独立记账、不落盘回合判定。
@@ -13325,7 +13814,7 @@ type ModelRouteContentRouting struct {
 	Rules         *[]ModelRouteContentRule `json:"rules,omitempty"`
 }
 
-// ModelRouteContentRule 规则意图路由条目（D-122）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
+// ModelRouteContentRule 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
 type ModelRouteContentRule struct {
 	HasImages         *bool                                 `json:"has_images,omitempty"`
 	HasTools          *bool                                 `json:"has_tools,omitempty"`
@@ -13335,6 +13824,9 @@ type ModelRouteContentRule struct {
 	Name              string                                `json:"name"`
 	ReasoningEffort   *ModelRouteContentRuleReasoningEffort `json:"reasoning_effort,omitempty"`
 	TargetMemberIndex int                                   `json:"target_member_index"`
+
+	// TargetMemberRef 可选的稳定成员 ID 引用（`mrm_...`）；存在时优先于 `target_member_index`，并在发布时编译为快照下标（D-124）
+	TargetMemberRef *string `json:"target_member_ref,omitempty"`
 }
 
 // ModelRouteContentRuleReasoningEffort defines model for ModelRouteContentRule.ReasoningEffort.
@@ -13358,6 +13850,9 @@ type ModelRouteDecisionModelProtocol string
 
 // ModelRouteGroup defines model for ModelRouteGroup.
 type ModelRouteGroup struct {
+	// AffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+	AffinityMode *ModelRouteAffinityMode `json:"affinity_mode,omitempty"`
+
 	// AllowedProjectIds 可用的项目；空表示全部项目
 	AllowedProjectIds []string `json:"allowed_project_ids"`
 
@@ -13367,31 +13862,57 @@ type ModelRouteGroup struct {
 	Description    string                    `json:"description"`
 
 	// DraftVersion 草稿版本，每次修改与发布时递增；修改与发布时作为 `expected_version`
-	DraftVersion int64  `json:"draft_version"`
-	Id           string `json:"id"`
+	DraftVersion int64 `json:"draft_version"`
+
+	// FirstTokenTimeoutSec 流式请求非末尾候选等待首内容事件的超时秒数（0 表示始终等待，D-124）
+	FirstTokenTimeoutSec *int32 `json:"first_token_timeout_sec,omitempty"`
+
+	// HasUnpublishedChanges 草稿是否包含尚未发布到线上版本的改动（D-124）
+	HasUnpublishedChanges *bool  `json:"has_unpublished_changes,omitempty"`
+	Id                    string `json:"id"`
+
+	// ManualMemberRef `manual` 模式下选中的成员 ID（`mrm_...`）
+	ManualMemberRef *string `json:"manual_member_ref,omitempty"`
 
 	// Members 草稿成员（按优先级排序）；请求路由只读取发布版本
 	Members []ModelRouteMember `json:"members"`
 
 	// ModelSlug 对外模型名，在租户内唯一
-	ModelSlug   string     `json:"model_slug"`
-	Name        string     `json:"name"`
+	ModelSlug string `json:"model_slug"`
+	Name      string `json:"name"`
+
+	// PatienceSec 全部候选临时繁忙时首字节前静默重试的最长秒数（0 表示不重试，D-124）
+	PatienceSec *int32     `json:"patience_sec,omitempty"`
 	PublishedAt *time.Time `json:"published_at,omitempty"`
 
-	// PublishedRevisionId 当前发布版本；从未发布时省略
-	PublishedRevisionId *string               `json:"published_revision_id,omitempty"`
-	Status              ModelRouteGroupStatus `json:"status"`
+	// PublishedDraftVersion 最近一次发布对应的草稿版本；未发布时省略
+	PublishedDraftVersion *int64 `json:"published_draft_version,omitempty"`
 
-	// Strategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-	Strategy  ModelRouteGroupStrategy `json:"strategy"`
-	UpdatedAt time.Time               `json:"updated_at"`
+	// PublishedRevisionId 当前发布版本；从未发布时省略
+	PublishedRevisionId *string `json:"published_revision_id,omitempty"`
+
+	// SinkMode 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+	SinkMode *ModelRouteSinkMode   `json:"sink_mode,omitempty"`
+	Status   ModelRouteGroupStatus `json:"status"`
+
+	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// - `order`：按顺序依次尝试
+	// - `weighted`：按成员权重平滑加权轮转
+	// - `rotate`：轮询，每个新回合轮换到下一候选
+	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
+	// - `cheapest`：最便宜优先（按目录价格排序）
+	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_cheapest`：免费优先，再按最便宜
+	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
+	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
+	// - `manual`：手动指定（固定发往 `manual_member_ref` 对应成员及其账户，暂不评估规则）
+	Strategy  ModelRouteStrategy `json:"strategy"`
+	UpdatedAt time.Time          `json:"updated_at"`
 }
 
 // ModelRouteGroupStatus defines model for ModelRouteGroup.Status.
 type ModelRouteGroupStatus string
-
-// ModelRouteGroupStrategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-type ModelRouteGroupStrategy string
 
 // ModelRouteGroupList defines model for ModelRouteGroupList.
 type ModelRouteGroupList struct {
@@ -13404,6 +13925,12 @@ type ModelRouteMember struct {
 	BackendModel    string `json:"backend_model"`
 	BackendRouteRef string `json:"backend_route_ref"`
 
+	// Enabled 该成员是否启用；停用后留在草稿中但发布时不参与路由（D-124）
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Id 草稿成员行的稳定标识（`mrm_...`），供手动指定成员与内容路由规则稳定引用（D-124）
+	Id *string `json:"id,omitempty"`
+
 	// PluginKey 发布版本中记录的插件；草稿成员省略
 	PluginKey *string `json:"plugin_key,omitempty"`
 
@@ -13412,6 +13939,9 @@ type ModelRouteMember struct {
 	Protocol   ModelRouteMemberProtocol `json:"protocol"`
 	ProviderId string                   `json:"provider_id"`
 
+	// ReasoningEffort 可选的成员级默认推理强度覆盖（D-124）
+	ReasoningEffort *ModelRouteMemberReasoningEffort `json:"reasoning_effort,omitempty"`
+
 	// Weight 1–100；`weighted` 策略的权重
 	Weight int32 `json:"weight"`
 }
@@ -13419,19 +13949,34 @@ type ModelRouteMember struct {
 // ModelRouteMemberProtocol defines model for ModelRouteMember.Protocol.
 type ModelRouteMemberProtocol string
 
+// ModelRouteMemberReasoningEffort 可选的成员级默认推理强度覆盖（D-124）
+type ModelRouteMemberReasoningEffort string
+
 // ModelRouteMemberInput defines model for ModelRouteMemberInput.
 type ModelRouteMemberInput struct {
-	BackendModel    string                        `json:"backend_model"`
-	BackendRouteRef *string                       `json:"backend_route_ref,omitempty"`
-	Protocol        ModelRouteMemberInputProtocol `json:"protocol"`
-	ProviderId      string                        `json:"provider_id"`
+	BackendModel    string  `json:"backend_model"`
+	BackendRouteRef *string `json:"backend_route_ref,omitempty"`
 
-	// Weight 缺省为 1；`weighted` 策略按权重比例分配请求（成员下的每个账户都按成员权重计），`order` 策略下不使用
+	// Enabled 缺省为 true；为 false 时成员保留在草稿中但不进入发布快照
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Id 可选：编辑已有成员时传入原成员 ID 以保持稳定引用（`manual_member_ref` / 规则 `target_member_ref` 不因排序失效）
+	Id         *string                       `json:"id,omitempty"`
+	Protocol   ModelRouteMemberInputProtocol `json:"protocol"`
+	ProviderId string                        `json:"provider_id"`
+
+	// ReasoningEffort 可选的成员级默认推理强度覆盖
+	ReasoningEffort *ModelRouteMemberInputReasoningEffort `json:"reasoning_effort,omitempty"`
+
+	// Weight 缺省为 1；`weighted` 策略在成员级按权重平滑加权轮转分配请求（成员下多账户轮转共享该成员权重）
 	Weight *int32 `json:"weight,omitempty"`
 }
 
 // ModelRouteMemberInputProtocol defines model for ModelRouteMemberInput.Protocol.
 type ModelRouteMemberInputProtocol string
+
+// ModelRouteMemberInputReasoningEffort 可选的成员级默认推理强度覆盖
+type ModelRouteMemberInputReasoningEffort string
 
 // ModelRouteRevision 路由组的不可变发布版本（完整的策略与成员快照，不含凭据）
 type ModelRouteRevision struct {
@@ -13439,29 +13984,63 @@ type ModelRouteRevision struct {
 	// 路由。只有计数，不含响应 ID、成员或实例。发布版本的列表与详情返回；发布接口的响应中省略。
 	ActiveContinuations *int64 `json:"active_continuations,omitempty"`
 
+	// AffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+	AffinityMode *ModelRouteAffinityMode `json:"affinity_mode,omitempty"`
+
 	// ContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
-	ContentRouting *ModelRouteContentRouting `json:"content_routing,omitempty"`
-	Id             string                    `json:"id"`
-	Members        []ModelRouteMember        `json:"members"`
-	PublishedAt    time.Time                 `json:"published_at"`
+	ContentRouting       *ModelRouteContentRouting `json:"content_routing,omitempty"`
+	FirstTokenTimeoutSec *int32                    `json:"first_token_timeout_sec,omitempty"`
+	Id                   string                    `json:"id"`
+	ManualMemberRef      *string                   `json:"manual_member_ref,omitempty"`
+	Members              []ModelRouteMember        `json:"members"`
+	PatienceSec          *int32                    `json:"patience_sec,omitempty"`
+	PublishedAt          time.Time                 `json:"published_at"`
 
 	// PublishedBy 发布者；用户已删除时为空
 	PublishedBy  string `json:"published_by"`
 	RevisionNo   int32  `json:"revision_no"`
 	RouteGroupId string `json:"route_group_id"`
 
-	// Strategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-	Strategy ModelRouteRevisionStrategy `json:"strategy"`
-}
+	// SinkMode 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+	SinkMode *ModelRouteSinkMode `json:"sink_mode,omitempty"`
 
-// ModelRouteRevisionStrategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-type ModelRouteRevisionStrategy string
+	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// - `order`：按顺序依次尝试
+	// - `weighted`：按成员权重平滑加权轮转
+	// - `rotate`：轮询，每个新回合轮换到下一候选
+	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
+	// - `cheapest`：最便宜优先（按目录价格排序）
+	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_cheapest`：免费优先，再按最便宜
+	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
+	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
+	// - `manual`：手动指定（固定发往 `manual_member_ref` 对应成员及其账户，暂不评估规则）
+	Strategy ModelRouteStrategy `json:"strategy"`
+}
 
 // ModelRouteRevisionList defines model for ModelRouteRevisionList.
 type ModelRouteRevisionList struct {
 	Items         []ModelRouteRevision `json:"items"`
 	NextPageToken *string              `json:"next_page_token,omitempty"`
 }
+
+// ModelRouteSinkMode 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+type ModelRouteSinkMode string
+
+// ModelRouteStrategy 路由模式（D-124，与 Magpie 对齐）：
+// - `order`：按顺序依次尝试
+// - `weighted`：按成员权重平滑加权轮转
+// - `rotate`：轮询，每个新回合轮换到下一候选
+// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
+// - `cheapest`：最便宜优先（按目录价格排序）
+// - `free_first`：免费优先（$0 目录条目优先）
+// - `free_cheapest`：免费优先，再按最便宜
+// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
+// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
+// - `manual`：手动指定（固定发往 `manual_member_ref` 对应成员及其账户，暂不评估规则）
+type ModelRouteStrategy string
 
 // ModelVirtualKey 模型网关虚拟 Key（P1）。不含令牌与哈希。
 type ModelVirtualKey struct {
@@ -14178,6 +14757,29 @@ type ProjectUpdateModelKeyIssuers string
 type PromoteRuntimeRolloutRequest struct {
 	CanaryPercent int `json:"canary_percent"`
 }
+
+// ProtocolProbeResult defines model for ProtocolProbeResult.
+type ProtocolProbeResult struct {
+	BaseUrl string `json:"base_url"`
+
+	// ErrorClass 失败时的脱敏错误分类（不回显上游错误正文）
+	ErrorClass *string `json:"error_class,omitempty"`
+
+	// LatencyMs 仅在 `ok: true` 时返回耗时（毫秒）
+	LatencyMs *int64 `json:"latency_ms,omitempty"`
+
+	// Model 实际用于本次探测的模型 ID
+	Model      *string                     `json:"model,omitempty"`
+	Ok         bool                        `json:"ok"`
+	Protocol   ProtocolProbeResultProtocol `json:"protocol"`
+	StatusCode *int32                      `json:"status_code,omitempty"`
+
+	// SuggestedBaseUrl 探测成功时建议回填到表单的规范基址（可能自动补全 `/v1`）
+	SuggestedBaseUrl *string `json:"suggested_base_url,omitempty"`
+}
+
+// ProtocolProbeResultProtocol defines model for ProtocolProbeResult.Protocol.
+type ProtocolProbeResultProtocol string
 
 // ProviderModel defines model for ProviderModel.
 type ProviderModel struct {
@@ -16188,9 +16790,21 @@ type UpdateModelGatewayAccountRequestStatus string
 type UpdateModelGatewayProviderRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
 
+	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124）
+	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
+
+	// AuthHeader 自有类型的认证头模式（D-124）
+	AuthHeader *UpdateModelGatewayProviderRequestAuthHeader `json:"auth_header,omitempty"`
+
 	// AutoDisableMissing 同步时自动停用上游已没有的模型对应的目录条目
 	AutoDisableMissing *bool   `json:"auto_disable_missing,omitempty"`
 	BackendVersion     *string `json:"backend_version,omitempty"`
+
+	// BaseApi 自有类型主协议页签（D-124）
+	BaseApi *UpdateModelGatewayProviderRequestBaseApi `json:"base_api,omitempty"`
+
+	// ChatBaseUrl 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124）
+	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
 	// Conversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
 	Conversion *UpdateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
@@ -16205,9 +16819,12 @@ type UpdateModelGatewayProviderRequest struct {
 	// EffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
 	EffortRounding   *UpdateModelGatewayProviderRequestEffortRounding `json:"effort_rounding,omitempty"`
 	ExternalScopeRef *string                                          `json:"external_scope_ref,omitempty"`
-	InferenceApiKey  *string                                          `json:"inference_api_key,omitempty"`
-	InferenceBaseUrl *string                                          `json:"inference_base_url,omitempty"`
-	ManagementApiKey *string                                          `json:"management_api_key,omitempty"`
+
+	// FetchModels 是否允许拉取与同步上游模型列表（D-124）
+	FetchModels      *bool   `json:"fetch_models,omitempty"`
+	InferenceApiKey  *string `json:"inference_api_key,omitempty"`
+	InferenceBaseUrl *string `json:"inference_base_url,omitempty"`
+	ManagementApiKey *string `json:"management_api_key,omitempty"`
 
 	// ManagementBaseUrl 设为空串（且不提供 `management_api_key`）即移除管理连接
 	ManagementBaseUrl *string `json:"management_base_url,omitempty"`
@@ -16223,7 +16840,10 @@ type UpdateModelGatewayProviderRequest struct {
 
 	// ModelSync 是否定期同步上游模型列表
 	ModelSync *UpdateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
-	Name      *string                                     `json:"name,omitempty"`
+
+	// ModelsUrl 自定义上游模型列表地址（设为空串清除，D-124）
+	ModelsUrl *string `json:"models_url,omitempty"`
+	Name      *string `json:"name,omitempty"`
 
 	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	NotifyEmail *bool `json:"notify_email,omitempty"`
@@ -16233,6 +16853,9 @@ type UpdateModelGatewayProviderRequest struct {
 
 	// ReconcileScope 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
 	ReconcileScope *UpdateModelGatewayProviderRequestReconcileScope `json:"reconcile_scope,omitempty"`
+
+	// ResponsesBaseUrl 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124）
+	ResponsesBaseUrl *string `json:"responses_base_url,omitempty"`
 
 	// RotationDeleteOriginalKey 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变
 	RotationDeleteOriginalKey *bool `json:"rotation_delete_original_key,omitempty"`
@@ -16244,6 +16867,12 @@ type UpdateModelGatewayProviderRequest struct {
 	Status                *UpdateModelGatewayProviderRequestStatus `json:"status,omitempty"`
 	UpstreamBaseUrl       *string                                  `json:"upstream_base_url,omitempty"`
 }
+
+// UpdateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124）
+type UpdateModelGatewayProviderRequestAuthHeader string
+
+// UpdateModelGatewayProviderRequestBaseApi 自有类型主协议页签（D-124）
+type UpdateModelGatewayProviderRequestBaseApi string
 
 // UpdateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
 type UpdateModelGatewayProviderRequestConversion string
@@ -16289,28 +16918,47 @@ type UpdateModelProviderRequestCredentialMode string
 
 // UpdateModelRouteGroupRequest defines model for UpdateModelRouteGroupRequest.
 type UpdateModelRouteGroupRequest struct {
-	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+	// AffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+	AffinityMode      *ModelRouteAffinityMode `json:"affinity_mode,omitempty"`
+	AllowedProjectIds *[]string               `json:"allowed_project_ids,omitempty"`
 
 	// ContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
 	ContentRouting *ModelRouteContentRouting `json:"content_routing,omitempty"`
 	Description    *string                   `json:"description,omitempty"`
 
 	// ExpectedVersion 提供时要求等于当前 `draft_version`
-	ExpectedVersion *int64                              `json:"expected_version,omitempty"`
-	Members         *[]ModelRouteMemberInput            `json:"members,omitempty"`
-	ModelSlug       *string                             `json:"model_slug,omitempty"`
-	Name            *string                             `json:"name,omitempty"`
-	Status          *UpdateModelRouteGroupRequestStatus `json:"status,omitempty"`
+	ExpectedVersion      *int64                   `json:"expected_version,omitempty"`
+	FirstTokenTimeoutSec *int32                   `json:"first_token_timeout_sec,omitempty"`
+	ManualMemberRef      *string                  `json:"manual_member_ref,omitempty"`
+	Members              *[]ModelRouteMemberInput `json:"members,omitempty"`
+	ModelSlug            *string                  `json:"model_slug,omitempty"`
+	Name                 *string                  `json:"name,omitempty"`
+	PatienceSec          *int32                   `json:"patience_sec,omitempty"`
 
-	// Strategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-	Strategy *UpdateModelRouteGroupRequestStrategy `json:"strategy,omitempty"`
+	// Publish 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124）
+	Publish *bool `json:"publish,omitempty"`
+
+	// SinkMode 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+	SinkMode *ModelRouteSinkMode                 `json:"sink_mode,omitempty"`
+	Status   *UpdateModelRouteGroupRequestStatus `json:"status,omitempty"`
+
+	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// - `order`：按顺序依次尝试
+	// - `weighted`：按成员权重平滑加权轮转
+	// - `rotate`：轮询，每个新回合轮换到下一候选
+	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
+	// - `cheapest`：最便宜优先（按目录价格排序）
+	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_cheapest`：免费优先，再按最便宜
+	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
+	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
+	// - `manual`：手动指定（固定发往 `manual_member_ref` 对应成员及其账户，暂不评估规则）
+	Strategy *ModelRouteStrategy `json:"strategy,omitempty"`
 }
 
 // UpdateModelRouteGroupRequestStatus defines model for UpdateModelRouteGroupRequest.Status.
 type UpdateModelRouteGroupRequestStatus string
-
-// UpdateModelRouteGroupRequestStrategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-type UpdateModelRouteGroupRequestStrategy string
 
 // UpdateProjectMemberRequest defines model for UpdateProjectMemberRequest.
 type UpdateProjectMemberRequest struct {
@@ -18263,6 +18911,18 @@ type TestModelGatewayProviderParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// DetectModelGatewayProtocolsParams defines parameters for DetectModelGatewayProtocols.
+type DetectModelGatewayProtocolsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// FetchModelGatewayUpstreamModelsParams defines parameters for FetchModelGatewayUpstreamModels.
+type FetchModelGatewayUpstreamModelsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelVirtualKeysParams defines parameters for ListModelVirtualKeys.
 type ListModelVirtualKeysParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -19892,6 +20552,12 @@ type UpdateModelCatalogEntryJSONRequestBody = UpdateModelCatalogEntryRequest
 
 // SyncModelGatewayProviderBackendCostsJSONRequestBody defines body for SyncModelGatewayProviderBackendCosts for application/json ContentType.
 type SyncModelGatewayProviderBackendCostsJSONRequestBody = SyncBackendCostsRequest
+
+// DetectModelGatewayProtocolsJSONRequestBody defines body for DetectModelGatewayProtocols for application/json ContentType.
+type DetectModelGatewayProtocolsJSONRequestBody = DetectModelGatewayProtocolsRequest
+
+// FetchModelGatewayUpstreamModelsJSONRequestBody defines body for FetchModelGatewayUpstreamModels for application/json ContentType.
+type FetchModelGatewayUpstreamModelsJSONRequestBody = FetchModelGatewayUpstreamModelsRequest
 
 // UpdateModelProviderSettingsJSONRequestBody defines body for UpdateModelProviderSettings for application/json ContentType.
 type UpdateModelProviderSettingsJSONRequestBody = ModelProviderSettingsUpdate
@@ -23077,6 +23743,58 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /model-gateway/providers/{provider}:test (the `TestModelGatewayProvider` operationId).
 	TestModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DetectModelGatewayProtocolsWithBody 探测上游支持的协议与逐模型协议兼容性
+	//
+	// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
+	// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
+	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+	// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
+	// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-gateway/providers:detect-protocols (the `DetectModelGatewayProtocols` operationId).
+	DetectModelGatewayProtocolsWithBody(ctx context.Context, params *DetectModelGatewayProtocolsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DetectModelGatewayProtocols 探测上游支持的协议与逐模型协议兼容性
+	//
+	// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
+	// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
+	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+	// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
+	// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-gateway/providers:detect-protocols (the `DetectModelGatewayProtocols` operationId).
+	DetectModelGatewayProtocols(ctx context.Context, params *DetectModelGatewayProtocolsParams, body DetectModelGatewayProtocolsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FetchModelGatewayUpstreamModelsWithBody 保存前或按当前表单拉取上游模型列表
+	//
+	// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
+	// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+	// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-gateway/providers:fetch-models (the `FetchModelGatewayUpstreamModels` operationId).
+	FetchModelGatewayUpstreamModelsWithBody(ctx context.Context, params *FetchModelGatewayUpstreamModelsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FetchModelGatewayUpstreamModels 保存前或按当前表单拉取上游模型列表
+	//
+	// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
+	// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+	// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-gateway/providers:fetch-models (the `FetchModelGatewayUpstreamModels` operationId).
+	FetchModelGatewayUpstreamModels(ctx context.Context, params *FetchModelGatewayUpstreamModelsParams, body FetchModelGatewayUpstreamModelsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListModelVirtualKeys 本租户的模型 API Key（虚拟 Key）
 	//
@@ -31048,6 +31766,98 @@ func (c *Client) SyncModelGatewayProviderModels(ctx context.Context, provider Mo
 // Corresponds with POST /model-gateway/providers/{provider}:test (the `TestModelGatewayProvider` operationId).
 func (c *Client) TestModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewTestModelGatewayProviderRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DetectModelGatewayProtocolsWithBody 探测上游支持的协议与逐模型协议兼容性
+//
+// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
+// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
+// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
+// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/providers:detect-protocols (the `DetectModelGatewayProtocols` operationId).
+func (c *Client) DetectModelGatewayProtocolsWithBody(ctx context.Context, params *DetectModelGatewayProtocolsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDetectModelGatewayProtocolsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DetectModelGatewayProtocols 探测上游支持的协议与逐模型协议兼容性
+//
+// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
+// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
+// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
+// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/providers:detect-protocols (the `DetectModelGatewayProtocols` operationId).
+func (c *Client) DetectModelGatewayProtocols(ctx context.Context, params *DetectModelGatewayProtocolsParams, body DetectModelGatewayProtocolsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDetectModelGatewayProtocolsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FetchModelGatewayUpstreamModelsWithBody 保存前或按当前表单拉取上游模型列表
+//
+// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
+// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/providers:fetch-models (the `FetchModelGatewayUpstreamModels` operationId).
+func (c *Client) FetchModelGatewayUpstreamModelsWithBody(ctx context.Context, params *FetchModelGatewayUpstreamModelsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFetchModelGatewayUpstreamModelsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FetchModelGatewayUpstreamModels 保存前或按当前表单拉取上游模型列表
+//
+// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
+// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/providers:fetch-models (the `FetchModelGatewayUpstreamModels` operationId).
+func (c *Client) FetchModelGatewayUpstreamModels(ctx context.Context, params *FetchModelGatewayUpstreamModelsParams, body FetchModelGatewayUpstreamModelsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFetchModelGatewayUpstreamModelsRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -48228,6 +49038,112 @@ func NewTestModelGatewayProviderRequest(server string, provider ModelGatewayProv
 	return req, nil
 }
 
+// NewDetectModelGatewayProtocolsRequest calls the generic DetectModelGatewayProtocols builder with application/json body
+func NewDetectModelGatewayProtocolsRequest(server string, params *DetectModelGatewayProtocolsParams, body DetectModelGatewayProtocolsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDetectModelGatewayProtocolsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewDetectModelGatewayProtocolsRequestWithBody constructs an http.Request for the DetectModelGatewayProtocols method, with any body, and a specified content type
+func NewDetectModelGatewayProtocolsRequestWithBody(server string, params *DetectModelGatewayProtocolsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers:detect-protocols")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewFetchModelGatewayUpstreamModelsRequest calls the generic FetchModelGatewayUpstreamModels builder with application/json body
+func NewFetchModelGatewayUpstreamModelsRequest(server string, params *FetchModelGatewayUpstreamModelsParams, body FetchModelGatewayUpstreamModelsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewFetchModelGatewayUpstreamModelsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewFetchModelGatewayUpstreamModelsRequestWithBody constructs an http.Request for the FetchModelGatewayUpstreamModels method, with any body, and a specified content type
+func NewFetchModelGatewayUpstreamModelsRequestWithBody(server string, params *FetchModelGatewayUpstreamModelsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers:fetch-models")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelVirtualKeysRequest constructs an http.Request for the ListModelVirtualKeys method
 func NewListModelVirtualKeysRequest(server string, params *ListModelVirtualKeysParams) (*http.Request, error) {
 	var err error
@@ -62553,6 +63469,58 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /model-gateway/providers/{provider}:test (the `TestModelGatewayProvider` operationId).
 	TestModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*TestModelGatewayProviderResp, error)
+
+	// DetectModelGatewayProtocolsWithBodyWithResponse 探测上游支持的协议与逐模型协议兼容性
+	//
+	// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
+	// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
+	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+	// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
+	// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers:detect-protocols (the `DetectModelGatewayProtocols` operationId).
+	DetectModelGatewayProtocolsWithBodyWithResponse(ctx context.Context, params *DetectModelGatewayProtocolsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DetectModelGatewayProtocolsResp, error)
+
+	// DetectModelGatewayProtocolsWithResponse 探测上游支持的协议与逐模型协议兼容性
+	//
+	// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
+	// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
+	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+	// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
+	// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers:detect-protocols (the `DetectModelGatewayProtocols` operationId).
+	DetectModelGatewayProtocolsWithResponse(ctx context.Context, params *DetectModelGatewayProtocolsParams, body DetectModelGatewayProtocolsJSONRequestBody, reqEditors ...RequestEditorFn) (*DetectModelGatewayProtocolsResp, error)
+
+	// FetchModelGatewayUpstreamModelsWithBodyWithResponse 保存前或按当前表单拉取上游模型列表
+	//
+	// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
+	// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+	// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers:fetch-models (the `FetchModelGatewayUpstreamModels` operationId).
+	FetchModelGatewayUpstreamModelsWithBodyWithResponse(ctx context.Context, params *FetchModelGatewayUpstreamModelsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FetchModelGatewayUpstreamModelsResp, error)
+
+	// FetchModelGatewayUpstreamModelsWithResponse 保存前或按当前表单拉取上游模型列表
+	//
+	// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
+	// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+	// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers:fetch-models (the `FetchModelGatewayUpstreamModels` operationId).
+	FetchModelGatewayUpstreamModelsWithResponse(ctx context.Context, params *FetchModelGatewayUpstreamModelsParams, body FetchModelGatewayUpstreamModelsJSONRequestBody, reqEditors ...RequestEditorFn) (*FetchModelGatewayUpstreamModelsResp, error)
 
 	// ListModelVirtualKeysWithResponse 本租户的模型 API Key（虚拟 Key）
 	//
@@ -78548,6 +79516,172 @@ func (r TestModelGatewayProviderResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r TestModelGatewayProviderResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DetectModelGatewayProtocolsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DetectModelGatewayProtocolsResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DetectModelGatewayProtocolsResp) GetJSON200() *DetectModelGatewayProtocolsResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r DetectModelGatewayProtocolsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DetectModelGatewayProtocolsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DetectModelGatewayProtocolsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DetectModelGatewayProtocolsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r DetectModelGatewayProtocolsResp) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DetectModelGatewayProtocolsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r DetectModelGatewayProtocolsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DetectModelGatewayProtocolsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DetectModelGatewayProtocolsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DetectModelGatewayProtocolsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FetchModelGatewayUpstreamModelsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayUpstreamModelList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FetchModelGatewayUpstreamModelsResp) GetJSON200() *ModelGatewayUpstreamModelList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r FetchModelGatewayUpstreamModelsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r FetchModelGatewayUpstreamModelsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r FetchModelGatewayUpstreamModelsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r FetchModelGatewayUpstreamModelsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r FetchModelGatewayUpstreamModelsResp) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r FetchModelGatewayUpstreamModelsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r FetchModelGatewayUpstreamModelsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FetchModelGatewayUpstreamModelsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FetchModelGatewayUpstreamModelsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FetchModelGatewayUpstreamModelsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -95672,6 +96806,82 @@ func (c *ClientWithResponses) TestModelGatewayProviderWithResponse(ctx context.C
 	return ParseTestModelGatewayProviderResp(rsp)
 }
 
+// DetectModelGatewayProtocolsWithBodyWithResponse 探测上游支持的协议与逐模型协议兼容性
+//
+// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
+// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
+// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
+// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers:detect-protocols (the `DetectModelGatewayProtocols` operationId).
+func (c *ClientWithResponses) DetectModelGatewayProtocolsWithBodyWithResponse(ctx context.Context, params *DetectModelGatewayProtocolsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DetectModelGatewayProtocolsResp, error) {
+	rsp, err := c.DetectModelGatewayProtocolsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDetectModelGatewayProtocolsResp(rsp)
+}
+
+// DetectModelGatewayProtocolsWithResponse 探测上游支持的协议与逐模型协议兼容性
+//
+// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
+// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
+// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
+// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers:detect-protocols (the `DetectModelGatewayProtocols` operationId).
+func (c *ClientWithResponses) DetectModelGatewayProtocolsWithResponse(ctx context.Context, params *DetectModelGatewayProtocolsParams, body DetectModelGatewayProtocolsJSONRequestBody, reqEditors ...RequestEditorFn) (*DetectModelGatewayProtocolsResp, error) {
+	rsp, err := c.DetectModelGatewayProtocols(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDetectModelGatewayProtocolsResp(rsp)
+}
+
+// FetchModelGatewayUpstreamModelsWithBodyWithResponse 保存前或按当前表单拉取上游模型列表
+//
+// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
+// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers:fetch-models (the `FetchModelGatewayUpstreamModels` operationId).
+func (c *ClientWithResponses) FetchModelGatewayUpstreamModelsWithBodyWithResponse(ctx context.Context, params *FetchModelGatewayUpstreamModelsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FetchModelGatewayUpstreamModelsResp, error) {
+	rsp, err := c.FetchModelGatewayUpstreamModelsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFetchModelGatewayUpstreamModelsResp(rsp)
+}
+
+// FetchModelGatewayUpstreamModelsWithResponse 保存前或按当前表单拉取上游模型列表
+//
+// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
+// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers:fetch-models (the `FetchModelGatewayUpstreamModels` operationId).
+func (c *ClientWithResponses) FetchModelGatewayUpstreamModelsWithResponse(ctx context.Context, params *FetchModelGatewayUpstreamModelsParams, body FetchModelGatewayUpstreamModelsJSONRequestBody, reqEditors ...RequestEditorFn) (*FetchModelGatewayUpstreamModelsResp, error) {
+	rsp, err := c.FetchModelGatewayUpstreamModels(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFetchModelGatewayUpstreamModelsResp(rsp)
+}
+
 // ListModelVirtualKeysWithResponse 本租户的模型 API Key（虚拟 Key）
 //
 // 租户管理员。本租户全部成员与服务账号的虚拟 Key（新的在前，游标分页），可按项目与成员筛选；不返回令牌与哈希。
@@ -110314,6 +111524,142 @@ func ParseTestModelGatewayProviderResp(rsp *http.Response) (*TestModelGatewayPro
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDetectModelGatewayProtocolsResp parses an HTTP response from a DetectModelGatewayProtocolsWithResponse call
+func ParseDetectModelGatewayProtocolsResp(rsp *http.Response) (*DetectModelGatewayProtocolsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DetectModelGatewayProtocolsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DetectModelGatewayProtocolsResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFetchModelGatewayUpstreamModelsResp parses an HTTP response from a FetchModelGatewayUpstreamModelsWithResponse call
+func ParseFetchModelGatewayUpstreamModelsResp(rsp *http.Response) (*FetchModelGatewayUpstreamModelsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FetchModelGatewayUpstreamModelsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayUpstreamModelList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

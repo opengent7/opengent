@@ -4423,6 +4423,60 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/providers:detect-protocols": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 探测上游支持的协议与逐模型协议兼容性
+     * @description 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
+     *     以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
+     *     探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+     *     返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
+     *     响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+     */
+    post: operations["detectModelGatewayProtocols"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/providers:fetch-models": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 保存前或按当前表单拉取上游模型列表
+     * @description 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
+     *     供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+     *     写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+     */
+    post: operations["fetchModelGatewayUpstreamModels"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}": {
     parameters: {
       query?: never;
@@ -12033,6 +12087,29 @@ export interface components {
       upstream_provider: "" | "anthropic" | "openai" | "gemini" | "openai_compatible";
       /** @description 自有类型的上游地址；为空表示官方地址 */
       upstream_base_url: string;
+      /**
+       * @description 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
+       * @enum {string}
+       */
+      base_api?: "" | "chat" | "responses" | "anthropic";
+      /** @description 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124） */
+      chat_base_url?: string;
+      /** @description 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124） */
+      responses_base_url?: string;
+      /** @description 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124） */
+      anthropic_base_url?: string;
+      /** @description 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124） */
+      models_url?: string;
+      /**
+       * @description 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+       * @enum {string}
+       */
+      auth_header?: "" | "x-api-key" | "bearer" | "both";
+      /**
+       * @description 是否允许拉取与定期同步上游模型列表（D-124；为 false 时跳过手动/定时模型同步）
+       * @default true
+       */
+      fetch_models: boolean;
       /** @description 外部后端版本 */
       backend_version: string;
       /** @description 外部连接的推理地址 */
@@ -13369,11 +13446,35 @@ export interface components {
       conversion?: "opengent" | "backend";
       name: string;
       /**
-       * @description 自有类型必填
+       * @description 自有类型上游分类；提供按协议独立基址（`chat_base_url` / `responses_base_url` / `anthropic_base_url`）时可省略，由服务端自动推断
        * @enum {string}
        */
       upstream_provider?: "anthropic" | "openai" | "gemini" | "openai_compatible";
       upstream_base_url?: string;
+      /**
+       * @description 自有类型主协议页签（D-124）
+       * @enum {string}
+       */
+      base_api?: "" | "chat" | "responses" | "anthropic";
+      /** @description 自有类型的 OpenAI Chat 独立基址（D-124） */
+      chat_base_url?: string;
+      /** @description 自有类型的 OpenAI Responses 独立基址（D-124） */
+      responses_base_url?: string;
+      /** @description 自有类型的 Anthropic Messages 独立基址（D-124） */
+      anthropic_base_url?: string;
+      /** @description 可选的自定义上游模型列表地址（D-124） */
+      models_url?: string;
+      /**
+       * @description 自有类型的认证头模式（D-124）
+       * @enum {string}
+       */
+      auth_header?: "" | "x-api-key" | "bearer" | "both";
+      /** @description 是否允许拉取上游模型列表（默认 true，D-124） */
+      fetch_models?: boolean;
+      /** @description 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124） */
+      accounts?: components["schemas"]["CreateModelGatewayAccountRequest"][];
+      /** @description 可选：在创建自有供应商的同一事务中同时登记初始模型目录条目（最多 500 个，仅用于自有类型，D-124） */
+      models?: components["schemas"]["CreateModelCatalogEntryRequest"][];
       backend_version?: string;
       /** @description 外部连接必填 */
       inference_base_url?: string;
@@ -13442,6 +13543,26 @@ export interface components {
       conversion?: "opengent" | "backend";
       name?: string;
       upstream_base_url?: string;
+      /**
+       * @description 自有类型主协议页签（D-124）
+       * @enum {string}
+       */
+      base_api?: "" | "chat" | "responses" | "anthropic";
+      /** @description 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124） */
+      chat_base_url?: string;
+      /** @description 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124） */
+      responses_base_url?: string;
+      /** @description 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124） */
+      anthropic_base_url?: string;
+      /** @description 自定义上游模型列表地址（设为空串清除，D-124） */
+      models_url?: string;
+      /**
+       * @description 自有类型的认证头模式（D-124）
+       * @enum {string}
+       */
+      auth_header?: "" | "x-api-key" | "bearer" | "both";
+      /** @description 是否允许拉取与同步上游模型列表（D-124） */
+      fetch_models?: boolean;
       backend_version?: string;
       inference_base_url?: string;
       inference_api_key?: string;
@@ -13499,6 +13620,72 @@ export interface components {
        *     （否则 `INVALID_ARGUMENT`，`details.field=single_upstream_account`）。写入审计参数。
        */
       single_upstream_account?: boolean;
+    };
+    /** @description 探测上游支持的协议（可选对已选模型逐个探测，D-124）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。 */
+    DetectModelGatewayProtocolsRequest: {
+      /** @description 可选：已保存的自有供应商 ID；省略 `api_key` 或对应地址时复用已保存配置 */
+      provider_id?: string;
+      /** @description 编辑器当前输入的主 Base URL；将按协议自动推导各协议探测地址 */
+      base_url?: string;
+      /** @enum {string} */
+      base_api?: "" | "chat" | "responses" | "anthropic";
+      chat_base_url?: string;
+      responses_base_url?: string;
+      anthropic_base_url?: string;
+      models_url?: string;
+      /** @description 可选：瞬态 API Key（仅用于本次探测，不落盘不记录，返回前清零） */
+      api_key?: string;
+      /** @enum {string} */
+      auth_header?: "" | "x-api-key" | "bearer" | "both";
+      /** @description 可选：用于探测的模型 ID；留空时优先从 `models` 或上游模型列表中挑选 */
+      model?: string;
+      /** @description 可选：逐个探测的已选模型 ID 列表（最多 12 个） */
+      models?: string[];
+      /** @description 为 true 时按 `models` 逐模型输出各协议的兼容性矩阵 */
+      per_model?: boolean;
+    };
+    ProtocolProbeResult: {
+      /** @enum {string} */
+      protocol: "chat" | "responses" | "anthropic";
+      base_url: string;
+      /** @description 探测成功时建议回填到表单的规范基址（可能自动补全 `/v1`） */
+      suggested_base_url?: string;
+      ok: boolean;
+      /** Format: int32 */
+      status_code?: number;
+      /**
+       * Format: int64
+       * @description 仅在 `ok: true` 时返回耗时（毫秒）
+       */
+      latency_ms?: number;
+      /** @description 失败时的脱敏错误分类（不回显上游错误正文） */
+      error_class?: string;
+      /** @description 实际用于本次探测的模型 ID */
+      model?: string;
+    };
+    ModelProtocolProbeRow: {
+      model: string;
+      results: components["schemas"]["ProtocolProbeResult"][];
+    };
+    DetectModelGatewayProtocolsResponse: {
+      results: components["schemas"]["ProtocolProbeResult"][];
+      model_matrix?: components["schemas"]["ModelProtocolProbeRow"][];
+      /** Format: date-time */
+      checked_at: string;
+    };
+    /** @description 保存前或按当前表单拉取上游模型目录的请求（D-124）。 */
+    FetchModelGatewayUpstreamModelsRequest: {
+      provider_id?: string;
+      base_url?: string;
+      /** @enum {string} */
+      base_api?: "" | "chat" | "responses" | "anthropic";
+      chat_base_url?: string;
+      responses_base_url?: string;
+      anthropic_base_url?: string;
+      models_url?: string;
+      api_key?: string;
+      /** @enum {string} */
+      auth_header?: "" | "x-api-key" | "bearer" | "both";
     };
     ModelGatewayAccount: {
       id: string;
@@ -13627,6 +13814,8 @@ export interface components {
       clear_price?: boolean;
     };
     ModelRouteMember: {
+      /** @description 草稿成员行的稳定标识（`mrm_...`），供手动指定成员与内容路由规则稳定引用（D-124） */
+      id?: string;
       provider_id: string;
       /** @description 发布版本中记录的插件；草稿成员省略 */
       plugin_key?: string;
@@ -13644,8 +13833,20 @@ export interface components {
        * @description 1–100；`weighted` 策略的权重
        */
       weight: number;
+      /**
+       * @description 该成员是否启用；停用后留在草稿中但发布时不参与路由（D-124）
+       * @default true
+       */
+      enabled: boolean;
+      /**
+       * @description 可选的成员级默认推理强度覆盖（D-124）
+       * @enum {string}
+       */
+      reasoning_effort?: "" | "low" | "medium" | "high" | "xhigh" | "max";
     };
     ModelRouteMemberInput: {
+      /** @description 可选：编辑已有成员时传入原成员 ID 以保持稳定引用（`manual_member_ref` / 规则 `target_member_ref` 不因排序失效） */
+      id?: string;
       provider_id: string;
       backend_model: string;
       backend_route_ref?: string;
@@ -13653,11 +13854,18 @@ export interface components {
       protocol: "anthropic" | "chat" | "responses";
       /**
        * Format: int32
-       * @description 缺省为 1；`weighted` 策略按权重比例分配请求（成员下的每个账户都按成员权重计），`order` 策略下不使用
+       * @description 缺省为 1；`weighted` 策略在成员级按权重平滑加权轮转分配请求（成员下多账户轮转共享该成员权重）
        */
       weight?: number;
+      /** @description 缺省为 true；为 false 时成员保留在草稿中但不进入发布快照 */
+      enabled?: boolean;
+      /**
+       * @description 可选的成员级默认推理强度覆盖
+       * @enum {string}
+       */
+      reasoning_effort?: "" | "low" | "medium" | "high" | "xhigh" | "max";
     };
-    /** @description 规则意图路由条目（D-122）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。 */
+    /** @description 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。 */
     ModelRouteContentRule: {
       name: string;
       has_tools?: boolean;
@@ -13666,8 +13874,10 @@ export interface components {
       max_message_chars?: number;
       keywords?: string[];
       target_member_index: number;
+      /** @description 可选的稳定成员 ID 引用（`mrm_...`）；存在时优先于 `target_member_index`，并在发布时编译为快照下标（D-124） */
+      target_member_ref?: string;
       /** @enum {string} */
-      reasoning_effort?: "" | "none" | "low" | "medium" | "high" | "max";
+      reasoning_effort?: "" | "none" | "low" | "medium" | "high" | "xhigh" | "max";
     };
     /** @description 可选的决策模型配置（D-122）：限定本租户已授权给该项目的自有原生连接（排除外部后端），决策调用独立记账、不落盘回合判定。 */
     ModelRouteDecisionModel: {
@@ -13685,17 +13895,64 @@ export interface components {
       rules?: components["schemas"]["ModelRouteContentRule"][];
       decision_model?: components["schemas"]["ModelRouteDecisionModel"];
     };
+    /**
+     * @description 路由模式（D-124，与 Magpie 对齐）：
+     *     - `order`：按顺序依次尝试
+     *     - `weighted`：按成员权重平滑加权轮转
+     *     - `rotate`：轮询，每个新回合轮换到下一候选
+     *     - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+     *     - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
+     *     - `cheapest`：最便宜优先（按目录价格排序）
+     *     - `free_first`：免费优先（$0 目录条目优先）
+     *     - `free_cheapest`：免费优先，再按最便宜
+     *     - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
+     *     - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
+     *     - `manual`：手动指定（固定发往 `manual_member_ref` 对应成员及其账户，暂不评估规则）
+     * @enum {string}
+     */
+    ModelRouteStrategy:
+      | "order"
+      | "weighted"
+      | "rotate"
+      | "least_used"
+      | "fastest"
+      | "cheapest"
+      | "free_first"
+      | "free_cheapest"
+      | "small_context_first"
+      | "drain"
+      | "manual";
+    /**
+     * @description 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+     * @enum {string}
+     */
+    ModelRouteAffinityMode: "auto" | "session" | "turn" | "off" | "strict";
+    /**
+     * @description 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+     * @enum {string}
+     */
+    ModelRouteSinkMode: "sink" | "keep";
     ModelRouteGroup: {
       id: string;
       name: string;
       /** @description 对外模型名，在租户内唯一 */
       model_slug: string;
       description: string;
+      strategy: components["schemas"]["ModelRouteStrategy"];
+      affinity_mode?: components["schemas"]["ModelRouteAffinityMode"];
+      sink_mode?: components["schemas"]["ModelRouteSinkMode"];
       /**
-       * @description `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-       * @enum {string}
+       * Format: int32
+       * @description 流式请求非末尾候选等待首内容事件的超时秒数（0 表示始终等待，D-124）
        */
-      strategy: "order" | "weighted";
+      first_token_timeout_sec?: number;
+      /**
+       * Format: int32
+       * @description 全部候选临时繁忙时首字节前静默重试的最长秒数（0 表示不重试，D-124）
+       */
+      patience_sec?: number;
+      /** @description `manual` 模式下选中的成员 ID（`mrm_...`） */
+      manual_member_ref?: string;
       /** @enum {string} */
       status: "draft" | "published" | "disabled";
       /**
@@ -13703,6 +13960,13 @@ export interface components {
        * @description 草稿版本，每次修改与发布时递增；修改与发布时作为 `expected_version`
        */
       draft_version: number;
+      /**
+       * Format: int64
+       * @description 最近一次发布对应的草稿版本；未发布时省略
+       */
+      published_draft_version?: number;
+      /** @description 草稿是否包含尚未发布到线上版本的改动（D-124） */
+      has_unpublished_changes?: boolean;
       /** @description 草稿成员（按优先级排序）；请求路由只读取发布版本 */
       members: components["schemas"]["ModelRouteMember"][];
       /** @description 可用的项目；空表示全部项目 */
@@ -13725,24 +13989,32 @@ export interface components {
       name: string;
       model_slug: string;
       description?: string;
-      /**
-       * @description `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-       * @enum {string}
-       */
-      strategy?: "order" | "weighted";
+      strategy?: components["schemas"]["ModelRouteStrategy"];
+      affinity_mode?: components["schemas"]["ModelRouteAffinityMode"];
+      sink_mode?: components["schemas"]["ModelRouteSinkMode"];
+      /** Format: int32 */
+      first_token_timeout_sec?: number;
+      /** Format: int32 */
+      patience_sec?: number;
+      manual_member_ref?: string;
       members?: components["schemas"]["ModelRouteMemberInput"][];
       allowed_project_ids?: string[];
       content_routing?: components["schemas"]["ModelRouteContentRouting"];
+      /** @description 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124） */
+      publish?: boolean;
     };
     UpdateModelRouteGroupRequest: {
       name?: string;
       model_slug?: string;
       description?: string;
-      /**
-       * @description `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-       * @enum {string}
-       */
-      strategy?: "order" | "weighted";
+      strategy?: components["schemas"]["ModelRouteStrategy"];
+      affinity_mode?: components["schemas"]["ModelRouteAffinityMode"];
+      sink_mode?: components["schemas"]["ModelRouteSinkMode"];
+      /** Format: int32 */
+      first_token_timeout_sec?: number;
+      /** Format: int32 */
+      patience_sec?: number;
+      manual_member_ref?: string;
       /** @enum {string} */
       status?: "draft" | "published" | "disabled";
       members?: components["schemas"]["ModelRouteMemberInput"][];
@@ -13753,6 +14025,8 @@ export interface components {
        * @description 提供时要求等于当前 `draft_version`
        */
       expected_version?: number;
+      /** @description 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124） */
+      publish?: boolean;
     };
     PublishModelRouteGroupRequest: {
       /**
@@ -13771,11 +14045,14 @@ export interface components {
       route_group_id: string;
       /** Format: int32 */
       revision_no: number;
-      /**
-       * @description `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
-       * @enum {string}
-       */
-      strategy: "order" | "weighted";
+      strategy: components["schemas"]["ModelRouteStrategy"];
+      affinity_mode?: components["schemas"]["ModelRouteAffinityMode"];
+      sink_mode?: components["schemas"]["ModelRouteSinkMode"];
+      /** Format: int32 */
+      first_token_timeout_sec?: number;
+      /** Format: int32 */
+      patience_sec?: number;
+      manual_member_ref?: string;
       members: components["schemas"]["ModelRouteMember"][];
       content_routing?: components["schemas"]["ModelRouteContentRouting"];
       /** @description 发布者；用户已删除时为空 */
@@ -24490,6 +24767,131 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  detectModelGatewayProtocols: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "base_url": "https://api.example.com/v1",
+         *       "base_api": "chat",
+         *       "model": "gpt-5-mini"
+         *     }
+         */
+        "application/json": components["schemas"]["DetectModelGatewayProtocolsRequest"];
+      };
+    };
+    responses: {
+      /** @description 协议探测结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "results": [
+           *         {
+           *           "protocol": "chat",
+           *           "base_url": "https://api.example.com/v1",
+           *           "suggested_base_url": "https://api.example.com/v1",
+           *           "ok": true,
+           *           "status_code": 200,
+           *           "latency_ms": 420,
+           *           "model": "gpt-5-mini"
+           *         },
+           *         {
+           *           "protocol": "responses",
+           *           "base_url": "https://api.example.com/v1",
+           *           "suggested_base_url": "https://api.example.com/v1",
+           *           "ok": true,
+           *           "status_code": 200,
+           *           "latency_ms": 480,
+           *           "model": "gpt-5-mini"
+           *         },
+           *         {
+           *           "protocol": "anthropic",
+           *           "base_url": "https://api.example.com",
+           *           "ok": false,
+           *           "status_code": 404,
+           *           "error_class": "upstream_http",
+           *           "model": "gpt-5-mini"
+           *         }
+           *       ],
+           *       "checked_at": "2026-12-05T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["DetectModelGatewayProtocolsResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  fetchModelGatewayUpstreamModels: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "base_url": "https://api.example.com/v1",
+         *       "base_api": "chat"
+         *     }
+         */
+        "application/json": components["schemas"]["FetchModelGatewayUpstreamModelsRequest"];
+      };
+    };
+    responses: {
+      /** @description 上游模型列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "deepseek-v4-flash",
+           *           "display_name": "DeepSeek V4 Flash",
+           *           "context_tokens": 1000000
+           *         }
+           *       ],
+           *       "truncated": false,
+           *       "checked_at": "2026-12-05T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayUpstreamModelList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      429: components["responses"]["Error"];
       503: components["responses"]["Error"];
     };
   };

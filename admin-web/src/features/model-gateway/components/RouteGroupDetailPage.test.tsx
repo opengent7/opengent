@@ -48,6 +48,7 @@ const PROVIDERS: GatewayProvider[] = [
     status: "active",
     allowed_project_ids: [],
     model_sync: "off",
+    fetch_models: true,
     auto_disable_missing: false,
     disable_on_empty_list: false,
     notify_email: false,
@@ -75,6 +76,7 @@ const PROVIDERS: GatewayProvider[] = [
     status: "active",
     allowed_project_ids: [],
     model_sync: "off",
+    fetch_models: true,
     auto_disable_missing: false,
     disable_on_empty_list: false,
     notify_email: false,
@@ -90,6 +92,7 @@ const member = (provider_id: string, backend_model: string, priority: number): R
   protocol: "anthropic",
   priority,
   weight: 1,
+  enabled: true,
 });
 
 let group: RouteGroup;
@@ -127,6 +130,7 @@ function setup() {
         backend_route_ref: m.backend_route_ref ?? "",
         priority: i,
         weight: m.weight ?? 1,
+        enabled: m.enabled ?? true,
       })),
     };
     return group;

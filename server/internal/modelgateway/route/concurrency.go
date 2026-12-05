@@ -172,13 +172,18 @@ func (s *State) ready(c Candidate) bool {
 // laneMate is where, after i, the first candidate is whose request would go at once, when cs[i]'s account is
 // full or has sent its MaxRPM in the last minute; -1 when it isn't, gave way once already, or none would.
 // A full one gives way first: the group spreads its requests over members with room before any waits.
-func (s *State) laneMate(cs []Candidate, i int, gave map[string]bool) int {
+// When cs[i] fits reqTokens, laneMate never promotes a known-too-small candidate (ContextTokens < reqTokens) ahead of it.
+func (s *State) laneMate(cs []Candidate, i int, gave map[string]bool, reqTokens int64) int {
 	who := cs[i].Who()
 	if gave[who] || s.ready(cs[i]) {
 		return -1
 	}
+	curFits := reqTokens <= 0 || cs[i].ContextTokens <= 0 || cs[i].ContextTokens >= reqTokens
 	for j := i + 1; j < len(cs); j++ {
 		if cs[j].Who() != who && s.ready(cs[j]) {
+			if curFits && cs[j].ContextTokens > 0 && cs[j].ContextTokens < reqTokens {
+				continue
+			}
 			return j
 		}
 	}

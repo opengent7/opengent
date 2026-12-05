@@ -43,9 +43,19 @@ func SessionKey(scope string, h http.Header, prefixHash string) string {
 }
 
 type stick struct {
-	who   string
-	until time.Time
+	who          string
+	model        string
+	effort       string
+	until        time.Time
+	cachedAt     time.Time
+	cachedTokens int64
 }
+
+// autoCacheFreshWindow 是 auto 粘连跨轮保持的缓存新鲜窗口（与 Magpie 5 分钟窗口对齐，D-124）。
+const autoCacheFreshWindow = 5 * time.Minute
+
+// autoCacheMinTokens 是 auto 粘连判定值得跨轮保持的最低缓存命中/写入 Token 数（D-124）。
+const autoCacheMinTokens int64 = 1024
 
 type stickies struct {
 	mu sync.Mutex
@@ -54,6 +64,11 @@ type stickies struct {
 
 // Stick 记录 c 的账户回答了会话 key（SessionKey 的结果）：在 StickyTTL 内同一会话的请求先尝试这个账户。
 func (s *State) Stick(key string, c Candidate) {
+	s.StickWithUsage(key, c, 0)
+}
+
+// StickWithUsage 记录 c 回答了会话 key 以及本次回复的白名单缓存命中/写入 Token 合计（供 auto 粘连判断新鲜度，D-124）。
+func (s *State) StickWithUsage(key string, c Candidate, cacheTokens int64) {
 	if key == "" {
 		return
 	}
@@ -66,7 +81,17 @@ func (s *State) Stick(key string, c Candidate) {
 	if _, ok := s.sticky.m[key]; !ok && len(s.sticky.m) >= s.opt.MaxSticky {
 		s.evict(now)
 	}
-	s.sticky.m[key] = stick{who: c.Who(), until: now.Add(s.opt.StickyTTL)}
+	st := stick{
+		who:    c.Who(),
+		model:  c.BackendModel,
+		effort: c.ReasoningEffort,
+		until:  now.Add(s.opt.StickyTTL),
+	}
+	if cacheTokens >= autoCacheMinTokens {
+		st.cachedAt = now
+		st.cachedTokens = cacheTokens
+	}
+	s.sticky.m[key] = st
 }
 
 // evict drops the expired sticks, and when none had expired the one closest to expiring. Called with
@@ -87,19 +112,25 @@ func (s *State) evict(now time.Time) {
 	}
 }
 
-// stuck is the account that answered key last, while its stick lasts.
-func (s *State) stuck(key string) (string, bool) {
+// stuckEntry returns the full stick record while unexpired.
+func (s *State) stuckEntry(key string) (stick, bool) {
 	s.sticky.mu.Lock()
 	defer s.sticky.mu.Unlock()
 	st, ok := s.sticky.m[key]
 	if !ok {
-		return "", false
+		return stick{}, false
 	}
 	if !s.now().Before(st.until) {
 		delete(s.sticky.m, key)
-		return "", false
+		return stick{}, false
 	}
-	return st.who, true
+	return st, true
+}
+
+// stuck is the account that answered key last, while its stick lasts.
+func (s *State) stuck(key string) (string, bool) {
+	st, ok := s.stuckEntry(key)
+	return st.who, ok
 }
 
 // Sticky 返回租户当前保存的会话粘连数（测试与指标用）。
@@ -109,25 +140,117 @@ func (s *State) Sticky() int {
 	return len(s.sticky.m)
 }
 
-// affine puts first the candidate whose account answered the conversation last, while its stick lasts and
-// the account isn't resting.
-func (s *State) affine(strategy, group, key string, cs []Candidate) []Candidate {
-	who, ok := s.stuck(key)
-	if !ok {
-		return cs
+// willKeepSticky reports whether key currently has an unexpired stick that affineWithPolicy will honor
+// for this request AND whose stuck candidate is present (and not resting, unless strict), so rotate
+// does not waste a rotation tick on an already-stuck turn nor skip a tick when affinity will decline.
+func (s *State) willKeepSticky(key string, policy Policy, cs []Candidate) bool {
+	if key == "" {
+		return false
 	}
-	at := -1
-	for i, c := range cs {
-		if c.Who() == who {
-			at = i
-			break
+	mode := policy.AffinityMode
+	if mode == "" {
+		mode = AffinitySession
+	}
+	if mode == AffinityOff {
+		return false
+	}
+	st, ok := s.stuckEntry(key)
+	if !ok {
+		return false
+	}
+	switch mode {
+	case AffinityTurn:
+		if policy.IsNewUserTurn {
+			return false
+		}
+	case AffinityAuto:
+		if policy.IsNewUserTurn && (st.cachedTokens < autoCacheMinTokens || st.cachedAt.IsZero() || s.now().Sub(st.cachedAt) >= autoCacheFreshWindow) {
+			return false
 		}
 	}
-	if at <= 0 {
-		return cs
+	at := matchStuckCandidate(cs, st, mode == AffinityStrict)
+	if at < 0 {
+		return false
+	}
+	if mode == AffinityStrict {
+		return true
+	}
+	_, resting := s.RestOf(cs[at])
+	return !resting
+}
+
+func matchStuckCandidate(cs []Candidate, st stick, strict bool) int {
+	// 1. Exact account + model + effort match (distinguishes two members sharing one account).
+	for i, c := range cs {
+		if c.Who() == st.who && c.BackendModel == st.model && c.ReasoningEffort == st.effort {
+			return i
+		}
+	}
+	if strict {
+		// In strict mode, never silently jump to a different model or reasoning effort.
+		return -1
+	}
+	// 2. Account + model match (if effort override changed across revisions).
+	if st.model != "" {
+		for i, c := range cs {
+			if c.Who() == st.who && c.BackendModel == st.model {
+				return i
+			}
+		}
+		// Never silently jump to a different model on the same account when model was recorded.
+		return -1
+	}
+	// 3. Legacy fallback when no model was recorded.
+	for i, c := range cs {
+		if c.Who() == st.who {
+			return i
+		}
+	}
+	return -1
+}
+
+// affineWithPolicy applies Magpie's 5 affinity modes (auto / session / turn / off / strict, D-124).
+// The bool return indicates whether AffinityStrict actively pinned the session to a single candidate.
+func (s *State) affineWithPolicy(strategy, group, key string, cs []Candidate, policy Policy) ([]Candidate, bool) {
+	mode := policy.AffinityMode
+	if mode == "" {
+		mode = AffinitySession
+	}
+	if mode == AffinityOff {
+		return cs, false
+	}
+	st, ok := s.stuckEntry(key)
+	if !ok {
+		return cs, false
+	}
+	switch mode {
+	case AffinityTurn:
+		if policy.IsNewUserTurn {
+			return cs, false
+		}
+	case AffinityAuto:
+		if policy.IsNewUserTurn {
+			if st.cachedTokens < autoCacheMinTokens || st.cachedAt.IsZero() || s.now().Sub(st.cachedAt) >= autoCacheFreshWindow {
+				return cs, false
+			}
+		}
+	}
+	at := matchStuckCandidate(cs, st, mode == AffinityStrict)
+	if at < 0 {
+		return cs, false
+	}
+	if mode == AffinityStrict {
+		// strict: 始终锁定上次回答该会话的候选，即使处于冷却也不切换到其他候选；新会话仍按策略正常路由。
+		if strategy == StrategyWeighted && at > 0 {
+			s.weightedKept(group, cs[0], cs[at])
+		}
+		return []Candidate{cs[at]}, true
+	}
+	if at == 0 {
+		return cs, false
 	}
 	if _, resting := s.RestOf(cs[at]); resting {
-		return cs
+		return cs, false
 	}
 	if strategy == StrategyWeighted {
 		s.weightedKept(group, cs[0], cs[at])
@@ -135,5 +258,5 @@ func (s *State) affine(strategy, group, key string, cs []Candidate) []Candidate 
 	out := make([]Candidate, 0, len(cs))
 	out = append(out, cs[at])
 	out = append(out, cs[:at]...)
-	return append(out, cs[at+1:]...)
+	return append(out, cs[at+1:]...), false
 }

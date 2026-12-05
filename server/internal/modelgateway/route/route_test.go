@@ -107,9 +107,10 @@ func TestOrderStrategies(t *testing.T) {
 			name: "order: a bad request rests nobody", strategy: StrategyOrder,
 			fail: map[string]modelgateway.ErrorClass{"a1": modelgateway.ErrorBadRequest}, want: []string{"a1,a2,b1"},
 		},
-		// weights a1=3 a2=3 b1=1: smooth weighted round robin over 7 requests
+		// Member-level smooth WRR: member A (weight 3, accounts a1 & a2) vs member B (weight 1, account b1)
+		// spreads 3:1 across members (rotating a1/a2 within A) instead of skewing 6:1 by account count.
 		{name: "weighted", strategy: StrategyWeighted, want: []string{
-			"a1,a2,b1", "a2,a1,b1", "b1,a1,a2", "a1,a2,b1", "a2,a1,b1", "a1,a2,b1", "a2,a1,b1",
+			"a1,a2,b1", "a2,a1,b1", "b1,a1,a2", "a1,a2,b1", "a2,a1,b1", "a1,a2,b1", "b1,a1,a2",
 		}},
 		{
 			name: "weighted skips the resting", strategy: StrategyWeighted,
@@ -215,19 +216,19 @@ func TestShorterFailureDoesNotShortenExistingRest(t *testing.T) {
 	}
 }
 
-func TestSinkWithinMember(t *testing.T) {
+func TestSinkAcrossGroup(t *testing.T) {
 	reg, clk := newTestRegistry()
 	s := reg.Tenant("tnt_a")
 	cs := Candidates(testMembers(), nil)
 	s.Failed(cs[0], modelgateway.ErrorRateLimited, 0) // a1 rate limited
-	clk.advance(2 * time.Minute)                      // its rest is over, but it stays sunk behind a2
-	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, "")); got != "a2,a1,b1" {
-		t.Fatalf("sunk order %s (a1 must sink behind a2 only, not behind another member)", got)
+	clk.advance(2 * time.Minute)                      // its rest is over, and it stays sunk behind non-sunk candidates across the group
+	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, "")); got != "a2,b1,a1" {
+		t.Fatalf("sunk order %s, want a2,b1,a1 (Magpie group-wide sink)", got)
 	}
 	s.Failed(cs[1], modelgateway.ErrorRateLimited, 0) // a2 sinks after a1
 	clk.advance(2 * time.Minute)
-	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, "")); got != "a1,a2,b1" {
-		t.Fatalf("sunk in turn %s", got)
+	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, "")); got != "b1,a1,a2" {
+		t.Fatalf("sunk in turn %s, want b1,a1,a2", got)
 	}
 }
 

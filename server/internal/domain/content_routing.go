@@ -27,7 +27,7 @@ const (
 	MaxDecisionHintLen = 128
 )
 
-var validRuleEfforts = []string{"", "none", "low", "medium", "high", "max"}
+var validRuleEfforts = []string{"", "none", "low", "medium", "high", "xhigh", "max"}
 
 // ContentRoutingRule defines one purely in-memory rule for selecting a route member and
 // optional reasoning effort based on request structure/content (D-122).
@@ -39,6 +39,7 @@ type ContentRoutingRule struct {
 	MaxMessageChars   *int     `json:"max_message_chars,omitempty"`
 	Keywords          []string `json:"keywords,omitempty"`
 	TargetMemberIndex int      `json:"target_member_index"`
+	TargetMemberRef   string   `json:"target_member_ref,omitempty"`
 	ReasoningEffort   string   `json:"reasoning_effort,omitempty"`
 }
 
@@ -79,7 +80,65 @@ func ParseContentRouting(raw []byte) (*ContentRoutingPolicy, error) {
 	return &p, nil
 }
 
-// MarshalContentRouting encodes a ContentRoutingPolicy for JSONB storage (empty object when nil/inactive).
+// ResolveAndValidateMemberRefs remaps client-supplied temporary/existing member IDs (via idMap)
+// to their persisted member IDs, syncs each content routing rule's target_member_index, and rejects
+// any dangling manual_member_ref, target_member_ref, or out-of-range target_member_index with a
+// field validation error (D-124).
+func ResolveAndValidateMemberRefs(
+	members []RouteMember,
+	manualRef string,
+	cr *ContentRoutingPolicy,
+	idMap map[string]string,
+) (string, *ContentRoutingPolicy, error) {
+	idToIdx := make(map[string]int, len(members))
+	for i, m := range members {
+		if m.ID != "" {
+			idToIdx[m.ID] = i
+		}
+	}
+	remap := func(ref string) string {
+		if mapped, ok := idMap[ref]; ok {
+			return mapped
+		}
+		return ref
+	}
+
+	resolvedManual := strings.TrimSpace(manualRef)
+	if resolvedManual != "" {
+		resolvedManual = remap(resolvedManual)
+		if _, ok := idToIdx[resolvedManual]; !ok {
+			return "", nil, gatewayErr("manual_member_ref", "must reference an existing member of this route group")
+		}
+	}
+
+	if !cr.Active() {
+		return resolvedManual, cr, nil
+	}
+	cloned := &ContentRoutingPolicy{
+		DecisionModel: cr.DecisionModel,
+	}
+	if len(cr.Rules) > 0 {
+		cloned.Rules = make([]ContentRoutingRule, len(cr.Rules))
+		for i, r := range cr.Rules {
+			prefix := fmt.Sprintf("content_routing.rules[%d]", i)
+			if r.TargetMemberRef != "" {
+				mapped := remap(r.TargetMemberRef)
+				idx, ok := idToIdx[mapped]
+				if !ok {
+					return "", nil, gatewayErr(prefix+".target_member_ref", "must reference an existing member of this route group")
+				}
+				r.TargetMemberRef = mapped
+				r.TargetMemberIndex = idx
+			} else if r.TargetMemberIndex < 0 || r.TargetMemberIndex >= len(members) {
+				return "", nil, gatewayErr(prefix+".target_member_index", fmt.Sprintf("must be less than member count (%d)", len(members)))
+			}
+			cloned.Rules[i] = r
+		}
+	}
+	return resolvedManual, cloned, nil
+}
+
+// MarshalContentRouting encodes a ContentRoutingPolicy to JSONB, returning `{}` when empty.
 func MarshalContentRouting(p *ContentRoutingPolicy) []byte {
 	if !p.Active() {
 		return []byte("{}")
@@ -107,7 +166,11 @@ func NormalizeContentRouting(in *ContentRoutingPolicy, memberCount int) (*Conten
 		if r.TargetMemberIndex < 0 {
 			return nil, gatewayErr(prefix+".target_member_index", "must be non-negative")
 		}
-		if memberCount >= 0 && r.TargetMemberIndex >= memberCount {
+		targetRef, err := normalizeRef(r.TargetMemberRef, 64)
+		if err != nil {
+			return nil, gatewayErr(prefix+".target_member_ref", err.Error())
+		}
+		if targetRef == "" && memberCount >= 0 && r.TargetMemberIndex >= memberCount {
 			return nil, gatewayErr(prefix+".target_member_index", fmt.Sprintf("must be less than member count (%d)", memberCount))
 		}
 		if r.MinMessageChars != nil && *r.MinMessageChars < 0 {
@@ -132,7 +195,7 @@ func NormalizeContentRouting(in *ContentRoutingPolicy, memberCount int) (*Conten
 		}
 		effort := strings.ToLower(strings.TrimSpace(r.ReasoningEffort))
 		if !slices.Contains(validRuleEfforts, effort) {
-			return nil, gatewayErr(prefix+".reasoning_effort", "must be none, low, medium, high or max")
+			return nil, gatewayErr(prefix+".reasoning_effort", "must be none, low, medium, high, xhigh or max")
 		}
 		// Require at least one matching condition so a rule isn't accidentally an unconditional override.
 		if r.HasTools == nil && r.HasImages == nil && r.MinMessageChars == nil && r.MaxMessageChars == nil && len(kws) == 0 {
@@ -141,7 +204,7 @@ func NormalizeContentRouting(in *ContentRoutingPolicy, memberCount int) (*Conten
 		out.Rules = append(out.Rules, ContentRoutingRule{
 			Name: name, HasTools: r.HasTools, HasImages: r.HasImages,
 			MinMessageChars: r.MinMessageChars, MaxMessageChars: r.MaxMessageChars,
-			Keywords: kws, TargetMemberIndex: r.TargetMemberIndex, ReasoningEffort: effort,
+			Keywords: kws, TargetMemberIndex: r.TargetMemberIndex, TargetMemberRef: targetRef, ReasoningEffort: effort,
 		})
 	}
 	if d := in.DecisionModel; d != nil {

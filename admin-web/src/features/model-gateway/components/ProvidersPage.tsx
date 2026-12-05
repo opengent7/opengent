@@ -15,7 +15,10 @@ import { ConnectionTestButton } from "~/features/model-gateway/components/Connec
 import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
-import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
+import {
+  type ProviderEditorDuplicate,
+  ProviderEditorSheet,
+} from "~/features/model-gateway/components/ProviderEditorSheet";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
@@ -51,6 +54,7 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
   );
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [editing, setEditing] = useState<GatewayProvider | "new" | null>(null);
+  const [duplicateTemplate, setDuplicateTemplate] = useState<ProviderEditorDuplicate | null>(null);
   const [deleting, setDeleting] = useState<GatewayProvider | null>(null);
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
   const columns: ColumnDef<GatewayProvider>[] = [
@@ -152,7 +156,13 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
         getRowId={(p) => p.id}
         pagination={pagination}
         toolbar={
-          <Button size="sm" onClick={() => setEditing("new")}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setDuplicateTemplate(null);
+              setEditing("new");
+            }}
+          >
             <PlusIcon data-icon="inline-start" />
             {t("modelGateway:providers.create")}
           </Button>
@@ -164,13 +174,23 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
         }}
       />
       {editing ? (
-        <ProviderDialog
+        <ProviderEditorSheet
+          key={editing === "new" ? `new-${duplicateTemplate?.name ?? ""}` : editing.id}
           tenant={tenant}
           initial={editing === "new" ? null : editing}
-          onClose={() => setEditing(null)}
+          duplicateFrom={editing === "new" ? duplicateTemplate : null}
+          onClose={() => {
+            setEditing(null);
+            setDuplicateTemplate(null);
+          }}
+          onRequestDelete={(p) => setDeleting(p)}
+          onRequestDuplicate={(tpl) => {
+            setDuplicateTemplate(tpl);
+            setEditing("new");
+          }}
           onSaved={(p) => {
-            // 新建后进入详情，继续添加账户与模型目录。
-            if (editing === "new") {
+            // 外部连接新建后进入详情页查看管理能力与同步；自有供应商已在统一编辑器内完成账号与模型配置。
+            if (editing === "new" && p.provider_kind === "external_connector") {
               void navigate({
                 to: "/t/$tenantSlug/config/model-gateway/$providerId",
                 params: { tenantSlug: tenant, providerId: p.id },
@@ -186,17 +206,34 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
 
 type ProviderEndpointProps = { provider: GatewayProvider };
 
-/** 自有类型显示上游供应商与地址（空为官方地址）；外部连接显示推理地址与是否有管理连接。 */
+/** 自有类型显示各协议端点与主地址（空为官方地址）；外部连接显示推理地址与是否有管理连接。 */
 function ProviderEndpoint({ provider }: ProviderEndpointProps) {
   const { t } = useTranslation("modelGateway");
   if (provider.provider_kind === "native") {
+    const primaryUrl =
+      provider.chat_base_url ||
+      provider.responses_base_url ||
+      provider.anthropic_base_url ||
+      provider.upstream_base_url;
+    const protoBadges = [
+      provider.chat_base_url ? "OpenAI" : null,
+      provider.responses_base_url ? "Responses" : null,
+      provider.anthropic_base_url ? "Anthropic" : null,
+    ].filter((x): x is string => x !== null);
     return (
-      <div className="flex flex-col">
-        <span>
-          {provider.upstream_provider ? t(`upstreams.${provider.upstream_provider}`) : "—"}
-        </span>
-        <span className="font-mono text-muted-foreground">
-          {provider.upstream_base_url || t("providers.officialUrl")}
+      <div className="flex flex-col gap-0.5">
+        <div className="flex flex-wrap items-center gap-1">
+          <span>
+            {provider.upstream_provider ? t(`upstreams.${provider.upstream_provider}`) : "—"}
+          </span>
+          {protoBadges.map((b) => (
+            <Badge key={b} variant="secondary" className="h-4 px-1.5 text-[10px]">
+              {b}
+            </Badge>
+          ))}
+        </div>
+        <span className="font-mono text-xs text-muted-foreground">
+          {primaryUrl || t("providers.officialUrl")}
         </span>
       </div>
     );

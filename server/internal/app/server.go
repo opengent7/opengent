@@ -774,7 +774,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 // buildModelGateway 组装模型网关管理服务。部署开启模型网关、配置了 tunnel.credential_addr 与平台 CA 时，连接测试（`:test`）
 // 以控制面的平台组件证书经 Gateway 代换监听的内部端点执行；否则返回 UNAVAILABLE。
 func buildModelGateway(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, error) {
-	s := service.NewModelGatewayService(db, rec, box)
+	s := service.NewModelGatewayService(db, rec, box).WithProbeLimiter(service.NewPGProbeLimiter(db, clock.Real{}))
 	if !cfg.ModelGateway.Enabled {
 		return s, nil
 	}

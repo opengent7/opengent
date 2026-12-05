@@ -1,0 +1,808 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { GatewayProvider } from "~/features/model-gateway/api";
+import { ProviderEditorSheet } from "~/features/model-gateway/components/ProviderEditorSheet";
+
+afterEach(() => vi.restoreAllMocks());
+
+const CREATED_PROVIDER: GatewayProvider = {
+  id: "mgw_tr",
+  plugin_key: "opengent",
+  conversion: "opengent",
+  provider_kind: "native",
+  plugin_version: "",
+  name: "基元律动",
+  upstream_provider: "openai_compatible",
+  upstream_base_url: "https://tokenrhythm.studio/v1",
+  base_api: "chat",
+  chat_base_url: "https://tokenrhythm.studio/v1",
+  responses_base_url: "https://tokenrhythm.studio/v1",
+  anthropic_base_url: "https://tokenrhythm.studio",
+  backend_version: "",
+  inference_base_url: "",
+  inference_key_last4: "",
+  management_base_url: "",
+  management_key_last4: "",
+  external_scope_ref: "",
+  management_scope: "none",
+  management_identity: "",
+  management_result: "",
+  status: "active",
+  allowed_project_ids: [],
+  model_sync: "off",
+  fetch_models: true,
+  auto_disable_missing: false,
+  disable_on_empty_list: false,
+  notify_email: false,
+  created_at: "2026-12-05T08:00:00Z",
+  updated_at: "2026-12-05T08:00:00Z",
+};
+
+function setup(initial: GatewayProvider | null = null) {
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+  vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+
+  const detect = vi.spyOn(api.modelGateway, "detectProtocols").mockResolvedValue({
+    checked_at: "2026-12-05T08:00:00Z",
+    results: [
+      {
+        protocol: "chat",
+        base_url: "https://tokenrhythm.studio/v1",
+        suggested_base_url: "https://tokenrhythm.studio/v1",
+        ok: true,
+        status_code: 200,
+        latency_ms: 902,
+      },
+      {
+        protocol: "responses",
+        base_url: "https://tokenrhythm.studio/v1",
+        suggested_base_url: "https://tokenrhythm.studio/v1",
+        ok: true,
+        status_code: 200,
+        latency_ms: 907,
+      },
+      {
+        protocol: "anthropic",
+        base_url: "https://tokenrhythm.studio",
+        suggested_base_url: "https://tokenrhythm.studio",
+        ok: true,
+        status_code: 200,
+        latency_ms: 899,
+      },
+    ],
+  });
+
+  const fetchUpstream = vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockResolvedValue({
+    checked_at: "2026-12-05T08:00:00Z",
+    items: [
+      { id: "deepseek-v4.1-flash-1017", context_tokens: 1_000_000 },
+      { id: "GLM-5.3-Flash", context_tokens: 1_000_000 },
+    ],
+    truncated: false,
+  });
+
+  const create = vi.spyOn(api.modelGateway, "createProvider").mockResolvedValue(CREATED_PROVIDER);
+  const onClose = vi.fn();
+  const onSaved = vi.fn();
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <ProviderEditorSheet tenant="acme" initial={initial} onClose={onClose} onSaved={onSaved} />
+    </QueryClientProvider>,
+  );
+  return { detect, fetchUpstream, create, onClose, onSaved };
+}
+
+describe("ProviderEditorSheet", () => {
+  it("detects protocols, applies URLs, fetches family-grouped models, and atomically creates provider", async () => {
+    const user = userEvent.setup();
+    const { detect, fetchUpstream, create, onSaved } = setup();
+
+    await user.type(screen.getByLabelText("名称"), "基元律动");
+    const urlInput = screen.getByLabelText("Base URL");
+    await user.type(urlInput, "https://tokenrhythm.studio/v1");
+
+    const keyInput = screen.getByLabelText("API Key 1");
+    expect(keyInput).toHaveAttribute("type", "password");
+    await user.type(keyInput, "sk-tr-secret-09DI");
+
+    // 1. Live protocol detection
+    await user.click(screen.getByRole("button", { name: "检测协议" }));
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId("protocol-probe-results")).toBeVisible();
+    expect(screen.getByText("902 毫秒")).toBeVisible();
+
+    // 2. Apply detected results
+    await user.click(screen.getByRole("button", { name: "使用检测结果" }));
+
+    // 3. Fetch upstream models and select a chip
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await waitFor(() => expect(fetchUpstream).toHaveBeenCalledTimes(1));
+    const chip = await screen.findByRole("button", { name: /deepseek-v4\.1-flash-1017/i });
+    await user.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+
+    // 4. Atomic create sends provider + accounts + models + per-protocol URLs
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    const payload = create.mock.calls[0]![0].body;
+    expect(payload).toMatchObject({
+      plugin_key: "opengent",
+      name: "基元律动",
+      base_api: "chat",
+      chat_base_url: "https://tokenrhythm.studio/v1",
+      responses_base_url: "https://tokenrhythm.studio/v1",
+      anthropic_base_url: "https://tokenrhythm.studio",
+      fetch_models: true,
+    });
+    expect(payload.accounts).toHaveLength(1);
+    expect(payload.accounts?.[0]?.api_key).toBe("sk-tr-secret-09DI");
+    expect(payload.models).toEqual([
+      expect.objectContaining({
+        backend_model: "deepseek-v4.1-flash-1017",
+        enabled: true,
+      }),
+    ]);
+    expect(onSaved).toHaveBeenCalledWith(CREATED_PROVIDER);
+  });
+
+  it("respells Base URL when switching protocol tab before detection", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    const urlInput = screen.getByLabelText("Base URL");
+    await user.type(urlInput, "https://tokenrhythm.studio/v1");
+    await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
+    expect(urlInput).toHaveValue("https://tokenrhythm.studio");
+  });
+
+  it("preserves legacy upstream_base_url on rename-only edit without sending per-protocol URLs", async () => {
+    const user = userEvent.setup();
+    const legacyProvider: GatewayProvider = {
+      ...CREATED_PROVIDER,
+      id: "mgw_legacy",
+      name: "Legacy Relay",
+      base_api: undefined,
+      chat_base_url: undefined,
+      responses_base_url: undefined,
+      anthropic_base_url: undefined,
+      upstream_base_url: "https://legacy-relay.example.com/v1",
+    };
+    setup(legacyProvider);
+    const update = vi
+      .spyOn(api.modelGateway, "updateProvider")
+      .mockResolvedValue({ ...legacyProvider, name: "Legacy Relay Renamed" });
+
+    const nameInput = await screen.findByLabelText("名称");
+    await waitFor(() => expect(api.modelGateway.listAccounts).toHaveBeenCalled());
+    await user.click(nameInput);
+    await user.clear(nameInput);
+    await user.type(nameInput, "Legacy Relay Renamed");
+    expect(nameInput).toHaveValue("Legacy Relay Renamed");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    const body = update.mock.calls[0]![0].body;
+    expect(body.name).toBe("Legacy Relay Renamed");
+    expect(body.chat_base_url).toBeUndefined();
+    expect(body.responses_base_url).toBeUndefined();
+    expect(body.anthropic_base_url).toBeUndefined();
+    expect(body.base_api).toBeUndefined();
+  });
+
+  it("requires confirmation showing account label and last4 before deleting an existing account", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({
+      items: [
+        {
+          id: "mga_1",
+          provider_id: CREATED_PROVIDER.id,
+          external_account_ref: "",
+          account_label: "Prod Primary Key",
+          auth_kind: "api_key",
+          credential_last4: "09DI",
+          status: "active",
+          limits: {},
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    const del = vi.spyOn(api.modelGateway, "deleteAccount").mockResolvedValue(undefined);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Prod Primary Key")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "删除" }));
+    expect(del).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Prod Primary Key.*09DI/)).toBeVisible();
+
+    const confirmButtons = screen.getAllByRole("button", { name: "删除" });
+    await user.click(confirmButtons[confirmButtons.length - 1]!);
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    expect(del.mock.calls[0]![0]).toEqual({
+      path: { provider: CREATED_PROVIDER.id, account: "mga_1" },
+    });
+  });
+
+  it("disables applying stale probe results after editing endpoints", async () => {
+    const user = userEvent.setup();
+    const { detect } = setup();
+
+    const urlInput = screen.getByLabelText("Base URL");
+    await user.type(urlInput, "https://tokenrhythm.studio/v1");
+    await user.click(screen.getByRole("button", { name: "检测协议" }));
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
+
+    const applyBtn = await screen.findByRole("button", { name: "使用检测结果" });
+    expect(applyBtn).toBeEnabled();
+
+    await user.type(urlInput, "/extra");
+    expect(applyBtn).toBeDisabled();
+    expect(screen.getByText(/请重新检测后再应用/)).toBeVisible();
+  });
+
+  it("reuses the same Idempotency-Key and label when manually retrying a failed bulk key addition", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    let calls = 0;
+    const createAccount = vi
+      .spyOn(api.modelGateway, "createAccount")
+      .mockImplementation(async () => {
+        calls += 1;
+        if (calls === 2) {
+          throw new Error("network lost");
+        }
+        return {
+          id: `mga_${calls}`,
+          provider_id: CREATED_PROVIDER.id,
+          external_account_ref: "",
+          account_label: "Key",
+          auth_kind: "api_key",
+          credential_last4: "0001",
+          status: "active",
+          limits: {},
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        };
+      });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
+    const keyInput = screen.getByPlaceholderText(/输入 API Key/);
+    await user.type(keyInput, "sk-first-key-1111,sk-second-key-2222,sk-third-key-3333");
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
+    // First key succeeded and was removed; second and third keys stay comma-separated for retry
+    // (password <input> strips "\n", so "," keeps the remaining keys intact in the DOM).
+    expect((keyInput as HTMLInputElement).value).toBe("sk-second-key-2222,sk-third-key-3333");
+    const firstAttemptForSecondKey = createAccount.mock.calls[1]![0] as {
+      headers?: Record<string, string>;
+      body: { account_label?: string; api_key?: string };
+    };
+    expect(firstAttemptForSecondKey.headers?.["Idempotency-Key"]).toBeTruthy();
+    expect(firstAttemptForSecondKey.body.account_label).toBe("Key 2");
+
+    // Retry immediately (before accountsQuery refreshes): key 2 keeps "Key 2" + same Idempotency-Key,
+    // and key 3 gets its pre-locked "Key 3" instead of colliding on "Key 2".
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(4));
+    const retrySecond = createAccount.mock.calls[2]![0] as {
+      headers?: Record<string, string>;
+      body: { account_label?: string; api_key?: string };
+    };
+    const thirdKey = createAccount.mock.calls[3]![0] as {
+      headers?: Record<string, string>;
+      body: { account_label?: string; api_key?: string };
+    };
+    expect(retrySecond.headers?.["Idempotency-Key"]).toBe(
+      firstAttemptForSecondKey.headers?.["Idempotency-Key"],
+    );
+    expect(retrySecond.body.account_label).toBe("Key 2");
+    expect(thirdKey.body.account_label).toBe("Key 3");
+    expect(thirdKey.body.api_key).toBe("sk-third-key-3333");
+  });
+
+  it("verifies and reconciles conflicting catalog entries on 409 CONFLICT and preserves desired protocols if PATCH fails", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    let listCalls = 0;
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockImplementation(async () => {
+      listCalls += 1;
+      if (listCalls === 1) return { items: [] };
+      // Concurrent admin created claude-sonnet-4-5 disabled with only ["chat"]
+      return {
+        items: [
+          {
+            id: "mce_concurrent",
+            provider_id: CREATED_PROVIDER.id,
+            backend_model: "claude-sonnet-4-5",
+            backend_route_ref: "",
+            model_slug: "claude-sonnet-4-5",
+            display_name: "Claude Sonnet 4.5",
+            protocols: ["chat"],
+            source: "manual",
+            enabled: false,
+            created_at: "2026-12-05T08:00:00Z",
+            updated_at: "2026-12-05T08:00:00Z",
+          },
+        ],
+      };
+    });
+    vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue(CREATED_PROVIDER);
+    vi.spyOn(api.modelGateway, "createModelCatalogEntry").mockRejectedValue({ code: "CONFLICT" });
+    let patchCalls = 0;
+    const updateEntry = vi
+      .spyOn(api.modelGateway, "updateModelCatalogEntry")
+      .mockImplementation(async () => {
+        patchCalls += 1;
+        if (patchCalls === 1) {
+          throw new Error("transient patch error");
+        }
+        return {
+          id: "mce_concurrent",
+          provider_id: CREATED_PROVIDER.id,
+          backend_model: "claude-sonnet-4-5",
+          backend_route_ref: "",
+          model_slug: "claude-sonnet-4-5",
+          display_name: "Claude Sonnet 4.5",
+          protocols: ["anthropic"],
+          source: "manual",
+          enabled: true,
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        };
+      });
+    const onClose = vi.fn();
+    const anthropicProvider = {
+      ...CREATED_PROVIDER,
+      base_api: "anthropic" as const,
+      chat_base_url: "",
+      responses_base_url: "",
+      anthropic_base_url: "https://tokenrhythm.studio",
+    };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderEditorSheet tenant="acme" initial={anthropicProvider} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    const manualInput = await screen.findByPlaceholderText("添加模型 ID...");
+    await user.type(manualInput, "claude-sonnet-4-5");
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    // First save hits 409, reconciles with ["anthropic"], and its PATCH fails transiently.
+    await waitFor(() => expect(updateEntry).toHaveBeenCalledTimes(1));
+    expect(updateEntry.mock.calls[0]![0]).toMatchObject({
+      path: { provider: CREATED_PROVIDER.id, model: "mce_concurrent" },
+      body: { enabled: true, protocols: ["anthropic"] },
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Even after catalogQuery refetched the server's ["chat"] row, clicking Save again MUST preserve ["anthropic"]!
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(updateEntry).toHaveBeenCalledTimes(2));
+    expect(updateEntry.mock.calls[1]![0]).toMatchObject({
+      path: { provider: CREATED_PROVIDER.id, model: "mce_concurrent" },
+      body: { enabled: true, protocols: ["anthropic"] },
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips occupied saved account labels when bulk adding keys after deleting an earlier key", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({
+      items: [
+        {
+          id: "mga_existing_2",
+          provider_id: CREATED_PROVIDER.id,
+          external_account_ref: "",
+          account_label: "Key 2",
+          auth_kind: "api_key",
+          credential_last4: "9999",
+          status: "active",
+          limits: {},
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const createAccount = vi.spyOn(api.modelGateway, "createAccount").mockResolvedValue({
+      id: "mga_new",
+      provider_id: CREATED_PROVIDER.id,
+      external_account_ref: "",
+      account_label: "Key 3",
+      auth_kind: "api_key",
+      credential_last4: "1111",
+      status: "active",
+      limits: {},
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    // Wait for saved "Key 2" account to load before opening the inline add form.
+    expect(await screen.findByText("Key 2")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "添加另一个密钥" }));
+    const keyInput = screen.getByPlaceholderText(/输入 API Key/);
+    await user.type(keyInput, "sk-new-key-1111,sk-new-key-2222");
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
+    expect(createAccount.mock.calls[0]![0].body.account_label).toBe("Key 3");
+    expect(createAccount.mock.calls[1]![0].body.account_label).toBe("Key 4");
+  });
+
+  it("preserves existing draft key when pasting multiline keys at caret in create mode", async () => {
+    const user = userEvent.setup();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderEditorSheet tenant="acme" initial={null} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const key1 = screen.getByLabelText("API Key 1") as HTMLInputElement;
+    await user.type(key1, "sk-existing-key-1111");
+    key1.setSelectionRange(key1.value.length, key1.value.length);
+    await user.paste("\nsk-pasted-key-2222\nsk-pasted-key-3333");
+
+    await waitFor(() => expect(screen.getByLabelText("API Key 3")).toBeVisible());
+    expect((screen.getByLabelText("API Key 1") as HTMLInputElement).value).toBe(
+      "sk-existing-key-1111",
+    );
+    expect((screen.getByLabelText("API Key 2") as HTMLInputElement).value).toBe(
+      "sk-pasted-key-2222",
+    );
+    expect((screen.getByLabelText("API Key 3") as HTMLInputElement).value).toBe(
+      "sk-pasted-key-3333",
+    );
+  });
+
+  it("retains the original Idempotency-Key across Idempotency-Key pending 409 retries", async () => {
+    const user = userEvent.setup();
+    let listCalls = 0;
+    vi.spyOn(api.modelGateway, "listAccounts").mockImplementation(async () => {
+      listCalls += 1;
+      if (listCalls <= 1) return { items: [] };
+      // Even if the original account shows up after refresh, retry must replay the original Idempotency-Key.
+      return {
+        items: [
+          {
+            id: "mga_first",
+            provider_id: CREATED_PROVIDER.id,
+            external_account_ref: "",
+            account_label: "Key 1",
+            auth_kind: "api_key",
+            credential_last4: "1111",
+            status: "active",
+            limits: {},
+            created_at: "2026-12-05T08:00:00Z",
+            updated_at: "2026-12-05T08:00:00Z",
+          },
+        ],
+      };
+    });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    let calls = 0;
+    const createAccount = vi
+      .spyOn(api.modelGateway, "createAccount")
+      .mockImplementation(async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("network lost");
+        if (calls === 2) {
+          throw {
+            code: "CONFLICT",
+            status: 409,
+            details: { field: "Idempotency-Key", status: "pending" },
+          };
+        }
+        return {
+          id: "mga_first",
+          provider_id: CREATED_PROVIDER.id,
+          external_account_ref: "",
+          account_label: "Key 1",
+          auth_kind: "api_key",
+          credential_last4: "1111",
+          status: "active",
+          limits: {},
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        };
+      });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
+    await user.type(screen.getByPlaceholderText(/输入 API Key/), "sk-idempotent-1111");
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(1));
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(3));
+
+    const k1 = (createAccount.mock.calls[0]![0] as { headers?: Record<string, string> }).headers?.[
+      "Idempotency-Key"
+    ];
+    const k2 = (createAccount.mock.calls[1]![0] as { headers?: Record<string, string> }).headers?.[
+      "Idempotency-Key"
+    ];
+    const k3 = (createAccount.mock.calls[2]![0] as { headers?: Record<string, string> }).headers?.[
+      "Idempotency-Key"
+    ];
+    expect(k1).toBeTruthy();
+    expect(k2).toBe(k1);
+    expect(k3).toBe(k1);
+    expect(createAccount.mock.calls[2]![0].body.account_label).toBe("Key 1");
+  });
+
+  it("keeps batch prefix numbering after a concurrent account_label 409 on the final remaining key", async () => {
+    const user = userEvent.setup();
+    const saved = [
+      {
+        id: "mga_team",
+        provider_id: CREATED_PROVIDER.id,
+        external_account_ref: "",
+        account_label: "Team",
+        auth_kind: "api_key" as const,
+        credential_last4: "0000",
+        status: "active" as const,
+        limits: {},
+        created_at: "2026-12-05T08:00:00Z",
+        updated_at: "2026-12-05T08:00:00Z",
+      },
+    ];
+    let concurrentCreated = false;
+    vi.spyOn(api.modelGateway, "listAccounts").mockImplementation(async () => ({
+      items: concurrentCreated
+        ? [
+            ...saved,
+            { ...saved[0]!, id: "mga_t2", account_label: "Team 2" },
+            { ...saved[0]!, id: "mga_t3", account_label: "Team 3" },
+          ]
+        : saved,
+    }));
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const createAccount = vi
+      .spyOn(api.modelGateway, "createAccount")
+      .mockImplementation(async (req) => {
+        if (req.body.account_label === "Team 3") {
+          concurrentCreated = true;
+          throw {
+            code: "CONFLICT",
+            status: 409,
+            details: { field: "account_label" },
+          };
+        }
+        return {
+          ...saved[0]!,
+          id: `mga_${req.body.account_label}`,
+          account_label: req.body.account_label ?? "",
+        };
+      });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Team")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "添加另一个密钥" }));
+    await user.type(screen.getByPlaceholderText("账号名称（如 Key 1）"), "Team");
+    await user.type(screen.getByPlaceholderText(/输入 API Key/), "sk-team-a-1111,sk-team-b-2222");
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    // Key 1 gets "Team 2" (201), Key 2 gets "Team 3" (409 account_label).
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
+    expect(createAccount.mock.calls[0]![0].body.account_label).toBe("Team 2");
+    expect(createAccount.mock.calls[1]![0].body.account_label).toBe("Team 3");
+
+    // Wait for refreshed list to render Team 3, then retry: must allocate "Team 4" (NOT bare "Team").
+    expect(await screen.findByText("Team 3")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(3));
+    expect(createAccount.mock.calls[2]![0].body.account_label).toBe("Team 4");
+  });
+
+  it("clears the credential draft when clicking Cancel so reopening cannot submit a stale key with a new Idempotency-Key", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    let calls = 0;
+    const createAccount = vi
+      .spyOn(api.modelGateway, "createAccount")
+      .mockImplementation(async () => {
+        calls += 1;
+        if (calls === 2) throw new Error("network lost");
+        return {
+          id: `mga_${calls}`,
+          provider_id: CREATED_PROVIDER.id,
+          external_account_ref: "",
+          account_label: `Key ${calls}`,
+          auth_kind: "api_key",
+          credential_last4: "0001",
+          status: "active",
+          limits: {},
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        };
+      });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
+    await user.type(
+      screen.getByPlaceholderText(/输入 API Key/),
+      "sk-first-key-1111,sk-second-key-2222",
+    );
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
+
+    // Clicking Cancel abandons the form and clears the unsaved secret draft.
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("button", { name: "添加另一个密钥" }));
+    expect((screen.getByPlaceholderText(/输入 API Key/) as HTMLInputElement).value).toBe("");
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
+  });
+
+  it("disables inline Cancel and footer Close/Save while an inline bulk account creation is in flight", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    let resolveFirst!: (val: unknown) => void;
+    let calls = 0;
+    vi.spyOn(api.modelGateway, "createAccount").mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<unknown>((res) => {
+          resolveFirst = res;
+        }) as ReturnType<typeof api.modelGateway.createAccount>;
+      }
+      return Promise.resolve({
+        id: "mga_2",
+        provider_id: CREATED_PROVIDER.id,
+        external_account_ref: "",
+        account_label: "Key 2",
+        auth_kind: "api_key",
+        credential_last4: "2222",
+        status: "active",
+        limits: {},
+        created_at: "2026-12-05T08:00:00Z",
+        updated_at: "2026-12-05T08:00:00Z",
+      });
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
+    await user.type(
+      screen.getByPlaceholderText(/输入 API Key/),
+      "sk-first-key-1111,sk-second-key-2222",
+    );
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "取消" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "关闭" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    expect(onClose).not.toHaveBeenCalled();
+    resolveFirst({
+      id: "mga_1",
+      provider_id: CREATED_PROVIDER.id,
+      external_account_ref: "",
+      account_label: "Key 1",
+      auth_kind: "api_key",
+      credential_last4: "1111",
+      status: "active",
+      limits: {},
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "添加另一个密钥" })).toBeVisible(),
+    );
+  });
+
+  it("disables inline Add while a provider save is pending so Save cannot unmount an in-flight batch", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const createAccount = vi.spyOn(api.modelGateway, "createAccount");
+    let resolveSave!: (val: unknown) => void;
+    vi.spyOn(api.modelGateway, "updateProvider").mockImplementation(
+      () =>
+        new Promise<unknown>((res) => {
+          resolveSave = res;
+        }) as ReturnType<typeof api.modelGateway.updateProvider>,
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
+    await user.type(
+      screen.getByPlaceholderText(/输入 API Key/),
+      "sk-first-key-1111,sk-second-key-2222",
+    );
+    expect(screen.getByRole("button", { name: "添加" })).toBeEnabled();
+
+    // Start provider save first and hold it open: inline Add + Cancel MUST be disabled.
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "添加" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
+    expect(createAccount).not.toHaveBeenCalled();
+
+    resolveSave(CREATED_PROVIDER);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(createAccount).not.toHaveBeenCalled();
+  });
+});

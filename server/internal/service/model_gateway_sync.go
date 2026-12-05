@@ -132,9 +132,12 @@ func (s *ModelGatewayService) GetModelSync(ctx context.Context, id string) (*Mod
 // SyncModels 立即同步连接的上游模型列表（租户管理员，`:sync-models`），不要求连接开启定期同步。读取失败不是错误（结果在
 // Result 中）；部署未开启模型网关为 UNAVAILABLE，Gateway 不可达时记录 gateway_unavailable 后返回 UNAVAILABLE。
 func (s *ModelGatewayService) SyncModels(ctx context.Context, id string) (*ModelSyncView, error) {
-	tenantID, scope, err := s.beforeGatewayCall(ctx, id)
+	tenantID, scope, prov, err := s.beforeGatewayCall(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if prov.ID != "" && !prov.FetchModels {
+		return nil, errs.New(errs.CodeInvalidState, "model list fetching is disabled for this provider")
 	}
 	out, err := s.syncProvider(ctx, tenantID, id, scope, false)
 	if err != nil {
