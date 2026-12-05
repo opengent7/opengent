@@ -503,4 +503,30 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 	if oldHits.Load() != 0 {
 		t.Fatalf("legacy cleared URL was probed %d times, want 0", oldHits.Load())
 	}
+
+	// v13 P3-6: Cleared legacy provider with NO active account must still classify as no_address (not no_credential).
+	e.fake.conns["mgw_legacy_no_acct"] = ModelConnectionProbe{
+		PluginKey: native.PluginKey,
+		Active:    true,
+		BaseURL:   oldBaseU,
+		PathStyle: domain.GatewayPathStyleLegacy,
+		BaseAPI:   "chat",
+		Protocol:  wire.Chat,
+		AccountID: "",
+	}
+	detNoAcct, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
+		TenantID:            "tnt_x",
+		ProviderID:          "mgw_legacy_no_acct",
+		BaseAPI:             "chat",
+		BaseURLCleared:      true,
+		FetchModelsDisabled: true,
+	})
+	if err != nil {
+		t.Fatalf("DetectProtocols legacy no_acct BaseURLCleared: %v", err)
+	}
+	for _, r := range detNoAcct.Results {
+		if r.ErrorClass != domain.GatewayTestNoAddress {
+			t.Fatalf("cleared legacy provider with no account = %+v, want no_address", r)
+		}
+	}
 }

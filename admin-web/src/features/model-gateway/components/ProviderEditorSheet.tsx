@@ -198,6 +198,28 @@ function officialDestinationUrls(
   return [];
 }
 
+function officialProbeFallback(
+  upstreamProvider: GatewayPreset["upstream_provider"] | undefined,
+  preferred: Protocol,
+): { protocol: Protocol; baseUrl: string } | null {
+  if (upstreamProvider === "openai") {
+    return {
+      protocol: preferred === "responses" ? "responses" : "chat",
+      baseUrl: "https://api.openai.com/v1",
+    };
+  }
+  if (upstreamProvider === "anthropic") {
+    return { protocol: "anthropic", baseUrl: "https://api.anthropic.com" };
+  }
+  if (upstreamProvider === "gemini") {
+    return {
+      protocol: "chat",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    };
+  }
+  return null;
+}
+
 type DraftUrls = {
   chat: string;
   responses: string;
@@ -463,6 +485,9 @@ function NativeProviderEditor({
   // Destination origins & preset/plan bound to unsaved draft API keys in create mode (D-125).
   const keyBoundOriginsRef = useRef<Set<string> | null>(null);
   const keyBoundPresetPlanRef = useRef<string | null>(null);
+  // Set when a URL input blur immediately cleared a mismatched draft API key (e.g. clicking Save/Detect
+  // directly from an incomplete `/api/v` URL), so the subsequent click in the same interaction aborts.
+  const blurClearedKeysRef = useRef(false);
 
   const currentDraftUrls = (): DraftUrls => ({
     chat: chatBaseUrl,
@@ -560,11 +585,25 @@ function NativeProviderEditor({
         selectedRegionId,
         presetUpstreamProvider,
       );
-    } else {
+    } else if (
       reconcileDraftKeysForUrls(currentDraftUrls(), {
         upstreamProvider: presetUpstreamProvider,
-      });
+      })
+    ) {
+      blurClearedKeysRef.current = true;
     }
+  };
+
+  // Strict pre-action guard: aborts Detect/Fetch/Save if a pending URL mismatch just wiped draft keys
+  // (either on the preceding blur event or synchronously before the action).
+  const consumeKeyClearGuard = (): boolean => {
+    if (blurClearedKeysRef.current) {
+      blurClearedKeysRef.current = false;
+      return true;
+    }
+    return reconcileDraftKeysForUrls(currentDraftUrls(), {
+      upstreamProvider: presetUpstreamProvider,
+    });
   };
 
   const reconcileModelsForUrls = (nextUrls: DraftUrls, opts?: { clearPresets?: boolean }) => {
@@ -664,6 +703,7 @@ function NativeProviderEditor({
   };
 
   const setProtocolUrl = (proto: Protocol, val: string) => {
+    blurClearedKeysRef.current = false;
     invalidateAsyncProbes();
     setUrlsTouched(true);
     const wasPreset = Boolean(selectedPresetId);
@@ -694,6 +734,7 @@ function NativeProviderEditor({
   };
 
   const handleSelectPreset = (preset: GatewayPreset, region: GatewayPresetRegion | null) => {
+    blurClearedKeysRef.current = false;
     const switchingPreset = selectedPresetId !== preset.id;
     const nextRegionId = region?.id ?? null;
     // Re-clicking the already-selected preset + plan card is a no-op so user model toggles are preserved.
@@ -833,6 +874,7 @@ function NativeProviderEditor({
   };
 
   const handleClearPreset = () => {
+    blurClearedKeysRef.current = false;
     invalidateAsyncProbes();
     const urls = currentDraftUrls();
     reconcileDraftKeysForUrls(urls, {
@@ -850,6 +892,7 @@ function NativeProviderEditor({
 
   const handleProtocolTabChange = (nextApi: Protocol) => {
     if (nextApi === baseApi) return;
+    blurClearedKeysRef.current = false;
     invalidateAsyncProbes();
     setFetchError(null);
     setProbeError(null);
@@ -1019,7 +1062,12 @@ function NativeProviderEditor({
       const fallbackProbeModel = !fetchModels
         ? (selectedModels[0]?.id ?? presetModels[0]?.id)
         : undefined;
-      const probeTarget = effectiveFetchProtocol(baseApi, currentDraftUrls());
+      const rawTarget = effectiveFetchProtocol(baseApi, currentDraftUrls());
+      const officialFallback =
+        !editing && !rawTarget.baseUrl
+          ? officialProbeFallback(presetUpstreamProvider, rawTarget.protocol)
+          : null;
+      const probeTarget = officialFallback ?? rawTarget;
       const probeUrlField = (cur: string, orig: string | undefined) => {
         const trimmed = cur.trim();
         if (trimmed !== "") return trimmed;
@@ -1535,6 +1583,10 @@ function NativeProviderEditor({
         body: {
           name: trimmedName,
           status: enabled ? "active" : "disabled",
+          // When a legacy upstream_base_url-only provider's URL is edited or cleared, explicitly
+          // clear upstream_base_url so clearing the last URL fails validation instead of silently
+          // retaining the old legacy address (and replacing it re-synthesizes cleanly on save).
+          upstream_base_url: isLegacyUpstreamOnly && urlsTouched ? "" : undefined,
           base_api:
             sendPerProtocolUrls && effectiveBaseApi !== (initial.base_api ?? "")
               ? effectiveBaseApi
@@ -1683,6 +1735,7 @@ function NativeProviderEditor({
   };
 
   const handleDraftKeyChange = (tempId: string, raw: string) => {
+    blurClearedKeysRef.current = false;
     invalidateAsyncProbes();
     const keys = parseBulkApiKeys(raw);
     if (keys.length > 1) {
@@ -1744,7 +1797,7 @@ function NativeProviderEditor({
   };
 
   const handleDuplicateClick = () => {
-    if (!initial || !onRequestDuplicate) return;
+    if (!initial || !onRequestDuplicate || catalogQuery.isPending) return;
     let dupChat = chatBaseUrl;
     let dupResponses = responsesBaseUrl;
     let dupAnthropic = anthropicBaseUrl;
@@ -1768,11 +1821,14 @@ function NativeProviderEditor({
         ? legacyBaseToVersionedUrl(legacyUrl, "anthropic")
         : "";
     }
-    const hasCustomUrl = Boolean(dupChat.trim() || dupResponses.trim() || dupAnthropic.trim());
+    const hasCustomUrl = Boolean(
+      initialAnyBaseUrl || dupChat.trim() || dupResponses.trim() || dupAnthropic.trim(),
+    );
     onRequestDuplicate({
       name: `${name.trim() || initial.name} (copy)`,
-      // Only carry official upstream_provider when the duplicate relies on official URL fallback
-      // (no custom protocol URLs), preventing accidental official fallback if URLs are cleared.
+      // Only carry official upstream_provider when neither the source provider nor the copy
+      // has any custom endpoint URLs, preventing clearing a relay URL before clicking Duplicate
+      // from restoring an official vendor fallback (v13 P1).
       upstreamProvider: hasCustomUrl ? undefined : initial.upstream_provider || undefined,
       baseApi,
       chatBaseUrl: dupChat,
@@ -1936,13 +1992,7 @@ function NativeProviderEditor({
                     size="sm"
                     disabled={detectMutation.isPending}
                     onClick={() => {
-                      if (
-                        reconcileDraftKeysForUrls(currentDraftUrls(), {
-                          upstreamProvider: presetUpstreamProvider,
-                        })
-                      ) {
-                        return;
-                      }
+                      if (consumeKeyClearGuard()) return;
                       setProbeError(null);
                       detectMutation.mutate({
                         perModel: false,
@@ -1972,13 +2022,7 @@ function NativeProviderEditor({
                     size="sm"
                     disabled={detectMutation.isPending || selectedModels.length === 0}
                     onClick={() => {
-                      if (
-                        reconcileDraftKeysForUrls(currentDraftUrls(), {
-                          upstreamProvider: presetUpstreamProvider,
-                        })
-                      ) {
-                        return;
-                      }
+                      if (consumeKeyClearGuard()) return;
                       setProbeError(null);
                       detectMutation.mutate({
                         perModel: true,
@@ -2737,15 +2781,13 @@ function NativeProviderEditor({
                     size="sm"
                     disabled={fetchModelsMutation.isPending || !fetchModels}
                     onClick={() => {
-                      if (
-                        reconcileDraftKeysForUrls(currentDraftUrls(), {
-                          upstreamProvider: presetUpstreamProvider,
-                        })
-                      ) {
-                        return;
-                      }
+                      if (consumeKeyClearGuard()) return;
                       setFetchError(null);
-                      const target = effectiveFetchProtocol(baseApi, currentDraftUrls());
+                      const rawTarget = effectiveFetchProtocol(baseApi, currentDraftUrls());
+                      const target =
+                        (!editing && !rawTarget.baseUrl
+                          ? officialProbeFallback(presetUpstreamProvider, rawTarget.protocol)
+                          : null) ?? rawTarget;
                       fetchModelsMutation.mutate({
                         epoch: contextEpochRef.current,
                         protocol: target.protocol,
@@ -2969,6 +3011,7 @@ function NativeProviderEditor({
                           value={modelsUrl}
                           onChange={(e) => {
                             const nextVal = e.target.value;
+                            blurClearedKeysRef.current = false;
                             invalidateAsyncProbes();
                             const wasPreset = Boolean(selectedPresetId);
                             if (selectedPresetId) {
@@ -3029,7 +3072,9 @@ function NativeProviderEditor({
                 variant="ghost"
                 size="sm"
                 className="text-muted-foreground"
-                disabled={saveMutation.isPending || addExistingAccount.isPending}
+                disabled={
+                  saveMutation.isPending || addExistingAccount.isPending || catalogQuery.isPending
+                }
                 onClick={handleDuplicateClick}
               >
                 <CopyIcon data-icon="inline-start" />
@@ -3052,13 +3097,7 @@ function NativeProviderEditor({
               size="sm"
               disabled={saveMutation.isPending || addExistingAccount.isPending}
               onClick={() => {
-                if (
-                  reconcileDraftKeysForUrls(currentDraftUrls(), {
-                    upstreamProvider: presetUpstreamProvider,
-                  })
-                ) {
-                  return;
-                }
+                if (consumeKeyClearGuard()) return;
                 setSaveError(null);
                 saveMutation.mutate(undefined, { onError: setSaveError });
               }}

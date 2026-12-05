@@ -958,6 +958,9 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		cleared, req.AuthHeader, saved,
 	)
 	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, cleared)
+	if len(derived) == 0 {
+		return failAll(domain.GatewayTestNoAddress)
+	}
 
 	cred, credErr := g.resolveProbeCredential(ctx, req.TenantID, req.ProviderID, authHeader, transientKey, saved)
 	if credErr != "" {
