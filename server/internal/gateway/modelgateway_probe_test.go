@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -295,9 +297,14 @@ func TestConnectionTestErrorClass(t *testing.T) {
 // TestFetchTransientModelsModelsURLCleared 验证编辑态清空已保存 models_url 后（models_url_cleared=true），
 // Gateway 不再回填数据库中的旧 models_url，而省略时仍保留旧地址。
 func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
-	var paths []string
+	var (
+		mu    sync.Mutex
+		paths []string
+	)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		paths = append(paths, r.URL.Path)
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/v1/custom-list" {
 			_, _ = w.Write([]byte(`{"data":[{"id":"old-catalog-only"}]}`))
@@ -343,7 +350,52 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 	if err != nil || resCleared.ErrorClass != "" || len(resCleared.Models) != 1 || resCleared.Models[0].ID != "default-catalog-model" {
 		t.Fatalf("cleared models_url = %+v (err=%v), want default-catalog-model", resCleared, err)
 	}
-	if len(paths) != 2 || paths[0] != "/v1/custom-list" || paths[1] != "/v1/models" {
-		t.Fatalf("upstream paths = %v, want [/v1/custom-list /v1/models]", paths)
+	mu.Lock()
+	gotPaths := append([]string(nil), paths...)
+	mu.Unlock()
+	if len(gotPaths) != 2 || gotPaths[0] != "/v1/custom-list" || gotPaths[1] != "/v1/models" {
+		t.Fatalf("upstream paths = %v, want [/v1/custom-list /v1/models]", gotPaths)
+	}
+
+	// Clearing a saved sibling Anthropic URL on DetectProtocols must NOT resurrect it from saved DB state.
+	var anthropicHits atomic.Int32
+	retiredAnthropic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		anthropicHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","content":[{"type":"text","text":"ok"}]}`))
+	}))
+	defer retiredAnthropic.Close()
+
+	e.fake.conns["mgw_saved_multi"] = ModelConnectionProbe{
+		PluginKey:        native.PluginKey,
+		Active:           true,
+		BaseURL:          baseU,
+		ChatBaseURL:      upstream.URL + "/v1",
+		AnthropicBaseURL: retiredAnthropic.URL,
+		BaseAPI:          "chat",
+		Protocol:         wire.Chat,
+		AccountID:        "mga_1",
+	}
+	e.fake.keys["mgw_saved_multi/mga_1"] = "sk-saved-key"
+	detRes, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
+		TenantID:                "tnt_x",
+		ProviderID:              "mgw_saved_multi",
+		BaseAPI:                 "chat",
+		BaseURL:                 upstream.URL + "/v1",
+		ChatBaseURL:             upstream.URL + "/v1",
+		AnthropicBaseURLCleared: true,
+		Model:                   "default-catalog-model",
+		FetchModelsDisabled:     true,
+	})
+	if err != nil {
+		t.Fatalf("DetectProtocols with AnthropicBaseURLCleared: %v", err)
+	}
+	if anthropicHits.Load() != 0 {
+		t.Fatalf("retired Anthropic URL was probed %d times, want 0", anthropicHits.Load())
+	}
+	for _, r := range detRes.Results {
+		if r.Protocol == "anthropic" && r.BaseURL == retiredAnthropic.URL {
+			t.Fatalf("DetectProtocols resurrected retired Anthropic URL in result: %+v", r)
+		}
 	}
 }

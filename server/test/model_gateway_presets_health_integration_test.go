@@ -981,6 +981,26 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		http.StatusServiceUnavailable, "UNAVAILABLE")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+zeroGID+":reset-cooldown", map[string]any{}, bearer(w.adminA), hA),
 		http.StatusServiceUnavailable, "UNAVAILABLE")
+
+	// 8. v11 P2-2: 清空 openai_compatible 最后一个按协议基址时必须同时清空回写的 upstream_base_url 并拒绝空地址（400 INVALID_ARGUMENT），
+	// 绝不能返回 200 却保留已删除的旧地址继续生效。
+	pSingleURL := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
+		"name":              "Single Chat URL Provider",
+		"plugin_key":        "opengent",
+		"upstream_provider": "openai_compatible",
+		"base_api":          "chat",
+		"chat_base_url":     "https://single-chat.example.com/v1",
+	}, bearer(w.adminA), hA)
+	expect(t, pSingleURL, http.StatusCreated, "")
+	singleID := pSingleURL.str("id")
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+singleID, map[string]any{
+		"chat_base_url": "",
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	gotSingle := c.do(http.MethodGet, "/model-gateway/providers/"+singleID, nil, bearer(w.adminA), hA)
+	expect(t, gotSingle, http.StatusOK, "")
+	if gotSingle.str("chat_base_url") != "https://single-chat.example.com/v1" {
+		t.Fatalf("failed PATCH mutated chat_base_url: %s", gotSingle.raw())
+	}
 }
 
 // cancelMidResetHealthClient simulates a browser/client disconnect right as the Gateway reset executes,

@@ -94,6 +94,7 @@ type DraftModel = {
 
 export type ProviderEditorDuplicate = {
   name: string;
+  upstreamProvider?: GatewayPreset["upstream_provider"];
   baseApi: Protocol;
   chatBaseUrl: string;
   responsesBaseUrl: string;
@@ -162,12 +163,18 @@ function protoShortTag(p: Protocol): string {
  * and collapsible Advanced / More Endpoints sections.
  * When creating new, also provides a top switch to open the External Connector form.
  */
-function urlOrigin(raw: string): string | null {
+function urlDestinationKey(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   try {
     const u = new URL(trimmed);
-    return u.protocol === "http:" || u.protocol === "https:" ? u.origin : null;
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    // Strip trailing slashes and trailing API version segment (/v1, /v1beta, /v3, etc.) so
+    // sibling protocol paths on the same backend stay grouped (/api/v1 vs /api) while
+    // distinct billing-plan or tenant prefixes on the same host (/api/coding/v3 vs /api/v3)
+    // produce distinct keys and clear unsaved draft API keys (D-125).
+    const cleanPath = u.pathname.replace(/\/+$/, "").replace(/\/v\d+(?:beta)?$/i, "");
+    return `${u.origin}${cleanPath}`;
   } catch {
     return null;
   }
@@ -224,8 +231,8 @@ const MANUAL_PRESET_PLAN = "__manual__";
 function effectiveDestinationOrigins(urls: DraftUrls): Set<string> {
   const out = new Set<string>();
   for (const raw of [urls.chat, urls.responses, urls.anthropic, urls.models]) {
-    const origin = urlOrigin(raw);
-    if (origin) out.add(origin);
+    const key = urlDestinationKey(raw);
+    if (key) out.add(key);
   }
   return out;
 }
@@ -308,7 +315,7 @@ function NativeProviderEditor({
   const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
   const [presetUpstreamProvider, setPresetUpstreamProvider] = useState<
     GatewayPreset["upstream_provider"] | undefined
-  >(undefined);
+  >(duplicateFrom?.upstreamProvider);
   const [presetModels, setPresetModels] = useState<
     { id: string; protocols: Protocol[]; defaultSelected: boolean }[]
   >([]);
@@ -633,6 +640,11 @@ function NativeProviderEditor({
 
   const handleSelectPreset = (preset: GatewayPreset, region: GatewayPresetRegion | null) => {
     const switchingPreset = selectedPresetId !== preset.id;
+    const nextRegionId = region?.id ?? null;
+    // Re-clicking the already-selected preset + plan card is a no-op so user model toggles are preserved.
+    if (!switchingPreset && selectedRegionId === nextRegionId) {
+      return;
+    }
     const chat = region ? (region.chat_base_url ?? "") : (preset.chat_base_url ?? "");
     const responses = region
       ? (region.responses_base_url ?? "")
@@ -941,21 +953,26 @@ function NativeProviderEditor({
         ? (selectedModels[0]?.id ?? presetModels[0]?.id)
         : undefined;
       const probeTarget = effectiveFetchProtocol(baseApi, currentDraftUrls());
-      const trimmedModelsUrl = modelsUrl.trim();
+      const probeUrlField = (cur: string, orig: string | undefined) => {
+        const trimmed = cur.trim();
+        if (trimmed !== "") return trimmed;
+        return editing && orig ? "" : undefined;
+      };
       return api.modelGateway.detectProtocols({
         body: {
           provider_id: initial?.id,
           base_url: sendProbeUrls ? probeTarget.baseUrl || undefined : undefined,
           base_api: probeTarget.protocol,
-          chat_base_url: sendProbeUrls ? chatBaseUrl.trim() || undefined : undefined,
-          responses_base_url: sendProbeUrls ? responsesBaseUrl.trim() || undefined : undefined,
-          anthropic_base_url: sendProbeUrls ? anthropicBaseUrl.trim() || undefined : undefined,
-          models_url:
-            trimmedModelsUrl !== ""
-              ? trimmedModelsUrl
-              : editing && initial?.models_url
-                ? ""
-                : undefined,
+          chat_base_url: sendProbeUrls
+            ? probeUrlField(chatBaseUrl, initial?.chat_base_url)
+            : undefined,
+          responses_base_url: sendProbeUrls
+            ? probeUrlField(responsesBaseUrl, initial?.responses_base_url)
+            : undefined,
+          anthropic_base_url: sendProbeUrls
+            ? probeUrlField(anthropicBaseUrl, initial?.anthropic_base_url)
+            : undefined,
+          models_url: probeUrlField(modelsUrl, initial?.models_url),
           api_key: !editing && firstDraftKey ? firstDraftKey : undefined,
           auth_header: authHeader || undefined,
           model: probeModel.trim() || fallbackProbeModel || undefined,
@@ -985,25 +1002,37 @@ function NativeProviderEditor({
 
   // Fetch upstream models mutation (pre-save or post-save; epoch-guarded and tagged with discovery protocol/endpoint)
   const fetchModelsMutation = useMutation({
-    mutationFn: (vars: { epoch: number; protocol: Protocol; baseUrl: string; modelsUrl: string }) =>
-      api.modelGateway.fetchUpstreamModels({
+    mutationFn: (vars: {
+      epoch: number;
+      protocol: Protocol;
+      baseUrl: string;
+      modelsUrl: string;
+    }) => {
+      const probeUrlField = (cur: string, orig: string | undefined) => {
+        const trimmed = cur.trim();
+        if (trimmed !== "") return trimmed;
+        return editing && orig ? "" : undefined;
+      };
+      return api.modelGateway.fetchUpstreamModels({
         body: {
           provider_id: initial?.id,
           base_url: sendProbeUrls ? vars.baseUrl || undefined : undefined,
           base_api: vars.protocol,
-          chat_base_url: sendProbeUrls ? chatBaseUrl.trim() || undefined : undefined,
-          responses_base_url: sendProbeUrls ? responsesBaseUrl.trim() || undefined : undefined,
-          anthropic_base_url: sendProbeUrls ? anthropicBaseUrl.trim() || undefined : undefined,
-          models_url:
-            vars.modelsUrl !== ""
-              ? vars.modelsUrl
-              : editing && initial?.models_url
-                ? ""
-                : undefined,
+          chat_base_url: sendProbeUrls
+            ? probeUrlField(chatBaseUrl, initial?.chat_base_url)
+            : undefined,
+          responses_base_url: sendProbeUrls
+            ? probeUrlField(responsesBaseUrl, initial?.responses_base_url)
+            : undefined,
+          anthropic_base_url: sendProbeUrls
+            ? probeUrlField(anthropicBaseUrl, initial?.anthropic_base_url)
+            : undefined,
+          models_url: probeUrlField(vars.modelsUrl, initial?.models_url),
           api_key: !editing && firstDraftKey ? firstDraftKey : undefined,
           auth_header: authHeader || undefined,
         },
-      }),
+      });
+    },
     onSuccess: (res, vars) => {
       if (vars.epoch !== contextEpochRef.current) return;
       setFetchError(null);
@@ -1637,12 +1666,32 @@ function NativeProviderEditor({
 
   const handleDuplicateClick = () => {
     if (!initial || !onRequestDuplicate) return;
+    let dupChat = chatBaseUrl;
+    let dupResponses = responsesBaseUrl;
+    let dupAnthropic = anthropicBaseUrl;
+    // When duplicating a legacy upstream_base_url-only provider, expand its URL across every
+    // protocol used by selected catalog models so copied models stay routable in create mode.
+    if (isLegacyUpstreamOnly && !urlsTouched && initial.upstream_base_url) {
+      const legacyUrl = initial.upstream_base_url;
+      for (const m of selectedModels) {
+        for (const p of m.protocols) {
+          if (p === "chat" && !dupChat) {
+            dupChat = respellBaseUrl(legacyUrl, "anthropic", "chat");
+          } else if (p === "responses" && !dupResponses) {
+            dupResponses = respellBaseUrl(legacyUrl, "anthropic", "responses");
+          } else if (p === "anthropic" && !dupAnthropic) {
+            dupAnthropic = respellBaseUrl(legacyUrl, "chat", "anthropic");
+          }
+        }
+      }
+    }
     onRequestDuplicate({
       name: `${name.trim() || initial.name} (copy)`,
+      upstreamProvider: initial.upstream_provider || undefined,
       baseApi,
-      chatBaseUrl,
-      responsesBaseUrl,
-      anthropicBaseUrl,
+      chatBaseUrl: dupChat,
+      responsesBaseUrl: dupResponses,
+      anthropicBaseUrl: dupAnthropic,
       modelsUrl,
       authHeader,
       fetchModels,

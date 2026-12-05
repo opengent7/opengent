@@ -285,6 +285,14 @@ func (a *API) ListModelGatewayProviderUpstreamModels(ctx context.Context, req ge
 	return gen.ListModelGatewayProviderUpstreamModels200JSONResponse(upstreamModelsDTO(res)), nil
 }
 
+func trimmedOptStr(p *string) (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	s := strings.TrimSpace(*p)
+	return s, s == ""
+}
+
 // DetectModelGatewayProtocols 经 Gateway 探测自有供应商各协议端点与可选逐模型矩阵（D-124）。
 func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectModelGatewayProtocolsRequestObject) (gen.DetectModelGatewayProtocolsResponseObject, error) {
 	if req.Body == nil {
@@ -295,21 +303,28 @@ func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectMod
 	if b.Models != nil {
 		models = append([]string(nil), (*b.Models)...)
 	}
+	chatURL, chatCleared := trimmedOptStr(b.ChatBaseUrl)
+	responsesURL, responsesCleared := trimmedOptStr(b.ResponsesBaseUrl)
+	anthropicURL, anthropicCleared := trimmedOptStr(b.AnthropicBaseUrl)
+	modelsURL, modelsCleared := trimmedOptStr(b.ModelsUrl)
 	res, err := a.ModelGateway.DetectProtocols(ctx, gateway.ProtocolDetectRequest{
-		ProviderID:          deref(b.ProviderId),
-		BaseURL:             deref(b.BaseUrl),
-		BaseAPI:             deref(strPtr(b.BaseApi)),
-		ChatBaseURL:         deref(b.ChatBaseUrl),
-		ResponsesBaseURL:    deref(b.ResponsesBaseUrl),
-		AnthropicBaseURL:    deref(b.AnthropicBaseUrl),
-		ModelsURL:           deref(b.ModelsUrl),
-		ModelsURLCleared:    b.ModelsUrl != nil && strings.TrimSpace(*b.ModelsUrl) == "",
-		APIKey:              deref(b.ApiKey),
-		AuthHeader:          deref(strPtr(b.AuthHeader)),
-		Model:               deref(b.Model),
-		Models:              models,
-		PerModel:            deref(b.PerModel),
-		FetchModelsDisabled: b.FetchModels != nil && !*b.FetchModels,
+		ProviderID:              deref(b.ProviderId),
+		BaseURL:                 strings.TrimSpace(deref(b.BaseUrl)),
+		BaseAPI:                 deref(strPtr(b.BaseApi)),
+		ChatBaseURL:             chatURL,
+		ChatBaseURLCleared:      chatCleared,
+		ResponsesBaseURL:        responsesURL,
+		ResponsesBaseURLCleared: responsesCleared,
+		AnthropicBaseURL:        anthropicURL,
+		AnthropicBaseURLCleared: anthropicCleared,
+		ModelsURL:               modelsURL,
+		ModelsURLCleared:        modelsCleared,
+		APIKey:                  deref(b.ApiKey),
+		AuthHeader:              deref(strPtr(b.AuthHeader)),
+		Model:                   deref(b.Model),
+		Models:                  models,
+		PerModel:                deref(b.PerModel),
+		FetchModelsDisabled:     b.FetchModels != nil && !*b.FetchModels,
 	})
 	if err != nil {
 		return nil, err
@@ -354,17 +369,24 @@ func (a *API) FetchModelGatewayUpstreamModels(ctx context.Context, req gen.Fetch
 		return nil, errInvalidBody
 	}
 	b := req.Body
+	chatURL, chatCleared := trimmedOptStr(b.ChatBaseUrl)
+	responsesURL, responsesCleared := trimmedOptStr(b.ResponsesBaseUrl)
+	anthropicURL, anthropicCleared := trimmedOptStr(b.AnthropicBaseUrl)
+	modelsURL, modelsCleared := trimmedOptStr(b.ModelsUrl)
 	res, err := a.ModelGateway.FetchUpstreamModels(ctx, gateway.FetchModelsRequest{
-		ProviderID:       deref(b.ProviderId),
-		BaseURL:          deref(b.BaseUrl),
-		BaseAPI:          deref(strPtr(b.BaseApi)),
-		ChatBaseURL:      deref(b.ChatBaseUrl),
-		ResponsesBaseURL: deref(b.ResponsesBaseUrl),
-		AnthropicBaseURL: deref(b.AnthropicBaseUrl),
-		ModelsURL:        deref(b.ModelsUrl),
-		ModelsURLCleared: b.ModelsUrl != nil && strings.TrimSpace(*b.ModelsUrl) == "",
-		APIKey:           deref(b.ApiKey),
-		AuthHeader:       deref(strPtr(b.AuthHeader)),
+		ProviderID:              deref(b.ProviderId),
+		BaseURL:                 strings.TrimSpace(deref(b.BaseUrl)),
+		BaseAPI:                 deref(strPtr(b.BaseApi)),
+		ChatBaseURL:             chatURL,
+		ChatBaseURLCleared:      chatCleared,
+		ResponsesBaseURL:        responsesURL,
+		ResponsesBaseURLCleared: responsesCleared,
+		AnthropicBaseURL:        anthropicURL,
+		AnthropicBaseURLCleared: anthropicCleared,
+		ModelsURL:               modelsURL,
+		ModelsURLCleared:        modelsCleared,
+		APIKey:                  deref(b.ApiKey),
+		AuthHeader:              deref(strPtr(b.AuthHeader)),
 	})
 	if err != nil {
 		return nil, err

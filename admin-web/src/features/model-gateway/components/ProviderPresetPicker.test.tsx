@@ -718,4 +718,177 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       }),
     ]);
   });
+
+  it("preserves routable Anthropic endpoint and model when duplicating a legacy Chat-primary provider (v11 P2-1)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listPresets").mockResolvedValue({ items: SAMPLE_PRESETS });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({
+      items: [
+        {
+          id: "mce_legacy_claude",
+          provider_id: "mgw_legacy",
+          backend_model: "claude-sonnet-5",
+          backend_route_ref: "",
+          model_slug: "claude-sonnet-5",
+          display_name: "Claude Sonnet 5",
+          protocols: ["anthropic"],
+          source: "manual",
+          enabled: true,
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    const create = vi.spyOn(api.modelGateway, "createProvider").mockResolvedValue(CREATED_PROVIDER);
+
+    let capturedTemplate:
+      | Parameters<NonNullable<Parameters<typeof ProviderEditorSheet>[0]["onRequestDuplicate"]>>[0]
+      | null = null;
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={{
+            ...CREATED_PROVIDER,
+            id: "mgw_legacy",
+            name: "Legacy Proxy",
+            upstream_provider: "openai_compatible",
+            upstream_base_url: "https://legacy.example.com/v1",
+            base_api: "chat",
+            chat_base_url: "",
+            responses_base_url: "",
+            anthropic_base_url: "",
+          }}
+          onClose={vi.fn()}
+          onRequestDuplicate={(tpl) => {
+            capturedTemplate = tpl;
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("button", { name: /claude-sonnet-5/ });
+    await user.click(screen.getByRole("button", { name: "复制" }));
+    expect(capturedTemplate).not.toBeNull();
+    expect(capturedTemplate!.chatBaseUrl).toBe("https://legacy.example.com/v1");
+    expect(capturedTemplate!.anthropicBaseUrl).toBe("https://legacy.example.com");
+    unmount();
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={null}
+          duplicateFrom={capturedTemplate}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("已选 1 个")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body?.anthropic_base_url).toBe("https://legacy.example.com");
+    expect(create.mock.calls[0]?.[0]?.body?.models).toEqual([
+      expect.objectContaining({
+        backend_model: "claude-sonnet-5",
+        protocols: ["anthropic"],
+      }),
+    ]);
+  });
+
+  it("sends explicit empty anthropic_base_url on detect after clearing a saved sibling URL (v11 P2-3)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const detectSpy = vi.spyOn(api.modelGateway, "detectProtocols").mockResolvedValue({
+      results: [
+        {
+          protocol: "chat",
+          base_url: "https://relay.example.com/v1",
+          ok: true,
+          status_code: 200,
+          latency_ms: 10,
+        },
+      ],
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProviderEditorSheet
+          tenant="acme"
+          initial={{
+            ...CREATED_PROVIDER,
+            chat_base_url: "https://relay.example.com/v1",
+            responses_base_url: "",
+            anthropic_base_url: "https://retired-anthropic.example.com",
+          }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Anthropic 兼容" }));
+    await user.clear(screen.getByLabelText("Base URL"));
+    await user.click(screen.getByRole("button", { name: "检测协议" }));
+
+    await waitFor(() => expect(detectSpy).toHaveBeenCalledTimes(1));
+    expect(detectSpy).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        provider_id: CREATED_PROVIDER.id,
+        base_api: "chat",
+        chat_base_url: "https://relay.example.com/v1",
+        anthropic_base_url: "",
+      }),
+    });
+  });
+
+  it("clears draft API key when manually changing billing-plan path on the same host (v11 P2-4)", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    const baseUrlInput = screen.getByLabelText("Base URL");
+    const keyInput = screen.getByLabelText("API Key 1");
+    await user.type(baseUrlInput, "https://ark.cn-beijing.volces.com/api/coding/v3");
+    await user.type(keyInput, "sk-coding-plan-secret");
+    expect(keyInput).toHaveValue("sk-coding-plan-secret");
+
+    await user.clear(baseUrlInput);
+    await user.type(baseUrlInput, "https://ark.cn-beijing.volces.com/api/v3");
+    expect(keyInput).toHaveValue("");
+  });
+
+  it("does not undo user model deselections when re-clicking the already-selected preset card (v11 P3-5)", async () => {
+    const user = userEvent.setup();
+    const { create } = setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
+    const arkChip = await screen.findByRole("button", { name: /ark-code-latest/ });
+    expect(arkChip).toHaveAttribute("aria-pressed", "true");
+
+    // Deselect ark-code-latest, then click the already-active Volcengine card again
+    await user.click(arkChip);
+    expect(arkChip).toHaveAttribute("aria-pressed", "false");
+    await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
+    expect(screen.getByRole("button", { name: /ark-code-latest/ })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.[0]?.body?.models).toEqual([
+      expect.objectContaining({ backend_model: "doubao-seed-2.1-pro" }),
+    ]);
+  });
 });

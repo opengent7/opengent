@@ -1303,6 +1303,22 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		assign(&spec.InferenceBaseURL, in.InferenceBaseURL)
 		assign(&spec.ManagementBaseURL, in.ManagementBaseURL)
 		assign(&spec.ExternalScopeRef, in.ExternalScopeRef)
+		perProtocolUpdated := in.ChatBaseURL != nil || in.ResponsesBaseURL != nil || in.AnthropicBaseURL != nil
+		hadPerProtocol := cur.ChatBaseUrl != "" || cur.ResponsesBaseUrl != "" || cur.AnthropicBaseUrl != ""
+		// 按协议端点模式下的供应商若经 PATCH 清空或替换了按协议基址且未显式提交新的 upstream_base_url，
+		// 清空此前由按协议基址同步回写的兼容 upstream_base_url，防止清空最后一个端点后静默回退到旧地址（D-125）。
+		if perProtocolUpdated && hadPerProtocol && in.UpstreamBaseURL == nil {
+			if !spec.HasProtocolBaseURLs() {
+				spec.UpstreamBaseURL = ""
+			} else {
+				curSpec := domain.GatewayProviderSpec{
+					BaseAPI: cur.BaseApi, ChatBaseURL: cur.ChatBaseUrl, ResponsesBaseURL: cur.ResponsesBaseUrl, AnthropicBaseURL: cur.AnthropicBaseUrl,
+				}
+				if cur.UpstreamBaseUrl == curSpec.PrimaryLegacyURL() {
+					spec.UpstreamBaseURL = ""
+				}
+			}
+		}
 		spec, _, err = spec.Normalize()
 		if err != nil {
 			return gatewayFieldErr(err)
