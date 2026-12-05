@@ -971,7 +971,7 @@ func (q *Queries) ListCapabilityAssignmentsForProjects(ctx context.Context, arg 
 
 const listCapabilitySyncInstances = `-- name: ListCapabilitySyncInstances :many
 SELECT tenant_id, id FROM agent_instances
-WHERE state = 'running' AND node_id IS NOT NULL
+WHERE state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
   AND ($1::text IS NULL OR tenant_id = $1)
 ORDER BY tenant_id, id
 `
@@ -981,7 +981,7 @@ type ListCapabilitySyncInstancesRow struct {
 	ID       string
 }
 
-// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id）。
+// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id），覆盖节点型与无节点沙箱实例。
 func (q *Queries) ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error) {
 	rows, err := q.db.Query(ctx, listCapabilitySyncInstances, tenantID)
 	if err != nil {
@@ -1150,8 +1150,8 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 }
 
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_ids, mcp_gateway_unsupported_servers FROM agent_instances
-WHERE tenant_id = $1 AND state = 'running' AND node_id IS NOT NULL
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_tracked, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers FROM agent_instances
+WHERE tenant_id = $1 AND state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
   AND ($2::text IS NULL OR id = $2)
 `
 
@@ -1160,7 +1160,7 @@ type ListRunningInstancesForSyncParams struct {
 	ID       pgtype.Text
 }
 
-// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
+// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例），覆盖节点型实例与无节点的沙箱实例（target_id 非空）。
 func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listRunningInstancesForSync, arg.TenantID, arg.ID)
 	if err != nil {
@@ -1233,7 +1233,8 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 			&i.Revision,
 			&i.CapabilityRestartRequiredAt,
 			&i.CapabilityPlatformRestartedAt,
-			&i.DeliveredDirectMcpIds,
+			&i.DeliveredDirectMcpTracked,
+			&i.DeliveredDirectMcpEnvKeys,
 			&i.McpGatewayUnsupportedServers,
 		); err != nil {
 			return nil, err
@@ -1543,24 +1544,25 @@ func (q *Queries) RecordInstanceModelPlatformRestart(ctx context.Context, arg Re
 	return err
 }
 
-const setInstanceDeliveredDirectMCPIDs = `-- name: SetInstanceDeliveredDirectMCPIDs :exec
+const setInstanceDeliveredDirectMCPEnvKeys = `-- name: SetInstanceDeliveredDirectMCPEnvKeys :exec
 UPDATE agent_instances
-SET delivered_direct_mcp_ids = $1::text[],
+SET delivered_direct_mcp_tracked = true,
+    delivered_direct_mcp_env_keys = $1::text[],
     mcp_gateway_unsupported_servers = $2::text[]
 WHERE tenant_id = $3 AND id = $4
 `
 
-type SetInstanceDeliveredDirectMCPIDsParams struct {
-	DeliveredDirectMcpIds        []string
+type SetInstanceDeliveredDirectMCPEnvKeysParams struct {
+	DeliveredDirectMcpEnvKeys    []string
 	McpGatewayUnsupportedServers []string
 	TenantID                     string
 	ID                           string
 }
 
-// 实例启动配置完成后记录本次进程已下发直连密钥请求头的远程 MCP ID 与跳过的 Gateway MCP 名称（D-126）。
-func (q *Queries) SetInstanceDeliveredDirectMCPIDs(ctx context.Context, arg SetInstanceDeliveredDirectMCPIDsParams) error {
-	_, err := q.db.Exec(ctx, setInstanceDeliveredDirectMCPIDs,
-		arg.DeliveredDirectMcpIds,
+// 实例启动配置完成后记录本次进程已下发直连密钥请求头的元数据键与跳过的 Gateway MCP 名称，并标记已跟踪（D-126）。
+func (q *Queries) SetInstanceDeliveredDirectMCPEnvKeys(ctx context.Context, arg SetInstanceDeliveredDirectMCPEnvKeysParams) error {
+	_, err := q.db.Exec(ctx, setInstanceDeliveredDirectMCPEnvKeys,
+		arg.DeliveredDirectMcpEnvKeys,
 		arg.McpGatewayUnsupportedServers,
 		arg.TenantID,
 		arg.ID,

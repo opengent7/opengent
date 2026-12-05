@@ -205,7 +205,7 @@ func reliabilityInstanceValues(i sqlc.AgentInstance) []any {
 		i.ModelRestartRequiredAt,
 		i.AgentVersions, i.ModelPlatformRestartedAt, i.EnvironmentIDStatus, i.EnvironmentIDRunOpID, i.Revision,
 		i.CapabilityRestartRequiredAt, i.CapabilityPlatformRestartedAt,
-		i.DeliveredDirectMcpIds, i.McpGatewayUnsupportedServers,
+		i.DeliveredDirectMcpTracked, i.DeliveredDirectMcpEnvKeys, i.McpGatewayUnsupportedServers,
 	}
 }
 
@@ -484,33 +484,59 @@ func TestSyncCapabilitiesIgnoresStaleSyncAndPreservesRestartMarker(t *testing.T)
 	}
 }
 
-func TestDirectSecretMCPIDsAndStaleDetection(t *testing.T) {
+func TestDirectSecretMCPEnvKeysAndStaleDetection(t *testing.T) {
 	caps := &runtimeagent.Capabilities{
 		MCP: []runtimeagent.MCPPayload{
-			{ID: "mcp_direct_secret", Kind: "remote", Headers: []runtimeagent.MCPValue{{Name: "Authorization", Value: "secret", Secret: true}}},
-			{ID: "mcp_direct_literal", Kind: "remote", Headers: []runtimeagent.MCPValue{{Name: "X-Mode", Value: "plain", Secret: false}}},
-			{ID: "mcp_gateway", Kind: "remote", GatewayProxy: true, Headers: []runtimeagent.MCPValue{{Name: "Authorization", Value: "ignored", Secret: true}}},
-			{ID: "mcp_stdio", Kind: "stdio", Env: []runtimeagent.MCPValue{{Name: "TOK", Value: "secret", Secret: true}}},
+			{
+				ID: "mcp_direct_secret", Name: "linear", Kind: "remote",
+				Headers: []runtimeagent.MCPValue{
+					{Name: "Authorization", Value: "secret-a", Secret: true, SecretRef: "sec_1@100"},
+					{Name: "X-Team-Key", Value: "secret-b", Secret: true, SecretRef: "sec_2@100"},
+				},
+			},
+			{ID: "mcp_direct_literal", Name: "plain", Kind: "remote", Headers: []runtimeagent.MCPValue{{Name: "X-Mode", Value: "plain", Secret: false}}},
+			{ID: "mcp_gateway", Name: "gw", Kind: "remote", GatewayProxy: true, Headers: []runtimeagent.MCPValue{{Name: "Authorization", Value: "ignored", Secret: true}}},
+			{ID: "mcp_stdio", Name: "local", Kind: "stdio", Env: []runtimeagent.MCPValue{{Name: "TOK", Value: "secret", Secret: true}}},
 		},
 	}
-	got := directSecretMCPIDs(caps)
-	want := []string{"mcp_direct_secret"}
+	got := directSecretMCPEnvKeys(caps)
+	want := []string{
+		"mcp_direct_secret:OG_MCP_LINEAR_AUTHORIZATION:sec_1@100",
+		"mcp_direct_secret:OG_MCP_LINEAR_X_TEAM_KEY:sec_2@100",
+	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("directSecretMCPIDs = %v, want %v", got, want)
+		t.Fatalf("directSecretMCPEnvKeys = %v, want %v", got, want)
 	}
-	if empty := directSecretMCPIDs(nil); empty == nil || len(empty) != 0 {
-		t.Fatalf("directSecretMCPIDs(nil) = %#v, want non-nil empty slice", empty)
+	if empty := directSecretMCPEnvKeys(nil); empty == nil || len(empty) != 0 {
+		t.Fatalf("directSecretMCPEnvKeys(nil) = %#v, want non-nil empty slice", empty)
 	}
-	// 干净旧版实例（delivered 为空）即使存在被跳过的 Gateway MCP 也不得触发重启。
-	if hasStaleDirectMCP(nil, []string{}) || hasStaleDirectMCP([]string{}, []string{}) {
-		t.Fatal("clean legacy instance with no delivered direct MCPs must not report stale direct MCP")
+	// 干净旧版实例（tracked=true 且 delivered 为空）即使存在被跳过的 Gateway MCP 也不得触发重启。
+	if hasStaleDirectMCP(true, []string{}, []string{}, true) {
+		t.Fatal("clean tracked legacy instance with no delivered direct MCPs must not report stale direct MCP")
 	}
-	// 曾下发过直连密钥的旧版实例在被切走为 Gateway 后必须判定为残留旧直连凭据。
-	if !hasStaleDirectMCP([]string{"mcp_direct_secret"}, []string{}) {
-		t.Fatal("legacy instance with previously delivered direct MCP switched to gateway must report stale direct MCP")
+	// 升级前已运行的存量旧版实例（tracked=false）在出现被跳过的 Gateway MCP 时必须触发一次性清理。
+	if !hasStaleDirectMCP(false, nil, []string{}, true) {
+		t.Fatal("untracked pre-upgrade legacy instance with skipped gateway MCP must require one-time cleanup")
 	}
-	// 仍在直连下发中时不判定为残留。
-	if hasStaleDirectMCP([]string{"mcp_direct_secret"}, []string{"mcp_direct_secret", "mcp_other"}) {
-		t.Fatal("still-delivered direct MCP must not report stale")
+	// 升级前实例若没有任何被跳过的 Gateway MCP，不误触发重启。
+	if hasStaleDirectMCP(false, nil, []string{}, false) {
+		t.Fatal("untracked pre-upgrade instance without skipped gateway MCP must not spuriously restart")
+	}
+	// 仅移除同一 MCP 两个密钥请求头之一时必须识别残留旧凭据。
+	partial := []string{"mcp_direct_secret:OG_MCP_LINEAR_AUTHORIZATION:sec_1@100"}
+	if !hasStaleDirectMCP(true, want, partial, false) {
+		t.Fatal("removing one of two secret headers on the same direct MCP must report stale direct MCP")
+	}
+	// 轮换密钥版本时同样必须识别残留旧凭据。
+	rotated := []string{
+		"mcp_direct_secret:OG_MCP_LINEAR_AUTHORIZATION:sec_1@200",
+		"mcp_direct_secret:OG_MCP_LINEAR_X_TEAM_KEY:sec_2@100",
+	}
+	if !hasStaleDirectMCP(true, want, rotated, false) {
+		t.Fatal("rotating a direct MCP secret must report stale direct MCP")
+	}
+	// 未变化时不报告残留。
+	if hasStaleDirectMCP(true, want, want, false) {
+		t.Fatal("unchanged direct secret headers must not report stale")
 	}
 }

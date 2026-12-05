@@ -979,4 +979,41 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 			t.Fatalf("upstream malformed header content leaked into gateway logs:\n%s", logBuf.String())
 		}
 	})
+
+	// 4. Gateway 本地限流返回 429 时也必须写入可归属的 rate_limited 代理审计记录。
+	t.Run("local gateway rate limit records rate_limited proxy audit event", func(t *testing.T) {
+		var sink fakeMCPUsageSink
+		mcpRLID := ids.New(ids.MCPServer)
+		proxy := &CredentialProxy{
+			Limiter: denyLimiter{retry: 2 * time.Second},
+			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
+				return MCPUpstream{
+					TenantID: "tnt_rl", ProjectID: "prj_rl", UserID: "usr_rl",
+					MCPServerID: mcpID, MCPServerName: "rl-mcp", Transport: "streamable_http",
+				}, nil
+			}},
+			MCPUsage: &sink,
+		}
+		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
+		resp, err := instClient.Post(gw.URL+"/mcp/"+mcpRLID, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("status = %d, want 429", resp.StatusCode)
+		}
+		if len(sink.events) != 1 {
+			t.Fatalf("expected 1 rate_limited audit event, got %d", len(sink.events))
+		}
+		ev := sink.events[0]
+		if ev.TenantID != "tnt_rl" || ev.ProjectID != "prj_rl" || ev.MCPServerID != mcpRLID ||
+			ev.Status != domain.MCPProxyStatusDenied || ev.ErrorClass != domain.MCPProxyErrorRateLimited || ev.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("unexpected rate-limited audit event: %+v", ev)
+		}
+	})
 }
+
+type denyLimiter struct{ retry time.Duration }
+
+func (d denyLimiter) Allow(string) (bool, time.Duration) { return false, d.retry }

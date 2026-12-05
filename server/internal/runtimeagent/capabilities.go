@@ -24,6 +24,8 @@ type MCPValue struct {
 	Name   string `json:"name"`
 	Value  string `json:"value"`
 	Secret bool   `json:"secret,omitempty"`
+	// SecretRef 仅供控制面内部跟踪已下发直连密钥头的元数据版本引用（secret_id@updated_at，不含任何密钥明文，不序列化下发）。
+	SecretRef string `json:"-"`
 }
 
 // MCPGatewayAuthEnv 是 Gateway 代理型远程 MCP Server 在实例进程环境中使用的占位认证变量名（D-126）。
@@ -73,6 +75,11 @@ type PluginPayload struct {
 }
 
 var nonEnvChar = regexp.MustCompile(`[^A-Z0-9]+`)
+
+// MCPHeaderEnvKey 返回直连远程 MCP 请求头在实例进程环境中使用的平台生成变量名（OG_MCP_<SERVER>_<HEADER>）。
+func MCPHeaderEnvKey(server, header string) string {
+	return headerVar(server, header)
+}
 
 // headerVar 是远程 MCP 请求头使用的环境变量名（平台生成，不会与成员的变量及 OG_GATEWAY_MCP_AUTH 冲突）。
 func headerVar(server, header string) string {

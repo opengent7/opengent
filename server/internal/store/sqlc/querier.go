@@ -673,7 +673,7 @@ type Querier interface {
 	ListCapabilityAssignments(ctx context.Context, arg ListCapabilityAssignmentsParams) ([]CapabilityAssignment, error)
 	// 租户层与调用者所属多个项目的下发方式；服务层用一次查询计算无项目筛选的可见性。
 	ListCapabilityAssignmentsForProjects(ctx context.Context, arg ListCapabilityAssignmentsForProjectsParams) ([]CapabilityAssignment, error)
-	// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id）。
+	// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id），覆盖节点型与无节点沙箱实例。
 	ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error)
 	// 镜像的构建，最新的在前，按 (created_at, id) 倒序游标分页。
 	ListCustomImageBuildsPage(ctx context.Context, arg ListCustomImageBuildsPageParams) ([]CustomImageBuild, error)
@@ -922,7 +922,7 @@ type Querier interface {
 	// 实例接入与 Runtime 升级（CI5，plan-custom-images.md 3.2、3.3）
 	// 修订的成功构建及其 Runtime 版本（实例解析镜像）：只含 published / deprecated 的 Runtime，由 domain.PickImageBuild 选择。
 	ListResolvableImageBuilds(ctx context.Context, arg ListResolvableImageBuildsParams) ([]ListResolvableImageBuildsRow, error)
-	// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
+	// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例），覆盖节点型实例与无节点的沙箱实例（target_id 非空）。
 	ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error)
 	// Platform sweeper / super-admin progress query; tenant-scoped callers can only see their tenant.
 	// scope: platform Runtime 灰度发布任务在平台作用域扫描各租户候选实例。
@@ -1329,8 +1329,8 @@ type Querier interface {
 	// 成员为自己的实例选择的 Agent 版本（第 249 项，{"claude-code": "2.1.300"}）。
 	SetInstanceAgentVersions(ctx context.Context, arg SetInstanceAgentVersionsParams) (AgentInstance, error)
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
-	// 实例启动配置完成后记录本次进程已下发直连密钥请求头的远程 MCP ID 与跳过的 Gateway MCP 名称（D-126）。
-	SetInstanceDeliveredDirectMCPIDs(ctx context.Context, arg SetInstanceDeliveredDirectMCPIDsParams) error
+	// 实例启动配置完成后记录本次进程已下发直连密钥请求头的元数据键与跳过的 Gateway MCP 名称，并标记已跟踪（D-126）。
+	SetInstanceDeliveredDirectMCPEnvKeys(ctx context.Context, arg SetInstanceDeliveredDirectMCPEnvKeysParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
 	// 保存最近一次出站策略警告（第 117 项，domain.InstanceEgressWarning）。
 	SetInstanceEgressWarning(ctx context.Context, arg SetInstanceEgressWarningParams) error

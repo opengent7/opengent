@@ -1880,23 +1880,33 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	}
 	c.reportACPAgents(ctx, inst, res.ACPAgents)
 	c.reportAgentPackages(ctx, inst, cfg.AgentPackageSkips, res.AgentPackages)
-	deliveredDirect := directSecretMCPIDs(cfg.Capabilities)
+	deliveredDirect := directSecretMCPEnvKeys(cfg.Capabilities)
 	skippedGateway := []string{}
 	if cfg.Capabilities != nil {
 		skippedGateway = sortedUniqueStrings(cfg.Capabilities.SkippedGatewayMCPs)
 	}
 	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		return q.SetInstanceDeliveredDirectMCPIDs(ctx, sqlc.SetInstanceDeliveredDirectMCPIDsParams{
-			TenantID:                     inst.TenantID,
-			ID:                           inst.ID,
-			DeliveredDirectMcpIds:        deliveredDirect,
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := q.SetInstanceDeliveredDirectMCPEnvKeys(ctx, sqlc.SetInstanceDeliveredDirectMCPEnvKeysParams{
+			TenantID:                     cur.TenantID,
+			ID:                           cur.ID,
+			DeliveredDirectMcpEnvKeys:    deliveredDirect,
 			McpGatewayUnsupportedServers: skippedGateway,
-		})
+		}); err != nil {
+			return err
+		}
+		if len(skippedGateway) > 0 && !slices.Equal(skippedGateway, cur.McpGatewayUnsupportedServers) {
+			return c.emitMCPGatewayUnsupportedTx(ctx, q, cur, skippedGateway)
+		}
+		return nil
 	}); err != nil {
 		return next{}, fmt.Errorf("record delivered direct MCP state for %s: %w", inst.ID, err)
-	}
-	if len(skippedGateway) > 0 {
-		c.reportMCPGatewayUnsupported(ctx, inst, skippedGateway, true)
 	}
 	next, err := c.setPhase(ctx, op, phaseAwaitReady, 0)
 	if err == nil {
@@ -2266,6 +2276,9 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		if ctx.Err() != nil {
 			return errors.Join(append(failures, ctx.Err())...)
 		}
+		if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+			continue
+		}
 		opts, ready, err := c.configOptions(ctx, inst)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("runtime status for %s: %w", inst.ID, err))
@@ -2297,18 +2310,32 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		skippedGateway := sortedUniqueStrings(caps.SkippedGatewayMCPs)
 		if !slices.Equal(skippedGateway, inst.McpGatewayUnsupportedServers) {
 			if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-				return q.SetInstanceMCPGatewayUnsupportedServers(ctx, sqlc.SetInstanceMCPGatewayUnsupportedServersParams{
-					TenantID:                     inst.TenantID,
-					ID:                           inst.ID,
+				cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if slices.Equal(skippedGateway, cur.McpGatewayUnsupportedServers) {
+					return nil
+				}
+				if err := q.SetInstanceMCPGatewayUnsupportedServers(ctx, sqlc.SetInstanceMCPGatewayUnsupportedServersParams{
+					TenantID:                     cur.TenantID,
+					ID:                           cur.ID,
 					McpGatewayUnsupportedServers: skippedGateway,
-				})
+				}); err != nil {
+					return err
+				}
+				if len(skippedGateway) > 0 {
+					return c.emitMCPGatewayUnsupportedTx(ctx, q, cur, skippedGateway)
+				}
+				return nil
 			}); err != nil {
 				failures = append(failures, fmt.Errorf("record skipped gateway MCPs for %s: %w", inst.ID, err))
-			} else if len(skippedGateway) > 0 {
-				c.reportMCPGatewayUnsupported(ctx, inst, skippedGateway, true)
 			}
 		}
-		staleDirectMCP := hasStaleDirectMCP(inst.DeliveredDirectMcpIds, directSecretMCPIDs(caps))
+		staleDirectMCP := hasStaleDirectMCP(inst.DeliveredDirectMcpTracked, inst.DeliveredDirectMcpEnvKeys, directSecretMCPEnvKeys(caps), !opts.MCPGateway && len(skippedGateway) > 0)
 		needRestart := res.RestartRequired || staleDirectMCP
 		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", needRestart,
 			"stale_direct_mcp", staleDirectMCP, "skipped_gateway_mcps", len(skippedGateway), "warnings", len(res.Warnings))
@@ -2396,17 +2423,17 @@ func (c *Controller) handleCapabilityRestart(ctx context.Context, inst sqlc.Agen
 		}); err != nil {
 			return err
 		}
-		c.notifyInstanceOwner(ctx, q, cur, "capability_restart_required", "instance.capability_restart_required",
+		return c.notifyInstanceOwner(ctx, q, cur, "capability_restart_required", "instance.capability_restart_required",
 			map[string]any{"Instance": cur.Name}, map[string]any{"instance_id": cur.ID})
-		return nil
 	})
 	return restarted, err
 }
 
-// directSecretMCPIDs 返回能力快照中通过直连模式向实例下发了密钥请求头的远程 MCP ID（排序去重，永不返回 nil）。
-// 控制面在启动配置完成时持久化该集合，用于在旧版 Runtime（不支持 mcp_gateway、不会主动上报 restart_required）
-// 热同步时精确判定进程环境中是否残留已被切走或移除的直连凭据，同时避免干净旧版实例因跳过 Gateway MCP 而误触发重启（D-126）。
-func directSecretMCPIDs(caps *runtimeagent.Capabilities) []string {
+// directSecretMCPEnvKeys 返回能力快照中通过直连模式向实例下发的所有密钥请求头元数据键（排序去重，永不返回 nil，不含任何密钥明文）。
+// 每条键包含 MCP ID、平台生成的环境变量名（OG_MCP_*）与密钥版本引用（secret_id@updated_at），因此无论切换为 Gateway、
+// 移除同一 MCP 的部分密钥请求头、更换/轮换密钥或重命名 MCP，旧版 Runtime（不会上报 restart_required）均可被精确识别；
+// 而从未下发过直连密钥头的干净旧版实例（tracked=true 且集合为空）绝不会因跳过 Gateway MCP 而误触发重启（D-126）。
+func directSecretMCPEnvKeys(caps *runtimeagent.Capabilities) []string {
 	out := []string{}
 	if caps == nil {
 		return out
@@ -2416,10 +2443,14 @@ func directSecretMCPIDs(caps *runtimeagent.Capabilities) []string {
 			continue
 		}
 		for _, h := range m.Headers {
-			if h.Secret {
-				out = append(out, m.ID)
-				break
+			if !h.Secret {
+				continue
 			}
+			key := m.ID + ":" + runtimeagent.MCPHeaderEnvKey(m.Name, h.Name)
+			if h.SecretRef != "" {
+				key += ":" + h.SecretRef
+			}
+			out = append(out, key)
 		}
 	}
 	slices.Sort(out)
@@ -2435,50 +2466,52 @@ func sortedUniqueStrings(in []string) []string {
 	return slices.Compact(out)
 }
 
-func hasStaleDirectMCP(delivered, current []string) bool {
-	for _, id := range delivered {
-		if !slices.Contains(current, id) {
+// hasStaleDirectMCP 判定运行中实例是否可能残留旧直连 MCP 凭据：
+// - tracked == false 表示该实例在控制面升级到本版本前启动（交付历史未知），当旧版 Runtime 存在被跳过的 Gateway MCP 时需要一次性清理；
+// - tracked == true 时对比启动记录的密钥请求头元数据键集合，只要任意已下发键在当前快照中消失即判定为残留。
+func hasStaleDirectMCP(tracked bool, delivered, current []string, legacyHasSkippedGateway bool) bool {
+	if !tracked {
+		return legacyHasSkippedGateway
+	}
+	for _, key := range delivered {
+		if !slices.Contains(current, key) {
 			return true
 		}
 	}
 	return false
 }
 
-func (c *Controller) reportMCPGatewayUnsupported(ctx context.Context, inst sqlc.AgentInstance, skipped []string, notifyOwner bool) {
+// emitMCPGatewayUnsupportedTx 在调用方事务中原子发出 mcp_gateway_unsupported 实例警告与所有者站内通知；
+// 任一写入失败均返回错误，确保与 mcp_gateway_unsupported_servers 列更新同生共死，不留下误判的“已报告”状态（D-126）。
+func (c *Controller) emitMCPGatewayUnsupportedTx(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, skipped []string) error {
 	c.o.Logger.WarnContext(ctx, "runtime does not advertise mcp_gateway capability; gateway-proxied MCP servers skipped",
 		"instance_id", inst.ID, "tenant_id", inst.TenantID, "mcp_servers", skipped)
-	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		if err := EmitInstanceWarning(ctx, q, inst, map[string]any{
-			"code":        WarningMCPGatewayUnsupported,
-			"mcp_servers": skipped,
-			"message":     MCPGatewayUnsupportedMessage,
-		}); err != nil {
-			return err
-		}
-		if notifyOwner {
-			c.notifyInstanceOwner(ctx, q, inst, "mcp_gateway_unsupported", "instance.mcp_gateway_unsupported",
-				map[string]any{"Instance": inst.Name, "Servers": strings.Join(skipped, ", ")},
-				map[string]any{"instance_id": inst.ID, "mcp_servers": skipped})
-		}
-		return nil
+	if err := EmitInstanceWarning(ctx, q, inst, map[string]any{
+		"code":        WarningMCPGatewayUnsupported,
+		"mcp_servers": skipped,
+		"message":     MCPGatewayUnsupportedMessage,
 	}); err != nil {
-		c.o.Logger.WarnContext(ctx, "record mcp_gateway_unsupported warning", "instance_id", inst.ID, "error", err)
+		return err
 	}
+	return c.notifyInstanceOwner(ctx, q, inst, "mcp_gateway_unsupported", "instance.mcp_gateway_unsupported",
+		map[string]any{"Instance": inst.Name, "Servers": strings.Join(skipped, ", ")},
+		map[string]any{"instance_id": inst.ID, "mcp_servers": skipped})
 }
 
-func (c *Controller) notifyInstanceOwner(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, key, notifType string, tplData, payload map[string]any) {
+func (c *Controller) notifyInstanceOwner(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, key, notifType string, tplData, payload map[string]any) error {
 	if c.notifier == nil {
-		return
+		return nil
 	}
 	owner, err := q.GetUser(ctx, inst.OwnerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
-		c.o.Logger.WarnContext(ctx, "load instance owner for notification", "instance_id", inst.ID, "error", err)
-		return
+		return fmt.Errorf("load instance owner for notification: %w", err)
 	}
 	title, body, err := c.notifier.Render(key, i18n.Resolve(owner.Locale.String), tplData)
 	if err != nil {
-		c.o.Logger.WarnContext(ctx, "render instance owner notification", "instance_id", inst.ID, "key", key, "error", err)
-		return
+		return fmt.Errorf("render instance owner notification %s: %w", key, err)
 	}
 	raw, _ := json.Marshal(payload)
 	if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
@@ -2486,8 +2519,9 @@ func (c *Controller) notifyInstanceOwner(ctx context.Context, q *sqlc.Queries, i
 		TenantID: pgtype.Text{String: inst.TenantID, Valid: true},
 		Type:     notifType, Title: title, Body: body, Data: raw, CreatedAt: pgtype.Timestamptz{Time: timeNow().UTC(), Valid: true},
 	}); err != nil {
-		c.o.Logger.WarnContext(ctx, "create instance owner notification", "instance_id", inst.ID, "type", notifType, "error", err)
+		return fmt.Errorf("create instance owner notification %s: %w", notifType, err)
 	}
+	return nil
 }
 
 // pushModelsWithOptions 把模型网关的模型列表推送到运行中的实例（与能力同步同一任务，路由组、连接、目录、账户与租户策略的变更都会

@@ -159,28 +159,30 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 }
 
 // secretValue 解密条目引用的密钥：密钥必须仍对实例所在项目可用（租户级密钥的项目范围可能已经收窄）。
-func (d *delivery) secretValue(ctx context.Context, secretID string) (string, bool, error) {
+// 同时返回非敏感的元数据引用（secret_id@updated_at），用于控制面跟踪直连密钥头的变更与移除。
+func (d *delivery) secretValue(ctx context.Context, secretID string) (string, string, bool, error) {
 	sec, err := d.q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: d.inst.TenantID, ID: secretID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		d.skipped = append(d.skipped, secretID)
-		return "", false, nil // 密钥已删除：跳过该值，实例照常启动。
+		return "", "", false, nil // 密钥已删除：跳过该值，实例照常启动。
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("load capability secret %s: %w", secretID, err)
+		return "", "", false, fmt.Errorf("load capability secret %s: %w", secretID, err)
 	}
 	usable := sec.Type != domain.SecretTypeAPIKey &&
 		(sec.Scope == domain.SecretScopeTenant && domain.ProjectAllowed(sec.AllowedProjectIds, d.inst.ProjectID) ||
 			sec.Scope == domain.SecretScopeProject && sec.ProjectID == d.inst.ProjectID)
 	if !usable {
 		d.skipped = append(d.skipped, secretID)
-		return "", false, nil
+		return "", "", false, nil
 	}
 	v, err := d.s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
 	if err != nil {
-		return "", false, fmt.Errorf("decrypt secret %s: %w", sec.ID, err)
+		return "", "", false, fmt.Errorf("decrypt secret %s: %w", sec.ID, err)
 	}
 	d.secretIDs = append(d.secretIDs, sec.ID)
-	return string(v), true, nil
+	ref := fmt.Sprintf("%s@%d", sec.ID, sec.UpdatedAt.Time.UTC().UnixNano())
+	return string(v), ref, true, nil
 }
 
 func (d *delivery) values(ctx context.Context, vals []domain.MCPValue) ([]runtimeagent.MCPValue, error) {
@@ -190,12 +192,12 @@ func (d *delivery) values(ctx context.Context, vals []domain.MCPValue) ([]runtim
 			out = append(out, runtimeagent.MCPValue{Name: v.Name, Value: v.Value})
 			continue
 		}
-		secret, ok, err := d.secretValue(ctx, v.SecretID)
+		secret, ref, ok, err := d.secretValue(ctx, v.SecretID)
 		if err != nil {
 			return nil, err
 		}
 		if ok {
-			out = append(out, runtimeagent.MCPValue{Name: v.Name, Value: v.Prefix + secret, Secret: true})
+			out = append(out, runtimeagent.MCPValue{Name: v.Name, Value: v.Prefix + secret, Secret: true, SecretRef: ref})
 		}
 	}
 	return out, nil
@@ -287,7 +289,7 @@ func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *ru
 		}}
 		var available []PluginSecretRef
 		for _, ref := range refs {
-			v, ok, err := d.secretValue(ctx, ref.SecretID)
+			v, _, ok, err := d.secretValue(ctx, ref.SecretID)
 			if err != nil {
 				return err
 			}

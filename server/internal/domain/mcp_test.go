@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -110,4 +111,64 @@ func TestMCPProxyHelpers(t *testing.T) {
 			t.Fatalf("outcome(%d,%v,%v,%v) = (%s,%s), want (%s,%s)", tc.code, tc.failed, tc.panicked, tc.gone, st, ec, tc.wantStatus, tc.wantErrClass)
 		}
 	}
+}
+
+func TestMCPConfigGatewayWireFormatFailsClosedOnLegacyDecoder(t *testing.T) {
+	// 复刻升级前（f9d5b303）控制面使用的旧版解码器结构（不含 delivery_mode 字段）。
+	type legacyMCPRemote struct {
+		URL       string     `json:"url"`
+		Transport string     `json:"transport"`
+		Headers   []MCPValue `json:"headers,omitempty"`
+	}
+	type legacyMCPConfig struct {
+		Stdio  *MCPStdio        `json:"stdio,omitempty"`
+		Remote *legacyMCPRemote `json:"remote,omitempty"`
+	}
+
+	gwCfg := MCPConfig{
+		Remote: &MCPRemote{
+			URL:          "https://mcp.example.com/mcp",
+			Transport:    "streamable_http",
+			DeliveryMode: MCPDeliveryGateway,
+			Headers:      []MCPValue{{Name: "Authorization", SecretID: "sec_01h00000000000000000000001", Prefix: "Bearer "}},
+		},
+	}
+	rawGW, err := json.Marshal(gwCfg)
+	if err != nil {
+		t.Fatalf("marshal gateway MCPConfig: %v", err)
+	}
+	var legacy legacyMCPConfig
+	if err := json.Unmarshal(rawGW, &legacy); err == nil {
+		t.Fatalf("legacy control-plane decoder MUST fail closed on gateway MCP config, decoded: %+v (raw=%s)", legacy, rawGW)
+	}
+	var decoded MCPConfig
+	if err := json.Unmarshal(rawGW, &decoded); err != nil {
+		t.Fatalf("new decoder must unmarshal gateway MCPConfig: %v", err)
+	}
+	if decoded.Remote == nil || !decoded.Remote.IsGatewayProxied() || decoded.Remote.URL != gwCfg.Remote.URL || len(decoded.Remote.Headers) != 1 {
+		t.Fatalf("gateway MCPConfig round-trip mismatch: %+v", decoded.Remote)
+	}
+
+	// 直连远程 MCP 必须保持旧版 wire 兼容，滚动升级期间不受影响。
+	directCfg := MCPConfig{
+		Remote: &MCPRemote{
+			URL:          "https://direct.example.com/mcp",
+			Transport:    "streamable_http",
+			DeliveryMode: MCPDeliveryDirect,
+			Headers:      []MCPValue{{Name: "Authorization", SecretID: "sec_01h00000000000000000000001", Prefix: "Bearer "}},
+		},
+	}
+	rawDirect, err := json.Marshal(directCfg)
+	if err != nil {
+		t.Fatalf("marshal direct MCPConfig: %v", err)
+	}
+	var legacyDirect legacyMCPRemote
+	var legacyWrap struct {
+		Stdio  *MCPStdio        `json:"stdio,omitempty"`
+		Remote *legacyMCPRemote `json:"remote,omitempty"`
+	}
+	if err := json.Unmarshal(rawDirect, &legacyWrap); err != nil || legacyWrap.Remote == nil || legacyWrap.Remote.URL != directCfg.Remote.URL {
+		t.Fatalf("direct MCPConfig must stay legacy-compatible: err=%v got=%+v", err, legacyWrap)
+	}
+	_ = legacyDirect
 }

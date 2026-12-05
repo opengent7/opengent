@@ -104,6 +104,11 @@ type MCPProxyResolver interface {
 	ResolveMCP(ctx context.Context, instanceID, certSerial, mcpID string) (MCPUpstream, error)
 }
 
+// MCPAttributionResolver 在本地限流等提前拒绝路径中解析归属与 MCP 元数据，不解密任何密钥（可选实现）。
+type MCPAttributionResolver interface {
+	ResolveMCPAttribution(ctx context.Context, instanceID, certSerial, mcpID string) (MCPUpstream, error)
+}
+
 // MCPProxyUsageSink 持久化远程 MCP Gateway 代理请求的元数据审计记录（service 层实现）。
 type MCPProxyUsageSink interface {
 	RecordMCPProxyRequest(ctx context.Context, event MCPProxyEvent) error
@@ -219,10 +224,15 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "invalid mcp server id", http.StatusBadRequest)
 		return
 	}
-	if !p.allow(w, "mcp:"+instanceID, "") {
-		return
-	}
 	start := time.Now()
+	if p.Limiter != nil {
+		if allowed, retry := p.Limiter.Allow("mcp:" + instanceID); !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+			http.Error(w, "too many mcp proxy requests from this instance", http.StatusTooManyRequests)
+			p.recordMCPRateLimited(r, instanceID, serial, mcpID, start)
+			return
+		}
+	}
 	up, err := p.MCPProxy.ResolveMCP(r.Context(), instanceID, serial, mcpID)
 	if errors.Is(err, ErrCredentialDenied) {
 		p.Logger.WarnContext(r.Context(), "mcp proxy denied", "instance_id", instanceID, "mcp_server_id", mcpID)
@@ -337,6 +347,30 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 		}
 	}()
 	rp.ServeHTTP(cw, r)
+}
+
+func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, serial, mcpID string, start time.Time) {
+	if p.MCPUsage == nil {
+		return
+	}
+	var up MCPUpstream
+	switch {
+	case p.MCPProxy != nil:
+		if ar, ok := p.MCPProxy.(MCPAttributionResolver); ok {
+			up, _ = ar.ResolveMCPAttribution(r.Context(), instanceID, serial, mcpID)
+		} else if p.Resolver != nil {
+			caller, _ := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
+			up = MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}
+		} else {
+			up, _ = p.MCPProxy.ResolveMCP(r.Context(), instanceID, serial, mcpID)
+			up.Headers = nil
+			up.BaseURL = nil
+		}
+	case p.Resolver != nil:
+		caller, _ := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
+		up = MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}
+	}
+	p.recordMCPRequest(r, up, instanceID, mcpID, start, http.StatusTooManyRequests, domain.MCPProxyStatusDenied, domain.MCPProxyErrorRateLimited, 0, 0)
 }
 
 func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, instanceID, mcpID, subPath string, hasSlash bool) (*url.URL, int, string, bool) {

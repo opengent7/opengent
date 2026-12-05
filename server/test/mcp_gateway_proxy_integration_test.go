@@ -28,6 +28,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -653,6 +654,8 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	}
 
 	beforeLegacyRestartConfigs := f.rt.configs.Load()
+	beforeLegacyUnsupportedWarnings := warnings(legacyDirectInstID, "mcp_gateway_unsupported")
+	beforeLegacyUnsupportedNotifs := notifs("instance.mcp_gateway_unsupported")
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+legacyMcpID, map[string]any{
 		"remote": map[string]any{
 			"url":           "https://legacy-switch.example.com/mcp",
@@ -669,8 +672,15 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	})
 	lp.waitState(t, legacyDirectInstID, "running")
 	eventually(t, "legacy direct instance restart marker cleared after reboot", func() bool { return !markerFor(legacyDirectInstID) })
+	// 自动重启清理完成后，本次直连切代理只应新增 1 条实例警告与 1 条站内通知（重启后的 configure 复用同一跳过集合，不得重复发送）。
+	if got := warnings(legacyDirectInstID, "mcp_gateway_unsupported") - beforeLegacyUnsupportedWarnings; got != 1 {
+		t.Fatalf("legacy direct->gateway auto-restart must emit exactly 1 new mcp_gateway_unsupported warning, got %d", got)
+	}
+	if got := notifs("instance.mcp_gateway_unsupported") - beforeLegacyUnsupportedNotifs; got != 1 {
+		t.Fatalf("legacy direct->gateway auto-restart must emit exactly 1 new owner notification, got %d", got)
+	}
 
-	// 重启后 delivered_direct_mcp_ids 已清空：25 小时后再次更新元数据不得再次重启。
+	// 重启后 delivered_direct_mcp_env_keys 已清空且 delivered_direct_mcp_tracked=true：25 小时后再次更新元数据不得再次重启。
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET capability_platform_restarted_at = now() - interval '25 hours' WHERE id = $1`, legacyDirectInstID)
 		return err
@@ -685,5 +695,172 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	}
 	if markerFor(legacyDirectInstID) {
 		t.Fatalf("legacy instance after cleanup must not set capability_restart_required_at")
+	}
+
+	// 7. 升级前已运行的存量忙碌旧版实例（迁移默认值 delivered_direct_mcp_tracked=false）：
+	// 当租户存在被跳过的 Gateway MCP 时必须标记 capability_restart_required_at，待空闲后完成一次性清理重启，此后不再重复重启。
+	f.rt.activity.Store(&busy)
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET delivered_direct_mcp_tracked = false, delivered_direct_mcp_env_keys = '{}', capability_platform_restarted_at = NULL WHERE id = $1`, legacyDirectInstID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforePreUpgradePush := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+legacyMcpID, map[string]any{"description": "pre-upgrade-sync"}, bearer(w.adminA), h), http.StatusOK, "")
+	waitCapabilitySyncSettled(beforePreUpgradePush)
+	if !markerFor(legacyDirectInstID) {
+		t.Fatalf("pre-upgrade untracked busy legacy instance must mark capability_restart_required_at when gateway MCP is skipped")
+	}
+	f.rt.activity.Store(&idle)
+	beforePreUpgradeRestartConfigs := f.rt.configs.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+legacyMcpID, map[string]any{"description": "pre-upgrade-idle-cleanup"}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "pre-upgrade untracked legacy instance completes one-time cleanup restart", func() bool {
+		return auditCount(t, "restartInstanceForCapabilityChange", legacyDirectInstID, "success") == 2 &&
+			f.rt.configs.Load() > beforePreUpgradeRestartConfigs
+	})
+	lp.waitState(t, legacyDirectInstID, "running")
+	eventually(t, "pre-upgrade marker cleared after one-time restart", func() bool { return !markerFor(legacyDirectInstID) })
+
+	// 8. 移除同一直连 MCP 的两个密钥请求头之一：即使 MCP ID 不变且旧版 Runtime 不上报 restart_required，
+	// 忙碌实例也必须因交付密钥头键缺失而标记 capability_restart_required_at。
+	expect(t, c.do(http.MethodPost, "/instances/"+legacyDirectInstID+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	lp.waitState(t, legacyDirectInstID, "stopped")
+
+	sec2 := c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope": "tenant", "name": "mcp-restart-tok-2", "type": "env", "env_name": "MCP_RESTART_TOK_2", "value": "direct-secret-val-2",
+	}, bearer(w.adminA), h)
+	expect(t, sec2, http.StatusCreated, "")
+	sec2ID := sec2.str("id")
+	dualMcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "dual-header-mcp", "kind": "remote", "mode": "default",
+		"remote": map[string]any{
+			"url":           "https://dual-header.example.com/mcp",
+			"transport":     "streamable_http",
+			"delivery_mode": "direct",
+			"headers": []map[string]any{
+				{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "},
+				{"name": "X-Org-Key", "secret_id": sec2ID},
+			},
+		},
+	}, bearer(w.adminA), h)
+	expect(t, dualMcp, http.StatusCreated, "")
+	dualMcpID := dualMcp.str("id")
+
+	f.rt.activity.Store(&busy)
+	expect(t, c.do(http.MethodPost, "/instances/"+legacyDirectInstID+":start", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	lp.waitState(t, legacyDirectInstID, "running")
+	dualInstID := legacyDirectInstID
+
+	beforePartialPush := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+dualMcpID, map[string]any{
+		"remote": map[string]any{
+			"url":           "https://dual-header.example.com/mcp",
+			"transport":     "streamable_http",
+			"delivery_mode": "direct",
+			"headers": []map[string]any{
+				{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "},
+			},
+		},
+	}, bearer(w.adminA), h), http.StatusOK, "")
+	waitCapabilitySyncSettled(beforePartialPush)
+	if !markerFor(dualInstID) {
+		t.Fatalf("removing one of two secret headers on a direct MCP must mark capability_restart_required_at")
+	}
+}
+
+func TestMCPCapabilitySyncOnNodelessSandbox(t *testing.T) {
+	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
+		cfg.Tunnel.CredentialPublicAddr = "credentials.opengent.test:8446"
+	})
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	ctx := context.Background()
+
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	runtimeAddr, rt := startFakeRuntimeAgent(t, lp.nodePlatform)
+	rt.credentialProxy.Store(runtimeagent.CredentialProxyReady)
+	rt.mcpGateway.Store(true)
+	idle := runtimeagent.Activity{Known: true}
+	rt.activity.Store(&idle)
+
+	platform := &fakeSandboxPlatform{
+		t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr,
+		dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{},
+	}
+	lp.built.Lifecycle.Sandboxes.Drivers["opensandbox"] = platform
+	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": platform})
+	t.Cleanup(func() {
+		platform.mu.Lock()
+		defer platform.mu.Unlock()
+		for _, cancel := range platform.running {
+			cancel()
+		}
+	})
+
+	tgt := c.do(http.MethodPost, "/targets", map[string]any{
+		"name": "osb-mcp", "type": "sandbox",
+		"sandbox": map[string]any{"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://opensandbox.test:8090", "max_concurrency": 2},
+	}, bearer(w.adminA), h)
+	expect(t, tgt, http.StatusCreated, "")
+	targetID := tgt.str("id")
+	expect(t, c.do(http.MethodPut, "/targets/"+targetID+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sec := c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope": "tenant", "name": "sb-mcp-tok", "type": "env", "env_name": "SB_MCP_TOK", "value": "sandbox-direct-secret",
+	}, bearer(w.adminA), h)
+	expect(t, sec, http.StatusCreated, "")
+	secID := sec.str("id")
+	mcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "sb-switchable", "kind": "remote", "mode": "default",
+		"remote": map[string]any{
+			"url": "https://sb-mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "direct",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h)
+	expect(t, mcp, http.StatusCreated, "")
+	mcpID := mcp.str("id")
+
+	inst := c.do(http.MethodPost, "/instances", map[string]any{"name": "sb-mcp-inst", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, inst, http.StatusAccepted, "")
+	instID := instOf(inst)["id"].(string)
+	running := lp.waitState(t, instID, "running")
+	if running.str("target_id") != targetID || running.str("node_id") != "" {
+		t.Fatalf("expected nodeless sandbox placement, got %v", running.body)
+	}
+	if !lp.hub.Connected(instID) {
+		t.Fatal("nodeless sandbox instance must be connected over instance tunnel")
+	}
+
+	// 从直连切换为 Gateway 代理：无节点沙箱必须收到能力热同步并触发一次自动重启清理旧凭据。
+	rt.capsRestart.Store(true)
+	beforePushes := rt.pushes.Load()
+	beforeConfigs := rt.configs.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{
+		"remote": map[string]any{
+			"url": "https://sb-mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "nodeless sandbox receives capability hot-sync", func() bool {
+		return rt.pushes.Load() > beforePushes
+	})
+	eventually(t, "nodeless sandbox auto-restarts to purge direct credentials", func() bool {
+		return auditCount(t, "restartInstanceForCapabilityChange", instID, "success") == 1 &&
+			rt.configs.Load() > beforeConfigs
+	})
+	rt.capsRestart.Store(false)
+	lp.waitState(t, instID, "running")
+	cfg := rt.lastConfig()
+	rawCfg, _ := json.Marshal(cfg)
+	if strings.Contains(string(rawCfg), "sandbox-direct-secret") {
+		t.Fatalf("gateway MCP secret leaked into nodeless sandbox config after restart!")
 	}
 }

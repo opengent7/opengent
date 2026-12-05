@@ -178,18 +178,18 @@ SELECT id, version, sha256, manifest, content FROM agent_plugin_versions
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: ListRunningInstancesForSync :many
--- 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
+-- 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例），覆盖节点型实例与无节点的沙箱实例（target_id 非空）。
 SELECT * FROM agent_instances
-WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running' AND node_id IS NOT NULL
+WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
   AND (sqlc.narg('id')::text IS NULL OR id = sqlc.narg('id'));
 
 -- name: NextCapabilitySyncRevision :one
 SELECT nextval('capability_sync_revisions')::bigint;
 
 -- name: ListCapabilitySyncInstances :many
--- scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id）。
+-- scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id），覆盖节点型与无节点沙箱实例。
 SELECT tenant_id, id FROM agent_instances
-WHERE state = 'running' AND node_id IS NOT NULL
+WHERE state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
   AND (sqlc.narg('tenant_id')::text IS NULL OR tenant_id = sqlc.narg('tenant_id'))
 ORDER BY tenant_id, id;
 
@@ -232,10 +232,11 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND capability_r
 UPDATE agent_instances SET capability_platform_restarted_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
--- name: SetInstanceDeliveredDirectMCPIDs :exec
--- 实例启动配置完成后记录本次进程已下发直连密钥请求头的远程 MCP ID 与跳过的 Gateway MCP 名称（D-126）。
+-- name: SetInstanceDeliveredDirectMCPEnvKeys :exec
+-- 实例启动配置完成后记录本次进程已下发直连密钥请求头的元数据键与跳过的 Gateway MCP 名称，并标记已跟踪（D-126）。
 UPDATE agent_instances
-SET delivered_direct_mcp_ids = sqlc.arg('delivered_direct_mcp_ids')::text[],
+SET delivered_direct_mcp_tracked = true,
+    delivered_direct_mcp_env_keys = sqlc.arg('delivered_direct_mcp_env_keys')::text[],
     mcp_gateway_unsupported_servers = sqlc.arg('mcp_gateway_unsupported_servers')::text[]
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 

@@ -22,9 +22,10 @@ import (
 const MCPProxyRequestRetention = 30 * 24 * time.Hour
 
 var (
-	_ gateway.MCPProxyResolver  = (*CredentialService)(nil)
-	_ gateway.MCPProxyUsageSink = (*CredentialService)(nil)
-	_ gateway.MCPProbeResolver  = (*CredentialService)(nil)
+	_ gateway.MCPProxyResolver       = (*CredentialService)(nil)
+	_ gateway.MCPAttributionResolver = (*CredentialService)(nil)
+	_ gateway.MCPProxyUsageSink      = (*CredentialService)(nil)
+	_ gateway.MCPProbeResolver       = (*CredentialService)(nil)
 )
 
 // ResolveMCP 按实例证书与远程 MCP Server ID 逐次鉴权并在 Gateway 内存中解密凭据（D-126）：
@@ -104,6 +105,37 @@ func (s *CredentialService) ResolveMCP(ctx context.Context, instanceID, certSeri
 	if err != nil {
 		return up, err
 	}
+	return up, nil
+}
+
+// ResolveMCPAttribution 仅解析本地限流等提前拒绝路径所需的归属与 MCP 元数据，不解密任何密钥，不访问上游（D-126）。
+func (s *CredentialService) ResolveMCPAttribution(ctx context.Context, instanceID, certSerial, mcpID string) (gateway.MCPUpstream, error) {
+	if !ids.Valid(ids.MCPServer, mcpID) {
+		return gateway.MCPUpstream{}, gateway.ErrCredentialDenied
+	}
+	meta, inst, err := s.resolveCaller(ctx, instanceID, certSerial)
+	up := gateway.MCPUpstream{
+		TenantID:    meta.TenantID,
+		ProjectID:   meta.ProjectID,
+		UserID:      meta.UserID,
+		MCPServerID: mcpID,
+	}
+	if err != nil {
+		return up, err
+	}
+	_ = s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		r, gerr := q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: inst.TenantID, ID: mcpID})
+		if gerr != nil {
+			return gerr
+		}
+		up.MCPServerName = r.Name
+		up.ConfigVersion = r.ConfigVersion
+		var cfg domain.MCPConfig
+		if json.Unmarshal(r.Config, &cfg) == nil && cfg.Remote != nil {
+			up.Transport = cfg.Remote.Transport
+		}
+		return nil
+	})
 	return up, nil
 }
 

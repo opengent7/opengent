@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -89,6 +91,60 @@ func (r *MCPRemote) IsGatewayProxied() bool {
 type MCPConfig struct {
 	Stdio  *MCPStdio  `json:"stdio,omitempty"`
 	Remote *MCPRemote `json:"remote,omitempty"`
+}
+
+const mcpGatewayConfigSentinel = "gateway_v1"
+
+// MarshalJSON 对 Gateway 代理型远程 MCP 使用旧版控制面解码器必然拒绝的存储格式
+// （{"remote":"gateway_v1","remote_gateway":{...}}），防止滚动升级混部或回滚时旧控制面 worker
+// 静默忽略未知的 delivery_mode 字段并将密钥按直连模式明文下发到实例（fail closed，D-126）。
+// Stdio 与直连远程 MCP 保持原有 JSON 结构，完全向后兼容。
+func (c MCPConfig) MarshalJSON() ([]byte, error) {
+	if c.Remote != nil && c.Remote.IsGatewayProxied() {
+		return json.Marshal(struct {
+			Stdio         *MCPStdio  `json:"stdio,omitempty"`
+			Remote        string     `json:"remote"`
+			RemoteGateway *MCPRemote `json:"remote_gateway"`
+		}{
+			Stdio:         c.Stdio,
+			Remote:        mcpGatewayConfigSentinel,
+			RemoteGateway: c.Remote,
+		})
+	}
+	type plain MCPConfig
+	return json.Marshal(plain(c))
+}
+
+// UnmarshalJSON 解码 mcp_servers.config：同时兼容直连/stdio 格式与 fail-closed 的 gateway_v1 存储格式。
+func (c *MCPConfig) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Stdio         *MCPStdio       `json:"stdio,omitempty"`
+		Remote        json.RawMessage `json:"remote,omitempty"`
+		RemoteGateway *MCPRemote      `json:"remote_gateway,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	out := MCPConfig{Stdio: raw.Stdio}
+	if raw.RemoteGateway != nil {
+		if len(raw.Remote) > 0 && string(raw.Remote) != "null" {
+			var sentinel string
+			if err := json.Unmarshal(raw.Remote, &sentinel); err != nil || sentinel != mcpGatewayConfigSentinel {
+				return fmt.Errorf("invalid gateway mcp remote sentinel")
+			}
+		}
+		rm := *raw.RemoteGateway
+		rm.DeliveryMode = MCPDeliveryGateway
+		out.Remote = &rm
+	} else if len(raw.Remote) > 0 && string(raw.Remote) != "null" {
+		var rm MCPRemote
+		if err := json.Unmarshal(raw.Remote, &rm); err != nil {
+			return err
+		}
+		out.Remote = &rm
+	}
+	*c = out
+	return nil
 }
 
 var (
