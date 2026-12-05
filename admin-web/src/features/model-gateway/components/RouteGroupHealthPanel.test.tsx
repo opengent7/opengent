@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
-import type { RouteGroup, RouteGroupHealth } from "~/features/model-gateway/api";
+import {
+  modelGatewayKeys,
+  type RouteGroup,
+  type RouteGroupHealth,
+} from "~/features/model-gateway/api";
 import { RouteGroupHealthPanel } from "~/features/model-gateway/components/RouteGroupHealthPanel";
 
 afterEach(() => vi.restoreAllMocks());
@@ -558,5 +562,45 @@ describe("RouteGroupHealthPanel", () => {
       expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument(),
     );
     expect(within(panel).getByRole("button", { name: "重置全部冷却" })).toBeEnabled();
+  });
+
+  it("shows error alert and Retry button when a refetch fails on a cached unpublished draft snapshot (v16 P3-2)", async () => {
+    const user = userEvent.setup();
+    const draftHealth = {
+      ...LIVE_HEALTH,
+      published: false,
+      route_group_status: "draft" as const,
+      revision_id: undefined,
+      revision_no: undefined,
+      members: [],
+    };
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const getHealth = vi
+      .spyOn(api.modelRouteGroups, "getHealth")
+      .mockResolvedValueOnce(draftHealth)
+      .mockRejectedValueOnce(new Error("post-publish refetch failed"))
+      .mockResolvedValueOnce(LIVE_HEALTH);
+    render(
+      <QueryClientProvider client={qc}>
+        <RouteGroupHealthPanel tenant="acme" group={BASE_GROUP} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("尚未发布，暂无运行态健康数据")).toBeInTheDocument();
+
+    // Simulate a publish-triggered query invalidation whose refetch fails
+    await qc.invalidateQueries({
+      queryKey: modelGatewayKeys.routeGroupHealth("acme", BASE_GROUP.id),
+    });
+
+    const retryBtn = await screen.findByRole("button", { name: "重试" });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    // Clicking Retry recovers directly into the live published health panel
+    await user.click(retryBtn);
+    expect(await screen.findByTestId("route-group-health-panel")).toBeInTheDocument();
+    expect(getHealth).toHaveBeenCalledTimes(3);
   });
 });

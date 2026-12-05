@@ -1093,17 +1093,23 @@ function NativeProviderEditor({
     initial?.anthropic_base_url;
 
   // Protocol detect mutation (epoch-guarded so stale responses from a prior preset never overwrite current state)
+  const officialUpstreamForDefaults: GatewayPreset["upstream_provider"] | undefined = editing
+    ? !initialAnyBaseUrl
+      ? ((initial.upstream_provider || undefined) as GatewayPreset["upstream_provider"] | undefined)
+      : undefined
+    : presetUpstreamProvider;
+
   const detectMutation = useMutation({
     mutationFn: ({ perModel }: { perModel: boolean; sig: string; epoch: number }) => {
       const fallbackProbeModel = !fetchModels
         ? (selectedModels[0]?.id ?? presetModels[0]?.id)
         : undefined;
       const rawTarget = effectiveFetchProtocol(baseApi, currentDraftUrls());
-      const officialFallback =
-        !editing && !rawTarget.baseUrl
-          ? officialProbeFallback(presetUpstreamProvider, rawTarget.protocol)
-          : null;
+      const officialFallback = !rawTarget.baseUrl
+        ? officialProbeFallback(officialUpstreamForDefaults, rawTarget.protocol)
+        : null;
       const probeTarget = officialFallback ?? rawTarget;
+      const probeBaseUrl = rawTarget.baseUrl || (!editing ? (officialFallback?.baseUrl ?? "") : "");
       const probeUrlField = (cur: string, orig: string | undefined) => {
         const trimmed = cur.trim();
         if (trimmed !== "") return trimmed;
@@ -1112,9 +1118,7 @@ function NativeProviderEditor({
       return api.modelGateway.detectProtocols({
         body: {
           provider_id: initial?.id,
-          base_url: sendProbeUrls
-            ? probeUrlField(probeTarget.baseUrl, initialAnyBaseUrl)
-            : undefined,
+          base_url: sendProbeUrls ? probeUrlField(probeBaseUrl, initialAnyBaseUrl) : undefined,
           base_api: probeTarget.protocol,
           chat_base_url: sendProbeUrls
             ? probeUrlField(chatBaseUrl, initial?.chat_base_url)
@@ -1532,16 +1536,9 @@ function NativeProviderEditor({
       }
       const workingProtosFromProbe =
         probeResult?.results.filter((r) => r.ok).map((r) => r.protocol as Protocol) ?? [];
-      const officialUpstreamForProtos: GatewayPreset["upstream_provider"] | undefined = editing
-        ? !initialAnyBaseUrl
-          ? ((initial.upstream_provider || undefined) as
-              | GatewayPreset["upstream_provider"]
-              | undefined)
-          : undefined
-        : presetUpstreamProvider;
       const configuredProtos = effectiveConfiguredProtocols(
         currentDraftUrls(),
-        officialUpstreamForProtos,
+        officialUpstreamForDefaults,
       );
       const effectiveBaseApi: Protocol =
         configuredProtos.length > 0 && !configuredProtos.includes(baseApi)
@@ -1770,14 +1767,10 @@ function NativeProviderEditor({
   const handleAddManualModel = () => {
     const id = manualModelInput.trim();
     if (!id || !BACKEND_MODEL_RE.test(id)) return;
-    const officialUpstream: GatewayPreset["upstream_provider"] | undefined = editing
-      ? !initialAnyBaseUrl
-        ? ((initial.upstream_provider || undefined) as
-            | GatewayPreset["upstream_provider"]
-            | undefined)
-        : undefined
-      : presetUpstreamProvider;
-    const configured = effectiveConfiguredProtocols(currentDraftUrls(), officialUpstream);
+    const configured = effectiveConfiguredProtocols(
+      currentDraftUrls(),
+      officialUpstreamForDefaults,
+    );
     const defaultProto =
       configured.length > 0 && !configured.includes(baseApi) ? configured[0]! : baseApi;
     setManualModels((prev) =>
@@ -2883,14 +2876,15 @@ function NativeProviderEditor({
                       if (consumeKeyClearGuard(e.currentTarget)) return;
                       setFetchError(null);
                       const rawTarget = effectiveFetchProtocol(baseApi, currentDraftUrls());
-                      const target =
-                        (!editing && !rawTarget.baseUrl
-                          ? officialProbeFallback(presetUpstreamProvider, rawTarget.protocol)
-                          : null) ?? rawTarget;
+                      const officialFallback = !rawTarget.baseUrl
+                        ? officialProbeFallback(officialUpstreamForDefaults, rawTarget.protocol)
+                        : null;
+                      const target = officialFallback ?? rawTarget;
                       fetchModelsMutation.mutate({
                         epoch: contextEpochRef.current,
                         protocol: target.protocol,
-                        baseUrl: target.baseUrl,
+                        baseUrl:
+                          rawTarget.baseUrl || (!editing ? (officialFallback?.baseUrl ?? "") : ""),
                         modelsUrl: modelsUrl.trim(),
                       });
                     }}

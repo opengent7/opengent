@@ -85,9 +85,9 @@ function formatCheckedTime(iso: string): string {
 function memberStatusBadgeClass(status: RouteMemberHealth["status"]): string {
   switch (status) {
     case "healthy":
-      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+      return "border-success/30 bg-success/10 text-success-foreground";
     case "degraded":
-      return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300";
+      return "border-warning/30 bg-warning/10 text-warning-foreground";
     case "cooling":
     case "no_accounts":
       return "border-destructive/30 bg-destructive/10 text-destructive";
@@ -100,10 +100,10 @@ function memberStatusBadgeClass(status: RouteMemberHealth["status"]): string {
 function accountStatusBadgeClass(status: RouteAccountHealth["status"]): string {
   switch (status) {
     case "healthy":
-      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+      return "border-success/30 bg-success/10 text-success-foreground";
     case "degraded":
     case "busy":
-      return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300";
+      return "border-warning/30 bg-warning/10 text-warning-foreground";
     case "cooling":
       return "border-destructive/30 bg-destructive/10 text-destructive";
     case "disabled":
@@ -216,17 +216,43 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
     query.dataUpdatedAt > 0 ? Math.max(0, Math.floor((nowMs - query.dataUpdatedAt) / 1_000)) : 0;
   if (!data.published) {
     return (
-      <Empty className="border">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <ActivityIcon />
-          </EmptyMedia>
-          <EmptyTitle>{t("modelGateway:routeHealth.unpublishedTitle")}</EmptyTitle>
-          <EmptyDescription>
-            {t("modelGateway:routeHealth.unpublishedDescription")}
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <div className="flex flex-col gap-3">
+        {query.isError ? (
+          <div className="flex flex-col gap-2">
+            <ErrorAlert
+              error={query.error}
+              message={gatewayErrorMessage(query.error, "routeHealth")}
+            />
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={query.isFetching}
+                onClick={() => void query.refetch()}
+              >
+                {query.isFetching ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <RefreshCwIcon data-icon="inline-start" />
+                )}
+                {t("common:actions.retry")}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ActivityIcon />
+            </EmptyMedia>
+            <EmptyTitle>{t("modelGateway:routeHealth.unpublishedTitle")}</EmptyTitle>
+            <EmptyDescription>
+              {t("modelGateway:routeHealth.unpublishedDescription")}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </div>
     );
   }
 
@@ -269,12 +295,12 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
             className={cn(
               "gap-1.5",
               data.gateway_reachable
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+                ? "border-success/30 bg-success/10 text-success-foreground"
+                : "border-warning/30 bg-warning/10 text-warning-foreground",
             )}
           >
             {data.gateway_reachable ? (
-              <span className="size-1.5 rounded-full bg-emerald-500" />
+              <span className="size-1.5 rounded-full bg-success" />
             ) : (
               <WifiOffIcon className="size-3" />
             )}
@@ -347,7 +373,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
       {!data.gateway_reachable ? (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200"
+          className="flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning-foreground"
         >
           <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
           <span>{t("modelGateway:routeHealth.gatewayOfflineBanner")}</span>
@@ -355,7 +381,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
       ) : !hasReplicaId ? (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200"
+          className="flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning-foreground"
         >
           <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
           <span>{t("modelGateway:routeHealth.legacyGatewayBanner")}</span>
@@ -636,7 +662,7 @@ function AccountHealthRow({
               {ac.sunk ? (
                 <Badge
                   variant="outline"
-                  className="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]"
+                  className="border-warning/30 bg-warning/10 text-warning-foreground text-[11px]"
                 >
                   {t("routeHealth.sunkTag")}
                 </Badge>
@@ -644,7 +670,7 @@ function AccountHealthRow({
               {ac.slow_starts > 0 ? (
                 <Badge
                   variant="outline"
-                  className="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]"
+                  className="border-warning/30 bg-warning/10 text-warning-foreground text-[11px]"
                 >
                   {t("routeHealth.slowStarts", { count: ac.slow_starts })}
                 </Badge>
