@@ -212,4 +212,50 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
       },
     });
   });
+
+  it("keeps Previous button visible on an empty deep-linked cursor page and returns to page 1", async () => {
+    const user = userEvent.setup();
+    accessRef.current = pureAuditorAccess;
+    vi.spyOn(api.auditLogs, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    const listSpy = vi
+      .spyOn(api.mcpServers, "listMcpProxyRequests")
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: "mrq_first",
+            project_id: "prj_1",
+            user_id: "usr_1",
+            instance_id: "ins_first_page",
+            mcp_server_id: "mcp_linear",
+            mcp_server_name: "linear",
+            transport: "streamable_http",
+            method: "POST",
+            status: "ok",
+            status_code: 200,
+            latency_ms: 15,
+            bytes_in: 32,
+            bytes_out: 64,
+            occurred_at: "2026-12-06T01:00:00Z",
+          },
+        ],
+      });
+
+    const router = renderTenantAuditRoute("/t/acme/audit?tab=mcp_proxy&mcp_cursor=tok_pruned");
+    await screen.findByText(/还没有经 Gateway 代理发出的请求记录|No proxy requests/);
+    const prevBtn = screen.getByRole("button", { name: /上一页|Previous/ });
+    expect(prevBtn).toBeEnabled();
+    await user.click(prevBtn);
+    await screen.findByText("ins_first_page");
+    await waitFor(() => expect(router.state.location.searchStr).not.toContain("mcp_cursor="));
+    expect(listSpy).toHaveBeenLastCalledWith({
+      query: {
+        status: undefined,
+        mcp_server_id: undefined,
+        page_token: undefined,
+        page_size: 50,
+      },
+    });
+  });
 });

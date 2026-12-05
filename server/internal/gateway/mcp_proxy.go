@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -56,7 +57,21 @@ var ErrMCPMissingSecret = errors.New("mcp server referenced secret unavailable")
 var (
 	errCrossOriginMCPEndpoint = errors.New("upstream SSE endpoint points to a different origin or invalid path")
 	errUnsupportedSSEEncoding = errors.New("upstream SSE response uses an unsupported content encoding")
+	errUpstreamMCPRedirect    = errors.New("upstream MCP server returned a redirect")
 )
+
+// MCPMethodNotAllowedError 表示客户端使用了当前远程 MCP 传输方式 / 路径形态不允许的 HTTP 方法（在解密凭据前拒绝，D-126）。
+type MCPMethodNotAllowedError struct {
+	Allow string
+}
+
+// Error 返回固定文案。
+func (e *MCPMethodNotAllowedError) Error() string { return "mcp proxy method not allowed" }
+
+// MCPMethodProxyResolver 在解析远程 MCP 时先按传输方式校验 HTTP 方法，拒绝时不解密任何密钥（可选实现）。
+type MCPMethodProxyResolver interface {
+	ResolveMCPForMethod(ctx context.Context, instanceID, certSerial, mcpID, method string, isSSEEndpoint bool) (MCPUpstream, error)
+}
 
 // MCPHeader 是一条待注入远程 MCP 上游请求的头（Value 可能为解密后的密钥，只在本次请求内存中持有，不得记录）。
 type MCPHeader struct {
@@ -233,7 +248,38 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	up, err := p.MCPProxy.ResolveMCP(r.Context(), instanceID, serial, mcpID)
+	isSSEEndpoint := hasSlash && strings.HasPrefix(subPath, mcpSSEEndpointPrefix)
+	// 先按全局 MCP 允许方法拦截（GET / POST / DELETE；SSE 签名端点仅允许 POST），避免对非 MCP 方法解密凭据或转发上游（D-126）。
+	if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodDelete {
+		w.Header().Set("Allow", "GET, POST, DELETE")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		p.recordMCPRejected(r, instanceID, serial, mcpID, start, http.StatusMethodNotAllowed, domain.MCPProxyStatusDenied, domain.MCPProxyErrorBadRequest)
+		return
+	}
+	if isSSEEndpoint && r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		p.recordMCPRejected(r, instanceID, serial, mcpID, start, http.StatusMethodNotAllowed, domain.MCPProxyStatusDenied, domain.MCPProxyErrorBadRequest)
+		return
+	}
+	var (
+		up  MCPUpstream
+		err error
+	)
+	if mr, ok := p.MCPProxy.(MCPMethodProxyResolver); ok {
+		up, err = mr.ResolveMCPForMethod(r.Context(), instanceID, serial, mcpID, r.Method, isSSEEndpoint)
+	} else {
+		up, err = p.MCPProxy.ResolveMCP(r.Context(), instanceID, serial, mcpID)
+	}
+	var methodErr *MCPMethodNotAllowedError
+	if errors.As(err, &methodErr) {
+		if methodErr.Allow != "" {
+			w.Header().Set("Allow", methodErr.Allow)
+		}
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		p.recordMCPRequest(r, up, instanceID, mcpID, start, http.StatusMethodNotAllowed, domain.MCPProxyStatusDenied, domain.MCPProxyErrorBadRequest, 0, 0)
+		return
+	}
 	if errors.Is(err, ErrCredentialDenied) {
 		p.Logger.WarnContext(r.Context(), "mcp proxy denied", "instance_id", instanceID, "mcp_server_id", mcpID)
 		http.Error(w, "mcp gateway proxy denied", http.StatusForbidden)
@@ -244,6 +290,14 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 		p.Logger.ErrorContext(r.Context(), "resolve mcp proxy", "instance_id", instanceID, "mcp_server_id", mcpID, "error", err)
 		http.Error(w, "mcp gateway proxy unavailable", http.StatusServiceUnavailable)
 		p.recordMCPRequest(r, up, instanceID, mcpID, start, http.StatusServiceUnavailable, domain.MCPProxyStatusFailed, domain.MCPProxyErrorInternal, 0, 0)
+		return
+	}
+	if allowed, allowHdr := domain.MCPProxyMethodAllowed(up.Transport, isSSEEndpoint, r.Method); !allowed {
+		if allowHdr != "" {
+			w.Header().Set("Allow", allowHdr)
+		}
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		p.recordMCPRequest(r, up, instanceID, mcpID, start, http.StatusMethodNotAllowed, domain.MCPProxyStatusDenied, domain.MCPProxyErrorBadRequest, 0, 0)
 		return
 	}
 	if p.checkMCPURL(up.BaseURL) != nil {
@@ -264,7 +318,14 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 	}
 
 	cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
-	proxyFailed, forbidden, crossOriginSSE := false, false, false
+	var (
+		proxyFailed     bool
+		proxyTimeout    bool
+		forbidden       bool
+		crossOriginSSE  bool
+		redirectBlocked bool
+		upstreamBodyErr error
+	)
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL = target
@@ -287,6 +348,12 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			// 禁止把上游 3xx 重定向与原始 Location 透传给实例，防止客户端绕过 Gateway 直连外部地址并丢失凭据注入与审计（D-126）。
+			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+				_ = resp.Body.Close()
+				return errUpstreamMCPRedirect
+			}
 			if up.Transport == "sse" && resp.StatusCode >= 200 && resp.StatusCode < 300 && isEventStream(resp.Header.Get("Content-Type")) {
 				decoded, err := decodeSSEBody(resp)
 				if err != nil {
@@ -303,6 +370,14 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 				resp.Header.Del("Content-Length")
 				resp.ContentLength = -1
 			}
+			resp.Body = &errTrackingReadCloser{
+				ReadCloser: resp.Body,
+				onReadErr: func(err error) {
+					if upstreamBodyErr == nil {
+						upstreamBodyErr = err
+					}
+				},
+			}
 			return nil
 		},
 		FlushInterval: -1,
@@ -318,10 +393,26 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 				_, _ = io.WriteString(cw, forbiddenMCPAddressMsg+"\n")
 				return
 			}
+			if errors.Is(err, errUpstreamMCPRedirect) {
+				p.Logger.WarnContext(r.Context(), "remote mcp server redirect blocked",
+					"instance_id", instanceID, "mcp_server_id", mcpID, "error_class", domain.MCPProxyErrorUpstreamHTTP)
+				redirectBlocked = true
+				cw.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				cw.Header().Set("X-Content-Type-Options", "nosniff")
+				cw.WriteHeader(http.StatusBadGateway)
+				_, _ = io.WriteString(cw, "remote MCP server redirect is not allowed\n")
+				return
+			}
 			proxyFailed = true
+			class := classifyMCPTransportError(err)
 			// 只记录固定枚举错误分类，不记录 err.Error()：上游畸形 HTTP 响应头或 *url.Error 可能携带上游文本或查询参数（D-126）。
 			p.Logger.WarnContext(r.Context(), "remote mcp server unreachable",
-				"instance_id", instanceID, "mcp_server_id", mcpID, "error_class", classifyMCPTransportError(err))
+				"instance_id", instanceID, "mcp_server_id", mcpID, "error_class", class)
+			if class == domain.MCPProxyErrorTimeout {
+				proxyTimeout = true
+				w.WriteHeader(http.StatusGatewayTimeout)
+				return
+			}
 			w.WriteHeader(http.StatusBadGateway)
 		},
 		// 错误与状态已由 ErrorHandler 与 defer 结构化日志记录，禁用 ReverseProxy 原始文本日志避免输出上游 URL 或查询参数（D-126）。
@@ -331,8 +422,18 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 	r.Body = body
 	defer func() {
 		v := recover()
-		clientGone := r.Context().Err() != nil
-		outcome, errClass := domain.MCPProxyOutcome(cw.status, proxyFailed, v != nil, clientGone)
+		clientGone := r.Context().Err() != nil || errors.Is(upstreamBodyErr, context.Canceled)
+		upstreamStreamErr := upstreamBodyErr != nil && !clientGone && !crossOriginSSE
+		outcome, errClass := domain.MCPProxyOutcome(cw.status, proxyFailed, upstreamStreamErr, v != nil, clientGone)
+		if upstreamStreamErr && classifyMCPTransportError(upstreamBodyErr) == domain.MCPProxyErrorTimeout {
+			errClass = domain.MCPProxyErrorTimeout
+		}
+		if proxyTimeout && !clientGone {
+			outcome, errClass = domain.MCPProxyStatusFailed, domain.MCPProxyErrorTimeout
+		}
+		if redirectBlocked {
+			outcome, errClass = domain.MCPProxyStatusUpstreamError, domain.MCPProxyErrorUpstreamHTTP
+		}
 		if forbidden || crossOriginSSE {
 			outcome, errClass = domain.MCPProxyStatusDenied, domain.MCPProxyErrorForbiddenAddress
 		}
@@ -350,6 +451,10 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 }
 
 func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, serial, mcpID string, start time.Time) {
+	p.recordMCPRejected(r, instanceID, serial, mcpID, start, http.StatusTooManyRequests, domain.MCPProxyStatusDenied, domain.MCPProxyErrorRateLimited)
+}
+
+func (p *CredentialProxy) recordMCPRejected(r *http.Request, instanceID, serial, mcpID string, start time.Time, statusCode int, outcome, errClass string) {
 	if p.MCPUsage == nil {
 		return
 	}
@@ -374,8 +479,8 @@ func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, seri
 			caller, err = p.Resolver.ResolveCaller(lookupCtx, instanceID, serial)
 			up = MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}
 		} else {
-			p.Logger.WarnContext(ctx, "mcp proxy rate limit skipped audit: no attribution resolver configured",
-				"instance_id", instanceID, "mcp_server_id", mcpID)
+			p.Logger.WarnContext(ctx, "mcp proxy early rejection skipped audit: no attribution resolver configured",
+				"instance_id", instanceID, "mcp_server_id", mcpID, "status", statusCode)
 			return
 		}
 	case p.Resolver != nil:
@@ -383,20 +488,20 @@ func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, seri
 		caller, err = p.Resolver.ResolveCaller(lookupCtx, instanceID, serial)
 		up = MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}
 	default:
-		p.Logger.WarnContext(ctx, "mcp proxy rate limit skipped audit: no attribution resolver configured",
-			"instance_id", instanceID, "mcp_server_id", mcpID)
+		p.Logger.WarnContext(ctx, "mcp proxy early rejection skipped audit: no attribution resolver configured",
+			"instance_id", instanceID, "mcp_server_id", mcpID, "status", statusCode)
 		return
 	}
 	if err != nil && !errors.Is(err, ErrCredentialDenied) {
-		p.Logger.WarnContext(ctx, "resolve mcp proxy attribution for rate-limited request",
-			"instance_id", instanceID, "mcp_server_id", mcpID, "error", err)
+		p.Logger.WarnContext(ctx, "resolve mcp proxy attribution for rejected request",
+			"instance_id", instanceID, "mcp_server_id", mcpID, "status", statusCode, "error", err)
 	}
 	if up.TenantID == "" || up.ProjectID == "" || up.UserID == "" {
-		p.Logger.WarnContext(ctx, "mcp proxy rate limit skipped audit: incomplete caller attribution",
-			"instance_id", instanceID, "mcp_server_id", mcpID)
+		p.Logger.WarnContext(ctx, "mcp proxy early rejection skipped audit: incomplete caller attribution",
+			"instance_id", instanceID, "mcp_server_id", mcpID, "status", statusCode)
 		return
 	}
-	p.recordMCPRequestWithContext(ctx, r, up, instanceID, mcpID, start, http.StatusTooManyRequests, domain.MCPProxyStatusDenied, domain.MCPProxyErrorRateLimited, 0, 0)
+	p.recordMCPRequestWithContext(ctx, r, up, instanceID, mcpID, start, statusCode, outcome, errClass, 0, 0)
 }
 
 func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, instanceID, mcpID, subPath string, hasSlash bool) (*url.URL, int, string, bool) {
@@ -429,6 +534,9 @@ func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, inst
 		u.RawQuery = r.URL.RawQuery
 		u.Fragment = ""
 		return &u, 0, "", true
+	}
+	if up.Transport == "sse" {
+		return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
 	}
 	target, ok := joinUnder(up.BaseURL, subPath)
 	if !ok {
@@ -647,19 +755,23 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 		switch {
 		case errors.Is(err, egress.ErrForbiddenDestination):
 			return done(domain.MCPProxyErrorForbiddenAddress, 0)
-		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		case errors.Is(ctx.Err(), context.DeadlineExceeded) || classifyMCPTransportError(err) == domain.MCPProxyErrorTimeout:
 			return done(domain.MCPProxyErrorTimeout, 0)
 		default:
 			return done(domain.MCPProxyErrorUpstreamUnreachable, 0)
 		}
 	}
+	eventStream := isEventStream(resp.Header.Get("Content-Type"))
 	// SSE 事件流不会主动结束：收到响应头后直接关闭即可；普通响应限量丢弃正文以复用连接，不解析、不回显。
-	if !isEventStream(resp.Header.Get("Content-Type")) {
+	if !eventStream {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	}
 	_ = resp.Body.Close()
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		if transport == "sse" && !eventStream {
+			return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
+		}
 		return done("", resp.StatusCode)
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return done(domain.MCPProxyErrorAuth, resp.StatusCode)
@@ -671,8 +783,21 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 }
 
 func isEventStream(contentType string) bool {
-	ct, _, _ := strings.Cut(contentType, ";")
-	return strings.EqualFold(strings.TrimSpace(ct), "text/event-stream")
+	mt, _, err := mime.ParseMediaType(contentType)
+	return err == nil && strings.EqualFold(mt, "text/event-stream")
+}
+
+type errTrackingReadCloser struct {
+	io.ReadCloser
+	onReadErr func(error)
+}
+
+func (e *errTrackingReadCloser) Read(p []byte) (int, error) {
+	n, err := e.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && e.onReadErr != nil {
+		e.onReadErr(err)
+	}
+	return n, err
 }
 
 func normalizedOrigin(u *url.URL) (scheme, hostPort string, ok bool) {

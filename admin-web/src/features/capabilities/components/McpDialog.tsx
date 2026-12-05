@@ -87,19 +87,36 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
         valueRowsValid(headers, "header"));
   const save = useApiMutation({
     mutationFn: () => {
-      const stdio =
-        kind === "stdio"
+      const parseArgs = (text: string) =>
+        text
+          .split("\n")
+          .map((a) => a.trim())
+          .filter(Boolean);
+      if (initial) {
+        const descriptionChanged = description !== (initial.description ?? "");
+        const initialAgents = (initial.applicable_agents as AgentKind[] | undefined) ?? [];
+        const agentsChanged =
+          agents.length !== initialAgents.length ||
+          [...agents].sort().join("\0") !== [...initialAgents].sort().join("\0");
+
+        const initialArgs = initial.stdio?.args ?? [];
+        const initialArgsText = initialArgs.join("\n");
+        const argsChanged = argsText !== initialArgsText;
+        const stdioConfigChanged =
+          kind === "stdio" &&
+          (command !== (initial.stdio?.command ?? "") ||
+            argsChanged ||
+            JSON.stringify(env) !== JSON.stringify(initial.stdio?.env ?? []) ||
+            JSON.stringify(install ?? null) !== JSON.stringify(initial.stdio?.install ?? null));
+        const patchStdio = stdioConfigChanged
           ? {
               command: command.trim(),
-              args: argsText
-                .split("\n")
-                .map((a) => a.trim())
-                .filter(Boolean),
+              args: argsChanged ? parseArgs(argsText) : initialArgs,
               env,
               install: install ?? undefined,
             }
           : undefined;
-      if (initial) {
+
         const initialDeliveryMode = initial.remote?.delivery_mode ?? "direct";
         const modeChanged = kind === "remote" && deliveryMode !== initialDeliveryMode;
         const remoteConfigChanged =
@@ -108,49 +125,47 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
             transport !== (initial.remote?.transport ?? "streamable_http") ||
             JSON.stringify(headers) !== JSON.stringify(initial.remote?.headers ?? []) ||
             modeChanged);
-        const stdioConfigChanged =
-          kind === "stdio" &&
-          JSON.stringify(stdio) !==
-            JSON.stringify({
-              command: initial.stdio?.command ?? "",
-              args: initial.stdio?.args ?? [],
-              env: initial.stdio?.env ?? [],
-              install: initial.stdio?.install ?? undefined,
-            });
-        // 仅修改描述或适用 Agent 且连接配置未变时，绝不附带 remote/stdio，避免过期编辑窗口覆盖另一管理员刚刚切换的 Gateway 模式（D-126）。
-        if (!remoteConfigChanged && !stdioConfigChanged) {
-          return api.mcpServers.update({
-            path: { mcp_server: initial.id },
-            body: { description, applicable_agents: agents },
-          });
-        }
-        if (kind === "remote" && deliveryMode === "gateway") {
+
+        // 仅在管理员主动从直连切为 Gateway 代理时调用专用新端点，避免旧编辑窗口撤销另一管理员并发切回直连的操作（D-126）。
+        if (modeChanged && deliveryMode === "gateway") {
           const gatewayRemote = { url, transport, delivery_mode: "gateway" as const, headers };
           return api.mcpServers.updateGateway({
             path: { mcp_server: initial.id },
-            body: { description, remote: gatewayRemote, applicable_agents: agents },
+            body: {
+              ...(descriptionChanged ? { description } : {}),
+              remote: gatewayRemote,
+              ...(agentsChanged ? { applicable_agents: agents } : {}),
+            },
           });
         }
-        // 编辑远程连接配置但用户未主动切换模式时省略 delivery_mode，让服务端保留当前模式，不静默降级并发切换为 Gateway 的条目。
-        const patchRemote =
-          kind === "remote"
-            ? {
-                url,
-                transport,
-                ...(modeChanged ? { delivery_mode: deliveryMode } : {}),
-                headers,
-              }
-            : undefined;
+        // 仅提交实际变更的字段；编辑远程连接参数但未主动切换连接方式时省略 delivery_mode，让服务端保留当前持久化模式。
+        const patchRemote = remoteConfigChanged
+          ? {
+              url,
+              transport,
+              ...(modeChanged ? { delivery_mode: deliveryMode } : {}),
+              headers,
+            }
+          : undefined;
         return api.mcpServers.update({
           path: { mcp_server: initial.id },
           body: {
-            description,
-            ...(stdioConfigChanged ? { stdio } : {}),
-            ...(remoteConfigChanged ? { remote: patchRemote } : {}),
-            applicable_agents: agents,
+            ...(descriptionChanged ? { description } : {}),
+            ...(patchStdio ? { stdio: patchStdio } : {}),
+            ...(patchRemote ? { remote: patchRemote } : {}),
+            ...(agentsChanged ? { applicable_agents: agents } : {}),
           },
         });
       }
+      const stdio =
+        kind === "stdio"
+          ? {
+              command: command.trim(),
+              args: parseArgs(argsText),
+              env,
+              install: install ?? undefined,
+            }
+          : undefined;
       const remote =
         kind === "remote" ? { url, transport, delivery_mode: deliveryMode, headers } : undefined;
       if (remote && deliveryMode === "gateway") {

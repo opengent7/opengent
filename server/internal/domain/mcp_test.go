@@ -108,7 +108,7 @@ func TestMCPProxyHelpers(t *testing.T) {
 		{200, false, false, true, MCPProxyStatusAborted, MCPProxyErrorClientAborted},
 	}
 	for _, tc := range cases {
-		st, ec := MCPProxyOutcome(tc.code, tc.failed, tc.panicked, tc.gone)
+		st, ec := MCPProxyOutcome(tc.code, tc.failed, false, tc.panicked, tc.gone)
 		if st != tc.wantStatus || ec != tc.wantErrClass {
 			t.Fatalf("outcome(%d,%v,%v,%v) = (%s,%s), want (%s,%s)", tc.code, tc.failed, tc.panicked, tc.gone, st, ec, tc.wantStatus, tc.wantErrClass)
 		}
@@ -173,4 +173,55 @@ func TestMCPConfigGatewayWireFormatFailsClosedOnLegacyDecoder(t *testing.T) {
 		t.Fatalf("direct MCPConfig must stay legacy-compatible: err=%v got=%+v", err, legacyWrap)
 	}
 	_ = legacyDirect
+}
+
+func TestMCPProxyMethodAllowedAndOutcome(t *testing.T) {
+	methodCases := []struct {
+		transport string
+		isSSEEP   bool
+		method    string
+		wantOK    bool
+		wantAllow string
+	}{
+		{"streamable_http", false, "GET", true, "GET, POST, DELETE"},
+		{"streamable_http", false, "POST", true, "GET, POST, DELETE"},
+		{"streamable_http", false, "DELETE", true, "GET, POST, DELETE"},
+		{"streamable_http", false, "PUT", false, "GET, POST, DELETE"},
+		{"streamable_http", false, "PATCH", false, "GET, POST, DELETE"},
+		{"sse", false, "GET", true, "GET"},
+		{"sse", false, "POST", false, "GET"},
+		{"sse", false, "DELETE", false, "GET"},
+		{"sse", false, "PUT", false, "GET"},
+		{"sse", true, "POST", true, "POST"},
+		{"sse", true, "GET", false, "POST"},
+		{"sse", true, "DELETE", false, "POST"},
+		{"sse", true, "PUT", false, "POST"},
+	}
+	for _, tc := range methodCases {
+		ok, allow := MCPProxyMethodAllowed(tc.transport, tc.isSSEEP, tc.method)
+		if ok != tc.wantOK || allow != tc.wantAllow {
+			t.Fatalf("MCPProxyMethodAllowed(%q, %v, %q) = (%v, %q), want (%v, %q)",
+				tc.transport, tc.isSSEEP, tc.method, ok, allow, tc.wantOK, tc.wantAllow)
+		}
+	}
+
+	outcomeCases := []struct {
+		name                                string
+		code                                int
+		proxyFail, upStream, panicked, gone bool
+		wantSt, wantErr                     string
+	}{
+		{"ok 200", 200, false, false, false, false, MCPProxyStatusOK, ""},
+		{"redirect 307", 307, false, false, false, false, MCPProxyStatusUpstreamError, MCPProxyErrorUpstreamHTTP},
+		{"upstream mid-stream eof", 200, false, true, true, false, MCPProxyStatusUpstreamError, MCPProxyErrorUpstreamUnreachable},
+		{"client canceled", 200, false, true, true, true, MCPProxyStatusAborted, MCPProxyErrorClientAborted},
+		{"downstream write abort", 200, false, false, true, false, MCPProxyStatusAborted, MCPProxyErrorClientAborted},
+		{"proxy failed", 502, true, false, false, false, MCPProxyStatusFailed, MCPProxyErrorUpstreamUnreachable},
+	}
+	for _, tc := range outcomeCases {
+		st, ec := MCPProxyOutcome(tc.code, tc.proxyFail, tc.upStream, tc.panicked, tc.gone)
+		if st != tc.wantSt || ec != tc.wantErr {
+			t.Fatalf("%s: got (%q, %q), want (%q, %q)", tc.name, st, ec, tc.wantSt, tc.wantErr)
+		}
+	}
 }

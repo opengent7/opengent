@@ -187,14 +187,22 @@ func GuardTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
 	return guardTransport(base, lookup, false, false, false)
 }
 
+// DefaultPublicResponseHeaderTimeout 是 GuardPublicTransport 在调用方未显式设置 ResponseHeaderTimeout 时使用的默认等待响应头上限。
+// 仅限制等待上游返回响应头的时间，不影响已建立的 SSE / 流式正文长连接（D-126）。
+const DefaultPublicResponseHeaderTimeout = 30 * time.Second
+
 // GuardPublicTransport 返回禁用环境代理（Proxy=nil）、严格拦截云元数据 / 链路本地 / 回环以及所有私有与保留网段
 // （含字面量 IP 与 DNS 重绑定）的直连 RoundTripper，用于远程 MCP Gateway 代理与连通性探测（D-126）。
+// 若 base 未设置 ResponseHeaderTimeout，自动应用 DefaultPublicResponseHeaderTimeout，防止上游无响应头导致处理协程无限挂起。
 func GuardPublicTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
 	if base == nil {
 		base, _ = http.DefaultTransport.(*http.Transport)
 	}
 	direct := base.Clone()
 	direct.Proxy = nil
+	if direct.ResponseHeaderTimeout == 0 {
+		direct.ResponseHeaderTimeout = DefaultPublicResponseHeaderTimeout
+	}
 	return guardTransport(direct, lookup, true, true, true)
 }
 

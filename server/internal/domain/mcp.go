@@ -303,6 +303,29 @@ func MCPProxyMethod(method string) string {
 	}
 }
 
+// MCPProxyMethodAllowed 判断远程 MCP 代理在指定传输方式与路径形态下是否允许该 HTTP 方法，返回是否允许与标准 Allow 响应头值（D-126）。
+// - streamable_http：按 MCP Streamable HTTP 规范仅允许 GET、POST、DELETE；
+// - sse：根路径仅允许 GET（建立 SSE 流），带签名 __ep 端点仅允许 POST（提交 JSON-RPC 消息）。
+func MCPProxyMethodAllowed(transport string, isSSEEndpoint bool, method string) (allowed bool, allowHeader string) {
+	m := strings.ToUpper(strings.TrimSpace(method))
+	switch transport {
+	case "sse":
+		if isSSEEndpoint {
+			return m == "POST", "POST"
+		}
+		return m == "GET", "GET"
+	case "streamable_http":
+		switch m {
+		case "GET", "POST", "DELETE":
+			return true, "GET, POST, DELETE"
+		default:
+			return false, "GET, POST, DELETE"
+		}
+	default:
+		return false, ""
+	}
+}
+
 // ValidMCPProxyStatus 报告 s 是否为合法的远程 MCP 代理请求终态状态。
 func ValidMCPProxyStatus(s string) bool {
 	switch s {
@@ -314,14 +337,21 @@ func ValidMCPProxyStatus(s string) bool {
 }
 
 // MCPProxyOutcome 根据响应状态与代理异常归类远程 MCP 代理请求的终态与错误分类。
-func MCPProxyOutcome(statusCode int, proxyFailed, panicked, clientGone bool) (status, errClass string) {
+// 明确区分下游客户端取消（clientGone / 下游写入中断）与上游正文读取断流（upstreamStreamErr），避免将上游故障误记为客户端中止。
+func MCPProxyOutcome(statusCode int, proxyFailed, upstreamStreamErr, panicked, clientGone bool) (status, errClass string) {
 	switch {
-	case clientGone || panicked:
+	case clientGone:
+		return MCPProxyStatusAborted, MCPProxyErrorClientAborted
+	case upstreamStreamErr:
+		return MCPProxyStatusUpstreamError, MCPProxyErrorUpstreamUnreachable
+	case panicked:
 		return MCPProxyStatusAborted, MCPProxyErrorClientAborted
 	case proxyFailed:
 		return MCPProxyStatusFailed, MCPProxyErrorUpstreamUnreachable
-	case statusCode >= 200 && statusCode < 400:
+	case statusCode >= 200 && statusCode < 300:
 		return MCPProxyStatusOK, ""
+	case statusCode >= 300 && statusCode < 400:
+		return MCPProxyStatusUpstreamError, MCPProxyErrorUpstreamHTTP
 	case statusCode == 401 || statusCode == 403:
 		return MCPProxyStatusUpstreamError, MCPProxyErrorAuth
 	case statusCode == 429:

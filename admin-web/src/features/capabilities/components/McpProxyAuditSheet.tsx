@@ -120,75 +120,77 @@ export function McpProxyAuditSheet({ tenant, mcp, onClose }: McpProxyAuditSheetP
                 </Button>
               </div>
             </div>
-          ) : items.length === 0 ? (
-            <p className="py-8 text-center text-xs text-muted-foreground">
-              {t("capabilities:proxyAudit.empty")}
-            </p>
           ) : (
             <>
-              <div className="rounded-md border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("capabilities:proxyAudit.columns.time")}</TableHead>
-                      <TableHead>{t("capabilities:proxyAudit.columns.instance")}</TableHead>
-                      <TableHead>{t("capabilities:proxyAudit.columns.method")}</TableHead>
-                      <TableHead>{t("capabilities:proxyAudit.columns.status")}</TableHead>
-                      <TableHead className="text-right">
-                        {t("capabilities:proxyAudit.columns.latency")}
-                      </TableHead>
-                      <TableHead className="text-right">
-                        {t("capabilities:proxyAudit.columns.traffic")}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {items.map((row) => (
-                      <TableRow key={row.id}>
-                        <TableCell className="whitespace-nowrap text-xs tabular-nums">
-                          {formatDateTime(row.occurred_at)}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">{row.instance_id}</TableCell>
-                        <TableCell className="whitespace-nowrap text-xs">
-                          <span className="font-mono font-medium">{row.method}</span>
-                          <span className="ml-1.5 text-muted-foreground">
-                            {row.transport === "sse"
-                              ? "SSE"
-                              : row.transport === "streamable_http"
-                                ? "HTTP"
-                                : "—"}
-                          </span>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs">
-                          <div className="flex items-center gap-1.5">
-                            <Badge variant={PROXY_STATUS_VARIANT[row.status]}>
-                              {t(`capabilities:proxyAudit.statuses.${row.status}`)}
-                            </Badge>
-                            {row.status_code > 0 ? (
-                              <span className="font-mono text-muted-foreground tabular-nums">
-                                {row.status_code}
-                              </span>
-                            ) : null}
-                            {row.error_class ? (
-                              <span className="text-muted-foreground">
-                                {t(`capabilities:mcp.errorClasses.${row.error_class}`, {
-                                  defaultValue: row.error_class,
-                                })}
-                              </span>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-xs tabular-nums">
-                          {row.latency_ms} ms
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-right font-mono text-xs text-muted-foreground tabular-nums">
-                          {formatBytes(row.bytes_in)} / {formatBytes(row.bytes_out)}
-                        </TableCell>
+              {items.length === 0 ? (
+                <p className="py-8 text-center text-xs text-muted-foreground">
+                  {t("capabilities:proxyAudit.empty")}
+                </p>
+              ) : (
+                <div className="rounded-md border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t("capabilities:proxyAudit.columns.time")}</TableHead>
+                        <TableHead>{t("capabilities:proxyAudit.columns.instance")}</TableHead>
+                        <TableHead>{t("capabilities:proxyAudit.columns.method")}</TableHead>
+                        <TableHead>{t("capabilities:proxyAudit.columns.status")}</TableHead>
+                        <TableHead className="text-right">
+                          {t("capabilities:proxyAudit.columns.latency")}
+                        </TableHead>
+                        <TableHead className="text-right">
+                          {t("capabilities:proxyAudit.columns.traffic")}
+                        </TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                    </TableHeader>
+                    <TableBody>
+                      {items.map((row) => (
+                        <TableRow key={row.id}>
+                          <TableCell className="whitespace-nowrap text-xs tabular-nums">
+                            {formatDateTime(row.occurred_at)}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs">{row.instance_id}</TableCell>
+                          <TableCell className="whitespace-nowrap text-xs">
+                            <span className="font-mono font-medium">{row.method}</span>
+                            <span className="ml-1.5 text-muted-foreground">
+                              {row.transport === "sse"
+                                ? "SSE"
+                                : row.transport === "streamable_http"
+                                  ? "HTTP"
+                                  : "—"}
+                            </span>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <Badge variant={PROXY_STATUS_VARIANT[row.status]}>
+                                {t(`capabilities:proxyAudit.statuses.${row.status}`)}
+                              </Badge>
+                              {row.status_code > 0 ? (
+                                <span className="font-mono text-muted-foreground tabular-nums">
+                                  {row.status_code}
+                                </span>
+                              ) : null}
+                              {row.error_class ? (
+                                <span className="text-muted-foreground">
+                                  {t(`capabilities:mcp.errorClasses.${row.error_class}`, {
+                                    defaultValue: row.error_class,
+                                  })}
+                                </span>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs tabular-nums">
+                            {row.latency_ms} ms
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap text-right font-mono text-xs text-muted-foreground tabular-nums">
+                            {formatBytes(row.bytes_in)} / {formatBytes(row.bytes_out)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
               {pageStack.length > 1 || nextToken ? (
                 <div className="flex items-center justify-end gap-2">
                   <Button

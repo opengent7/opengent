@@ -126,9 +126,117 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     expect(updateGatewaySpy).not.toHaveBeenCalled();
     expect(updateSpy.mock.calls[0]?.[0]?.body).toEqual({
       description: "Updated desc",
-      applicable_agents: [],
     });
     expect("remote" in (updateSpy.mock.calls[0]?.[0]?.body ?? {})).toBe(false);
+    expect("applicable_agents" in (updateSpy.mock.calls[0]?.[0]?.body ?? {})).toBe(false);
+  });
+
+  it("omits delivery_mode and uses update (not updateGateway) when editing URL on a gateway MCP without toggling mode", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(GATEWAY_MCP);
+    const updateGatewaySpy = vi
+      .spyOn(api.mcpServers, "updateGateway")
+      .mockResolvedValue(GATEWAY_MCP);
+
+    wrap(<McpDialog tenant="acme" initial={GATEWAY_MCP} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
+    const urlInput = screen.getByLabelText(/地址|URL/);
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://mcp.linear.app/v2");
+    await user.click(screen.getByRole("button", { name: /保存|Save/ }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateGatewaySpy).not.toHaveBeenCalled();
+    const body = updateSpy.mock.calls[0]?.[0]?.body as { remote?: Record<string, unknown> };
+    expect(body.remote).toMatchObject({
+      url: "https://mcp.linear.app/v2",
+      transport: "streamable_http",
+    });
+    expect("delivery_mode" in (body.remote ?? {})).toBe(false);
+  });
+
+  it("uses updateGateway only when actively switching a direct MCP to gateway", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const directMcp: Mcp = {
+      ...GATEWAY_MCP,
+      id: "mcp_dir_toggle",
+      name: "jira",
+      remote: {
+        url: "https://mcp.jira.test/mcp",
+        transport: "streamable_http",
+        delivery_mode: "direct",
+        headers: [],
+      },
+    };
+    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(directMcp);
+    const updateGatewaySpy = vi
+      .spyOn(api.mcpServers, "updateGateway")
+      .mockResolvedValue(GATEWAY_MCP);
+
+    wrap(<McpDialog tenant="acme" initial={directMcp} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: /Gateway/ }));
+    await user.click(screen.getByRole("button", { name: /保存|Save/ }));
+    await waitFor(() => expect(updateGatewaySpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(updateGatewaySpy.mock.calls[0]?.[0]?.body).toEqual({
+      remote: {
+        url: "https://mcp.jira.test/mcp",
+        transport: "streamable_http",
+        delivery_mode: "gateway",
+        headers: [],
+      },
+    });
+  });
+
+  it("omits stdio on description-only edit when stdio args contain empty strings or spaces", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const weirdStdio: Mcp = {
+      ...STDIO_MCP,
+      id: "mcp_stdio_ws",
+      stdio: { command: "npx", args: ["", "  keep  "] },
+    };
+    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(weirdStdio);
+
+    wrap(<McpDialog tenant="acme" initial={weirdStdio} onClose={vi.fn()} />);
+    const descInput = screen.getByLabelText(/说明|描述|Description/);
+    await user.clear(descInput);
+    await user.type(descInput, "Only description changed");
+    await user.click(screen.getByRole("button", { name: /保存|Save/ }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy.mock.calls[0]?.[0]?.body).toEqual({
+      description: "Only description changed",
+    });
+    expect("stdio" in (updateSpy.mock.calls[0]?.[0]?.body ?? {})).toBe(false);
+  });
+
+  it("preserves untouched stdio args containing empty strings or spaces when editing command", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const weirdStdio: Mcp = {
+      ...STDIO_MCP,
+      id: "mcp_stdio_ws2",
+      stdio: { command: "npx", args: ["", "  keep  "] },
+    };
+    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(weirdStdio);
+
+    wrap(<McpDialog tenant="acme" initial={weirdStdio} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
+    const cmdInput = screen.getByLabelText(/命令|Command/);
+    await user.clear(cmdInput);
+    await user.type(cmdInput, "uvx");
+    await user.click(screen.getByRole("button", { name: /保存|Save/ }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy.mock.calls[0]?.[0]?.body).toEqual({
+      stdio: {
+        command: "uvx",
+        args: ["", "  keep  "],
+        env: [],
+        install: undefined,
+      },
+    });
   });
 
   it("omits unchanged delivery_mode on remote URL edit and rejects URL fragments", async () => {
@@ -284,6 +392,39 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       path: { mcp_server: "mcp_gw1" },
       query: { status: undefined, page_token: "tok_2", page_size: 50 },
     });
+  });
+
+  it("keeps Previous pagination control visible when a cursor page becomes empty in McpProxyAuditSheet", async () => {
+    const user = userEvent.setup();
+    const row1: ProxyReq = {
+      id: "mrq_1",
+      project_id: "prj_1",
+      user_id: "usr_1",
+      instance_id: "ins_page1",
+      mcp_server_id: "mcp_gw1",
+      mcp_server_name: "linear",
+      transport: "streamable_http",
+      method: "POST",
+      status: "ok",
+      status_code: 200,
+      latency_ms: 12,
+      bytes_in: 10,
+      bytes_out: 20,
+      occurred_at: "2026-12-06T01:00:00Z",
+    };
+    vi.spyOn(api.mcpServers, "listRequests")
+      .mockResolvedValueOnce({ items: [row1], next_page_token: "tok_empty_page2" })
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({ items: [row1], next_page_token: "tok_empty_page2" });
+
+    wrap(<McpProxyAuditSheet tenant="acme" mcp={GATEWAY_MCP} onClose={vi.fn()} />);
+    await screen.findByText("ins_page1");
+    await user.click(screen.getByRole("button", { name: /下一页|Next/ }));
+    await screen.findByText(/还没有经 Gateway 代理发出的请求记录|No proxy requests/);
+    const prevBtn = screen.getByRole("button", { name: /上一页|Previous/ });
+    expect(prevBtn).toBeEnabled();
+    await user.click(prevBtn);
+    await screen.findByText("ins_page1");
   });
 
   it("hides audit and test menu items from project members on project-scoped MCPs", async () => {

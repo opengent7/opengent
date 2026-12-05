@@ -23,6 +23,7 @@ const MCPProxyRequestRetention = 30 * 24 * time.Hour
 
 var (
 	_ gateway.MCPProxyResolver       = (*CredentialService)(nil)
+	_ gateway.MCPMethodProxyResolver = (*CredentialService)(nil)
 	_ gateway.MCPAttributionResolver = (*CredentialService)(nil)
 	_ gateway.MCPProxyUsageSink      = (*CredentialService)(nil)
 	_ gateway.MCPProbeResolver       = (*CredentialService)(nil)
@@ -32,6 +33,15 @@ var (
 // 校验实例当前证书、运行态与成员资格（resolveCaller），校验 MCP Server 存在、为 gateway 代理型远程条目、状态 active 且对该实例生效，
 // 并逐一校验和解密配置引用的密钥（任一密钥缺失或项目范围已收窄时 fail closed 返回 ErrCredentialDenied）。
 func (s *CredentialService) ResolveMCP(ctx context.Context, instanceID, certSerial, mcpID string) (gateway.MCPUpstream, error) {
+	return s.resolveMCP(ctx, instanceID, certSerial, mcpID, "", false, false)
+}
+
+// ResolveMCPForMethod 在解密任何密钥前按传输方式校验 HTTP 方法；不允许的方法直接返回 MCPMethodNotAllowedError 且零解密（D-126）。
+func (s *CredentialService) ResolveMCPForMethod(ctx context.Context, instanceID, certSerial, mcpID, method string, isSSEEndpoint bool) (gateway.MCPUpstream, error) {
+	return s.resolveMCP(ctx, instanceID, certSerial, mcpID, method, isSSEEndpoint, true)
+}
+
+func (s *CredentialService) resolveMCP(ctx context.Context, instanceID, certSerial, mcpID, method string, isSSEEndpoint, checkMethod bool) (gateway.MCPUpstream, error) {
 	if !ids.Valid(ids.MCPServer, mcpID) {
 		return gateway.MCPUpstream{}, gateway.ErrCredentialDenied
 	}
@@ -89,6 +99,11 @@ func (s *CredentialService) ResolveMCP(ctx context.Context, instanceID, certSeri
 		m := modes[capKey(domain.CapabilityMCP, r.ID)]
 		if !domain.InstanceVisible(entry, inst.ProjectID, m) || !domain.InstanceEnabled(entry, inst.ProjectID, m, memberSetting) {
 			return gateway.ErrCredentialDenied
+		}
+		if checkMethod {
+			if allowed, allowHdr := domain.MCPProxyMethodAllowed(cfg.Remote.Transport, isSSEEndpoint, method); !allowed {
+				return &gateway.MCPMethodNotAllowedError{Allow: allowHdr}
+			}
 		}
 		base, err := parseRemoteMCPURL(cfg.Remote.URL)
 		if err != nil {

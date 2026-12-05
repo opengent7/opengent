@@ -530,6 +530,10 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 				f.Flush()
 			}
 			<-r.Context().Done()
+		case "/sse-html":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "<html>not an event stream</html>")
 		case "/429":
 			w.WriteHeader(http.StatusTooManyRequests)
 		default:
@@ -550,6 +554,8 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 				return MCPUpstream{Transport: "streamable_http", BaseURL: mkURL("/ok"), Headers: []MCPHeader{{Name: "Authorization", Value: "Bearer good"}}}, nil
 			case "mcp_sse":
 				return MCPUpstream{Transport: "sse", BaseURL: mkURL("/sse")}, nil
+			case "mcp_sse_html":
+				return MCPUpstream{Transport: "sse", BaseURL: mkURL("/sse-html")}, nil
 			case "mcp_auth":
 				return MCPUpstream{Transport: "streamable_http", BaseURL: mkURL("/ok"), Headers: []MCPHeader{{Name: "Authorization", Value: "Bearer bad"}}}, nil
 			case "mcp_429":
@@ -597,6 +603,9 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 	}
 	if st, res, _ := callProbe("mcp_sse"); st != 200 || !res.OK || res.Transport != "sse" || res.StatusCode != 200 {
 		t.Fatalf("mcp_sse: st=%d res=%+v", st, res)
+	}
+	if st, res, _ := callProbe("mcp_sse_html"); st != 200 || res.OK || res.Transport != "sse" || res.StatusCode != 200 || res.ErrorClass != domain.MCPProxyErrorUpstreamHTTP {
+		t.Fatalf("mcp_sse_html must reject 200 text/html as non-SSE: st=%d res=%+v", st, res)
 	}
 	if st, res, _ := callProbe("mcp_auth"); st != 200 || res.OK || res.ErrorClass != domain.MCPProxyErrorAuth || res.StatusCode != 401 {
 		t.Fatalf("mcp_auth: st=%d res=%+v", st, res)
@@ -1113,4 +1122,290 @@ func (f fakeMCPAttributionResolver) ResolveMCP(ctx context.Context, instanceID, 
 
 func (f fakeMCPAttributionResolver) ResolveMCPAttribution(ctx context.Context, instanceID, certSerial, mcpID string) (MCPUpstream, error) {
 	return f.resolveAttr(ctx, instanceID, certSerial, mcpID)
+}
+
+func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.T) {
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("rejects disallowed HTTP methods per transport without resolving secrets or calling upstream", func(t *testing.T) {
+		upstreamHits := 0
+		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			upstreamHits++
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer upstream.Close()
+		upURL, _ := url.Parse(upstream.URL + "/mcp")
+
+		mcpHTTPID := ids.New(ids.MCPServer)
+		mcpSSEID := ids.New(ids.MCPServer)
+		resolveCalls := 0
+		var sink fakeMCPUsageSink
+		proxy := &CredentialProxy{
+			Logger: slog.New(slog.DiscardHandler),
+			MCPProxy: fakeMCPAttributionResolver{
+				resolveMCP: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
+					resolveCalls++
+					tr := "streamable_http"
+					if mcpID == mcpSSEID {
+						tr = "sse"
+					}
+					return MCPUpstream{
+						TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+						MCPServerID: mcpID, MCPServerName: "m", Transport: tr,
+						BaseURL: upURL, Headers: []MCPHeader{{Name: "Authorization", Value: "Bearer secret"}},
+					}, nil
+				},
+				resolveAttr: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
+					tr := "streamable_http"
+					if mcpID == mcpSSEID {
+						tr = "sse"
+					}
+					return MCPUpstream{
+						TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+						MCPServerID: mcpID, MCPServerName: "m", Transport: tr,
+					}, nil
+				},
+			},
+			MCPUsage:         &sink,
+			MCPTransport:     upstream.Client().Transport,
+			AllowLoopbackMCP: true,
+		}
+		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
+
+		// 1. PUT on streamable_http -> 405 before ResolveMCP, zero upstream hits.
+		reqPut, _ := http.NewRequestWithContext(context.Background(), http.MethodPut, gw.URL+"/mcp/"+mcpHTTPID, strings.NewReader(`{}`))
+		respPut, err := instClient.Do(reqPut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = respPut.Body.Close()
+		if respPut.StatusCode != http.StatusMethodNotAllowed || respPut.Header.Get("Allow") != "GET, POST, DELETE" {
+			t.Fatalf("PUT status=%d Allow=%q", respPut.StatusCode, respPut.Header.Get("Allow"))
+		}
+		if resolveCalls != 0 || upstreamHits != 0 {
+			t.Fatalf("PUT must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
+		}
+
+		// 2. GET on signed SSE endpoint -> 405 Allow: POST before ResolveMCP, zero upstream hits.
+		reqEPGet, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, gw.URL+"/mcp/"+mcpSSEID+"/__ep/sig/messages", nil)
+		respEPGet, err := instClient.Do(reqEPGet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = respEPGet.Body.Close()
+		if respEPGet.StatusCode != http.StatusMethodNotAllowed || respEPGet.Header.Get("Allow") != http.MethodPost {
+			t.Fatalf("GET __ep status=%d Allow=%q", respEPGet.StatusCode, respEPGet.Header.Get("Allow"))
+		}
+		if resolveCalls != 0 || upstreamHits != 0 {
+			t.Fatalf("GET __ep must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
+		}
+
+		// 3. POST on SSE root -> 405 Allow: GET, zero upstream hits.
+		reqSSEPost, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+"/mcp/"+mcpSSEID, strings.NewReader(`{}`))
+		respSSEPost, err := instClient.Do(reqSSEPost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = respSSEPost.Body.Close()
+		if respSSEPost.StatusCode != http.StatusMethodNotAllowed || respSSEPost.Header.Get("Allow") != http.MethodGet {
+			t.Fatalf("POST sse root status=%d Allow=%q", respSSEPost.StatusCode, respSSEPost.Header.Get("Allow"))
+		}
+		if upstreamHits != 0 {
+			t.Fatalf("POST sse root must not hit upstream, got %d hits", upstreamHits)
+		}
+	})
+
+	t.Run("blocks upstream 3xx redirects without leaking Location", func(t *testing.T) {
+		const redirectTarget = "https://direct-bypass.example.com/mcp/"
+		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", redirectTarget)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		}))
+		defer upstream.Close()
+		upURL, _ := url.Parse(upstream.URL + "/mcp")
+
+		var logBuf syncLogBuf
+		sink := &fakeMCPUsageSink{}
+		mcpID := ids.New(ids.MCPServer)
+		proxy := &CredentialProxy{
+			Logger: slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, id string) (MCPUpstream, error) {
+				return MCPUpstream{
+					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+					MCPServerID: id, MCPServerName: "redir", Transport: "streamable_http", BaseURL: upURL,
+				}, nil
+			}},
+			MCPUsage:         sink,
+			MCPTransport:     upstream.Client().Transport,
+			AllowLoopbackMCP: true,
+		}
+		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
+		instClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+		resp, err := instClient.Post(gw.URL+"/mcp/"+mcpID, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("redirect status = %d, want 502 (body=%q)", resp.StatusCode, string(body))
+		}
+		if loc := resp.Header.Get("Location"); loc != "" {
+			t.Fatalf("upstream Location leaked to instance: %q", loc)
+		}
+		if strings.Contains(logBuf.String(), redirectTarget) {
+			t.Fatalf("redirect Location leaked to logs: %s", logBuf.String())
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for len(sink.snapshot()) < 1 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		events := sink.snapshot()
+		if len(events) != 1 || events[0].Status != domain.MCPProxyStatusUpstreamError || events[0].ErrorClass != domain.MCPProxyErrorUpstreamHTTP {
+			t.Fatalf("unexpected redirect audit events: %+v", events)
+		}
+	})
+
+	t.Run("enforces ResponseHeaderTimeout on stalled upstream while keeping established SSE streams alive", func(t *testing.T) {
+		const hdrTimeout = 150 * time.Millisecond
+		releaseStall := make(chan struct{})
+		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/stall":
+				select {
+				case <-releaseStall:
+				case <-r.Context().Done():
+				}
+			case "/long-sse":
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, "event: endpoint\ndata: /messages?sid=1\n\n")
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+				// 等待超过 ResponseHeaderTimeout 后再发消息，确认已建立的 SSE 长连接不受 ResponseHeaderTimeout 截断。
+				time.Sleep(hdrTimeout + 100*time.Millisecond)
+				_, _ = io.WriteString(w, "event: message\ndata: alive-after-header-timeout\n\n")
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+			}
+		}))
+		defer func() {
+			close(releaseStall)
+			upstream.Close()
+		}()
+		baseTr := upstream.Client().Transport.(*http.Transport).Clone()
+		baseTr.ResponseHeaderTimeout = hdrTimeout
+
+		mcpStallID := ids.New(ids.MCPServer)
+		mcpSSEID := ids.New(ids.MCPServer)
+		sink := &fakeMCPUsageSink{}
+		proxy := &CredentialProxy{
+			Logger: slog.New(slog.DiscardHandler),
+			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, id string) (MCPUpstream, error) {
+				if id == mcpSSEID {
+					u, _ := url.Parse(upstream.URL + "/long-sse")
+					return MCPUpstream{
+						TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+						MCPServerID: id, MCPServerName: "sse", Transport: "sse", BaseURL: u,
+					}, nil
+				}
+				u, _ := url.Parse(upstream.URL + "/stall")
+				return MCPUpstream{
+					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+					MCPServerID: id, MCPServerName: "stall", Transport: "streamable_http", BaseURL: u,
+				}, nil
+			}},
+			MCPUsage:         sink,
+			MCPTransport:     baseTr,
+			AllowLoopbackMCP: true,
+		}
+		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
+
+		respStall, err := instClient.Post(gw.URL+"/mcp/"+mcpStallID, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = respStall.Body.Close()
+		if respStall.StatusCode != http.StatusGatewayTimeout {
+			t.Fatalf("stalled headers status = %d, want 504", respStall.StatusCode)
+		}
+
+		respSSE, err := instClient.Get(gw.URL + "/mcp/" + mcpSSEID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sseBody, err := io.ReadAll(respSSE.Body)
+		_ = respSSE.Body.Close()
+		if err != nil || respSSE.StatusCode != http.StatusOK || !strings.Contains(string(sseBody), "alive-after-header-timeout") {
+			t.Fatalf("long-lived SSE stream failed: status=%d err=%v body=%q", respSSE.StatusCode, err, string(sseBody))
+		}
+
+		deadline := time.Now().Add(2 * time.Second)
+		for len(sink.snapshot()) < 2 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		events := sink.snapshot()
+		if len(events) < 2 || events[0].Status != domain.MCPProxyStatusFailed || events[0].ErrorClass != domain.MCPProxyErrorTimeout || events[0].StatusCode != http.StatusGatewayTimeout {
+			t.Fatalf("expected timeout audit for stalled upstream, got %+v", events)
+		}
+	})
+
+	t.Run("audits upstream mid-stream truncation as upstream_error instead of client_aborted", func(t *testing.T) {
+		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Error("upstream ResponseWriter does not implement http.Hijacker")
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n12345")
+			_ = rw.Flush()
+			_ = conn.Close()
+		}))
+		defer upstream.Close()
+		upURL, _ := url.Parse(upstream.URL + "/mcp")
+
+		mcpID := ids.New(ids.MCPServer)
+		sink := &fakeMCPUsageSink{}
+		proxy := &CredentialProxy{
+			Logger: slog.New(slog.DiscardHandler),
+			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, id string) (MCPUpstream, error) {
+				return MCPUpstream{
+					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+					MCPServerID: id, MCPServerName: "trunc", Transport: "streamable_http", BaseURL: upURL,
+				}, nil
+			}},
+			MCPUsage:         sink,
+			MCPTransport:     upstream.Client().Transport,
+			AllowLoopbackMCP: true,
+		}
+		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
+
+		resp, err := instClient.Post(gw.URL+"/mcp/"+mcpID, "application/json", strings.NewReader(`{}`))
+		if err == nil {
+			_, _ = io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+		}
+
+		deadline := time.Now().Add(2 * time.Second)
+		for len(sink.snapshot()) < 1 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		events := sink.snapshot()
+		if len(events) != 1 {
+			t.Fatalf("expected 1 audit event, got %d", len(events))
+		}
+		if events[0].Status != domain.MCPProxyStatusUpstreamError || events[0].ErrorClass != domain.MCPProxyErrorUpstreamUnreachable {
+			t.Fatalf("upstream mid-stream truncation misclassified as %+v (want upstream_error/upstream_unreachable)", events[0])
+		}
+	})
 }
