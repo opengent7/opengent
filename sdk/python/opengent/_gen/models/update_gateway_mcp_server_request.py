@@ -21,7 +21,7 @@ from ..models.update_gateway_mcp_server_request_status import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-  from ..models.gateway_mcp_remote import GatewayMcpRemote
+  from ..models.mcp_remote import McpRemote
 
 
 
@@ -35,7 +35,7 @@ T = TypeVar("T", bound="UpdateGatewayMcpServerRequest")
 class UpdateGatewayMcpServerRequest:
     """ 
         Attributes:
-            remote (GatewayMcpRemote):
+            remote (McpRemote):
             description (Union[Unset, str]):
             expected_config_version (Union[Unset, int]): 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409
                 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
@@ -43,7 +43,7 @@ class UpdateGatewayMcpServerRequest:
             status (Union[Unset, UpdateGatewayMcpServerRequestStatus]):
      """
 
-    remote: 'GatewayMcpRemote'
+    remote: 'McpRemote'
     description: Union[Unset, str] = UNSET
     expected_config_version: Union[Unset, int] = UNSET
     applicable_agents: Union[Unset, list[AgentKind]] = UNSET
@@ -55,7 +55,7 @@ class UpdateGatewayMcpServerRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.gateway_mcp_remote import GatewayMcpRemote
+        from ..models.mcp_remote import McpRemote
         remote = self.remote.to_dict()
 
         description = self.description
@@ -97,9 +97,9 @@ class UpdateGatewayMcpServerRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.gateway_mcp_remote import GatewayMcpRemote
+        from ..models.mcp_remote import McpRemote
         d = dict(src_dict)
-        remote = GatewayMcpRemote.from_dict(d.pop("remote"))
+        remote = McpRemote.from_dict(d.pop("remote"))
 
 
 

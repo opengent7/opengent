@@ -73,8 +73,16 @@ func (a *Agent) credentialProxyState() string {
 	return CredentialProxyReady
 }
 
+// ModelBaseURL 返回本地模型与远程 MCP 代理回环端点的地址（未监听时为空）。
+func (a *Agent) ModelBaseURL() string {
+	if a.mdl == nil {
+		return ""
+	}
+	return "http://" + a.mdl.Addr().String()
+}
+
 // modelBaseURL 是本地模型端点的地址。
-func (a *Agent) modelBaseURL() string { return "http://" + a.mdl.Addr().String() }
+func (a *Agent) modelBaseURL() string { return a.ModelBaseURL() }
 
 // gatewayPath 是模型网关条目在本地端点上的基础路径：Claude Code 自己在地址后接 /v1/messages；Codex（wire_api=responses）与
 // OpenAI SDK（Qwen Code）在地址后接 /responses、/chat/completions，所以 OpenAI 协议的地址带 /v1。
@@ -207,6 +215,10 @@ func (m *modelProxy) proxy(id *Identity) (*httputil.ReverseProxy, error) {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "https", endpoint
 			pr.Out.Host = endpoint
+			// ReverseProxy.ServeHTTP 在 Rewrite 前会用 cleanQueryParams 剔除含分号的查询参数，破坏 Gateway 已签名的
+			// 远程 MCP SSE endpoint 查询串；原样恢复 pr.In.URL 的 RawQuery 与 RawPath（D-126）。
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+			pr.Out.URL.RawPath = pr.In.URL.RawPath
 			// 占位凭据不离开实例；真实认证头由代换端点或远程 MCP Gateway 代理写入。
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("X-Api-Key")

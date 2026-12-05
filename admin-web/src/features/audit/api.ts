@@ -26,7 +26,16 @@ export const auditKeys = {
   list: (tenant: string | undefined, search: AuditSearch, since: string | undefined) => [
     ...(tenant ? tenantKeys.all(tenant) : platformKeys.all),
     "audit",
-    { ...search, since },
+    {
+      range: search.range,
+      tenant: tenant ? undefined : search.tenant,
+      actor: search.actor,
+      action: search.action || undefined,
+      resource_type: search.resource_type || undefined,
+      result: search.result,
+      cursor: search.cursor,
+      since,
+    },
   ],
   mcpProxy: (
     tenant: string,

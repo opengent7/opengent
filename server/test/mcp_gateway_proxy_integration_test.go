@@ -144,35 +144,36 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, secResp, http.StatusCreated, "")
 	secID := secResp.str("id")
 
-	// 非法 delivery_mode 与通过旧 /mcp-servers 写端点提交 gateway 均被拒绝（防止滚动升级旧副本误存为直连）。
-	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
-		"scope": "tenant", "name": "bad-mode", "kind": "remote",
-		"remote": map[string]any{"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "invalid"},
-	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
-	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
-		"scope": "tenant", "name": "bad-legacy-gw", "kind": "remote",
-		"remote": map[string]any{"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway"},
-	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
-
 	httpMcpResp := c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "tenant", "name": "gw-http",
 		"remote": map[string]any{
-			"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway",
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http",
 			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), hA)
 	expect(t, httpMcpResp, http.StatusCreated, "")
 	httpMcpID := httpMcpResp.str("id")
-	if rem := httpMcpResp.body["remote"].(map[string]any); rem["delivery_mode"] != "gateway" {
-		t.Fatalf("expected delivery_mode=gateway, got %v", rem)
+	if httpMcpResp.str("delivery_mode") != "gateway" {
+		t.Fatalf("expected delivery_mode=gateway, got %v", httpMcpResp.body)
 	}
+	// 非法 delivery_mode 与通过旧 /mcp-servers PATCH 提交 gateway 均被拒绝（防止滚动升级旧副本误存为直连）。
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
+		"delivery_mode": "invalid",
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
+		"delivery_mode": "gateway",
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID+"/config", map[string]any{
+		"expected_config_version": 1,
+		"delivery_mode":           "gateway",
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 	if uncovered, _ := httpMcpResp.body["uncovered_domains"].([]any); len(uncovered) != 0 {
 		t.Fatalf("gateway MCP must not require instance egress rules, got %v", uncovered)
 	}
 	// 兼容性保护：
 	// 1) 旧版客户端调用 PATCH /mcp-servers/{id} 提交省略 delivery_mode 的完整 remote 时，新版服务端保留 gateway 模式；
 	// 2) 滚动升级期间旧版控制面直接执行 UPDATE mcp_servers SET config = <直连格式>（不设事务标志）时，数据库触发器直接拒绝；
-	// 3) 显式提交 delivery_mode=direct 时通过事务内 AllowMcpGatewayDowngrade 放行切回直连，再切回 gateway。
+	// 3) 显式提交顶层 delivery_mode=direct 时通过事务内 AllowMcpGatewayDowngrade 放行切回直连，再切回 gateway。
 	legacyPatch := c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
 		"description": "edited-by-old-client",
 		"remote": map[string]any{
@@ -181,8 +182,8 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		},
 	}, bearer(w.adminA), hA)
 	expect(t, legacyPatch, http.StatusOK, "")
-	if rem := legacyPatch.body["remote"].(map[string]any); rem["delivery_mode"] != "gateway" {
-		t.Fatalf("legacy PATCH omitting delivery_mode downgraded gateway MCP: %v", rem)
+	if legacyPatch.str("delivery_mode") != "gateway" {
+		t.Fatalf("legacy PATCH omitting delivery_mode downgraded gateway MCP: %v", legacyPatch.body)
 	}
 	// 模拟旧控制面副本绕过新逻辑直接以直连 JSON 或缺失 remote 键的 {} 覆写 gateway_v1 行：数据库触发器均必须阻止！
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -202,24 +203,33 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		"scope": "tenant", "name": "bad-fragment",
 		"remote": map[string]any{"url": "https://example.org/mcp#docs", "transport": "streamable_http"},
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 显式传 delivery_mode=direct 允许切回直连，再通过专用 /mcp-proxy/servers/{id} 切回 gateway。
-	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
+	// 显式传顶层 delivery_mode=direct 允许切回直连，再通过专用 /mcp-proxy/servers/{id} 切回 gateway。
+	downgraded := c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
+		"delivery_mode": "direct",
 		"remote": map[string]any{
-			"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "direct",
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http",
 			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
-	}, bearer(w.adminA), hA), http.StatusOK, "")
-	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+httpMcpID, map[string]any{
+	}, bearer(w.adminA), hA)
+	expect(t, downgraded, http.StatusOK, "")
+	if downgraded.str("delivery_mode") != "direct" {
+		t.Fatalf("expected delivery_mode=direct after explicit downgrade, got %v", downgraded.body)
+	}
+	upgraded := c.do(http.MethodPatch, "/mcp-proxy/servers/"+httpMcpID, map[string]any{
 		"remote": map[string]any{
-			"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway",
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http",
 			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
-	}, bearer(w.adminA), hA), http.StatusOK, "")
+	}, bearer(w.adminA), hA)
+	expect(t, upgraded, http.StatusOK, "")
+	if upgraded.str("delivery_mode") != "gateway" {
+		t.Fatalf("expected delivery_mode=gateway after re-upgrade, got %v", upgraded.body)
+	}
 
 	sseMcpResp := c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "tenant", "name": "gw-sse",
 		"remote": map[string]any{
-			"url": "https://mcp.example.com/sse", "transport": "sse", "delivery_mode": "gateway",
+			"url": "https://mcp.example.com/sse", "transport": "sse",
 			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), hA)
@@ -234,7 +244,7 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	projMcpResp := c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "project", "project_id": w.p1, "name": "proj-gw",
 		"remote": map[string]any{
-			"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway",
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http",
 			"headers": []map[string]any{{"name": "Authorization", "secret_id": projSecResp.str("id"), "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), hA)
@@ -244,7 +254,7 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	p2McpResp := c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "project", "project_id": w.p2, "name": "p2-gw",
 		"remote": map[string]any{
-			"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway",
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http",
 		},
 	}, bearer(w.memberA), hA)
 	expect(t, p2McpResp, http.StatusCreated, "")
@@ -495,10 +505,9 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+httpMcpID, map[string]any{
 		"expected_config_version": curVer,
 		"remote": map[string]any{
-			"url":           "https://mcp.example.com/mcp",
-			"transport":     "streamable_http",
-			"delivery_mode": "gateway",
-			"headers":       []map[string]any{},
+			"url":       "https://mcp.example.com/mcp",
+			"transport": "streamable_http",
+			"headers":   []map[string]any{},
 		},
 	}, bearer(w.adminA), hA), http.StatusOK, "")
 	if auditCount(t, "updateGatewayMcpServer", httpMcpID, "success") < 1 {
@@ -524,10 +533,9 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+httpMcpID, map[string]any{
 		"expected_config_version": curVer,
 		"remote": map[string]any{
-			"url":           "https://mcp.example.com/mcp",
-			"transport":     "streamable_http",
-			"delivery_mode": "gateway",
-			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+			"url":       "https://mcp.example.com/mcp",
+			"transport": "streamable_http",
+			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), hA), http.StatusConflict, "CONFLICT")
 	// 携最新版本号 curVer+1 经版本化 /config 端点更新成功并记审计 updateMcpServerConfig。
@@ -554,7 +562,7 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	// p1 实例对可见 SSE MCP（sseMcpID）发 HEAD 返回 Allow: GET；对不可见的 p2 自用 SSE MCP 发 HEAD 必须返回通用 Allow: GET, POST, DELETE。
 	p2SseResp := c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "project", "project_id": w.p2, "name": "p2-only-sse", "mode": "default",
-		"remote": map[string]any{"url": "https://mcp.example.com/sse", "transport": "sse", "delivery_mode": "gateway"},
+		"remote": map[string]any{"url": "https://mcp.example.com/sse", "transport": "sse"},
 	}, bearer(w.adminA), hA)
 	expect(t, p2SseResp, http.StatusCreated, "")
 	p2SseID := p2SseResp.str("id")
@@ -629,10 +637,9 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	mcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "switchable-mcp", "kind": "remote", "mode": "default",
 		"remote": map[string]any{
-			"url":           "https://switch.example.com/mcp",
-			"transport":     "streamable_http",
-			"delivery_mode": "direct",
-			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+			"url":       "https://switch.example.com/mcp",
+			"transport": "streamable_http",
+			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), h)
 	expect(t, mcp, http.StatusCreated, "")
@@ -680,10 +687,9 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	beforePushes := f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+mcpID, map[string]any{
 		"remote": map[string]any{
-			"url":           "https://switch.example.com/mcp",
-			"transport":     "streamable_http",
-			"delivery_mode": "gateway",
-			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+			"url":       "https://switch.example.com/mcp",
+			"transport": "streamable_http",
+			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), h), http.StatusOK, "")
 	eventually(t, "capability push after direct->gateway switch", func() bool {
@@ -794,10 +800,9 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	legacyMcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "legacy-direct-mcp", "kind": "remote", "mode": "default",
 		"remote": map[string]any{
-			"url":           "https://legacy-switch.example.com/mcp",
-			"transport":     "streamable_http",
-			"delivery_mode": "direct",
-			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+			"url":       "https://legacy-switch.example.com/mcp",
+			"transport": "streamable_http",
+			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), h)
 	expect(t, legacyMcp, http.StatusCreated, "")
@@ -817,10 +822,9 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	beforeLegacyUnsupportedNotifs := notifs("instance.mcp_gateway_unsupported")
 	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+legacyMcpID, map[string]any{
 		"remote": map[string]any{
-			"url":           "https://legacy-switch.example.com/mcp",
-			"transport":     "streamable_http",
-			"delivery_mode": "gateway",
-			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+			"url":       "https://legacy-switch.example.com/mcp",
+			"transport": "streamable_http",
+			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), h), http.StatusOK, "")
 	eventually(t, "legacy runtime with stale direct credentials auto-restarts once", func() bool {
@@ -940,9 +944,8 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	dualMcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "dual-header-mcp", "kind": "remote", "mode": "default",
 		"remote": map[string]any{
-			"url":           "https://dual-header.example.com/mcp",
-			"transport":     "streamable_http",
-			"delivery_mode": "direct",
+			"url":       "https://dual-header.example.com/mcp",
+			"transport": "streamable_http",
 			"headers": []map[string]any{
 				{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "},
 				{"name": "X-Org-Key", "secret_id": sec2ID},
@@ -997,10 +1000,10 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 
 	beforePartialPush := f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+dualMcpID, map[string]any{
+		"delivery_mode": "direct",
 		"remote": map[string]any{
-			"url":           "https://dual-header.example.com/mcp",
-			"transport":     "streamable_http",
-			"delivery_mode": "direct",
+			"url":       "https://dual-header.example.com/mcp",
+			"transport": "streamable_http",
 			"headers": []map[string]any{
 				{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "},
 			},
@@ -1064,7 +1067,7 @@ func TestMCPCapabilitySyncOnNodelessSandbox(t *testing.T) {
 	mcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "sb-switchable", "kind": "remote", "mode": "default",
 		"remote": map[string]any{
-			"url": "https://sb-mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "direct",
+			"url": "https://sb-mcp.example.com/mcp", "transport": "streamable_http",
 			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), h)
@@ -1088,7 +1091,7 @@ func TestMCPCapabilitySyncOnNodelessSandbox(t *testing.T) {
 	beforeConfigs := rt.configs.Load()
 	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+mcpID, map[string]any{
 		"remote": map[string]any{
-			"url": "https://sb-mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway",
+			"url": "https://sb-mcp.example.com/mcp", "transport": "streamable_http",
 			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), h), http.StatusOK, "")

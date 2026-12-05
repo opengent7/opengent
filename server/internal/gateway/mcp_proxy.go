@@ -582,12 +582,31 @@ func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, inst
 	if up.Transport == "sse" {
 		return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
 	}
-	target, ok := joinUnder(up.BaseURL, subPath)
+	escapedSub := strings.TrimPrefix(escapedAfter, "/")
+	target, ok := joinEscapedUnder(up.BaseURL, escapedSub)
 	if !ok {
 		return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
 	}
 	target.RawQuery = mergeRawQuery(up.BaseURL.RawQuery, r.URL.RawQuery)
 	return target, 0, "", true
+}
+
+// joinEscapedUnder 将已校验的转义子路径拼接在 base 之后，同时保留基址与子路径中的转义形式（如 %3A）与连续斜杠（D-126）。
+func joinEscapedUnder(base *url.URL, escapedSub string) (*url.URL, bool) {
+	if !safeEscapedSubPath(escapedSub) {
+		return nil, false
+	}
+	decodedSub, err := url.PathUnescape(escapedSub)
+	if err != nil || !safeSubSegments(decodedSub) {
+		return nil, false
+	}
+	u := *base
+	basePath := strings.TrimSuffix(base.Path, "/")
+	baseEsc := strings.TrimSuffix(base.EscapedPath(), "/")
+	u.Path = basePath + "/" + decodedSub
+	u.RawPath = baseEsc + "/" + escapedSub
+	u.RawQuery, u.Fragment = "", ""
+	return &u, true
 }
 
 func safeEscapedSubPath(escaped string) bool {
@@ -747,7 +766,10 @@ func normalizeMCPTransport(t string) string {
 	return "streamable_http"
 }
 
-const mcpProbeInitBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"opengent-probe","version":"1.0"}}}`
+const (
+	mcpProbeInitBody     = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"opengent-probe","version":"1.0"}}}`
+	mcpProbeMaxBodyBytes = 64 << 10
+)
 
 func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MCPProbeResult {
 	start := p.now()
@@ -807,10 +829,14 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 	}
 	ct := resp.Header.Get("Content-Type")
 	eventStream := isEventStream(ct)
-	// SSE 事件流不会主动结束：收到响应头后直接关闭即可；普通响应限量丢弃正文以复用连接，但不吞正文截断或读取超时错误（D-126）。
-	var bodyReadErr error
+	// SSE 事件流不会主动结束：收到响应头后直接关闭即可；普通响应最多读取 mcpProbeMaxBodyBytes+1 字节以区分完整读到 EOF、
+	// 读取中途截断/超时与超出探测正文预算（绝不把截断或超出预算的 200 误判为 ok=true，D-126）。
+	var (
+		bodyBytes   int64
+		bodyReadErr error
+	)
 	if !eventStream {
-		_, bodyReadErr = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		bodyBytes, bodyReadErr = io.Copy(io.Discard, io.LimitReader(resp.Body, mcpProbeMaxBodyBytes+1))
 	}
 	_ = resp.Body.Close()
 	switch {
@@ -829,6 +855,9 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 				return done(domain.MCPProxyErrorTimeout, resp.StatusCode)
 			}
 			return done(domain.MCPProxyErrorUpstreamUnreachable, resp.StatusCode)
+		}
+		if !eventStream && bodyBytes > mcpProbeMaxBodyBytes {
+			return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
 		}
 		return done("", resp.StatusCode)
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
@@ -912,7 +941,7 @@ func rewriteSSEEndpointURL(rawData string, baseURL *url.URL, instanceID, mcpID s
 	}
 	var rawEscaped string
 	switch {
-	case ref.IsAbs() || strings.HasPrefix(ref.EscapedPath(), "/"):
+	case ref.IsAbs() || ref.Host != "" || strings.HasPrefix(ref.EscapedPath(), "/"):
 		rawEscaped = ref.EscapedPath()
 		if rawEscaped == "" {
 			rawEscaped = "/"

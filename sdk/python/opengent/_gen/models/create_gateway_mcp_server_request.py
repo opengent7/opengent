@@ -22,7 +22,7 @@ from ..models.create_gateway_mcp_server_request_scope import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-  from ..models.gateway_mcp_remote import GatewayMcpRemote
+  from ..models.mcp_remote import McpRemote
 
 
 
@@ -38,7 +38,7 @@ class CreateGatewayMcpServerRequest:
         Attributes:
             scope (CreateGatewayMcpServerRequestScope):
             name (str):
-            remote (GatewayMcpRemote):
+            remote (McpRemote):
             project_id (Union[Unset, str]):
             description (Union[Unset, str]):
             applicable_agents (Union[Unset, list[AgentKind]]):
@@ -47,7 +47,7 @@ class CreateGatewayMcpServerRequest:
 
     scope: CreateGatewayMcpServerRequestScope
     name: str
-    remote: 'GatewayMcpRemote'
+    remote: 'McpRemote'
     project_id: Union[Unset, str] = UNSET
     description: Union[Unset, str] = UNSET
     applicable_agents: Union[Unset, list[AgentKind]] = UNSET
@@ -59,7 +59,7 @@ class CreateGatewayMcpServerRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.gateway_mcp_remote import GatewayMcpRemote
+        from ..models.mcp_remote import McpRemote
         scope = self.scope.value
 
         name = self.name
@@ -107,7 +107,7 @@ class CreateGatewayMcpServerRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.gateway_mcp_remote import GatewayMcpRemote
+        from ..models.mcp_remote import McpRemote
         d = dict(src_dict)
         scope = CreateGatewayMcpServerRequestScope(d.pop("scope"))
 
@@ -116,7 +116,7 @@ class CreateGatewayMcpServerRequest:
 
         name = d.pop("name")
 
-        remote = GatewayMcpRemote.from_dict(d.pop("remote"))
+        remote = McpRemote.from_dict(d.pop("remote"))
 
 
 

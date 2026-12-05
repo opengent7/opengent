@@ -254,11 +254,13 @@ func mcpDTO(v service.McpView) (gen.McpServer, error) {
 		out.Stdio = &s
 	}
 	if v.Config.Remote != nil {
-		r, err := recast[gen.McpServerRemote](v.Config.Remote)
+		r, err := recast[gen.McpRemote](v.Config.Remote)
 		if err != nil {
 			return out, err
 		}
 		out.Remote = &r
+		dm := gen.McpServerDeliveryMode(v.Config.Remote.EffectiveDeliveryMode())
+		out.DeliveryMode = &dm
 	}
 	return out, nil
 }
@@ -349,7 +351,7 @@ func (a *API) UpdateMcpServer(ctx context.Context, req gen.UpdateMcpServerReques
 	}
 	v, err := a.Capabilities.UpdateMcpServer(ctx, req.McpServer, service.McpInput{
 		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status),
-		Stdio: stdio, Remote: remote, ExpectedConfigVersion: b.ExpectedConfigVersion,
+		Stdio: stdio, Remote: remote, ExpectedConfigVersion: b.ExpectedConfigVersion, DeliveryMode: strPtr(b.DeliveryMode),
 	})
 	if err != nil {
 		return nil, err
@@ -374,7 +376,7 @@ func (a *API) UpdateMcpServerConfig(ctx context.Context, req gen.UpdateMcpServer
 	ver := b.ExpectedConfigVersion
 	v, err := a.Capabilities.UpdateMcpServerConfig(ctx, req.McpServer, service.McpInput{
 		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status),
-		Stdio: stdio, Remote: remote, ExpectedConfigVersion: &ver,
+		Stdio: stdio, Remote: remote, ExpectedConfigVersion: &ver, DeliveryMode: strPtr(b.DeliveryMode),
 	})
 	if err != nil {
 		return nil, err

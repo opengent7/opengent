@@ -37,9 +37,9 @@ const GATEWAY_MCP: Mcp = {
   remote: {
     url: "https://mcp.linear.app/mcp",
     transport: "streamable_http",
-    delivery_mode: "gateway",
     headers: [{ name: "Authorization", secret_id: "sec_1", prefix: "Bearer " }],
   },
+  delivery_mode: "gateway",
   applicable_agents: [],
   status: "active",
   mode: "default",
@@ -91,7 +91,6 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
         remote: {
           url: "https://mcp.linear.app/mcp",
           transport: "streamable_http",
-          delivery_mode: "gateway",
         },
       },
     });
@@ -108,9 +107,9 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       remote: {
         url: "https://mcp.jira.test/mcp",
         transport: "streamable_http",
-        delivery_mode: "direct",
         headers: [],
       },
+      delivery_mode: "direct",
     };
     const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(directMcp);
     const updateGatewaySpy = vi
@@ -151,6 +150,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     expect(updateGatewaySpy).not.toHaveBeenCalled();
     const body = updateConfigSpy.mock.calls[0]?.[0]?.body as {
       remote?: Record<string, unknown>;
+      delivery_mode?: string;
       expected_config_version?: number;
     };
     expect(body.expected_config_version).toBe(GATEWAY_MCP.config_version);
@@ -158,6 +158,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       url: "https://mcp.linear.app/v2",
       transport: "streamable_http",
     });
+    expect("delivery_mode" in body).toBe(false);
     expect("delivery_mode" in (body.remote ?? {})).toBe(false);
   });
 
@@ -172,9 +173,9 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       remote: {
         url: "https://mcp.jira.test/mcp",
         transport: "streamable_http",
-        delivery_mode: "direct",
         headers: [],
       },
+      delivery_mode: "direct",
     };
     const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(directMcp);
     const updateGatewaySpy = vi
@@ -191,7 +192,6 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       remote: {
         url: "https://mcp.jira.test/mcp",
         transport: "streamable_http",
-        delivery_mode: "gateway",
         headers: [],
       },
       expected_config_version: 3,
@@ -288,9 +288,9 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       remote: {
         url: "https://mcp.jira.test/mcp",
         transport: "streamable_http",
-        delivery_mode: "direct",
         headers: [],
       },
+      delivery_mode: "direct",
     };
     const updateConfigSpy = vi.spyOn(api.mcpServers, "updateConfig").mockResolvedValue(directMcp);
 
@@ -308,14 +308,16 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
     await waitFor(() => expect(updateConfigSpy).toHaveBeenCalledTimes(1));
-    const remoteBody = (
-      updateConfigSpy.mock.calls[0]?.[0]?.body as { remote?: Record<string, unknown> }
-    )?.remote;
-    expect(remoteBody).toMatchObject({
+    const body = updateConfigSpy.mock.calls[0]?.[0]?.body as {
+      remote?: Record<string, unknown>;
+      delivery_mode?: string;
+    };
+    expect(body?.remote).toMatchObject({
       url: "https://mcp.jira.test/v2",
       transport: "streamable_http",
     });
-    expect("delivery_mode" in (remoteBody ?? {})).toBe(false);
+    expect("delivery_mode" in (body ?? {})).toBe(false);
+    expect("delivery_mode" in (body?.remote ?? {})).toBe(false);
   });
 
   it("sends explicit delivery_mode=direct when administrator actively switches gateway back to direct", async () => {
@@ -329,9 +331,9 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await waitFor(() => expect(updateConfigSpy).toHaveBeenCalledTimes(1));
     expect(updateConfigSpy.mock.calls[0]?.[0]?.body).toMatchObject({
       expected_config_version: GATEWAY_MCP.config_version,
+      delivery_mode: "direct",
       remote: {
         url: "https://mcp.linear.app/mcp",
-        delivery_mode: "direct",
       },
     });
   });

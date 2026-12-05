@@ -14,7 +14,6 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.mcp_remote_delivery_mode import McpRemoteDeliveryMode
 from ..models.mcp_remote_transport import McpRemoteTransport
 from ..types import UNSET, Unset
 
@@ -35,16 +34,11 @@ class McpRemote:
         Attributes:
             url (str):
             transport (McpRemoteTransport):
-            delivery_mode (Union[Unset, McpRemoteDeliveryMode]): `/mcp-servers` 写入口仅接受省略或显式 `direct`（保持 v0.1.12 Go/Python
-                SDK `McpRemote` 源码兼容）：
-                创建时省略表示 `direct`；更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
-                创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
             headers (Union[Unset, list['SecretValueRef']]):
      """
 
     url: str
     transport: McpRemoteTransport
-    delivery_mode: Union[Unset, McpRemoteDeliveryMode] = UNSET
     headers: Union[Unset, list['SecretValueRef']] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -57,11 +51,6 @@ class McpRemote:
         url = self.url
 
         transport = self.transport.value
-
-        delivery_mode: Union[Unset, str] = UNSET
-        if not isinstance(self.delivery_mode, Unset):
-            delivery_mode = self.delivery_mode.value
-
 
         headers: Union[Unset, list[dict[str, Any]]] = UNSET
         if not isinstance(self.headers, Unset):
@@ -79,8 +68,6 @@ class McpRemote:
             "url": url,
             "transport": transport,
         })
-        if delivery_mode is not UNSET:
-            field_dict["delivery_mode"] = delivery_mode
         if headers is not UNSET:
             field_dict["headers"] = headers
 
@@ -95,16 +82,6 @@ class McpRemote:
         url = d.pop("url")
 
         transport = McpRemoteTransport(d.pop("transport"))
-
-
-
-
-        _delivery_mode = d.pop("delivery_mode", UNSET)
-        delivery_mode: Union[Unset, McpRemoteDeliveryMode]
-        if isinstance(_delivery_mode,  Unset):
-            delivery_mode = UNSET
-        else:
-            delivery_mode = McpRemoteDeliveryMode(_delivery_mode)
 
 
 
@@ -124,7 +101,6 @@ class McpRemote:
         mcp_remote = cls(
             url=url,
             transport=transport,
-            delivery_mode=delivery_mode,
             headers=headers,
         )
 

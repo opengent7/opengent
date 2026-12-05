@@ -363,32 +363,37 @@ func TestInstanceNMinusOneCompatibility(t *testing.T) {
 }
 
 func TestMcpRemoteGoSDKSourceCompatibility(t *testing.T) {
-	// v0.1.12 调用方使用 *gen.McpRemote 构造 CreateMcpServerRequest 与 UpdateMcpServerRequest 必须继续编译通过，
-	// 同时枚举限制只允许 direct，响应体通过 *gen.McpServerRemote 表达 direct / gateway。
-	remote := &gen.McpRemote{
+	// 与发布标签 v0.1.12 完全一致的调用代码必须零改动编译通过：
+	// 1) gen.StreamableHttp 与 gen.Sse 枚举常量名保持不变；
+	// 2) CreateMcpServerRequest.Remote、UpdateMcpServerRequest.Remote 与 McpServer.Remote 均为 *gen.McpRemote。
+	remoteOf := func(m gen.McpServer) *gen.McpRemote { return m.Remote }
+	remoteHTTP := &gen.McpRemote{
 		Url:       "https://mcp.example.com/mcp",
-		Transport: gen.McpRemoteTransportStreamableHttp,
+		Transport: gen.StreamableHttp,
+	}
+	remoteSSE := &gen.McpRemote{
+		Url:       "https://mcp.example.com/sse",
+		Transport: gen.Sse,
 	}
 	createReq := gen.CreateMcpServerRequest{
 		Scope:  gen.CreateMcpServerRequestScopeTenant,
 		Name:   "jira",
 		Kind:   gen.CreateMcpServerRequestKindRemote,
-		Remote: remote,
+		Remote: remoteHTTP,
 	}
-	updateReq := gen.UpdateMcpServerRequest{Remote: remote}
+	updateReq := gen.UpdateMcpServerRequest{Remote: remoteSSE}
+	dmDirect := gen.UpdateMcpServerConfigRequestDeliveryModeDirect
 	updateCfgReq := gen.UpdateMcpServerConfigRequest{
 		ExpectedConfigVersion: 1,
-		Remote:                remote,
+		Remote:                remoteHTTP,
+		DeliveryMode:          &dmDirect,
 	}
-	modeGW := gen.McpServerRemoteDeliveryModeGateway
+	dmGW := gen.McpServerDeliveryModeGateway
 	resp := gen.McpServer{
-		Remote: &gen.McpServerRemote{
-			Url:          remote.Url,
-			Transport:    gen.McpServerRemoteTransportStreamableHttp,
-			DeliveryMode: &modeGW,
-		},
+		Remote:       remoteHTTP,
+		DeliveryMode: &dmGW,
 	}
-	if createReq.Remote.Url != resp.Remote.Url || updateReq.Remote == nil || updateCfgReq.ExpectedConfigVersion != 1 {
+	if remoteOf(resp).Url != createReq.Remote.Url || updateReq.Remote.Transport != gen.Sse || updateCfgReq.ExpectedConfigVersion != 1 || *resp.DeliveryMode != gen.McpServerDeliveryModeGateway {
 		t.Fatalf("unexpected mcp request/response values")
 	}
 }

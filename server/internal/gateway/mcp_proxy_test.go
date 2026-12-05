@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -18,6 +19,9 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +32,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
 type fakeMCPProxyResolver struct {
@@ -1556,5 +1561,251 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		}
 		roundTrip(mcpEscID, "/messages/acct%3A42?sid=1")
 		roundTrip(mcpDblID, "/messages/region//session?sid=2")
+	})
+
+	t.Run("runtimeagent loopback round-trip preserves semicolon SSE query and streamable_http escaped paths", func(t *testing.T) {
+		var mu sync.Mutex
+		var gotUpstreamTargets []string
+		var upstreamHost string
+		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				switch r.URL.Path {
+				case "/api/sse":
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, "event: endpoint\ndata: /messages?session=part1;part2&v=1\n\n")
+					return
+				case "/api/sse-host-empty":
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, "event: endpoint\ndata: //"+upstreamHost+"?sid=7\n\n")
+					return
+				case "/api/sse-query-only":
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, "event: endpoint\ndata: ?sid=8\n\n")
+					return
+				}
+			}
+			target := r.URL.EscapedPath()
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			mu.Lock()
+			gotUpstreamTargets = append(gotUpstreamTargets, target)
+			mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+		}))
+		defer upstream.Close()
+		upstreamHost = strings.TrimPrefix(upstream.URL, "https://")
+
+		mcpSemiID := ids.New(ids.MCPServer)
+		mcpHostEmptyID := ids.New(ids.MCPServer)
+		mcpQueryOnlyID := ids.New(ids.MCPServer)
+		mcpHTTPSubID := ids.New(ids.MCPServer)
+		proxy := &CredentialProxy{
+			Logger: slog.New(slog.DiscardHandler),
+			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, id string) (MCPUpstream, error) {
+				var rawURL, transport string
+				switch id {
+				case mcpSemiID:
+					rawURL, transport = upstream.URL+"/api/sse", "sse"
+				case mcpHostEmptyID:
+					rawURL, transport = upstream.URL+"/api/sse-host-empty", "sse"
+				case mcpQueryOnlyID:
+					rawURL, transport = upstream.URL+"/api/sse-query-only", "sse"
+				case mcpHTTPSubID:
+					rawURL, transport = upstream.URL+"/region%3A42/mcp", "streamable_http"
+				default:
+					return MCPUpstream{}, ErrCredentialDenied
+				}
+				u, _ := url.Parse(rawURL)
+				return MCPUpstream{
+					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+					MCPServerID: id, MCPServerName: "rt-roundtrip", Transport: transport, BaseURL: u,
+				}, nil
+			}},
+			MCPTransport:     upstream.Client().Transport,
+			AllowLoopbackMCP: true,
+		}
+		gwServer := httptest.NewUnstartedServer(proxy)
+		gwCert, err := ca.IssueServer([]string{"credentials.test"}, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gwServer.TLS = &tls.Config{
+			Certificates: []tls.Certificate{gwCert},
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			ClientCAs:    ca.Pool(),
+		}
+		gwServer.StartTLS()
+		defer gwServer.Close()
+
+		instID := ids.New(ids.Instance)
+		instKey, csr, err := pki.NewKeyAndCSR(instID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		instLeaf, err := ca.SignInstance(csr, instID, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idDir := t.TempDir()
+		keyDER, err := x509.MarshalECPrivateKey(instKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(idDir, "instance.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: instLeaf.Raw}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(idDir, "instance-key.pem"), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(idDir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate().Raw}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ident, err := runtimeagent.LoadOrEnrollIdentity(context.Background(), runtimeagent.IdentityConfig{
+			InstanceID: instID, Dir: idDir, Logger: slog.New(slog.DiscardHandler),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ph, err := ident.Placeholder()
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, err := runtimeagent.New(runtimeagent.Config{
+			ForwardAddr: "127.0.0.1:0", ControlAddr: "127.0.0.1:0", RuntimeAddr: "127.0.0.1:1",
+			CA: ca.Certificate(), Version: "test", Logger: slog.New(slog.DiscardHandler),
+			ModelAddr:            "127.0.0.1:0",
+			CredentialEndpoint:   strings.TrimPrefix(gwServer.URL, "https://"),
+			CredentialServerName: "credentials.test",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent.SetIdentity(ident)
+		if err := agent.Listen(); err != nil {
+			t.Fatal(err)
+		}
+		rtCtx, rtCancel := context.WithCancel(context.Background())
+		rtDone := make(chan struct{})
+		go func() { _ = agent.Serve(rtCtx); close(rtDone) }()
+		defer func() { rtCancel(); <-rtDone }()
+
+		loopback := agent.ModelBaseURL()
+		sseViaRuntime := func(id, wantTarget string) {
+			t.Helper()
+			getReq, _ := http.NewRequest(http.MethodGet, loopback+"/mcp/"+id, nil)
+			getReq.Header.Set("Authorization", "Bearer "+ph)
+			resp, err := http.DefaultClient.Do(getReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET /mcp/%s status=%d", id, resp.StatusCode)
+			}
+			var ep string
+			for _, ln := range strings.Split(string(body), "\n") {
+				if strings.HasPrefix(ln, "data: /mcp/"+id+"/__ep/") {
+					ep = strings.TrimPrefix(ln, "data: ")
+				}
+			}
+			if ep == "" {
+				t.Fatalf("missing rewritten endpoint for %s: %q", id, string(body))
+			}
+			postReq, _ := http.NewRequest(http.MethodPost, loopback+ep, strings.NewReader(`{"jsonrpc":"2.0","method":"ping"}`))
+			postReq.Header.Set("Authorization", "Bearer "+ph)
+			postResp, err := http.DefaultClient.Do(postReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = postResp.Body.Close()
+			if postResp.StatusCode != http.StatusAccepted {
+				t.Fatalf("POST %s via runtimeagent status=%d, want 202", ep, postResp.StatusCode)
+			}
+			mu.Lock()
+			got := gotUpstreamTargets[len(gotUpstreamTargets)-1]
+			mu.Unlock()
+			if got != wantTarget {
+				t.Fatalf("upstream received %q, want %q", got, wantTarget)
+			}
+		}
+		// 1) 带分号的 SSE 查询串经过真实 runtimeagent 回环代理 + mTLS 后必须原样验签并通过。
+		sseViaRuntime(mcpSemiID, "/messages?session=part1;part2&v=1")
+		// 2) 同源带主机但无路径的 //host?sid=7 必须签至 /?sid=7，而非基址路径。
+		sseViaRuntime(mcpHostEmptyID, "/?sid=7")
+		// 3) 仅含查询串的 ?sid=8 保留基址路径。
+		sseViaRuntime(mcpQueryOnlyID, "/api/sse-query-only?sid=8")
+		// 4) Streamable HTTP 子路径必须同时保留基址与子路径中的转义形式（%3A）。
+		httpReq, _ := http.NewRequest(http.MethodPost, loopback+"/mcp/"+mcpHTTPSubID+"/items/acct%3A42?k=1", strings.NewReader(`{}`))
+		httpReq.Header.Set("Authorization", "Bearer "+ph)
+		httpResp, err := http.DefaultClient.Do(httpReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = httpResp.Body.Close()
+		if httpResp.StatusCode != http.StatusAccepted {
+			t.Fatalf("streamable_http subpath status=%d, want 202", httpResp.StatusCode)
+		}
+		mu.Lock()
+		gotHTTP := gotUpstreamTargets[len(gotUpstreamTargets)-1]
+		mu.Unlock()
+		if gotHTTP != "/region%3A42/mcp/items/acct%3A42?k=1" {
+			t.Fatalf("streamable_http subpath upstream received %q, want %q", gotHTTP, "/region%3A42/mcp/items/acct%3A42?k=1")
+		}
+	})
+
+	t.Run("connectivity probe distinguishes EOF vs truncated vs oversized at 64 KiB boundary", func(t *testing.T) {
+		const declaredLen = 66048
+		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Error("response writer not hijackable")
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			switch r.URL.Path {
+			case "/exact-64k":
+				_, _ = io.WriteString(rw, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 65536\r\nConnection: close\r\n\r\n")
+				_, _ = rw.Write(bytes.Repeat([]byte("a"), 65536))
+				_ = rw.Flush()
+			case "/trunc-65535", "/trunc-65536", "/trunc-65537":
+				n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/trunc-"))
+				_, _ = io.WriteString(rw, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "+strconv.Itoa(declaredLen)+"\r\nConnection: close\r\n\r\n")
+				_, _ = rw.Write(bytes.Repeat([]byte("a"), n))
+				_ = rw.Flush()
+			}
+		}))
+		defer upstream.Close()
+
+		proxy := &CredentialProxy{
+			Logger:           slog.New(slog.DiscardHandler),
+			MCPTransport:     upstream.Client().Transport,
+			AllowLoopbackMCP: true,
+		}
+		cases := []struct {
+			path    string
+			wantOK  bool
+			wantErr string
+		}{
+			{path: "/exact-64k", wantOK: true, wantErr: ""},
+			{path: "/trunc-65535", wantOK: false, wantErr: domain.MCPProxyErrorUpstreamUnreachable},
+			{path: "/trunc-65536", wantOK: false, wantErr: domain.MCPProxyErrorUpstreamUnreachable},
+			{path: "/trunc-65537", wantOK: false, wantErr: domain.MCPProxyErrorUpstreamHTTP},
+		}
+		for _, tc := range cases {
+			u, _ := url.Parse(upstream.URL + tc.path)
+			res := proxy.probeMCPServer(context.Background(), MCPUpstream{Transport: "streamable_http", BaseURL: u})
+			if res.OK != tc.wantOK || res.ErrorClass != tc.wantErr {
+				t.Fatalf("probe %s: got ok=%v err=%q, want ok=%v err=%q", tc.path, res.OK, res.ErrorClass, tc.wantOK, tc.wantErr)
+			}
+		}
 	})
 }

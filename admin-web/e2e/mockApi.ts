@@ -1139,15 +1139,14 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (key === "GET /mcp-servers") return json(route, 200, { items: state.mcps });
     if (key === "POST /mcp-servers" || key === "POST /mcp-proxy/servers") {
       const b = body();
-      const remote = b.remote as { url: string; delivery_mode?: string } | undefined;
+      const remote = b.remote as { url: string } | undefined;
       const isGateway = key === "POST /mcp-proxy/servers";
       const m = {
         id: `mcp_${b.name}`,
         ...b,
         kind: isGateway ? "remote" : b.kind,
-        remote: remote
-          ? { ...remote, delivery_mode: isGateway ? "gateway" : (remote.delivery_mode ?? "direct") }
-          : undefined,
+        remote,
+        delivery_mode: remote ? (isGateway ? "gateway" : "direct") : undefined,
         applicable_agents: b.applicable_agents ?? [],
         status: "active",
         mode: b.mode ?? "default",
@@ -1168,7 +1167,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       const b = body();
       const remote = b.remote as Record<string, unknown> | undefined;
       Object.assign(m, b, {
-        ...(remote ? { remote: { ...remote, delivery_mode: "gateway" } } : {}),
+        ...(remote ? { remote, delivery_mode: "gateway" } : {}),
         uncovered_domains: [],
         updated_at: now,
       });

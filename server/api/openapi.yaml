@@ -12182,7 +12182,6 @@ paths:
                 remote:
                   url: https://mcp.example.com/jira
                   transport: streamable_http
-                  delivery_mode: direct
                   headers: []
                 applicable_agents: [claude-code, codex]
                 status: active
@@ -12191,6 +12190,7 @@ paths:
                 created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
                 created_at: "2026-10-13T08:00:00Z"
                 updated_at: "2026-10-13T08:05:00Z"
+                delivery_mode: direct
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -12812,7 +12812,6 @@ paths:
               remote:
                 url: https://mcp.linear.app/mcp
                 transport: streamable_http
-                delivery_mode: gateway
       responses:
         "201":
           description: 已创建
@@ -12829,7 +12828,6 @@ paths:
                 remote:
                   url: https://mcp.linear.app/mcp
                   transport: streamable_http
-                  delivery_mode: gateway
                 applicable_agents: []
                 status: active
                 mode: default
@@ -12838,6 +12836,7 @@ paths:
                 created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
                 created_at: "2026-12-06T08:00:00Z"
                 updated_at: "2026-12-06T08:00:00Z"
+                delivery_mode: gateway
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -12878,7 +12877,6 @@ paths:
               remote:
                 url: https://mcp.linear.app/mcp
                 transport: streamable_http
-                delivery_mode: gateway
       responses:
         "200":
           description: 已更新
@@ -12895,7 +12893,6 @@ paths:
                 remote:
                   url: https://mcp.linear.app/mcp
                   transport: streamable_http
-                  delivery_mode: gateway
                 applicable_agents: []
                 status: active
                 mode: default
@@ -12904,6 +12901,7 @@ paths:
                 created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
                 created_at: "2026-12-06T08:00:00Z"
                 updated_at: "2026-12-06T08:05:00Z"
+                delivery_mode: gateway
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -21570,10 +21568,6 @@ components:
           type: string
           format: date-time
           description: 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
-        capability_restart_required_at:
-          type: string
-          format: date-time
-          description: 运行中实例存在需要重启才能生效或清理旧明文凭据的能力/MCP 变更时的标记时间（重启完成后清除，D-126）
         hibernate_at:
           type: string
           format: date-time
@@ -21616,6 +21610,10 @@ components:
           type: string
           format: date-time
           description: 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
+        capability_restart_required_at:
+          type: string
+          format: date-time
+          description: 运行中实例存在需要重启才能生效或清理旧明文凭据的能力/MCP 变更时的标记时间（重启完成后清除，D-126）
         created_at:
           type: string
           format: date-time
@@ -27202,53 +27200,8 @@ components:
         transport:
           type: string
           enum: [streamable_http, sse]
-        delivery_mode:
-          type: string
-          enum: [direct]
-          description: |
-            `/mcp-servers` 写入口仅接受省略或显式 `direct`（保持 v0.1.12 Go/Python SDK `McpRemote` 源码兼容）：
-            创建时省略表示 `direct`；更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
-            创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
-        headers:
-          type: array
-          maxItems: 20
-          items:
-            $ref: "#/components/schemas/SecretValueRef"
-    McpServerRemote:
-      type: object
-      required: [url, transport]
-      properties:
-        url:
-          type: string
-          maxLength: 512
-        transport:
-          type: string
-          enum: [streamable_http, sse]
-        delivery_mode:
-          type: string
-          enum: [direct, gateway]
-          description: |
-            远程 MCP 当前持久化的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-            真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
-        headers:
-          type: array
-          maxItems: 20
-          items:
-            $ref: "#/components/schemas/SecretValueRef"
-    GatewayMcpRemote:
-      type: object
-      required: [url, transport]
-      properties:
-        url:
-          type: string
-          maxLength: 512
-        transport:
-          type: string
-          enum: [streamable_http, sse]
-        delivery_mode:
-          type: string
-          enum: [gateway]
-          description: 经平台 Gateway mTLS 代理转发，可省略（服务端固定保存为 `gateway`）。
+          # 固定 Go 常量名，保持 v0.1.12 SDK 的 gen.StreamableHttp / gen.Sse 源码兼容。
+          x-enum-varnames: [StreamableHttp, Sse]
         headers:
           type: array
           maxItems: 20
@@ -27275,7 +27228,7 @@ components:
         stdio:
           $ref: "#/components/schemas/McpStdio"
         remote:
-          $ref: "#/components/schemas/McpServerRemote"
+          $ref: "#/components/schemas/McpRemote"
         applicable_agents:
           type: array
           items:
@@ -27301,6 +27254,13 @@ components:
         updated_at:
           type: string
           format: date-time
+        delivery_mode:
+          type: string
+          enum: [direct, gateway]
+          x-enum-varnames: [McpServerDeliveryModeDirect, McpServerDeliveryModeGateway]
+          description: |
+            远程 MCP 当前持久化的连接方式（仅 `kind = remote` 时返回，D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+            真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
     McpServerList:
       type: object
       required: [items]
@@ -27326,6 +27286,7 @@ components:
         transport:
           type: string
           enum: [streamable_http, sse]
+          x-enum-varnames: [McpServerTestResultTransportStreamableHttp, McpServerTestResultTransportSse]
         status_code:
           type: integer
           description: 上游返回的 HTTP 状态码（未收到上游响应时省略）
@@ -27356,6 +27317,7 @@ components:
         transport:
           type: string
           enum: [streamable_http, sse, unknown]
+          x-enum-varnames: [McpProxyRequestTransportStreamableHttp, McpProxyRequestTransportSse, McpProxyRequestTransportUnknown]
         method:
           type: string
           enum: [GET, POST, DELETE, OTHER]
@@ -27429,11 +27391,6 @@ components:
           $ref: "#/components/schemas/McpStdio"
         remote:
           $ref: "#/components/schemas/McpRemote"
-        expected_config_version:
-          type: integer
-          format: int32
-          minimum: 1
-          description: 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
         applicable_agents:
           type: array
           items:
@@ -27441,6 +27398,16 @@ components:
         status:
           type: string
           enum: [active, disabled, blocked]
+        expected_config_version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
+        delivery_mode:
+          type: string
+          enum: [direct]
+          x-enum-varnames: [UpdateMcpServerRequestDeliveryModeDirect]
+          description: 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。创建或升级为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
     UpdateMcpServerConfigRequest:
       type: object
       required: [expected_config_version]
@@ -27464,6 +27431,11 @@ components:
         status:
           type: string
           enum: [active, disabled, blocked]
+        delivery_mode:
+          type: string
+          enum: [direct]
+          x-enum-varnames: [UpdateMcpServerConfigRequestDeliveryModeDirect]
+          description: 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。升级为 `gateway` 请使用 `PATCH /mcp-proxy/servers/{mcp_server}`（D-126）。
     CreateGatewayMcpServerRequest:
       type: object
       required: [scope, name, remote]
@@ -27482,7 +27454,7 @@ components:
           type: string
           maxLength: 500
         remote:
-          $ref: "#/components/schemas/GatewayMcpRemote"
+          $ref: "#/components/schemas/McpRemote"
         applicable_agents:
           type: array
           items:
@@ -27497,7 +27469,7 @@ components:
           type: string
           maxLength: 500
         remote:
-          $ref: "#/components/schemas/GatewayMcpRemote"
+          $ref: "#/components/schemas/McpRemote"
         expected_config_version:
           type: integer
           format: int32

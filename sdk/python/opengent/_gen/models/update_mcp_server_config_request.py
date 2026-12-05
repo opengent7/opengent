@@ -15,6 +15,9 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.agent_kind import AgentKind
+from ..models.update_mcp_server_config_request_delivery_mode import (
+  UpdateMcpServerConfigRequestDeliveryMode,
+)
 from ..models.update_mcp_server_config_request_status import (
   UpdateMcpServerConfigRequestStatus,
 )
@@ -42,6 +45,8 @@ class UpdateMcpServerConfigRequest:
             remote (Union[Unset, McpRemote]):
             applicable_agents (Union[Unset, list[AgentKind]]):
             status (Union[Unset, UpdateMcpServerConfigRequestStatus]):
+            delivery_mode (Union[Unset, UpdateMcpServerConfigRequestDeliveryMode]): 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将
+                `gateway` 条目切回实例直连）。升级为 `gateway` 请使用 `PATCH /mcp-proxy/servers/{mcp_server}`（D-126）。
      """
 
     expected_config_version: int
@@ -50,6 +55,7 @@ class UpdateMcpServerConfigRequest:
     remote: Union[Unset, 'McpRemote'] = UNSET
     applicable_agents: Union[Unset, list[AgentKind]] = UNSET
     status: Union[Unset, UpdateMcpServerConfigRequestStatus] = UNSET
+    delivery_mode: Union[Unset, UpdateMcpServerConfigRequestDeliveryMode] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -85,6 +91,11 @@ class UpdateMcpServerConfigRequest:
             status = self.status.value
 
 
+        delivery_mode: Union[Unset, str] = UNSET
+        if not isinstance(self.delivery_mode, Unset):
+            delivery_mode = self.delivery_mode.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -101,6 +112,8 @@ class UpdateMcpServerConfigRequest:
             field_dict["applicable_agents"] = applicable_agents
         if status is not UNSET:
             field_dict["status"] = status
+        if delivery_mode is not UNSET:
+            field_dict["delivery_mode"] = delivery_mode
 
         return field_dict
 
@@ -157,6 +170,16 @@ class UpdateMcpServerConfigRequest:
 
 
 
+        _delivery_mode = d.pop("delivery_mode", UNSET)
+        delivery_mode: Union[Unset, UpdateMcpServerConfigRequestDeliveryMode]
+        if isinstance(_delivery_mode,  Unset):
+            delivery_mode = UNSET
+        else:
+            delivery_mode = UpdateMcpServerConfigRequestDeliveryMode(_delivery_mode)
+
+
+
+
         update_mcp_server_config_request = cls(
             expected_config_version=expected_config_version,
             description=description,
@@ -164,6 +187,7 @@ class UpdateMcpServerConfigRequest:
             remote=remote,
             applicable_agents=applicable_agents,
             status=status,
+            delivery_mode=delivery_mode,
         )
 
 

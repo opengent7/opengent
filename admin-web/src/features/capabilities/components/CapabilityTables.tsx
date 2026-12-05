@@ -283,7 +283,7 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
       header: t("capabilities:mcp.kind"),
       cell: ({ row }) => {
         const isGateway =
-          row.original.kind === "remote" && row.original.remote?.delivery_mode === "gateway";
+          row.original.kind === "remote" && row.original.delivery_mode === "gateway";
         return (
           <div className="flex flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -353,7 +353,7 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
       meta: { className: "w-10" },
       cell: ({ row }) => {
         const isRemote = row.original.kind === "remote";
-        const isGateway = isRemote && row.original.remote?.delivery_mode === "gateway";
+        const isGateway = isRemote && row.original.delivery_mode === "gateway";
         const canManageMcp = admin || (row.original.scope === "project" && canManageProject);
         const canSeeAudit = canManageMcp || canAudit;
         return (
@@ -432,7 +432,7 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
           initial={editing === "new" ? null : editing}
           onClose={() => setEditing(null)}
           onCreated={(m) => {
-            if (m.remote?.delivery_mode !== "gateway" && m.uncovered_domains?.length) setEgress(m);
+            if (m.delivery_mode !== "gateway" && m.uncovered_domains?.length) setEgress(m);
           }}
         />
       ) : null}

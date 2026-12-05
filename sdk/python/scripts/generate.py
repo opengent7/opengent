@@ -204,8 +204,6 @@ def _preserve_unset_optional_lists(spec: dict) -> None:
         "UpdateMcpServerConfigRequest",
         "UpdateGatewayMcpServerRequest",
         "McpRemote",
-        "McpServerRemote",
-        "GatewayMcpRemote",
     )
     for name in targets:
         schema = schemas.get(name)

@@ -122,7 +122,6 @@ test.describe("skills, MCP and plugins", () => {
     expect(state.writes.find((w) => w.key === "POST /mcp-proxy/servers")?.body).toMatchObject({
       remote: {
         url: "https://mcp.linear.app/mcp",
-        delivery_mode: "gateway",
         headers: [{ name: "Authorization", secret_id: "sec_linear", prefix: "Bearer " }],
       },
     });

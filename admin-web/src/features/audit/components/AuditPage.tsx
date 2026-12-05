@@ -58,8 +58,12 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     return i18n.exists(key) ? t(key as never) : role;
   };
   const platform = tenant === undefined;
+  const activeTab: AuditTab = !platform && search.tab === "mcp_proxy" ? "mcp_proxy" : "logs";
   const set = (patch: Partial<AuditSearch>) => onSearch({ ...search, cursor: undefined, ...patch });
-  const query = useQuery(auditQuery(tenant, search));
+  const query = useQuery({
+    ...auditQuery(tenant, search),
+    enabled: activeTab === "logs",
+  });
   const tenants = useTenantNames(
     (query.data?.items ?? []).map((e) => e.tenant_id),
     platform,
@@ -192,7 +196,6 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const filtered = Boolean(
     search.actor || search.action || search.resource_type || search.result || search.tenant,
   );
-  const activeTab: AuditTab = !platform && search.tab === "mcp_proxy" ? "mcp_proxy" : "logs";
   const auditLogsTable = (
     <DataTable
       columns={columns}
@@ -323,7 +326,9 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
             {auditLogsTable}
           </TabsContent>
           <TabsContent value="mcp_proxy" className="pt-4">
-            <McpProxyAuditPanel tenant={tenant} search={search} onSearch={onSearch} />
+            {activeTab === "mcp_proxy" ? (
+              <McpProxyAuditPanel tenant={tenant} search={search} onSearch={onSearch} />
+            ) : null}
           </TabsContent>
         </Tabs>
       )}

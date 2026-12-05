@@ -258,4 +258,26 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
       },
     });
   });
+
+  it("does not query hidden regular audit logs when opening MCP proxy tab directly and typing filters", async () => {
+    const user = userEvent.setup();
+    accessRef.current = pureAuditorAccess;
+    const auditListSpy = vi.spyOn(api.auditLogs, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    const mcpListSpy = vi.spyOn(api.mcpServers, "listMcpProxyRequests").mockResolvedValue({
+      items: [],
+    });
+
+    const router = renderTenantAuditRoute("/t/acme/audit?tab=mcp_proxy");
+    const serverFilter = await screen.findByLabelText(/MCP Server/);
+    await user.type(serverFilter, "abc");
+
+    await waitFor(() => expect(router.state.location.searchStr).toContain("mcp_server_id=abc"));
+    expect(mcpListSpy).toHaveBeenCalled();
+    expect(auditListSpy).toHaveBeenCalledTimes(0);
+
+    // 切回普通审计页签时才触发一次 auditLogs.list。
+    await user.click(screen.getByRole("tab", { name: /操作日志|Operation logs/ }));
+    await waitFor(() => expect(auditListSpy).toHaveBeenCalledTimes(1));
+  });
 });

@@ -265,9 +265,6 @@ from .fetch_model_gateway_upstream_models_request_auth_header import (
 from .fetch_model_gateway_upstream_models_request_base_api import (
     FetchModelGatewayUpstreamModelsRequestBaseApi,
 )
-from .gateway_mcp_remote import GatewayMcpRemote
-from .gateway_mcp_remote_delivery_mode import GatewayMcpRemoteDeliveryMode
-from .gateway_mcp_remote_transport import GatewayMcpRemoteTransport
 from .gateway_ticket import GatewayTicket
 from .get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
 from .get_custom_image_build_scan_severity import GetCustomImageBuildScanSeverity
@@ -439,15 +436,12 @@ from .mcp_proxy_request_method import McpProxyRequestMethod
 from .mcp_proxy_request_status import McpProxyRequestStatus
 from .mcp_proxy_request_transport import McpProxyRequestTransport
 from .mcp_remote import McpRemote
-from .mcp_remote_delivery_mode import McpRemoteDeliveryMode
 from .mcp_remote_transport import McpRemoteTransport
 from .mcp_server import McpServer
+from .mcp_server_delivery_mode import McpServerDeliveryMode
 from .mcp_server_kind import McpServerKind
 from .mcp_server_list import McpServerList
 from .mcp_server_mode import McpServerMode
-from .mcp_server_remote import McpServerRemote
-from .mcp_server_remote_delivery_mode import McpServerRemoteDeliveryMode
-from .mcp_server_remote_transport import McpServerRemoteTransport
 from .mcp_server_scope import McpServerScope
 from .mcp_server_status import McpServerStatus
 from .mcp_server_test_result import McpServerTestResult
@@ -1078,8 +1072,12 @@ from .update_gateway_mcp_server_request_status import (
 )
 from .update_instance_request import UpdateInstanceRequest
 from .update_mcp_server_config_request import UpdateMcpServerConfigRequest
+from .update_mcp_server_config_request_delivery_mode import (
+    UpdateMcpServerConfigRequestDeliveryMode,
+)
 from .update_mcp_server_config_request_status import UpdateMcpServerConfigRequestStatus
 from .update_mcp_server_request import UpdateMcpServerRequest
+from .update_mcp_server_request_delivery_mode import UpdateMcpServerRequestDeliveryMode
 from .update_mcp_server_request_status import UpdateMcpServerRequestStatus
 from .update_me_request import UpdateMeRequest
 from .update_me_request_locale import UpdateMeRequestLocale
@@ -1390,9 +1388,6 @@ __all__ = (
     "FetchModelGatewayUpstreamModelsRequest",
     "FetchModelGatewayUpstreamModelsRequestAuthHeader",
     "FetchModelGatewayUpstreamModelsRequestBaseApi",
-    "GatewayMcpRemote",
-    "GatewayMcpRemoteDeliveryMode",
-    "GatewayMcpRemoteTransport",
     "GatewayTicket",
     "GetCustomImageBuildScanLayer",
     "GetCustomImageBuildScanSeverity",
@@ -1550,15 +1545,12 @@ __all__ = (
     "McpProxyRequestStatus",
     "McpProxyRequestTransport",
     "McpRemote",
-    "McpRemoteDeliveryMode",
     "McpRemoteTransport",
     "McpServer",
+    "McpServerDeliveryMode",
     "McpServerKind",
     "McpServerList",
     "McpServerMode",
-    "McpServerRemote",
-    "McpServerRemoteDeliveryMode",
-    "McpServerRemoteTransport",
     "McpServerScope",
     "McpServerStatus",
     "McpServerTestResult",
@@ -2057,8 +2049,10 @@ __all__ = (
     "UpdateGatewayMcpServerRequestStatus",
     "UpdateInstanceRequest",
     "UpdateMcpServerConfigRequest",
+    "UpdateMcpServerConfigRequestDeliveryMode",
     "UpdateMcpServerConfigRequestStatus",
     "UpdateMcpServerRequest",
+    "UpdateMcpServerRequestDeliveryMode",
     "UpdateMcpServerRequestStatus",
     "UpdateMemberRequest",
     "UpdateMemberRequestRole",

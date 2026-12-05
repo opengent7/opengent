@@ -95,13 +95,18 @@ type McpInput struct {
 	Stdio                              *domain.MCPStdio
 	Remote                             *domain.MCPRemote
 	ExpectedConfigVersion              *int32
+	DeliveryMode                       *string
 }
 
 // CreateMcpServer 新建 MCP Server（stdio 或直连远程 MCP；Gateway 代理型远程 MCP 须通过专用端点 CreateGatewayMcpServer 创建，
 // 防止滚动升级混部期间旧版控制面静默忽略 delivery_mode 并将代理条目误存为直连模式，D-126）。
 func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (McpView, error) {
-	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
-		return McpView{}, invalidArgument("remote.delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
+	if (in.DeliveryMode != nil && *in.DeliveryMode == domain.MCPDeliveryGateway) ||
+		(in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway) {
+		return McpView{}, invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
+	}
+	if in.DeliveryMode != nil && *in.DeliveryMode != "" && *in.DeliveryMode != domain.MCPDeliveryDirect {
+		return McpView{}, invalidArgument("delivery_mode", errors.New("must be direct"))
 	}
 	return s.createMcpServer(ctx, in, "createMcpServer")
 }
@@ -234,12 +239,28 @@ func (s *CapabilityService) GetMcpServer(ctx context.Context, id string) (McpVie
 	return out, nil
 }
 
+func validateDirectOnlyDeliveryMode(in McpInput) error {
+	if in.DeliveryMode != nil {
+		switch *in.DeliveryMode {
+		case "", domain.MCPDeliveryDirect:
+		case domain.MCPDeliveryGateway:
+			return invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
+		default:
+			return invalidArgument("delivery_mode", errors.New("must be direct"))
+		}
+	}
+	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
+		return invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
+	}
+	return nil
+}
+
 // UpdateMcpServer 修改 MCP Server：提供 stdio / remote 时整体替换配置并递增配置版本。
 // 切换到 Gateway 代理模式须经专用端点 UpdateGatewayMcpServer（防止滚动升级旧副本静默忽略 delivery_mode）；
-// 当已有远程条目为 Gateway 模式且本次请求省略了 remote.delivery_mode（例如旧版前端仅改描述或请求头）时，保留原有 Gateway 模式，不静默降级为直连（D-126）。
+// 当已有远程条目为 Gateway 模式且本次请求省略了 delivery_mode（例如旧版前端仅改描述或请求头）时，保留原有 Gateway 模式，不静默降级为直连（D-126）。
 func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in McpInput) (McpView, error) {
-	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
-		return McpView{}, invalidArgument("remote.delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
+	if err := validateDirectOnlyDeliveryMode(in); err != nil {
+		return McpView{}, err
 	}
 	return s.updateMcpServer(ctx, id, in, false, "updateMcpServer")
 }
@@ -249,8 +270,8 @@ func (s *CapabilityService) UpdateMcpServerConfig(ctx context.Context, id string
 	if in.ExpectedConfigVersion == nil || *in.ExpectedConfigVersion < 1 {
 		return McpView{}, invalidArgument("expected_config_version", errors.New("is required and must be at least 1"))
 	}
-	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
-		return McpView{}, invalidArgument("remote.delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
+	if err := validateDirectOnlyDeliveryMode(in); err != nil {
+		return McpView{}, err
 	}
 	return s.updateMcpServer(ctx, id, in, false, "updateMcpServerConfig")
 }
@@ -309,21 +330,37 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			arg.Status, changed["status"] = text(*in.Status), *in.Status
 		}
 		explicitGatewayDowngrade := false
-		if in.Stdio != nil || in.Remote != nil {
+		requestedMode := ""
+		if in.DeliveryMode != nil {
+			requestedMode = *in.DeliveryMode
+		}
+		if requestedMode != "" && cur.Kind != "remote" {
+			return invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
+		}
+		if in.Stdio != nil || in.Remote != nil || requestedMode != "" {
 			remoteIn := in.Remote
-			if remoteIn != nil {
+			if cur.Kind == "remote" && (remoteIn != nil || requestedMode != "") {
 				var curCfg domain.MCPConfig
 				if err := json.Unmarshal(cur.Config, &curCfg); err != nil {
 					return fmt.Errorf("decode existing mcp %s: %w", cur.ID, err)
 				}
-				switch {
-				case remoteIn.DeliveryMode == "" && curCfg.Remote != nil:
-					// 保留原有连接方式，避免旧版客户端提交省略 delivery_mode 的完整 remote 对象时把 Gateway 条目静默降级为 direct。
-					rm := *remoteIn
-					rm.DeliveryMode = curCfg.Remote.EffectiveDeliveryMode()
+				if remoteIn == nil && curCfg.Remote != nil {
+					rm := *curCfg.Remote
 					remoteIn = &rm
-				case remoteIn.DeliveryMode == domain.MCPDeliveryDirect && curCfg.Remote.IsGatewayProxied():
-					explicitGatewayDowngrade = true
+				}
+				if remoteIn != nil {
+					rm := *remoteIn
+					if requestedMode != "" {
+						rm.DeliveryMode = requestedMode
+					}
+					switch {
+					case rm.DeliveryMode == "" && curCfg.Remote != nil:
+						// 保留原有连接方式，避免旧版客户端提交省略 delivery_mode 的完整 remote 对象时把 Gateway 条目静默降级为 direct。
+						rm.DeliveryMode = curCfg.Remote.EffectiveDeliveryMode()
+					case rm.DeliveryMode == domain.MCPDeliveryDirect && curCfg.Remote.IsGatewayProxied():
+						explicitGatewayDowngrade = true
+					}
+					remoteIn = &rm
 				}
 			}
 			cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: remoteIn}

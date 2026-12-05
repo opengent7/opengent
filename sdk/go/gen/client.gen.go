@@ -1887,39 +1887,6 @@ func (e FetchModelGatewayUpstreamModelsRequestBaseApi) Valid() bool {
 	}
 }
 
-// Defines values for GatewayMcpRemoteDeliveryMode.
-const (
-	GatewayMcpRemoteDeliveryModeGateway GatewayMcpRemoteDeliveryMode = "gateway"
-)
-
-// Valid indicates whether the value is a known member of the GatewayMcpRemoteDeliveryMode enum.
-func (e GatewayMcpRemoteDeliveryMode) Valid() bool {
-	switch e {
-	case GatewayMcpRemoteDeliveryModeGateway:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for GatewayMcpRemoteTransport.
-const (
-	GatewayMcpRemoteTransportSse            GatewayMcpRemoteTransport = "sse"
-	GatewayMcpRemoteTransportStreamableHttp GatewayMcpRemoteTransport = "streamable_http"
-)
-
-// Valid indicates whether the value is a known member of the GatewayMcpRemoteTransport enum.
-func (e GatewayMcpRemoteTransport) Valid() bool {
-	switch e {
-	case GatewayMcpRemoteTransportSse:
-		return true
-	case GatewayMcpRemoteTransportStreamableHttp:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for ImageBuildSettingsPlatforms.
 const (
 	ImageBuildSettingsPlatformsLinuxamd64 ImageBuildSettingsPlatforms = "linux/amd64"
@@ -2940,33 +2907,36 @@ func (e McpProxyRequestTransport) Valid() bool {
 	}
 }
 
-// Defines values for McpRemoteDeliveryMode.
+// Defines values for McpRemoteTransport.
 const (
-	McpRemoteDeliveryModeDirect McpRemoteDeliveryMode = "direct"
+	Sse            McpRemoteTransport = "sse"
+	StreamableHttp McpRemoteTransport = "streamable_http"
 )
 
-// Valid indicates whether the value is a known member of the McpRemoteDeliveryMode enum.
-func (e McpRemoteDeliveryMode) Valid() bool {
+// Valid indicates whether the value is a known member of the McpRemoteTransport enum.
+func (e McpRemoteTransport) Valid() bool {
 	switch e {
-	case McpRemoteDeliveryModeDirect:
+	case Sse:
+		return true
+	case StreamableHttp:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for McpRemoteTransport.
+// Defines values for McpServerDeliveryMode.
 const (
-	McpRemoteTransportSse            McpRemoteTransport = "sse"
-	McpRemoteTransportStreamableHttp McpRemoteTransport = "streamable_http"
+	McpServerDeliveryModeDirect  McpServerDeliveryMode = "direct"
+	McpServerDeliveryModeGateway McpServerDeliveryMode = "gateway"
 )
 
-// Valid indicates whether the value is a known member of the McpRemoteTransport enum.
-func (e McpRemoteTransport) Valid() bool {
+// Valid indicates whether the value is a known member of the McpServerDeliveryMode enum.
+func (e McpServerDeliveryMode) Valid() bool {
 	switch e {
-	case McpRemoteTransportSse:
+	case McpServerDeliveryModeDirect:
 		return true
-	case McpRemoteTransportStreamableHttp:
+	case McpServerDeliveryModeGateway:
 		return true
 	default:
 		return false
@@ -3045,42 +3015,6 @@ func (e McpServerStatus) Valid() bool {
 	case McpServerStatusBlocked:
 		return true
 	case McpServerStatusDisabled:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for McpServerRemoteDeliveryMode.
-const (
-	McpServerRemoteDeliveryModeDirect  McpServerRemoteDeliveryMode = "direct"
-	McpServerRemoteDeliveryModeGateway McpServerRemoteDeliveryMode = "gateway"
-)
-
-// Valid indicates whether the value is a known member of the McpServerRemoteDeliveryMode enum.
-func (e McpServerRemoteDeliveryMode) Valid() bool {
-	switch e {
-	case McpServerRemoteDeliveryModeDirect:
-		return true
-	case McpServerRemoteDeliveryModeGateway:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for McpServerRemoteTransport.
-const (
-	McpServerRemoteTransportSse            McpServerRemoteTransport = "sse"
-	McpServerRemoteTransportStreamableHttp McpServerRemoteTransport = "streamable_http"
-)
-
-// Valid indicates whether the value is a known member of the McpServerRemoteTransport enum.
-func (e McpServerRemoteTransport) Valid() bool {
-	switch e {
-	case McpServerRemoteTransportSse:
-		return true
-	case McpServerRemoteTransportStreamableHttp:
 		return true
 	default:
 		return false
@@ -8484,6 +8418,21 @@ func (e UpdateGatewayMcpServerRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateMcpServerConfigRequestDeliveryMode.
+const (
+	UpdateMcpServerConfigRequestDeliveryModeDirect UpdateMcpServerConfigRequestDeliveryMode = "direct"
+)
+
+// Valid indicates whether the value is a known member of the UpdateMcpServerConfigRequestDeliveryMode enum.
+func (e UpdateMcpServerConfigRequestDeliveryMode) Valid() bool {
+	switch e {
+	case UpdateMcpServerConfigRequestDeliveryModeDirect:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateMcpServerConfigRequestStatus.
 const (
 	UpdateMcpServerConfigRequestStatusActive   UpdateMcpServerConfigRequestStatus = "active"
@@ -8499,6 +8448,21 @@ func (e UpdateMcpServerConfigRequestStatus) Valid() bool {
 	case UpdateMcpServerConfigRequestStatusBlocked:
 		return true
 	case UpdateMcpServerConfigRequestStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateMcpServerRequestDeliveryMode.
+const (
+	UpdateMcpServerRequestDeliveryModeDirect UpdateMcpServerRequestDeliveryMode = "direct"
+)
+
+// Valid indicates whether the value is a known member of the UpdateMcpServerRequestDeliveryMode enum.
+func (e UpdateMcpServerRequestDeliveryMode) Valid() bool {
+	switch e {
+	case UpdateMcpServerRequestDeliveryModeDirect:
 		return true
 	default:
 		return false
@@ -10612,7 +10576,7 @@ type CreateGatewayMcpServerRequest struct {
 	Mode      *CapabilityMode                    `json:"mode,omitempty"`
 	Name      string                             `json:"name"`
 	ProjectId *string                            `json:"project_id,omitempty"`
-	Remote    GatewayMcpRemote                   `json:"remote"`
+	Remote    McpRemote                          `json:"remote"`
 	Scope     CreateGatewayMcpServerRequestScope `json:"scope"`
 }
 
@@ -11917,21 +11881,6 @@ type FetchModelGatewayUpstreamModelsRequestAuthHeader string
 // FetchModelGatewayUpstreamModelsRequestBaseApi defines model for FetchModelGatewayUpstreamModelsRequest.BaseApi.
 type FetchModelGatewayUpstreamModelsRequestBaseApi string
 
-// GatewayMcpRemote defines model for GatewayMcpRemote.
-type GatewayMcpRemote struct {
-	// DeliveryMode 经平台 Gateway mTLS 代理转发，可省略（服务端固定保存为 `gateway`）。
-	DeliveryMode *GatewayMcpRemoteDeliveryMode `json:"delivery_mode,omitempty"`
-	Headers      *[]SecretValueRef             `json:"headers,omitempty"`
-	Transport    GatewayMcpRemoteTransport     `json:"transport"`
-	Url          string                        `json:"url"`
-}
-
-// GatewayMcpRemoteDeliveryMode 经平台 Gateway mTLS 代理转发，可省略（服务端固定保存为 `gateway`）。
-type GatewayMcpRemoteDeliveryMode string
-
-// GatewayMcpRemoteTransport defines model for GatewayMcpRemote.Transport.
-type GatewayMcpRemoteTransport string
-
 // GatewayTicket defines model for GatewayTicket.
 type GatewayTicket struct {
 	ExpiresAt time.Time `json:"expires_at"`
@@ -13102,44 +13051,43 @@ type McpProxyRequestList struct {
 
 // McpRemote defines model for McpRemote.
 type McpRemote struct {
-	// DeliveryMode `/mcp-servers` 写入口仅接受省略或显式 `direct`（保持 v0.1.12 Go/Python SDK `McpRemote` 源码兼容）：
-	// 创建时省略表示 `direct`；更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
-	// 创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
-	DeliveryMode *McpRemoteDeliveryMode `json:"delivery_mode,omitempty"`
-	Headers      *[]SecretValueRef      `json:"headers,omitempty"`
-	Transport    McpRemoteTransport     `json:"transport"`
-	Url          string                 `json:"url"`
+	Headers   *[]SecretValueRef  `json:"headers,omitempty"`
+	Transport McpRemoteTransport `json:"transport"`
+	Url       string             `json:"url"`
 }
-
-// McpRemoteDeliveryMode `/mcp-servers` 写入口仅接受省略或显式 `direct`（保持 v0.1.12 Go/Python SDK `McpRemote` 源码兼容）：
-// 创建时省略表示 `direct`；更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
-// 创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
-type McpRemoteDeliveryMode string
 
 // McpRemoteTransport defines model for McpRemote.Transport.
 type McpRemoteTransport string
 
 // McpServer defines model for McpServer.
 type McpServer struct {
-	ApplicableAgents []AgentKind      `json:"applicable_agents"`
-	ConfigVersion    int              `json:"config_version"`
-	CreatedAt        time.Time        `json:"created_at"`
-	CreatedBy        string           `json:"created_by"`
-	Description      string           `json:"description"`
-	Id               string           `json:"id"`
-	Kind             McpServerKind    `json:"kind"`
-	Mode             McpServerMode    `json:"mode"`
-	Name             string           `json:"name"`
-	ProjectId        *string          `json:"project_id,omitempty"`
-	Remote           *McpServerRemote `json:"remote,omitempty"`
-	Scope            McpServerScope   `json:"scope"`
-	Status           McpServerStatus  `json:"status"`
-	Stdio            *McpStdio        `json:"stdio,omitempty"`
+	ApplicableAgents []AgentKind `json:"applicable_agents"`
+	ConfigVersion    int         `json:"config_version"`
+	CreatedAt        time.Time   `json:"created_at"`
+	CreatedBy        string      `json:"created_by"`
+
+	// DeliveryMode 远程 MCP 当前持久化的连接方式（仅 `kind = remote` 时返回，D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+	// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+	DeliveryMode *McpServerDeliveryMode `json:"delivery_mode,omitempty"`
+	Description  string                 `json:"description"`
+	Id           string                 `json:"id"`
+	Kind         McpServerKind          `json:"kind"`
+	Mode         McpServerMode          `json:"mode"`
+	Name         string                 `json:"name"`
+	ProjectId    *string                `json:"project_id,omitempty"`
+	Remote       *McpRemote             `json:"remote,omitempty"`
+	Scope        McpServerScope         `json:"scope"`
+	Status       McpServerStatus        `json:"status"`
+	Stdio        *McpStdio              `json:"stdio,omitempty"`
 
 	// UncoveredDomains 远程 MCP 需要但尚未放行的域名（新建、修改与详情中返回，界面据此提示管理员确认，见 `allowMcpServerEgress`）
 	UncoveredDomains *[]string `json:"uncovered_domains,omitempty"`
 	UpdatedAt        time.Time `json:"updated_at"`
 }
+
+// McpServerDeliveryMode 远程 MCP 当前持久化的连接方式（仅 `kind = remote` 时返回，D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+type McpServerDeliveryMode string
 
 // McpServerKind defines model for McpServer.Kind.
 type McpServerKind string
@@ -13157,23 +13105,6 @@ type McpServerStatus string
 type McpServerList struct {
 	Items []McpServer `json:"items"`
 }
-
-// McpServerRemote defines model for McpServerRemote.
-type McpServerRemote struct {
-	// DeliveryMode 远程 MCP 当前持久化的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-	// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
-	DeliveryMode *McpServerRemoteDeliveryMode `json:"delivery_mode,omitempty"`
-	Headers      *[]SecretValueRef            `json:"headers,omitempty"`
-	Transport    McpServerRemoteTransport     `json:"transport"`
-	Url          string                       `json:"url"`
-}
-
-// McpServerRemoteDeliveryMode 远程 MCP 当前持久化的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
-type McpServerRemoteDeliveryMode string
-
-// McpServerRemoteTransport defines model for McpServerRemote.Transport.
-type McpServerRemoteTransport string
 
 // McpServerTestResult 远程 MCP Server 连通性测试结果（仅包含结果分类、HTTP 状态码与耗时，不含上游正文、地址或凭据）。
 type McpServerTestResult struct {
@@ -17860,7 +17791,7 @@ type UpdateGatewayMcpServerRequest struct {
 
 	// ExpectedConfigVersion 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
 	ExpectedConfigVersion *int32                               `json:"expected_config_version,omitempty"`
-	Remote                GatewayMcpRemote                     `json:"remote"`
+	Remote                McpRemote                            `json:"remote"`
 	Status                *UpdateGatewayMcpServerRequestStatus `json:"status,omitempty"`
 }
 
@@ -17875,7 +17806,10 @@ type UpdateInstanceRequest struct {
 // UpdateMcpServerConfigRequest defines model for UpdateMcpServerConfigRequest.
 type UpdateMcpServerConfigRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
-	Description      *string      `json:"description,omitempty"`
+
+	// DeliveryMode 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。升级为 `gateway` 请使用 `PATCH /mcp-proxy/servers/{mcp_server}`（D-126）。
+	DeliveryMode *UpdateMcpServerConfigRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Description  *string                                   `json:"description,omitempty"`
 
 	// ExpectedConfigVersion 必填乐观锁版本号：必须在事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。
 	ExpectedConfigVersion int32                               `json:"expected_config_version"`
@@ -17884,13 +17818,19 @@ type UpdateMcpServerConfigRequest struct {
 	Stdio                 *McpStdio                           `json:"stdio,omitempty"`
 }
 
+// UpdateMcpServerConfigRequestDeliveryMode 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。升级为 `gateway` 请使用 `PATCH /mcp-proxy/servers/{mcp_server}`（D-126）。
+type UpdateMcpServerConfigRequestDeliveryMode string
+
 // UpdateMcpServerConfigRequestStatus defines model for UpdateMcpServerConfigRequest.Status.
 type UpdateMcpServerConfigRequestStatus string
 
 // UpdateMcpServerRequest defines model for UpdateMcpServerRequest.
 type UpdateMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
-	Description      *string      `json:"description,omitempty"`
+
+	// DeliveryMode 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。创建或升级为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
+	DeliveryMode *UpdateMcpServerRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Description  *string                             `json:"description,omitempty"`
 
 	// ExpectedConfigVersion 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
 	ExpectedConfigVersion *int32                        `json:"expected_config_version,omitempty"`
@@ -17898,6 +17838,9 @@ type UpdateMcpServerRequest struct {
 	Status                *UpdateMcpServerRequestStatus `json:"status,omitempty"`
 	Stdio                 *McpStdio                     `json:"stdio,omitempty"`
 }
+
+// UpdateMcpServerRequestDeliveryMode 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。创建或升级为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
+type UpdateMcpServerRequestDeliveryMode string
 
 // UpdateMcpServerRequestStatus defines model for UpdateMcpServerRequest.Status.
 type UpdateMcpServerRequestStatus string

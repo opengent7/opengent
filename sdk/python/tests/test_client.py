@@ -511,12 +511,25 @@ def test_reset_model_route_group_cooldown_request_rejects_unknown_keys() -> None
 
 
 def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
+    from opengent._gen.models.agent_kind import AgentKind
     from opengent._gen.models.create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
+    from opengent._gen.models.mcp_remote import McpRemote
+    from opengent._gen.models.mcp_remote_transport import McpRemoteTransport
     from opengent._gen.models.update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
     from opengent._gen.models.update_mcp_server_config_request import UpdateMcpServerConfigRequest
     from opengent._gen.models.update_mcp_server_request import UpdateMcpServerRequest
+    from opengent._gen.types import UNSET
 
-    # Omitting delivery_mode and applicable_agents must keep them UNSET (not serialized as "direct" or []).
+    # v0.1.12 positional constructor compatibility:
+    # 1) McpRemote(url, transport, headers) binds the 3rd arg to headers.
+    pos_remote = McpRemote("https://mcp.example.com/sse", McpRemoteTransport.SSE, []).to_dict()
+    assert pos_remote == {"url": "https://mcp.example.com/sse", "transport": "sse", "headers": []}
+    # 2) UpdateMcpServerRequest(description, stdio, remote, applicable_agents, status)
+    # binds the 4th positional arg to applicable_agents.
+    pos_update = UpdateMcpServerRequest(UNSET, UNSET, UNSET, [AgentKind.CODEX]).to_dict()
+    assert pos_update == {"applicable_agents": ["codex"]}
+
+    # Omitting optional lists and delivery_mode must keep them UNSET (not serialized as "direct" or []).
     create_gw = CreateGatewayMcpServerRequest.from_dict(
         {
             "scope": "tenant",
@@ -524,14 +537,13 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
             "remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"},
         }
     ).to_dict()
-    assert "delivery_mode" not in create_gw["remote"]
     assert "headers" not in create_gw["remote"]
 
     patch_gw_omitted = UpdateGatewayMcpServerRequest.from_dict(
         {"remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"}}
     ).to_dict()
     assert "applicable_agents" not in patch_gw_omitted
-    assert "delivery_mode" not in patch_gw_omitted["remote"]
+    assert "headers" not in patch_gw_omitted["remote"]
 
     # Explicit empty applicable_agents=[] MUST be preserved so callers can intentionally widen scope to all agents.
     patch_gw_empty = UpdateGatewayMcpServerRequest.from_dict(
@@ -542,8 +554,8 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
     ).to_dict()
     assert patch_gw_empty["applicable_agents"] == []
 
-    # Legacy UpdateMcpServerRequest and versioned UpdateMcpServerConfigRequest use McpRemote (enum: [direct]):
-    # omitting delivery_mode/headers/applicable_agents keeps UNSET, while delivery_mode="gateway" is rejected.
+    # Legacy UpdateMcpServerRequest and versioned UpdateMcpServerConfigRequest accept optional top-level
+    # delivery_mode="direct"; omitting optional fields keeps UNSET, while delivery_mode="gateway" is rejected.
     patch_legacy = UpdateMcpServerRequest.from_dict(
         {
             "description": "updated",
@@ -552,7 +564,7 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
         }
     ).to_dict()
     assert "applicable_agents" not in patch_legacy
-    assert "delivery_mode" not in patch_legacy["remote"]
+    assert "delivery_mode" not in patch_legacy
     assert "headers" not in patch_legacy["remote"]
     assert patch_legacy["expected_config_version"] == 2
 
@@ -564,16 +576,21 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
     ).to_dict()
     assert patch_cfg["expected_config_version"] == 3
     assert "applicable_agents" not in patch_cfg
-    assert "delivery_mode" not in patch_cfg["remote"]
+    assert "delivery_mode" not in patch_cfg
     assert "headers" not in patch_cfg["remote"]
 
     with pytest.raises(ValueError, match="gateway"):
         UpdateMcpServerRequest.from_dict(
             {
-                "remote": {
-                    "url": "https://mcp.linear.app/mcp",
-                    "transport": "streamable_http",
-                    "delivery_mode": "gateway",
-                }
+                "delivery_mode": "gateway",
+                "remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"},
+            }
+        )
+    with pytest.raises(ValueError, match="gateway"):
+        UpdateMcpServerConfigRequest.from_dict(
+            {
+                "expected_config_version": 3,
+                "delivery_mode": "gateway",
+                "remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"},
             }
         )

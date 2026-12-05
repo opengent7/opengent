@@ -10829,11 +10829,6 @@ export interface components {
       last_active_at?: string;
       /**
        * Format: date-time
-       * @description 运行中实例存在需要重启才能生效或清理旧明文凭据的能力/MCP 变更时的标记时间（重启完成后清除，D-126）
-       */
-      capability_restart_required_at?: string;
-      /**
-       * Format: date-time
        * @description 按生效存活时间预计自动休眠的时间（只对运行中的实例给出；不自动休眠时缺省）。实例内仍在使用时会推迟（spec-lifecycle-policy）
        */
       hibernate_at?: string;
@@ -10874,6 +10869,11 @@ export interface components {
        * @description 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
        */
       archive_expires_at?: string;
+      /**
+       * Format: date-time
+       * @description 运行中实例存在需要重启才能生效或清理旧明文凭据的能力/MCP 变更时的标记时间（重启完成后清除，D-126）
+       */
+      capability_restart_required_at?: string;
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
@@ -14769,36 +14769,6 @@ export interface components {
       url: string;
       /** @enum {string} */
       transport: "streamable_http" | "sse";
-      /**
-       * @description `/mcp-servers` 写入口仅接受省略或显式 `direct`（保持 v0.1.12 Go/Python SDK `McpRemote` 源码兼容）：
-       *     创建时省略表示 `direct`；更新已有条目时省略表示保留当前持久化连接方式（显式传 `direct` 才会从 `gateway` 切回直连）。
-       *     创建或切换为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
-       * @enum {string}
-       */
-      delivery_mode?: "direct";
-      headers?: components["schemas"]["SecretValueRef"][];
-    };
-    McpServerRemote: {
-      url: string;
-      /** @enum {string} */
-      transport: "streamable_http" | "sse";
-      /**
-       * @description 远程 MCP 当前持久化的连接方式（D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
-       *     真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
-       * @enum {string}
-       */
-      delivery_mode?: "direct" | "gateway";
-      headers?: components["schemas"]["SecretValueRef"][];
-    };
-    GatewayMcpRemote: {
-      url: string;
-      /** @enum {string} */
-      transport: "streamable_http" | "sse";
-      /**
-       * @description 经平台 Gateway mTLS 代理转发，可省略（服务端固定保存为 `gateway`）。
-       * @enum {string}
-       */
-      delivery_mode?: "gateway";
       headers?: components["schemas"]["SecretValueRef"][];
     };
     McpServer: {
@@ -14811,7 +14781,7 @@ export interface components {
       /** @enum {string} */
       kind: "stdio" | "remote";
       stdio?: components["schemas"]["McpStdio"];
-      remote?: components["schemas"]["McpServerRemote"];
+      remote?: components["schemas"]["McpRemote"];
       applicable_agents: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status: "active" | "disabled" | "blocked";
@@ -14825,6 +14795,12 @@ export interface components {
       created_at: string;
       /** Format: date-time */
       updated_at: string;
+      /**
+       * @description 远程 MCP 当前持久化的连接方式（仅 `kind = remote` 时返回，D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+       *     真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+       * @enum {string}
+       */
+      delivery_mode?: "direct" | "gateway";
     };
     McpServerList: {
       items: components["schemas"]["McpServer"][];
@@ -14906,14 +14882,19 @@ export interface components {
       description?: string;
       stdio?: components["schemas"]["McpStdio"];
       remote?: components["schemas"]["McpRemote"];
+      applicable_agents?: components["schemas"]["AgentKind"][];
+      /** @enum {string} */
+      status?: "active" | "disabled" | "blocked";
       /**
        * Format: int32
        * @description 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
        */
       expected_config_version?: number;
-      applicable_agents?: components["schemas"]["AgentKind"][];
-      /** @enum {string} */
-      status?: "active" | "disabled" | "blocked";
+      /**
+       * @description 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。创建或升级为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
+       * @enum {string}
+       */
+      delivery_mode?: "direct";
     };
     UpdateMcpServerConfigRequest: {
       description?: string;
@@ -14927,6 +14908,11 @@ export interface components {
       applicable_agents?: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status?: "active" | "disabled" | "blocked";
+      /**
+       * @description 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。升级为 `gateway` 请使用 `PATCH /mcp-proxy/servers/{mcp_server}`（D-126）。
+       * @enum {string}
+       */
+      delivery_mode?: "direct";
     };
     CreateGatewayMcpServerRequest: {
       /** @enum {string} */
@@ -14934,13 +14920,13 @@ export interface components {
       project_id?: string;
       name: string;
       description?: string;
-      remote: components["schemas"]["GatewayMcpRemote"];
+      remote: components["schemas"]["McpRemote"];
       applicable_agents?: components["schemas"]["AgentKind"][];
       mode?: components["schemas"]["CapabilityMode"];
     };
     UpdateGatewayMcpServerRequest: {
       description?: string;
-      remote: components["schemas"]["GatewayMcpRemote"];
+      remote: components["schemas"]["McpRemote"];
       /**
        * Format: int32
        * @description 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
@@ -29493,7 +29479,6 @@ export interface operations {
            *       "remote": {
            *         "url": "https://mcp.example.com/jira",
            *         "transport": "streamable_http",
-           *         "delivery_mode": "direct",
            *         "headers": []
            *       },
            *       "applicable_agents": [
@@ -29505,7 +29490,8 @@ export interface operations {
            *       "config_version": 3,
            *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *       "created_at": "2026-10-13T08:00:00Z",
-           *       "updated_at": "2026-10-13T08:05:00Z"
+           *       "updated_at": "2026-10-13T08:05:00Z",
+           *       "delivery_mode": "direct"
            *     }
            */
           "application/json": components["schemas"]["McpServer"];
@@ -30232,8 +30218,7 @@ export interface operations {
          *       "name": "linear",
          *       "remote": {
          *         "url": "https://mcp.linear.app/mcp",
-         *         "transport": "streamable_http",
-         *         "delivery_mode": "gateway"
+         *         "transport": "streamable_http"
          *       }
          *     }
          */
@@ -30256,8 +30241,7 @@ export interface operations {
            *       "kind": "remote",
            *       "remote": {
            *         "url": "https://mcp.linear.app/mcp",
-           *         "transport": "streamable_http",
-           *         "delivery_mode": "gateway"
+           *         "transport": "streamable_http"
            *       },
            *       "applicable_agents": [],
            *       "status": "active",
@@ -30266,7 +30250,8 @@ export interface operations {
            *       "uncovered_domains": [],
            *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *       "created_at": "2026-12-06T08:00:00Z",
-           *       "updated_at": "2026-12-06T08:00:00Z"
+           *       "updated_at": "2026-12-06T08:00:00Z",
+           *       "delivery_mode": "gateway"
            *     }
            */
           "application/json": components["schemas"]["McpServer"];
@@ -30299,8 +30284,7 @@ export interface operations {
          * @example {
          *       "remote": {
          *         "url": "https://mcp.linear.app/mcp",
-         *         "transport": "streamable_http",
-         *         "delivery_mode": "gateway"
+         *         "transport": "streamable_http"
          *       }
          *     }
          */
@@ -30323,8 +30307,7 @@ export interface operations {
            *       "kind": "remote",
            *       "remote": {
            *         "url": "https://mcp.linear.app/mcp",
-           *         "transport": "streamable_http",
-           *         "delivery_mode": "gateway"
+           *         "transport": "streamable_http"
            *       },
            *       "applicable_agents": [],
            *       "status": "active",
@@ -30333,7 +30316,8 @@ export interface operations {
            *       "uncovered_domains": [],
            *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
            *       "created_at": "2026-12-06T08:00:00Z",
-           *       "updated_at": "2026-12-06T08:05:00Z"
+           *       "updated_at": "2026-12-06T08:05:00Z",
+           *       "delivery_mode": "gateway"
            *     }
            */
           "application/json": components["schemas"]["McpServer"];

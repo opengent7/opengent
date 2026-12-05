@@ -1,7 +1,8 @@
 from enum import Enum
 
 
-class GatewayMcpRemoteDeliveryMode(str, Enum):
+class McpServerDeliveryMode(str, Enum):
+    DIRECT = "direct"
     GATEWAY = "gateway"
 
     def __str__(self) -> str:
