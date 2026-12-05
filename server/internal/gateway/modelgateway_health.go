@@ -22,13 +22,17 @@ const RouteResetCooldownPath = "/internal/model-gateway/route-cooldown/reset"
 const (
 	// maxRouteHealthCandidates 限制单次健康查询或冷却重置请求的候选数上限，防止控制面误发超大请求。
 	maxRouteHealthCandidates = 2000
+	// maxRouteHealthBodyBytes 限制内部健康查询与冷却重置请求体大小（20 成员 × 100 账户约 350 KB，留足安全裕度，D-125）。
+	maxRouteHealthBodyBytes = 2 << 20
 	// routeHealthClientTimeout 是控制面调用 Gateway 内存状态端点的超时上限（纯本地内存读取/清理，无需外部网络）。
 	routeHealthClientTimeout = 5 * time.Second
 )
 
 // RouteHealthCandidateQuery 是控制面向 Gateway 请求查询单个候选运行态的最小标识（不含凭据与 URL）。
 type RouteHealthCandidateQuery struct {
-	UsableIndex       int    `json:"usable_index"`
+	SnapshotIndex     int    `json:"snapshot_index"`
+	Priority          int32  `json:"priority,omitempty"`
+	Usable            bool   `json:"usable"`
 	ProviderID        string `json:"provider_id"`
 	AccountID         string `json:"account_id"`
 	BackendModel      string `json:"backend_model"`
@@ -60,24 +64,26 @@ type RouteHealthCooldown struct {
 
 // RouteHealthCandidateResult 是单个候选的实时运行态结果（与请求 Candidates 一一对应）。
 type RouteHealthCandidateResult struct {
-	Inflight       int32                `json:"inflight"`
-	Queued         int32                `json:"queued"`
-	MaxConcurrency int32                `json:"max_concurrency"`
-	RecentRPM      int32                `json:"recent_rpm"`
-	MaxRPM         int32                `json:"max_rpm"`
-	DecayedTokens  int64                `json:"decayed_tokens"`
-	Sunk           bool                 `json:"sunk"`
-	SlowStarts     int32                `json:"slow_starts"`
-	DrainActive    bool                 `json:"drain_active,omitempty"`
-	TTFTMS         *int64               `json:"ttft_ms,omitempty"`
-	TPS            *float64             `json:"tps,omitempty"`
-	Cooldown       *RouteHealthCooldown `json:"cooldown,omitempty"`
+	Inflight        int32                `json:"inflight"`
+	Queued          int32                `json:"queued"`
+	MaxConcurrency  int32                `json:"max_concurrency"`
+	RecentRPM       *int32               `json:"recent_rpm,omitempty"`
+	MaxRPM          int32                `json:"max_rpm"`
+	DecayedTokens   int64                `json:"decayed_tokens"`
+	Sunk            bool                 `json:"sunk"`
+	SlowStarts      int32                `json:"slow_starts"`
+	DrainActive     bool                 `json:"drain_active,omitempty"`
+	TTFTMS          *int64               `json:"ttft_ms,omitempty"`
+	TPS             *float64             `json:"tps,omitempty"`
+	Cooldown        *RouteHealthCooldown `json:"cooldown,omitempty"`
+	PartialCooldown bool                 `json:"partial_cooldown,omitempty"`
 }
 
 // RouteHealthResponse 是 RouteHealthPath 的内部响应体。
 type RouteHealthResponse struct {
-	Candidates []RouteHealthCandidateResult `json:"candidates"`
-	CheckedAt  time.Time                    `json:"checked_at"`
+	Candidates     []RouteHealthCandidateResult `json:"candidates"`
+	DrainActiveKey string                       `json:"drain_active_key,omitempty"`
+	CheckedAt      time.Time                    `json:"checked_at"`
 }
 
 // RouteResetCooldownTarget 指定要在 Gateway 内存中清理冷却的单个候选。
@@ -92,10 +98,12 @@ type RouteResetCooldownTarget struct {
 
 // RouteResetCooldownRequest 是 RouteResetCooldownPath 的内部请求体。
 type RouteResetCooldownRequest struct {
-	TenantID   string                     `json:"tenant_id"`
-	RevisionID string                     `json:"revision_id"`
-	Targets    []RouteResetCooldownTarget `json:"targets"`
-	ResetDrain bool                       `json:"reset_drain,omitempty"`
+	TenantID      string                     `json:"tenant_id"`
+	RevisionID    string                     `json:"revision_id"`
+	ActorUserID   string                     `json:"actor_user_id,omitempty"`
+	CorrelationID string                     `json:"correlation_id,omitempty"`
+	Targets       []RouteResetCooldownTarget `json:"targets"`
+	ResetDrain    bool                       `json:"reset_drain,omitempty"`
 }
 
 // RouteResetCooldownResponse 是 RouteResetCooldownPath 的内部响应体。
@@ -123,7 +131,7 @@ func (p *CredentialProxy) serveRouteHealth(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var req RouteHealthRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil ||
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRouteHealthBodyBytes)).Decode(&req); err != nil ||
 		req.TenantID == "" || req.RevisionID == "" || len(req.Candidates) > maxRouteHealthCandidates {
 		http.Error(w, "invalid route health request", http.StatusBadRequest)
 		return
@@ -140,7 +148,9 @@ func (p *CredentialProxy) serveRouteHealth(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		specs[i] = route.CandidateHealthSpec{
-			UsableIndex:       c.UsableIndex,
+			SnapshotIndex:     c.SnapshotIndex,
+			Priority:          c.Priority,
+			Usable:            c.Usable,
 			ProviderID:        c.ProviderID,
 			AccountID:         c.AccountID,
 			BackendModel:      c.BackendModel,
@@ -165,18 +175,24 @@ func (p *CredentialProxy) serveRouteHealth(w http.ResponseWriter, r *http.Reques
 		conc = min(conc, route.MaxLimit)
 		rpm = min(rpm, route.MaxRPMLimit)
 
+		var recentRPM *int32
+		if rpm > 0 {
+			v := int32(max(sn.RecentRPM, 0)) //nolint:gosec // bounded by route.MaxRPMLimit
+			recentRPM = &v
+		}
 		item := RouteHealthCandidateResult{
-			Inflight:       int32(max(sn.Inflight, 0)),  //nolint:gosec // bounded by route.MaxLimit
-			Queued:         int32(max(sn.Queued, 0)),    //nolint:gosec // bounded by QueueLimit
-			MaxConcurrency: int32(max(conc, 0)),         //nolint:gosec // bounded by route.MaxLimit
-			RecentRPM:      int32(max(sn.RecentRPM, 0)), //nolint:gosec // bounded by route.MaxRPMLimit
-			MaxRPM:         int32(max(rpm, 0)),          //nolint:gosec // bounded by route.MaxRPMLimit
-			DecayedTokens:  max(sn.DecayedTokens, 0),
-			Sunk:           sn.Sunk,
-			SlowStarts:     int32(max(sn.SlowStarts, 0)), //nolint:gosec // bounded to small streak counter
-			DrainActive:    sn.DrainActive,
-			TTFTMS:         sn.TTFTMS,
-			TPS:            sn.TPS,
+			Inflight:        int32(max(sn.Inflight, 0)), //nolint:gosec // bounded by active requests
+			Queued:          int32(max(sn.Queued, 0)),   //nolint:gosec // bounded by QueueLimit
+			MaxConcurrency:  int32(max(conc, 0)),        //nolint:gosec // bounded by route.MaxLimit
+			RecentRPM:       recentRPM,
+			MaxRPM:          int32(max(rpm, 0)), //nolint:gosec // bounded by route.MaxRPMLimit
+			DecayedTokens:   max(sn.DecayedTokens, 0),
+			Sunk:            sn.Sunk,
+			SlowStarts:      int32(max(sn.SlowStarts, 0)), //nolint:gosec // bounded to small streak counter
+			DrainActive:     sn.DrainActive,
+			TTFTMS:          sn.TTFTMS,
+			TPS:             sn.TPS,
+			PartialCooldown: sn.PartialCooldown,
 		}
 		if sn.Cooldown != nil {
 			item.Cooldown = &RouteHealthCooldown{
@@ -194,8 +210,9 @@ func (p *CredentialProxy) serveRouteHealth(w http.ResponseWriter, r *http.Reques
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(RouteHealthResponse{
-		Candidates: out,
-		CheckedAt:  p.now().UTC(),
+		Candidates:     out,
+		DrainActiveKey: state.DrainActiveKey(req.RevisionID),
+		CheckedAt:      p.now().UTC(),
 	})
 }
 
@@ -215,7 +232,7 @@ func (p *CredentialProxy) serveRouteResetCooldown(w http.ResponseWriter, r *http
 		return
 	}
 	var req RouteResetCooldownRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil ||
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRouteHealthBodyBytes)).Decode(&req); err != nil ||
 		req.TenantID == "" || req.RevisionID == "" || len(req.Targets) > maxRouteHealthCandidates ||
 		(len(req.Targets) == 0 && !req.ResetDrain) {
 		http.Error(w, "invalid route cooldown reset request", http.StatusBadRequest)
@@ -251,7 +268,10 @@ func (p *CredentialProxy) serveRouteResetCooldown(w http.ResponseWriter, r *http
 		p.Logger.InfoContext(r.Context(), "model gateway route cooldown reset",
 			"tenant_id", req.TenantID,
 			"revision_id", req.RevisionID,
+			"actor_user_id", req.ActorUserID,
+			"correlation_id", req.CorrelationID,
 			"targets", len(targets),
+			"reset_drain", req.ResetDrain,
 			"cleared_cooldowns", res.ClearedCooldowns,
 			"cleared_sunk", res.ClearedSunk,
 			"cleared_slow_starts", res.ClearedSlowStarts,

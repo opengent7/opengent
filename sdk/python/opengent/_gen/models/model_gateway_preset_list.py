@@ -28,7 +28,8 @@ T = TypeVar("T", bound="ModelGatewayPresetList")
 
 @_attrs_define
 class ModelGatewayPresetList:
-    """ 
+    """ 内置模型供应商与聚合中转站预设模板列表（D-125）。
+
         Attributes:
             items (list['ModelGatewayPreset']):
      """

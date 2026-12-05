@@ -210,4 +210,95 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     expect(call?.body.upstream_provider).toBeUndefined();
     expect(call?.body.anthropic_base_url).toBe("https://relay.example.com");
   });
+
+  it("clears draft API keys when switching presets, switching plans, or changing destination origin (P1-1)", async () => {
+    const user = userEvent.setup();
+    const { create } = setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /Anthropic/ }));
+    const keyInput = screen.getByLabelText("API Key 1");
+    await user.type(keyInput, "sk-ant-SECRET-MUST-NOT-LEAK");
+    expect(keyInput).toHaveValue("sk-ant-SECRET-MUST-NOT-LEAK");
+
+    // Switch to OpenRouter -> draft API key MUST be cleared immediately before probe/save
+    await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
+    expect(screen.getByLabelText("API Key 1")).toHaveValue("");
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    const createBody = create.mock.calls[0]?.[0]?.body;
+    expect(createBody?.chat_base_url).toBe("https://openrouter.ai/api/v1");
+    expect(createBody?.accounts ?? []).toEqual([]);
+  });
+
+  it("ignores stale in-flight fetchUpstreamModels responses after switching presets (P2-5)", async () => {
+    const user = userEvent.setup();
+    let resolveAnthropicFetch!: (val: {
+      items: { id: string; display_name?: string }[];
+      truncated: boolean;
+      checked_at: string;
+    }) => void;
+    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveAnthropicFetch = resolve;
+        }),
+    );
+    setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /Anthropic/ }));
+    await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+
+    // Switch to OpenRouter before Anthropic fetch resolves
+    await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
+
+    // Late response from Anthropic must be dropped
+    resolveAnthropicFetch({
+      items: [{ id: "claude-stale-from-anthropic" }],
+      truncated: false,
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText("claude-stale-from-anthropic")).not.toBeInTheDocument();
+    });
+  });
+
+  it("disables Fetch Models and passes fetch_models=false + recommended model on detect when preset sets fetch_models=false (P2-6)", async () => {
+    const user = userEvent.setup();
+    const detectSpy = vi.spyOn(api.modelGateway, "detectProtocols").mockResolvedValue({
+      results: [
+        {
+          protocol: "chat",
+          base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+          ok: true,
+          latency_ms: 120,
+          model: "ark-code-latest",
+        },
+      ],
+      checked_at: "2026-12-05T10:00:00Z",
+    });
+    setup();
+
+    const picker = await screen.findByTestId("provider-preset-picker");
+    await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
+
+    // Coding Plan has fetch_models=false -> Fetch Models button is disabled and hint is shown
+    expect(screen.getByRole("button", { name: "获取模型列表" })).toBeDisabled();
+    expect(screen.getByText(/已关闭上游 \/models 拉取/)).toBeInTheDocument();
+
+    // Detect protocols with empty probeModel passes fetch_models=false and falls back to recommended model
+    await user.type(screen.getByLabelText("API Key 1"), "sk-volc-probe-key");
+    await user.click(screen.getByRole("button", { name: "检测协议" }));
+
+    await waitFor(() => expect(detectSpy).toHaveBeenCalledTimes(1));
+    expect(detectSpy).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        fetch_models: false,
+        model: "ark-code-latest",
+      }),
+    });
+  });
 });

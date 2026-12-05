@@ -4921,6 +4921,7 @@ func (e ModelRouteAccountHealthAccountStatus) Valid() bool {
 const (
 	ModelRouteAccountHealthStatusBusy     ModelRouteAccountHealthStatus = "busy"
 	ModelRouteAccountHealthStatusCooling  ModelRouteAccountHealthStatus = "cooling"
+	ModelRouteAccountHealthStatusDegraded ModelRouteAccountHealthStatus = "degraded"
 	ModelRouteAccountHealthStatusDisabled ModelRouteAccountHealthStatus = "disabled"
 	ModelRouteAccountHealthStatusHealthy  ModelRouteAccountHealthStatus = "healthy"
 	ModelRouteAccountHealthStatusUnknown  ModelRouteAccountHealthStatus = "unknown"
@@ -4932,6 +4933,8 @@ func (e ModelRouteAccountHealthStatus) Valid() bool {
 	case ModelRouteAccountHealthStatusBusy:
 		return true
 	case ModelRouteAccountHealthStatusCooling:
+		return true
+	case ModelRouteAccountHealthStatusDegraded:
 		return true
 	case ModelRouteAccountHealthStatusDisabled:
 		return true
@@ -6210,6 +6213,27 @@ func (e RelaySettingsPlatformEntryChooser) Valid() bool {
 	case RelaySettingsPlatformEntryChooserSuperAdminOnly:
 		return true
 	case RelaySettingsPlatformEntryChooserTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ResetModelRouteGroupCooldownRequestProtocol.
+const (
+	ResetModelRouteGroupCooldownRequestProtocolAnthropic ResetModelRouteGroupCooldownRequestProtocol = "anthropic"
+	ResetModelRouteGroupCooldownRequestProtocolChat      ResetModelRouteGroupCooldownRequestProtocol = "chat"
+	ResetModelRouteGroupCooldownRequestProtocolResponses ResetModelRouteGroupCooldownRequestProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ResetModelRouteGroupCooldownRequestProtocol enum.
+func (e ResetModelRouteGroupCooldownRequestProtocol) Valid() bool {
+	switch e {
+	case ResetModelRouteGroupCooldownRequestProtocolAnthropic:
+		return true
+	case ResetModelRouteGroupCooldownRequestProtocolChat:
+		return true
+	case ResetModelRouteGroupCooldownRequestProtocolResponses:
 		return true
 	default:
 		return false
@@ -11220,6 +11244,9 @@ type DetectModelGatewayProtocolsRequest struct {
 	BaseUrl     *string `json:"base_url,omitempty"`
 	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
+	// FetchModels 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125）
+	FetchModels *bool `json:"fetch_models,omitempty"`
+
 	// Model 可选：用于探测的模型 ID；留空时优先从 `models` 或上游模型列表中挑选
 	Model *string `json:"model,omitempty"`
 
@@ -13530,7 +13557,7 @@ type ModelGatewayPresetRegionLabel string
 // ModelGatewayPresetUpstreamProvider defines model for ModelGatewayPreset.UpstreamProvider.
 type ModelGatewayPresetUpstreamProvider string
 
-// ModelGatewayPresetList defines model for ModelGatewayPresetList.
+// ModelGatewayPresetList 内置模型供应商与聚合中转站预设模板列表（D-125）。
 type ModelGatewayPresetList struct {
 	Items []ModelGatewayPreset `json:"items"`
 }
@@ -14302,9 +14329,11 @@ type ModelRouteAccountHealth struct {
 	MaxConcurrency int32 `json:"max_concurrency"`
 
 	// MaxRpm 生效中的每分钟请求数上限（账户覆盖优先于网关默认值；0 表示不限）
-	MaxRpm    int32 `json:"max_rpm"`
-	Queued    int32 `json:"queued"`
-	RecentRpm int32 `json:"recent_rpm"`
+	MaxRpm int32 `json:"max_rpm"`
+	Queued int32 `json:"queued"`
+
+	// RecentRpm 近 60 秒内已发往上游的请求数（仅在 `max_rpm > 0` 启用限速计量时返回，不含已预约尚未发出的未来占位；不限速时省略）
+	RecentRpm *int32 `json:"recent_rpm,omitempty"`
 
 	// SlowStarts 连续首内容慢启动次数（达到 2 次触发模型级冷却并清零）
 	SlowStarts int32                         `json:"slow_starts"`
@@ -15636,18 +15665,30 @@ type RenderCustomImageSpecResult struct {
 	Violations    []CustomImageSpecViolation `json:"violations"`
 }
 
-// ResetModelRouteGroupCooldownRequest 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。
+// ResetModelRouteGroupCooldownRequest 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
 type ResetModelRouteGroupCooldownRequest struct {
-	// AccountId 指定账户时必须同时传入 `provider_id`
+	// AccountId 指定账户时必须同时传入 `provider_id` 或 `member_id`
 	AccountId    *string `json:"account_id,omitempty"`
 	BackendModel *string `json:"backend_model,omitempty"`
-	ProviderId   *string `json:"provider_id,omitempty"`
+
+	// DrainOnly 为 true 时仅重置该发布版本的 `drain` 游标，不清除任何冷却、沉底或慢启动状态；不得与成员/账户筛选条件同时传入
+	DrainOnly *bool `json:"drain_only,omitempty"`
+
+	// MemberId 可选：发布快照中的稳定成员 ID，精确限定单个路由成员
+	MemberId *string `json:"member_id,omitempty"`
+
+	// Protocol 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
+	Protocol   *ResetModelRouteGroupCooldownRequestProtocol `json:"protocol,omitempty"`
+	ProviderId *string                                      `json:"provider_id,omitempty"`
 
 	// ResetDrain 为 true 时同时重置该发布版本的 `drain` 游标
 	ResetDrain *bool `json:"reset_drain,omitempty"`
 }
 
-// ResetModelRouteGroupCooldownResponse defines model for ResetModelRouteGroupCooldownResponse.
+// ResetModelRouteGroupCooldownRequestProtocol 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
+type ResetModelRouteGroupCooldownRequestProtocol string
+
+// ResetModelRouteGroupCooldownResponse 重置路由组冷却或 Drain 游标的结果统计（D-125）。
 type ResetModelRouteGroupCooldownResponse struct {
 	ClearedCooldowns  int32     `json:"cleared_cooldowns"`
 	ClearedSlowStarts int32     `json:"cleared_slow_starts"`

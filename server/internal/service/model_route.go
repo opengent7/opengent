@@ -174,6 +174,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			ctxTokens = int64(entry.ContextTokens.Int32)
 		}
 		member := route.Member{
+			SnapshotIndex: i, HasSnapshotIndex: true,
 			ProviderID: m.ProviderID, PluginKey: p.PluginKey, Conversion: p.Conversion, Protocol: wire.Protocol(m.Protocol), BackendModel: m.BackendModel,
 			Priority: m.Priority, Weight: m.Weight, Accounts: byProvider[m.ProviderID],
 			EffortRoundDown: domain.EffectiveEffortRounding(settings.EffortRounding, p.EffortRounding) == domain.EffortRoundDown,

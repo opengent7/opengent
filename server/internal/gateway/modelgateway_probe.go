@@ -130,19 +130,20 @@ type ModelDiscoveryResult struct {
 
 // ProtocolDetectRequest 是控制面向 Gateway 发起瞬态或已保存供应商协议探测的内部请求体（D-124）。
 type ProtocolDetectRequest struct {
-	TenantID         string   `json:"tenant_id"`
-	ProviderID       string   `json:"provider_id,omitempty"`
-	BaseURL          string   `json:"base_url,omitempty"`
-	BaseAPI          string   `json:"base_api,omitempty"`
-	ChatBaseURL      string   `json:"chat_base_url,omitempty"`
-	ResponsesBaseURL string   `json:"responses_base_url,omitempty"`
-	AnthropicBaseURL string   `json:"anthropic_base_url,omitempty"`
-	ModelsURL        string   `json:"models_url,omitempty"`
-	APIKey           string   `json:"api_key,omitempty"`
-	AuthHeader       string   `json:"auth_header,omitempty"`
-	Model            string   `json:"model,omitempty"`
-	Models           []string `json:"models,omitempty"`
-	PerModel         bool     `json:"per_model,omitempty"`
+	TenantID            string   `json:"tenant_id"`
+	ProviderID          string   `json:"provider_id,omitempty"`
+	BaseURL             string   `json:"base_url,omitempty"`
+	BaseAPI             string   `json:"base_api,omitempty"`
+	ChatBaseURL         string   `json:"chat_base_url,omitempty"`
+	ResponsesBaseURL    string   `json:"responses_base_url,omitempty"`
+	AnthropicBaseURL    string   `json:"anthropic_base_url,omitempty"`
+	ModelsURL           string   `json:"models_url,omitempty"`
+	APIKey              string   `json:"api_key,omitempty"`
+	AuthHeader          string   `json:"auth_header,omitempty"`
+	Model               string   `json:"model,omitempty"`
+	Models              []string `json:"models,omitempty"`
+	PerModel            bool     `json:"per_model,omitempty"`
+	FetchModelsDisabled bool     `json:"fetch_models_disabled,omitempty"`
 }
 
 // ProtocolProbeItem 是单个协议端点的脱敏探测结果（LatencyMS 仅在 OK 为 true 时返回；不含上游错误正文）。
@@ -932,7 +933,7 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			parsedModelsURL = u
 		}
 	}
-	allowAutoList := saved == nil || !saved.FetchModelsDisabled
+	allowAutoList := !req.FetchModelsDisabled && (saved == nil || !saved.FetchModelsDisabled)
 	if probeModel == "" && allowAutoList {
 		preferred := wire.Protocol(req.BaseAPI)
 		if preferred == "" && saved != nil && saved.BaseAPI != "" {

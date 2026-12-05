@@ -13746,6 +13746,7 @@ export interface components {
       regions?: components["schemas"]["ModelGatewayPresetRegion"][];
       recommended_models?: string[];
     };
+    /** @description 内置模型供应商与聚合中转站预设模板列表（D-125）。 */
     ModelGatewayPresetList: {
       items: components["schemas"]["ModelGatewayPreset"][];
     };
@@ -13771,6 +13772,8 @@ export interface components {
       models?: string[];
       /** @description 为 true 时按 `models` 逐模型输出各协议的兼容性矩阵 */
       per_model?: boolean;
+      /** @description 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125） */
+      fetch_models?: boolean;
     };
     ProtocolProbeResult: {
       /** @enum {string} */
@@ -14241,7 +14244,7 @@ export interface components {
         | "no_credential"
         | "connection";
       /** @enum {string} */
-      status: "healthy" | "cooling" | "busy" | "disabled" | "unknown";
+      status: "healthy" | "degraded" | "cooling" | "busy" | "disabled" | "unknown";
       /** Format: int32 */
       inflight: number;
       /** Format: int32 */
@@ -14251,8 +14254,11 @@ export interface components {
        * @description 生效中的并发上限（账户覆盖优先于网关默认值；0 表示不限）
        */
       max_concurrency: number;
-      /** Format: int32 */
-      recent_rpm: number;
+      /**
+       * Format: int32
+       * @description 近 60 秒内已发往上游的请求数（仅在 `max_rpm > 0` 启用限速计量时返回，不含已预约尚未发出的未来占位；不限速时省略）
+       */
+      recent_rpm?: number;
       /**
        * Format: int32
        * @description 生效中的每分钟请求数上限（账户覆盖优先于网关默认值；0 表示不限）
@@ -14337,15 +14343,25 @@ export interface components {
       checked_at: string;
       members: components["schemas"]["ModelRouteMemberHealth"][];
     };
-    /** @description 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。 */
+    /** @description 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。 */
     ResetModelRouteGroupCooldownRequest: {
+      /** @description 可选：发布快照中的稳定成员 ID，精确限定单个路由成员 */
+      member_id?: string;
       provider_id?: string;
-      /** @description 指定账户时必须同时传入 `provider_id` */
+      /** @description 指定账户时必须同时传入 `provider_id` 或 `member_id` */
       account_id?: string;
       backend_model?: string;
+      /**
+       * @description 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
+       * @enum {string}
+       */
+      protocol?: "chat" | "responses" | "anthropic";
       /** @description 为 true 时同时重置该发布版本的 `drain` 游标 */
       reset_drain?: boolean;
+      /** @description 为 true 时仅重置该发布版本的 `drain` 游标，不清除任何冷却、沉底或慢启动状态；不得与成员/账户筛选条件同时传入 */
+      drain_only?: boolean;
     };
+    /** @description 重置路由组冷却或 Drain 游标的结果统计（D-125）。 */
     ResetModelRouteGroupCooldownResponse: {
       route_group_id: string;
       revision_id: string;

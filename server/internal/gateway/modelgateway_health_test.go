@@ -6,8 +6,11 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,7 +44,9 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 	}
 
 	reg := route.NewRegistry(route.Options{})
+	var logBuf bytes.Buffer
 	proxy := &CredentialProxy{
+		Logger: slog.New(slog.NewJSONHandler(&logBuf, nil)),
 		ModelGateway: &ModelGateway{
 			Registry:      reg,
 			AccountLimits: route.Limits{MaxConcurrency: 8, MaxRPM: 120},
@@ -91,7 +96,7 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		RevisionID: "mrr_idle",
 		Strategy:   route.StrategyOrder,
 		Candidates: []RouteHealthCandidateQuery{
-			{UsableIndex: 0, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic", MaxConcurrency: &overrideConc},
+			{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic", MaxConcurrency: &overrideConc},
 		},
 	})
 	if rec.Code != http.StatusOK {
@@ -104,8 +109,23 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &idleResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(idleResp.Candidates) != 1 || idleResp.Candidates[0].MaxConcurrency != 4 || idleResp.Candidates[0].MaxRPM != 120 {
-		t.Fatalf("effective limits mismatch: %+v", idleResp.Candidates)
+	if len(idleResp.Candidates) != 1 || idleResp.Candidates[0].MaxConcurrency != 4 || idleResp.Candidates[0].MaxRPM != 120 || idleResp.Candidates[0].RecentRPM == nil {
+		t.Fatalf("effective limits/recent_rpm mismatch: %+v", idleResp.Candidates)
+	}
+	// P2-14: MaxRPM == 0 must omit recent_rpm (nil).
+	zeroRPM := int32(0)
+	unlimRec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{
+		TenantID:   "tnt_idle",
+		RevisionID: "mrr_idle",
+		Strategy:   route.StrategyOrder,
+		Candidates: []RouteHealthCandidateQuery{
+			{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic", MaxRPM: &zeroRPM},
+		},
+	})
+	var unlimResp RouteHealthResponse
+	_ = json.Unmarshal(unlimRec.Body.Bytes(), &unlimResp)
+	if len(unlimResp.Candidates) != 1 || unlimResp.Candidates[0].RecentRPM != nil || unlimResp.Candidates[0].MaxRPM != 0 {
+		t.Fatalf("unlimited max_rpm=0 must omit recent_rpm, got %+v", unlimResp.Candidates)
 	}
 
 	// 5. Populate live cooldown & speed in tnt_1, ensure tnt_2 stays isolated, then reset via RouteResetCooldownPath.
@@ -120,7 +140,7 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		RevisionID: "mrr_1",
 		Strategy:   route.StrategyFastest,
 		Candidates: []RouteHealthCandidateQuery{
-			{UsableIndex: 0, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
+			{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
 		},
 	})
 	if otherRec.Code != http.StatusOK {
@@ -138,7 +158,7 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		RevisionID: "mrr_1",
 		Strategy:   route.StrategyFastest,
 		Candidates: []RouteHealthCandidateQuery{
-			{UsableIndex: 0, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
+			{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
 		},
 	})
 	var resp1 RouteHealthResponse
@@ -164,8 +184,10 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 
 	client := NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 	resetResp, err := client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
-		TenantID:   "tnt_1",
-		RevisionID: "mrr_1",
+		TenantID:      "tnt_1",
+		RevisionID:    "mrr_1",
+		ActorUserID:   "usr_admin_1",
+		CorrelationID: "aud_corr_1",
 		Targets: []RouteResetCooldownTarget{
 			{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
 		},
@@ -176,13 +198,47 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 	if resetResp.ClearedCooldowns != 1 || resetResp.ClearedSunk != 1 {
 		t.Fatalf("reset response = %+v, want cleared_cooldowns=1 cleared_sunk=1", resetResp)
 	}
+	if !strings.Contains(logBuf.String(), `"actor_user_id":"usr_admin_1"`) || !strings.Contains(logBuf.String(), `"correlation_id":"aud_corr_1"`) {
+		t.Fatalf("gateway reset log must record actor_user_id and correlation_id, got: %s", logBuf.String())
+	}
+
+	// P2-8: 20 members x 100 accounts = 2,000 candidates (~350 KB JSON) must succeed cleanly over mTLS.
+	largeCands := make([]RouteHealthCandidateQuery, 0, maxRouteHealthCandidates)
+	largeTargets := make([]RouteResetCooldownTarget, 0, maxRouteHealthCandidates)
+	for m := range 20 {
+		for a := range 100 {
+			pid := fmt.Sprintf("mgw_01JXYZPROVIDER000000%02d", m)
+			aid := fmt.Sprintf("mga_01JXYZACCOUNT0000000%03d", a)
+			mod := fmt.Sprintf("claude-sonnet-4-5-model-%02d", m)
+			largeCands = append(largeCands, RouteHealthCandidateQuery{
+				SnapshotIndex: m, Usable: true, ProviderID: pid, AccountID: aid, BackendModel: mod, Protocol: "anthropic",
+			})
+			largeTargets = append(largeTargets, RouteResetCooldownTarget{
+				ProviderID: pid, AccountID: aid, BackendModel: mod, Protocol: "anthropic",
+			})
+		}
+	}
+	largeHealth, err := client.RouteGroupHealth(context.Background(), RouteHealthRequest{
+		TenantID: "tnt_1", RevisionID: "mrr_large", Strategy: route.StrategyOrder, Candidates: largeCands,
+	})
+	if err != nil {
+		t.Fatalf("2000-candidate RouteGroupHealth failed: %v", err)
+	}
+	if len(largeHealth.Candidates) != maxRouteHealthCandidates {
+		t.Fatalf("2000-candidate RouteGroupHealth len = %d, want %d", len(largeHealth.Candidates), maxRouteHealthCandidates)
+	}
+	if _, err := client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
+		TenantID: "tnt_1", RevisionID: "mrr_large", ActorUserID: "usr_admin_1", CorrelationID: "aud_corr_2", Targets: largeTargets,
+	}); err != nil {
+		t.Fatalf("2000-candidate ResetRouteGroupCooldown failed: %v", err)
+	}
 
 	afterResp, err := client.RouteGroupHealth(context.Background(), RouteHealthRequest{
 		TenantID:   "tnt_1",
 		RevisionID: "mrr_1",
 		Strategy:   route.StrategyFastest,
 		Candidates: []RouteHealthCandidateQuery{
-			{UsableIndex: 0, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
+			{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"},
 		},
 	})
 	if err != nil {

@@ -93,11 +93,14 @@ type Limits struct {
 
 // Candidate 是一个候选：路由组的一个成员与该成员连接下的一个账户。不含地址与凭据（由 Host 在尝试时解析）。
 type Candidate struct {
-	// Member 是成员在发布版本中的序号（按 priority 排列）。
-	Member     int
-	ProviderID string
-	AccountID  string
-	PluginKey  string
+	// Member 是成员在路由组当前展开切片中的位置（用于定位 Prices / MemberIndexes）；
+	// SnapshotIndex 是成员在发布版本 members_snapshot 中的稳定序号（HasSnapshotIndex 为 true 时作为 drain / 加权 / 粘连的稳定身份）。
+	Member           int
+	SnapshotIndex    int
+	HasSnapshotIndex bool
+	ProviderID       string
+	AccountID        string
+	PluginKey        string
 	// Conversion is the connection's configured conversion location.
 	Conversion string
 	// Protocol 是成员登记的上游协议；与客户端协议不同时由插件做协议转换。Conversion 为 backend 时 Host 可改用客户端协议
@@ -132,8 +135,16 @@ type Candidate struct {
 // Who 是候选的账户：冷却、沉底、并发与每分钟请求数都按账户计（同一账户被多个成员引用时共用）。
 func (c Candidate) Who() string { return c.ProviderID + "/" + c.AccountID }
 
-// key 是候选在路由组内的身份（成员 + 账户），加权轮转按它计数。
-func (c Candidate) key() string { return strconv.Itoa(c.Member) + "|" + c.Who() }
+// stableMemberIndex 返回候选在发布快照中的稳定成员序号；未显式设置时回退到展开切片下标 Member。
+func (c Candidate) stableMemberIndex() int {
+	if c.HasSnapshotIndex {
+		return c.SnapshotIndex
+	}
+	return c.Member
+}
+
+// key 是候选在路由组内的身份（发布成员序号 + 账户），加权轮转、会话粘连与 drain 游标按它计数。
+func (c Candidate) key() string { return strconv.Itoa(c.stableMemberIndex()) + "|" + c.Who() }
 
 // Options 配置 Registry 创建的每个租户 State。
 type Options struct {

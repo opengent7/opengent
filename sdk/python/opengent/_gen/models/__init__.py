@@ -817,6 +817,9 @@ from .render_custom_image_spec_result import RenderCustomImageSpecResult
 from .reset_model_route_group_cooldown_request import (
     ResetModelRouteGroupCooldownRequest,
 )
+from .reset_model_route_group_cooldown_request_protocol import (
+    ResetModelRouteGroupCooldownRequestProtocol,
+)
 from .reset_model_route_group_cooldown_response import (
     ResetModelRouteGroupCooldownResponse,
 )
@@ -1818,6 +1821,7 @@ __all__ = (
     "RenderCustomImageSpecRequest",
     "RenderCustomImageSpecResult",
     "ResetModelRouteGroupCooldownRequest",
+    "ResetModelRouteGroupCooldownRequestProtocol",
     "ResetModelRouteGroupCooldownResponse",
     "RestoreInstanceRequest",
     "RoleMapping",

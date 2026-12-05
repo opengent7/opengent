@@ -23,7 +23,8 @@ T = TypeVar("T", bound="ResetModelRouteGroupCooldownResponse")
 
 @_attrs_define
 class ResetModelRouteGroupCooldownResponse:
-    """ 
+    """ 重置路由组冷却或 Drain 游标的结果统计（D-125）。
+
         Attributes:
             route_group_id (str):
             revision_id (str):

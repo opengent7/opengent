@@ -87,13 +87,30 @@ var (
 		"deepseek-v4-pro",
 		"minimax-m3.1-flash",
 	}
-	qianfanPlanModels = []string{
+	qianfanPersonalPlanModels = []string{
 		"qianfan-code-latest",
 		"deepseek-v4.1-flash",
 		"deepseek-v4-pro",
-		"deepseek-v4-flash",
+		"deepseek-v4-pro-0813",
+		"deepseek-v4-flash-0731",
 		"glm-5.3",
+		"glm-5.3-flash",
 		"glm-5.2",
+		"glm-5.1",
+	}
+	qianfanEnterprisePlanModels = []string{
+		"qianfan-code-latest",
+		"deepseek-v4.1-flash",
+		"deepseek-v4-pro",
+		"deepseek-v4-pro-0813",
+		"deepseek-v4-flash",
+		"deepseek-v4-flash-0731",
+		"deepseek-v3.2",
+		"glm-5.3",
+		"glm-5.3-flash",
+		"glm-5.2",
+		"glm-5.1",
+		"glm-5",
 	}
 )
 
@@ -477,7 +494,7 @@ var builtinGatewayPresets = []GatewayPreset{
 		WebsiteURL:        "https://cloud.baidu.com/doc/qianfan/s/Dmrabu8b6",
 		KeysURL:           "https://console.bce.baidu.com/qianfan/resource/token-plan",
 		RegionLabel:       PresetRegionLabelPlan,
-		RecommendedModels: qianfanPlanModels,
+		RecommendedModels: qianfanPersonalPlanModels,
 		Regions: []GatewayPresetRegion{
 			{
 				ID:                "personal",
@@ -486,7 +503,7 @@ var builtinGatewayPresets = []GatewayPreset{
 				ResponsesBaseURL:  "https://qianfan.baidubce.com/v2/tokenplan/personal",
 				AnthropicBaseURL:  "https://qianfan.baidubce.com/anthropic/tokenplan/personal",
 				FetchModels:       false,
-				RecommendedModels: qianfanPlanModels,
+				RecommendedModels: qianfanPersonalPlanModels,
 			},
 			{
 				ID:                "team",
@@ -495,7 +512,7 @@ var builtinGatewayPresets = []GatewayPreset{
 				ResponsesBaseURL:  "https://qianfan.baidubce.com/v2/tokenplan/team",
 				AnthropicBaseURL:  "https://qianfan.baidubce.com/anthropic/tokenplan/team",
 				FetchModels:       false,
-				RecommendedModels: qianfanPlanModels,
+				RecommendedModels: qianfanEnterprisePlanModels,
 			},
 			{
 				ID:               "api",

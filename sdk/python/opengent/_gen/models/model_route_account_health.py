@@ -43,11 +43,11 @@ class ModelRouteAccountHealth:
             inflight (int):
             queued (int):
             max_concurrency (int): 生效中的并发上限（账户覆盖优先于网关默认值；0 表示不限）
-            recent_rpm (int):
             max_rpm (int): 生效中的每分钟请求数上限（账户覆盖优先于网关默认值；0 表示不限）
             decayed_tokens (int): `least_used` 使用的 1 小时半衰期衰减 Token 计数
             sunk (bool): 是否处于限流沉底状态
             slow_starts (int): 连续首内容慢启动次数（达到 2 次触发模型级冷却并清零）
+            recent_rpm (Union[Unset, int]): 近 60 秒内已发往上游的请求数（仅在 `max_rpm > 0` 启用限速计量时返回，不含已预约尚未发出的未来占位；不限速时省略）
             drain_active (Union[Unset, bool]): `drain` 策略下该账户是否为当前消耗位
             ttft_ms (Union[Unset, int]): 近期首内容耗时 EMA（毫秒，超过半衰期无样本时省略）
             tps (Union[Unset, float]): 近期输出速率 EMA（tokens/s，无样本时省略）
@@ -61,11 +61,11 @@ class ModelRouteAccountHealth:
     inflight: int
     queued: int
     max_concurrency: int
-    recent_rpm: int
     max_rpm: int
     decayed_tokens: int
     sunk: bool
     slow_starts: int
+    recent_rpm: Union[Unset, int] = UNSET
     drain_active: Union[Unset, bool] = UNSET
     ttft_ms: Union[Unset, int] = UNSET
     tps: Union[Unset, float] = UNSET
@@ -92,8 +92,6 @@ class ModelRouteAccountHealth:
 
         max_concurrency = self.max_concurrency
 
-        recent_rpm = self.recent_rpm
-
         max_rpm = self.max_rpm
 
         decayed_tokens = self.decayed_tokens
@@ -101,6 +99,8 @@ class ModelRouteAccountHealth:
         sunk = self.sunk
 
         slow_starts = self.slow_starts
+
+        recent_rpm = self.recent_rpm
 
         drain_active = self.drain_active
 
@@ -123,12 +123,13 @@ class ModelRouteAccountHealth:
             "inflight": inflight,
             "queued": queued,
             "max_concurrency": max_concurrency,
-            "recent_rpm": recent_rpm,
             "max_rpm": max_rpm,
             "decayed_tokens": decayed_tokens,
             "sunk": sunk,
             "slow_starts": slow_starts,
         })
+        if recent_rpm is not UNSET:
+            field_dict["recent_rpm"] = recent_rpm
         if drain_active is not UNSET:
             field_dict["drain_active"] = drain_active
         if ttft_ms is not UNSET:
@@ -166,8 +167,6 @@ class ModelRouteAccountHealth:
 
         max_concurrency = d.pop("max_concurrency")
 
-        recent_rpm = d.pop("recent_rpm")
-
         max_rpm = d.pop("max_rpm")
 
         decayed_tokens = d.pop("decayed_tokens")
@@ -175,6 +174,8 @@ class ModelRouteAccountHealth:
         sunk = d.pop("sunk")
 
         slow_starts = d.pop("slow_starts")
+
+        recent_rpm = d.pop("recent_rpm", UNSET)
 
         drain_active = d.pop("drain_active", UNSET)
 
@@ -200,11 +201,11 @@ class ModelRouteAccountHealth:
             inflight=inflight,
             queued=queued,
             max_concurrency=max_concurrency,
-            recent_rpm=recent_rpm,
             max_rpm=max_rpm,
             decayed_tokens=decayed_tokens,
             sunk=sunk,
             slow_starts=slow_starts,
+            recent_rpm=recent_rpm,
             drain_active=drain_active,
             ttft_ms=ttft_ms,
             tps=tps,

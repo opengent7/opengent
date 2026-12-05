@@ -1369,7 +1369,6 @@ export async function mockModelGateway(
                   inflight: 0,
                   queued: 0,
                   max_concurrency: 0,
-                  recent_rpm: 0,
                   max_rpm: 0,
                   decayed_tokens: 0,
                   sunk: false,
@@ -1471,19 +1470,28 @@ export async function mockModelGateway(
         });
       }
       const b = body();
+      const drainOnly = Boolean(b.drain_only);
+      const memberFilter = typeof b.member_id === "string" ? b.member_id : "";
       const acctFilter = typeof b.account_id === "string" ? b.account_id : "";
       const provFilter = typeof b.provider_id === "string" ? b.provider_id : "";
+      const modelFilter = typeof b.backend_model === "string" ? b.backend_model : "";
+      const protoFilter = typeof b.protocol === "string" ? b.protocol : "";
       let cleared = 0;
       let clearedSunk = 0;
-      for (const mem of rev.members) {
-        if (provFilter && mem.provider_id !== provFilter) continue;
-        for (const a of state.accounts[mem.provider_id] ?? []) {
-          if (acctFilter && a.id !== acctFilter) continue;
-          const cd = state.routeCooldowns[a.id];
-          if (cd) {
-            cleared += 1;
-            if (cd.sunk) clearedSunk += 1;
-            delete state.routeCooldowns[a.id];
+      if (!drainOnly) {
+        for (const mem of rev.members) {
+          if (memberFilter && mem.id !== memberFilter) continue;
+          if (provFilter && mem.provider_id !== provFilter) continue;
+          if (modelFilter && mem.backend_model !== modelFilter) continue;
+          if (protoFilter && mem.protocol !== protoFilter) continue;
+          for (const a of state.accounts[mem.provider_id] ?? []) {
+            if (acctFilter && a.id !== acctFilter) continue;
+            const cd = state.routeCooldowns[a.id];
+            if (cd) {
+              cleared += 1;
+              if (cd.sunk) clearedSunk += 1;
+              delete state.routeCooldowns[a.id];
+            }
           }
         }
       }
@@ -1493,7 +1501,7 @@ export async function mockModelGateway(
         cleared_cooldowns: cleared,
         cleared_sunk: clearedSunk,
         cleared_slow_starts: 0,
-        drain_reset: Boolean(b.reset_drain),
+        drain_reset: Boolean(b.reset_drain) || drainOnly,
         reset_at: new Date().toISOString(),
       });
     }

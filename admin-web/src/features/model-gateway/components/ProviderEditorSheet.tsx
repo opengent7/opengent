@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BoxIcon,
   CheckCircle2Icon,
@@ -22,6 +22,7 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { errorRequestId } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
@@ -161,6 +162,17 @@ function protoShortTag(p: Protocol): string {
  * and collapsible Advanced / More Endpoints sections.
  * When creating new, also provides a top switch to open the External Connector form.
  */
+function urlOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export function ProviderEditorSheet({
   tenant,
   initial,
@@ -345,12 +357,44 @@ function NativeProviderEditor({
         ? responsesBaseUrl
         : anthropicBaseUrl;
 
+  // Monotonic context epoch to drop stale async fetch/detect responses after preset or endpoint switches (D-125).
+  const contextEpochRef = useRef(0);
+  // Last destination origin in create mode so switching providers/endpoints clears unsaved API keys (D-125).
+  const lastDestinationOriginRef = useRef<string | null>(
+    urlOrigin(
+      initUrls.chat ||
+        initUrls.responses ||
+        initUrls.anthropic ||
+        duplicateFrom?.modelsUrl ||
+        initial?.models_url ||
+        "",
+    ),
+  );
+
+  const clearDraftKeysIfPresent = () => {
+    if (editing) return;
+    if (!draftAccounts.some((a) => a.apiKey.trim() !== "")) return;
+    setDraftAccounts((prev) => prev.map((a) => (a.apiKey ? { ...a, apiKey: "" } : a)));
+    toast.add({
+      type: "info",
+      title: t("modelGateway:providerPresets.keysCleared"),
+    });
+  };
+
   const setProtocolUrl = (proto: Protocol, val: string) => {
+    contextEpochRef.current += 1;
     setUrlsTouched(true);
     if (selectedPresetId) {
       setSelectedPresetId(null);
       setSelectedRegionId(null);
       setPresetUpstreamProvider(undefined);
+    }
+    const nextOrig = urlOrigin(val);
+    if (!editing && nextOrig) {
+      if (lastDestinationOriginRef.current && nextOrig !== lastDestinationOriginRef.current) {
+        clearDraftKeysIfPresent();
+      }
+      lastDestinationOriginRef.current = nextOrig;
     }
     if (proto === "chat") setChatBaseUrl(val);
     else if (proto === "responses") setResponsesBaseUrl(val);
@@ -374,6 +418,27 @@ function NativeProviderEditor({
     const recModels = region
       ? (region.recommended_models ?? [])
       : (preset.recommended_models ?? []);
+
+    const hadDestination = Boolean(
+      lastDestinationOriginRef.current ||
+      chatBaseUrl.trim() ||
+      responsesBaseUrl.trim() ||
+      anthropicBaseUrl.trim() ||
+      modelsUrl.trim(),
+    );
+    const destinationChanged =
+      switchingPreset ||
+      chat !== chatBaseUrl ||
+      responses !== responsesBaseUrl ||
+      anthropic !== anthropicBaseUrl ||
+      mUrl !== modelsUrl;
+    if (hadDestination && destinationChanged) {
+      clearDraftKeysIfPresent();
+    }
+    lastDestinationOriginRef.current = urlOrigin(chat || responses || anthropic || mUrl);
+    contextEpochRef.current += 1;
+    detectMutation.reset();
+    fetchModelsMutation.reset();
 
     const configuredProtos: Protocol[] = [];
     if (chat) configuredProtos.push("chat");
@@ -420,6 +485,7 @@ function NativeProviderEditor({
     setProbeResult(null);
     setProbeResultSig(null);
     setProbeError(null);
+    setFetchError(null);
     setDiscoveredModels([]);
     setPresetModels(
       recModels.map((id) => ({
@@ -431,6 +497,7 @@ function NativeProviderEditor({
   };
 
   const handleClearPreset = () => {
+    contextEpochRef.current += 1;
     setSelectedPresetId(null);
     setSelectedRegionId(null);
     setPresetUpstreamProvider(undefined);
@@ -578,10 +645,13 @@ function NativeProviderEditor({
 
   const sendProbeUrls = !editing || !isLegacyUpstreamOnly || urlsTouched;
 
-  // Protocol detect mutation
-  const detectMutation = useApiMutation({
-    mutationFn: ({ perModel }: { perModel: boolean; sig: string }) =>
-      api.modelGateway.detectProtocols({
+  // Protocol detect mutation (epoch-guarded so stale responses from a prior preset never overwrite current state)
+  const detectMutation = useMutation({
+    mutationFn: ({ perModel }: { perModel: boolean; sig: string; epoch: number }) => {
+      const fallbackProbeModel = !fetchModels
+        ? (selectedModels[0]?.id ?? presetModels[0]?.id)
+        : undefined;
+      return api.modelGateway.detectProtocols({
         body: {
           provider_id: initial?.id,
           base_url: sendProbeUrls ? activeBaseUrl.trim() || undefined : undefined,
@@ -592,22 +662,34 @@ function NativeProviderEditor({
           models_url: modelsUrl.trim() || undefined,
           api_key: !editing && firstDraftKey ? firstDraftKey : undefined,
           auth_header: authHeader || undefined,
-          model: probeModel.trim() || undefined,
+          model: probeModel.trim() || fallbackProbeModel || undefined,
           models: perModel ? selectedModels.slice(0, 12).map((m) => m.id) : undefined,
           per_model: perModel || undefined,
+          fetch_models: fetchModels,
         },
-      }),
-    error: (err) => gatewayErrorMessage(err, "providerTest"),
+      });
+    },
     onSuccess: (res, vars) => {
+      if (vars.epoch !== contextEpochRef.current) return;
       setProbeError(null);
       setProbeResult(res);
       setProbeResultSig(vars.sig);
     },
+    onError: (err, vars) => {
+      if (vars.epoch !== contextEpochRef.current) return;
+      setProbeError(err);
+      const id = errorRequestId(err);
+      toast.add({
+        type: "error",
+        title: gatewayErrorMessage(err, "providerTest"),
+        description: id ? `request_id: ${id}` : undefined,
+      });
+    },
   });
 
-  // Fetch upstream models mutation (pre-save or post-save)
-  const fetchModelsMutation = useApiMutation({
-    mutationFn: () =>
+  // Fetch upstream models mutation (pre-save or post-save; epoch-guarded against preset switches)
+  const fetchModelsMutation = useMutation({
+    mutationFn: (_vars: { epoch: number }) =>
       api.modelGateway.fetchUpstreamModels({
         body: {
           provider_id: initial?.id,
@@ -621,8 +703,8 @@ function NativeProviderEditor({
           auth_header: authHeader || undefined,
         },
       }),
-    error: (err) => gatewayErrorMessage(err, "upstreamModels"),
-    onSuccess: (res) => {
+    onSuccess: (res, vars) => {
+      if (vars.epoch !== contextEpochRef.current) return;
       setFetchError(null);
       if (res.error_class) {
         toast.add({
@@ -635,6 +717,16 @@ function NativeProviderEditor({
       if (res.items.length === 0) {
         toast.add({ type: "info", title: t("modelGateway:upstreamModels.empty") });
       }
+    },
+    onError: (err, vars) => {
+      if (vars.epoch !== contextEpochRef.current) return;
+      setFetchError(err);
+      const id = errorRequestId(err);
+      toast.add({
+        type: "error",
+        title: gatewayErrorMessage(err, "upstreamModels"),
+        description: id ? `request_id: ${id}` : undefined,
+      });
     },
   });
 
@@ -1355,10 +1447,11 @@ function NativeProviderEditor({
                     disabled={detectMutation.isPending}
                     onClick={() => {
                       setProbeError(null);
-                      detectMutation.mutate(
-                        { perModel: false, sig: probeConfigSig },
-                        { onError: setProbeError },
-                      );
+                      detectMutation.mutate({
+                        perModel: false,
+                        sig: probeConfigSig,
+                        epoch: contextEpochRef.current,
+                      });
                     }}
                   >
                     {detectMutation.isPending ? (
@@ -1383,10 +1476,11 @@ function NativeProviderEditor({
                     disabled={detectMutation.isPending || selectedModels.length === 0}
                     onClick={() => {
                       setProbeError(null);
-                      detectMutation.mutate(
-                        { perModel: true, sig: probeConfigSig },
-                        { onError: setProbeError },
-                      );
+                      detectMutation.mutate({
+                        perModel: true,
+                        sig: probeConfigSig,
+                        epoch: contextEpochRef.current,
+                      });
                     }}
                   >
                     {t("modelGateway:providerEditor.probeSelectedModels")}
@@ -2135,10 +2229,10 @@ function NativeProviderEditor({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={fetchModelsMutation.isPending}
+                    disabled={fetchModelsMutation.isPending || !fetchModels}
                     onClick={() => {
                       setFetchError(null);
-                      fetchModelsMutation.mutate(undefined, { onError: setFetchError });
+                      fetchModelsMutation.mutate({ epoch: contextEpochRef.current });
                     }}
                   >
                     {fetchModelsMutation.isPending ? (
@@ -2173,6 +2267,11 @@ function NativeProviderEditor({
                     />
                     <span>{t("modelGateway:providerEditor.fetchModelsToggle")}</span>
                   </label>
+                  {!fetchModels ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t("modelGateway:providerEditor.fetchModelsDisabledHint")}
+                    </p>
+                  ) : null}
                   <p className="text-xs text-muted-foreground">
                     {t("modelGateway:providerEditor.routeGroupOnlyHint")}
                   </p>
@@ -2345,10 +2444,21 @@ function NativeProviderEditor({
                           placeholder="https://.../v1/models"
                           value={modelsUrl}
                           onChange={(e) => {
+                            contextEpochRef.current += 1;
                             if (selectedPresetId) {
                               setSelectedPresetId(null);
                               setSelectedRegionId(null);
                               setPresetUpstreamProvider(undefined);
+                            }
+                            const nextOrig = urlOrigin(e.target.value);
+                            if (
+                              !editing &&
+                              nextOrig &&
+                              lastDestinationOriginRef.current &&
+                              nextOrig !== lastDestinationOriginRef.current
+                            ) {
+                              clearDraftKeysIfPresent();
+                              lastDestinationOriginRef.current = nextOrig;
                             }
                             setModelsUrl(e.target.value);
                           }}

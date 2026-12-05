@@ -25321,6 +25321,7 @@ components:
             type: string
     ModelGatewayPresetList:
       type: object
+      description: 内置模型供应商与聚合中转站预设模板列表（D-125）。
       required: [items]
       properties:
         items:
@@ -25375,6 +25376,9 @@ components:
         per_model:
           type: boolean
           description: 为 true 时按 `models` 逐模型输出各协议的兼容性矩阵
+        fetch_models:
+          type: boolean
+          description: 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125）
     ProtocolProbeResult:
       type: object
       required: [protocol, base_url, ok]
@@ -26142,7 +26146,6 @@ components:
         - inflight
         - queued
         - max_concurrency
-        - recent_rpm
         - max_rpm
         - decayed_tokens
         - sunk
@@ -26158,7 +26161,7 @@ components:
           enum: [active, disabled, pending_authorization, error, no_credential, connection]
         status:
           type: string
-          enum: [healthy, cooling, busy, disabled, unknown]
+          enum: [healthy, degraded, cooling, busy, disabled, unknown]
         inflight:
           type: integer
           format: int32
@@ -26176,6 +26179,7 @@ components:
           type: integer
           format: int32
           minimum: 0
+          description: 近 60 秒内已发往上游的请求数（仅在 `max_rpm > 0` 启用限速计量时返回，不含已预约尚未发出的未来占位；不限速时省略）
         max_rpm:
           type: integer
           format: int32
@@ -26322,23 +26326,35 @@ components:
             $ref: "#/components/schemas/ModelRouteMemberHealth"
     ResetModelRouteGroupCooldownRequest:
       type: object
-      description: 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。
+      description: 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
       properties:
+        member_id:
+          type: string
+          maxLength: 64
+          description: 可选：发布快照中的稳定成员 ID，精确限定单个路由成员
         provider_id:
           type: string
           maxLength: 64
         account_id:
           type: string
           maxLength: 64
-          description: 指定账户时必须同时传入 `provider_id`
+          description: 指定账户时必须同时传入 `provider_id` 或 `member_id`
         backend_model:
           type: string
           maxLength: 256
+        protocol:
+          type: string
+          enum: [chat, responses, anthropic]
+          description: 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
         reset_drain:
           type: boolean
           description: 为 true 时同时重置该发布版本的 `drain` 游标
+        drain_only:
+          type: boolean
+          description: 为 true 时仅重置该发布版本的 `drain` 游标，不清除任何冷却、沉底或慢启动状态；不得与成员/账户筛选条件同时传入
     ResetModelRouteGroupCooldownResponse:
       type: object
+      description: 重置路由组冷却或 Drain 游标的结果统计（D-125）。
       required:
         - route_group_id
         - revision_id

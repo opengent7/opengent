@@ -292,22 +292,66 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("acctB should be healthy with gateway defaults (12/60): %v", bView)
 	}
 
-	// 4. 重置冷却参数校验与越权防护。
+	// 4. 重置冷却参数校验与越权防护（含 P1-2 drain_only 与筛选冲突校验）。
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"account_id": acctA}, bearer(w.adminA), hA),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"drain_only": true, "provider_id": pMain}, bearer(w.adminA), hA),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"provider_id": pUnrelated, "account_id": acctUnrelated}, bearer(w.adminA), hA),
 		http.StatusNotFound, "NOT_FOUND")
 
-	// 5. 局部重置 acctA 冷却，验证清除计数、健康恢复与审计记录。
+	// 4b. P1-2: drain_only=true 仅重置游标，绝不能清除 acctA 正在生效的 429 冷却与沉底。
+	drainOnlyResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{
+		"reset_drain": true, "drain_only": true,
+	}, bearer(w.adminA), hA)
+	expect(t, drainOnlyResp, http.StatusOK, "")
+	if drainOnlyResp.body["cleared_cooldowns"] != float64(0) || drainOnlyResp.body["cleared_sunk"] != float64(0) {
+		t.Fatalf("drain_only must clear 0 cooldowns and 0 sunk, got: %s", drainOnlyResp.raw())
+	}
+	afterDrainOnly := c.do(http.MethodGet, "/model-route-groups/"+gid+"/health", nil, bearer(w.adminA), hA)
+	expect(t, afterDrainOnly, http.StatusOK, "")
+	for _, rawAcct := range afterDrainOnly.body["members"].([]any)[0].(map[string]any)["accounts"].([]any) {
+		am := rawAcct.(map[string]any)
+		if am["account_id"] == acctA && (am["status"] != "cooling" || am["sunk"] != true) {
+			t.Fatalf("drain_only unexpectedly cleared acctA cooldown/sunk: %v", am)
+		}
+	}
+
+	// 4c. P2-9: 停用处于冷却中的 acctA 后，健康面板必须保留其 Gateway 内存冷却与沉底状态（配置状态仍为 disabled），
+	// 且可通过 reset-cooldown 清理；再恢复启用。
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pMain+"/accounts/"+acctA, map[string]any{"status": "disabled"}, bearer(w.adminA), hA), http.StatusOK, "")
+	disabledHealth := c.do(http.MethodGet, "/model-route-groups/"+gid+"/health", nil, bearer(w.adminA), hA)
+	expect(t, disabledHealth, http.StatusOK, "")
+	var disabledA map[string]any
+	for _, rawAcct := range disabledHealth.body["members"].([]any)[0].(map[string]any)["accounts"].([]any) {
+		am := rawAcct.(map[string]any)
+		if am["account_id"] == acctA {
+			disabledA = am
+			break
+		}
+	}
+	if disabledA == nil || disabledA["status"] != "disabled" || disabledA["sunk"] != true || disabledA["cooldown"] == nil {
+		t.Fatalf("disabled cooling account must retain status=disabled AND live cooldown/sunk, got: %v", disabledA)
+	}
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pMain+"/accounts/"+acctA, map[string]any{"status": "active"}, bearer(w.adminA), hA), http.StatusOK, "")
+
+	// 5. 局部重置 acctA 冷却（附带 member_id + protocol），验证清除计数、健康恢复、派发前与终态双审计及 Gateway 日志操作者。
+	m0ID, _ := m0["member_id"].(string)
 	resetResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{
-		"provider_id": pMain, "account_id": acctA,
+		"member_id": m0ID, "provider_id": pMain, "account_id": acctA, "backend_model": "claude-health-5", "protocol": "anthropic",
 	}, bearer(w.adminA), hA)
 	expect(t, resetResp, http.StatusOK, "")
 	if resetResp.body["cleared_cooldowns"] != float64(1) || resetResp.body["cleared_sunk"] != float64(1) {
 		t.Fatalf("unexpected reset counts: %s", resetResp.raw())
 	}
-	if auditCount(t, "resetModelRouteGroupCooldown", gid, "success") != 1 {
-		t.Fatalf("resetModelRouteGroupCooldown must be audited")
+	if auditCount(t, "resetModelRouteGroupCooldownDispatch", gid, "success") != 2 {
+		t.Fatalf("expected 2 pre-dispatch audits (drain_only + acctA), got %d", auditCount(t, "resetModelRouteGroupCooldownDispatch", gid, "success"))
+	}
+	if auditCount(t, "resetModelRouteGroupCooldown", gid, "success") != 2 {
+		t.Fatalf("expected 2 terminal reset audits, got %d", auditCount(t, "resetModelRouteGroupCooldown", gid, "success"))
+	}
+	if !strings.Contains(gwLogs.String(), `"actor_user_id"`) || !strings.Contains(gwLogs.String(), `"correlation_id"`) {
+		t.Fatalf("gateway reset log missing actor_user_id or correlation_id: %s", gwLogs.String())
 	}
 
 	afterReset := c.do(http.MethodGet, "/model-route-groups/"+gid+"/health", nil, bearer(w.adminA), hA)
@@ -316,6 +360,51 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	if mAfter["status"] != "healthy" {
 		t.Fatalf("expected member healthy after reset, got %v", mAfter["status"])
 	}
+
+	// 5b. P2-15: 手动固定策略（manual）发布后，健康接口必须返回 strategy="manual" 而非编译后的 "order"。
+	manualCreate := c.do(http.MethodPost, "/model-route-groups", map[string]any{
+		"name": "Manual Health Group", "model_slug": "claude-manual-health", "strategy": "manual",
+		"allowed_project_ids": []string{w.p1},
+		"members":             []any{map[string]any{"provider_id": pMain, "backend_model": "claude-health-5", "protocol": "anthropic"}},
+		"publish":             true,
+	}, bearer(w.adminA), hA)
+	expect(t, manualCreate, http.StatusCreated, "")
+	manualGID := manualCreate.str("id")
+	manualHealth := c.do(http.MethodGet, "/model-route-groups/"+manualGID+"/health", nil, bearer(w.adminA), hA)
+	expect(t, manualHealth, http.StatusOK, "")
+	if manualHealth.body["strategy"] != "manual" {
+		t.Fatalf("manual route group health strategy = %v, want manual", manualHealth.body["strategy"])
+	}
+
+	// 5c. P1-3: 同一供应商、同一后端模型发布 Chat 与 Anthropic 两个成员时，按 member_id/protocol 重置只命中单个成员。
+	r = c.do(http.MethodPost, "/model-gateway/providers/"+pMain+"/models", map[string]any{
+		"backend_model": "dual-proto-model", "model_slug": "dual-proto-model", "protocols": []string{"chat", "anthropic"},
+	}, bearer(w.adminA), hA)
+	expect(t, r, http.StatusCreated, "")
+	dualCreate := c.do(http.MethodPost, "/model-route-groups", map[string]any{
+		"name": "Dual Proto Health Group", "model_slug": "dual-proto-health", "strategy": "order",
+		"allowed_project_ids": []string{w.p1},
+		"members": []any{
+			map[string]any{"provider_id": pMain, "backend_model": "dual-proto-model", "protocol": "chat"},
+			map[string]any{"provider_id": pMain, "backend_model": "dual-proto-model", "protocol": "anthropic"},
+		},
+		"publish": true,
+	}, bearer(w.adminA), hA)
+	expect(t, dualCreate, http.StatusCreated, "")
+	dualGID := dualCreate.str("id")
+	dualHealth := c.do(http.MethodGet, "/model-route-groups/"+dualGID+"/health", nil, bearer(w.adminA), hA)
+	expect(t, dualHealth, http.StatusOK, "")
+	dualMembers := dualHealth.body["members"].([]any)
+	if len(dualMembers) != 2 {
+		t.Fatalf("expected 2 dual-proto members, got %d", len(dualMembers))
+	}
+	chatMemberID := dualMembers[0].(map[string]any)["member_id"].(string)
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
+		"member_id": chatMemberID, "protocol": "anthropic",
+	}, bearer(w.adminA), hA), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
+		"member_id": chatMemberID, "protocol": "chat",
+	}, bearer(w.adminA), hA), http.StatusOK, "")
 
 	// 6. 停止 Gateway：健康读接口优雅降级为 gateway_reachable=false + status=unknown；重置接口返回 503 UNAVAILABLE。
 	stopGW()

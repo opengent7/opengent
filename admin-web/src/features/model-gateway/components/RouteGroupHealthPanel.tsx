@@ -97,6 +97,7 @@ function accountStatusBadgeClass(status: RouteAccountHealth["status"]): string {
   switch (status) {
     case "healthy":
       return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+    case "degraded":
     case "busy":
       return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300";
     case "cooling":
@@ -146,7 +147,12 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
         body,
       }),
     invalidate: [modelGatewayKeys.routeGroupHealth(tenant, group.id)],
-    success: (res) => {
+    success: (res, vars) => {
+      if (vars.drain_only) {
+        return res.drain_reset
+          ? t("modelGateway:routeHealth.resetDrainOnlyDone")
+          : t("modelGateway:routeHealth.resetDrainNoop");
+      }
       if (res.drain_reset) {
         return t("modelGateway:routeHealth.resetDoneWithDrain", {
           cooldowns: res.cleared_cooldowns,
@@ -179,8 +185,9 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   }
 
   const data = query.data;
-  const checkedAtMs = Date.parse(data.checked_at);
-  const effectiveNowMs = Number.isNaN(checkedAtMs) ? nowMs : Math.max(nowMs, checkedAtMs);
+  // Clock-skew-immune elapsed seconds since the browser received this sample (D-125).
+  const elapsedSec =
+    query.dataUpdatedAt > 0 ? Math.max(0, Math.floor((nowMs - query.dataUpdatedAt) / 1_000)) : 0;
   if (!data.published) {
     return (
       <Empty className="border">
@@ -270,7 +277,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
               variant="outline"
               size="sm"
               disabled={!data.gateway_reachable || resetMutation.isPending}
-              onClick={() => triggerReset({ reset_drain: true })}
+              onClick={() => triggerReset({ reset_drain: true, drain_only: true })}
             >
               <RotateCcwIcon data-icon="inline-start" />
               {t("modelGateway:routeHealth.resetDrain")}
@@ -314,7 +321,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
           const memberResettable = member.accounts.some(accountHasResettableState);
           return (
             <div
-              key={`${member.member_index}-${member.provider_id}-${member.backend_model}`}
+              key={`${member.member_index}-${member.provider_id}-${member.backend_model}-${member.protocol}`}
               className="overflow-hidden rounded-lg border bg-card"
               data-testid={`route-member-health-${member.member_index}`}
             >
@@ -371,8 +378,10 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                       disabled={resetMutation.isPending}
                       onClick={() =>
                         triggerReset({
+                          ...(member.member_id ? { member_id: member.member_id } : {}),
                           provider_id: member.provider_id,
                           backend_model: member.backend_model,
+                          protocol: member.protocol,
                         })
                       }
                     >
@@ -413,13 +422,15 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                         <AccountHealthRow
                           key={`${member.provider_id}-${ac.account_id || "connection"}`}
                           account={ac}
-                          nowMs={effectiveNowMs}
+                          elapsedSec={elapsedSec}
                           gatewayReachable={data.gateway_reachable}
                           resetPending={resetMutation.isPending}
                           onReset={() =>
                             triggerReset({
+                              ...(member.member_id ? { member_id: member.member_id } : {}),
                               provider_id: member.provider_id,
                               backend_model: member.backend_model,
+                              protocol: member.protocol,
                               ...(ac.account_id ? { account_id: ac.account_id } : {}),
                             })
                           }
@@ -443,18 +454,21 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
 
 type AccountHealthRowProps = {
   account: RouteAccountHealth;
-  nowMs: number;
+  elapsedSec: number;
   gatewayReachable: boolean;
   resetPending: boolean;
   onReset: () => void;
 };
 
-function CooldownSummary({ cooldown, nowMs }: { cooldown: RouteCooldown; nowMs: number }) {
+function CooldownSummary({
+  cooldown,
+  elapsedSec,
+}: {
+  cooldown: RouteCooldown;
+  elapsedSec: number;
+}) {
   const { t } = useTranslation("modelGateway");
-  const untilMs = Date.parse(cooldown.until);
-  const liveRemaining = Number.isNaN(untilMs)
-    ? cooldown.remaining_seconds
-    : Math.max(0, Math.ceil((untilMs - nowMs) / 1_000));
+  const liveRemaining = Math.max(0, cooldown.remaining_seconds - elapsedSec);
   const scopeText =
     cooldown.scope === "protocol"
       ? t("routeHealth.cooldownScope.protocol", { protocol: cooldown.protocol ?? "" })
@@ -484,7 +498,7 @@ function CooldownSummary({ cooldown, nowMs }: { cooldown: RouteCooldown; nowMs: 
 
 function AccountHealthRow({
   account: ac,
-  nowMs,
+  elapsedSec,
   gatewayReachable,
   resetPending,
   onReset,
@@ -517,7 +531,7 @@ function AccountHealthRow({
       <TableCell className="align-top">
         <div className="flex flex-col gap-1">
           {ac.cooldown ? (
-            <CooldownSummary cooldown={ac.cooldown} nowMs={nowMs} />
+            <CooldownSummary cooldown={ac.cooldown} elapsedSec={elapsedSec} />
           ) : !ac.sunk && ac.slow_starts === 0 ? (
             <span className="text-xs text-muted-foreground">{t("routeHealth.noCooldown")}</span>
           ) : null}
@@ -567,7 +581,7 @@ function AccountHealthRow({
             {ac.queued > 0 ? ` · ${t("routeHealth.loadQueued", { queued: ac.queued })}` : ""}
           </span>
           <span>
-            {ac.max_rpm > 0
+            {ac.max_rpm > 0 && ac.recent_rpm !== undefined
               ? t("routeHealth.loadRpm", { rpm: ac.recent_rpm, max: ac.max_rpm })
               : t("routeHealth.loadRpmUnlimited")}
             {ac.decayed_tokens > 0

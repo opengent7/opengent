@@ -53,9 +53,9 @@ func TestSnapshotAndResetCooldowns(t *testing.T) {
 	defer rel()
 
 	specs := []CandidateHealthSpec{
-		{UsableIndex: 0, ProviderID: "mgw_a", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: wire.Anthropic},
-		{UsableIndex: 1, ProviderID: "mgw_a", AccountID: "mga_1", BackendModel: "claude-haiku", Protocol: wire.Anthropic},
-		{UsableIndex: 2, ProviderID: "mgw_ext", AccountID: "", BackendModel: "gpt-5", Protocol: wire.Chat, ExternalConnector: true, Conversion: "backend"},
+		{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_a", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: wire.Anthropic},
+		{SnapshotIndex: 1, Usable: true, ProviderID: "mgw_a", AccountID: "mga_1", BackendModel: "claude-haiku", Protocol: wire.Anthropic},
+		{SnapshotIndex: 2, Usable: true, ProviderID: "mgw_ext", AccountID: "", BackendModel: "gpt-5", Protocol: wire.Chat, ExternalConnector: true, Conversion: "backend"},
 	}
 
 	snaps := s.SnapshotCandidates("mrr_1", StrategyDrain, specs)
@@ -85,9 +85,12 @@ func TestSnapshotAndResetCooldowns(t *testing.T) {
 		t.Fatalf("c2 slow_starts=%d drain_active=%v, want 1 / true", snaps[1].SlowStarts, snaps[1].DrainActive)
 	}
 
-	// ext checks: conversion=backend should surface anthropic 403 protocol-scoped cooldown even though member protocol is chat.
+	// ext checks: conversion=backend with 1 of 3 protocols cooling must surface protocol-scoped cooldown AND mark PartialCooldown=true.
 	if snaps[2].Cooldown == nil || snaps[2].Cooldown.Scope != CooldownScopeProtocol || snaps[2].Cooldown.Protocol != wire.Anthropic || snaps[2].Cooldown.Reason != modelgateway.ErrorAuth {
 		t.Fatalf("ext cooldown = %+v, want protocol/anthropic/auth", snaps[2].Cooldown)
+	}
+	if !snaps[2].PartialCooldown {
+		t.Fatal("ext with 1 of 3 protocols cooling on conversion=backend must set PartialCooldown=true")
 	}
 
 	// Reset ONLY c1 (should clear c1 cooldown & sunk, leave c2 slow_start, drain cursor, and ext cooldown untouched).
@@ -133,11 +136,11 @@ func TestSnapshotAndResetCooldowns(t *testing.T) {
 	}
 }
 
-func TestSnapshotAndResetRaceSafety(_ *testing.T) {
+func TestSnapshotAndResetRaceSafety(t *testing.T) {
 	reg := NewRegistry(Options{})
 	s := reg.Tenant("tnt_race")
 	c := Candidate{Member: 0, ProviderID: "mgw_r", AccountID: "mga_r", BackendModel: "m1", Protocol: wire.Chat, Limits: Limits{MaxConcurrency: 4, MaxRPM: 100}}
-	specs := []CandidateHealthSpec{{UsableIndex: 0, ProviderID: "mgw_r", AccountID: "mga_r", BackendModel: "m1", Protocol: wire.Chat}}
+	specs := []CandidateHealthSpec{{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_r", AccountID: "mga_r", BackendModel: "m1", Protocol: wire.Chat}}
 	targets := []ResetTarget{{ProviderID: "mgw_r", AccountID: "mga_r", BackendModel: "m1", Protocol: wire.Chat}}
 
 	var wg sync.WaitGroup
@@ -156,4 +159,154 @@ func TestSnapshotAndResetRaceSafety(_ *testing.T) {
 		}()
 	}
 	wg.Wait()
+
+	// P2-12 invariant: concurrent 429 vs ResetCooldowns must never leave an active account-wide rate-limit rest without sunk.
+	s2 := reg.Tenant("tnt_atomic")
+	stop := make(chan struct{})
+	var wg2 sync.WaitGroup
+	wg2.Add(2)
+	go func() {
+		defer wg2.Done()
+		for range 500 {
+			s2.Failed(c, modelgateway.ErrorRateLimited, 5*time.Second)
+		}
+		close(stop)
+	}()
+	go func() {
+		defer wg2.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = s2.ResetCooldowns("mrr_atomic", targets, false)
+			}
+		}
+	}()
+	wg2.Wait()
+	// Check final state consistency (rests.mu → sunk.mu): if rate-limit rest is present, sunk must also be present.
+	s2.rests.mu.Lock()
+	r, hasRest := s2.rests.m[c.Who()]
+	s2.sunk.mu.Lock()
+	_, hasSunk := s2.sunk.m[c.Who()]
+	s2.sunk.mu.Unlock()
+	s2.rests.mu.Unlock()
+	if hasRest && r.Why == modelgateway.ErrorRateLimited && !hasSunk {
+		t.Fatal("torn state: active account-wide rate_limited cooldown exists without sunk record")
+	}
+}
+
+func TestSnapshotPartialCooldownDrainStabilityUnlimitedInflightAndFutureRPM(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 5, 11, 0, 0, 0, time.UTC)}
+	reg := NewRegistry(Options{Clock: clk})
+	s := reg.Tenant("tnt_v2")
+
+	// 1. P2-10: conversion=backend with all 3 protocols cooling is full cooldown (PartialCooldown=false),
+	//    while 1-2 protocols cooling is PartialCooldown=true.
+	extChat := Candidate{Member: 0, ProviderID: "mgw_ext", AccountID: "", BackendModel: "m", Protocol: wire.Chat, ProtocolScope: wire.Chat, Conversion: "backend"}
+	extResp := Candidate{Member: 0, ProviderID: "mgw_ext", AccountID: "", BackendModel: "m", Protocol: wire.Chat, ProtocolScope: wire.Responses, Conversion: "backend"}
+	extAnth := Candidate{Member: 0, ProviderID: "mgw_ext", AccountID: "", BackendModel: "m", Protocol: wire.Chat, ProtocolScope: wire.Anthropic, Conversion: "backend"}
+	extSpec := []CandidateHealthSpec{{
+		SnapshotIndex: 0, Usable: true, ProviderID: "mgw_ext", AccountID: "", BackendModel: "m",
+		Protocol: wire.Chat, ExternalConnector: true, Conversion: "backend",
+	}}
+	s.failedWithScope(extAnth, modelgateway.ErrorAuth, 403, 0, false)
+	sn := s.SnapshotCandidates("mrr_ext", StrategyOrder, extSpec)
+	if sn[0].Cooldown == nil || !sn[0].PartialCooldown {
+		t.Fatalf("1/3 protocol cooling must be partial: %+v", sn[0])
+	}
+	s.failedWithScope(extChat, modelgateway.ErrorAuth, 403, 0, false)
+	sn = s.SnapshotCandidates("mrr_ext", StrategyOrder, extSpec)
+	if sn[0].Cooldown == nil || !sn[0].PartialCooldown {
+		t.Fatalf("2/3 protocols cooling must still be partial: %+v", sn[0])
+	}
+	s.failedWithScope(extResp, modelgateway.ErrorAuth, 403, 0, false)
+	sn = s.SnapshotCandidates("mrr_ext", StrategyOrder, extSpec)
+	if sn[0].Cooldown == nil || sn[0].PartialCooldown {
+		t.Fatalf("3/3 protocols cooling must NOT be partial: %+v", sn[0])
+	}
+
+	// 2. P2-11: SnapshotIndex keeps drain cursor aligned when member 0 is filtered out by project visibility.
+	//    Published snapshot has [0: A, 1: B, 2: C]; calling project only sees [B(SnapshotIndex:1), C(SnapshotIndex:2)].
+	filteredMembers := []Member{
+		{SnapshotIndex: 1, HasSnapshotIndex: true, ProviderID: "mgw_b", Protocol: wire.Chat, BackendModel: "m", Accounts: []string{"acct_b"}},
+		{SnapshotIndex: 2, HasSnapshotIndex: true, ProviderID: "mgw_c", Protocol: wire.Chat, BackendModel: "m", Accounts: []string{"acct_c"}},
+	}
+	runtimeCands := Candidates(filteredMembers, nil)
+	if len(runtimeCands) != 2 || runtimeCands[0].Member != 0 || runtimeCands[1].Member != 1 {
+		t.Fatalf("runtime Member slice indices must stay 0,1 for Prices/MemberIndexes: %+v", runtimeCands)
+	}
+	// Exhaust B -> drain cursor advances to C ("2|mgw_c/acct_c").
+	s.MarkQuotaExhausted("mrr_vis", runtimeCands[0], runtimeCands)
+	if got := s.DrainActiveKey("mrr_vis"); got != "2|mgw_c/acct_c" {
+		t.Fatalf("drain key = %q, want 2|mgw_c/acct_c", got)
+	}
+	// Health view evaluates full published snapshot [A(0), B(1), C(2)] — C must match DrainActive!
+	fullSpecs := []CandidateHealthSpec{
+		{SnapshotIndex: 0, Priority: 1, Usable: true, ProviderID: "mgw_a", AccountID: "acct_a", BackendModel: "m", Protocol: wire.Chat},
+		{SnapshotIndex: 1, Priority: 2, Usable: true, ProviderID: "mgw_b", AccountID: "acct_b", BackendModel: "m", Protocol: wire.Chat},
+		{SnapshotIndex: 2, Priority: 3, Usable: true, ProviderID: "mgw_c", AccountID: "acct_c", BackendModel: "m", Protocol: wire.Chat},
+	}
+	visSnaps := s.SnapshotCandidates("mrr_vis", StrategyDrain, fullSpecs)
+	if visSnaps[0].DrainActive || visSnaps[1].DrainActive || !visSnaps[2].DrainActive {
+		t.Fatalf("drain active mismatch across filtered visibility: A=%v B=%v C=%v", visSnaps[0].DrainActive, visSnaps[1].DrainActive, visSnaps[2].DrainActive)
+	}
+	// Drain-only reset clears cursor without touching cooldowns; fallback picks lowest-priority usable member.
+	s.Failed(runtimeCands[1], modelgateway.ErrorRateLimited, 60*time.Second)
+	dRes := s.ResetCooldowns("mrr_vis", nil, true)
+	if !dRes.DrainReset || dRes.ClearedCooldowns != 0 || dRes.ClearedSunk != 0 {
+		t.Fatalf("drain-only reset must not touch cooldowns/sunk: %+v", dRes)
+	}
+	fullSpecs[0].Usable = false // A is disabled -> fallback must skip A and highlight B.
+	afterDrainReset := s.SnapshotCandidates("mrr_vis", StrategyDrain, fullSpecs)
+	if afterDrainReset[0].DrainActive || !afterDrainReset[1].DrainActive || afterDrainReset[2].DrainActive {
+		t.Fatalf("drain fallback must pick first usable member B: A=%v B=%v C=%v", afterDrainReset[0].DrainActive, afterDrainReset[1].DrainActive, afterDrainReset[2].DrainActive)
+	}
+	if afterDrainReset[2].Cooldown == nil {
+		t.Fatal("drain-only reset unexpectedly cleared C's cooldown")
+	}
+
+	// 3. P2-14: Unlimited MaxConcurrency (0) still tracks live inflight and drops lane cleanly on release.
+	unlim := Candidate{Member: 0, ProviderID: "mgw_unlim", AccountID: "acct_u", BackendModel: "m", Protocol: wire.Chat, Limits: Limits{MaxConcurrency: 0, MaxRPM: 0}}
+	rel1, err := s.acquire(context.Background(), unlim)
+	if err != nil {
+		t.Fatalf("acquire unlimited 1: %v", err)
+	}
+	rel2, err := s.acquire(context.Background(), unlim)
+	if err != nil {
+		t.Fatalf("acquire unlimited 2: %v", err)
+	}
+	uSpecs := []CandidateHealthSpec{{SnapshotIndex: 0, Usable: true, ProviderID: "mgw_unlim", AccountID: "acct_u", BackendModel: "m", Protocol: wire.Chat}}
+	uSnap := s.SnapshotCandidates("mrr_u", StrategyOrder, uSpecs)
+	if uSnap[0].Inflight != 2 {
+		t.Fatalf("unlimited inflight = %d, want 2", uSnap[0].Inflight)
+	}
+	rel1()
+	rel2()
+	uSnapAfter := s.SnapshotCandidates("mrr_u", StrategyOrder, uSpecs)
+	if uSnapAfter[0].Inflight != 0 {
+		t.Fatalf("unlimited inflight after release = %d, want 0", uSnapAfter[0].Inflight)
+	}
+	s.lanes.mu.Lock()
+	_, stillAllocated := s.lanes.m[unlim.Who()]
+	s.lanes.mu.Unlock()
+	if stillAllocated {
+		t.Fatal("unlimited lane leaked in map after all releases")
+	}
+
+	// 4. P2-14: RecentRPM excludes future reserved timestamps (at > now).
+	s.rpms.mu.Lock()
+	s.rpms.m = map[string][]time.Time{
+		unlim.Who(): {
+			clk.Now().Add(-70 * time.Second), // expired (< cutoff)
+			clk.Now().Add(-10 * time.Second), // sent
+			clk.Now(),                        // sent right now
+			clk.Now().Add(15 * time.Second),  // future reservation waiting in queue
+		},
+	}
+	s.rpms.mu.Unlock()
+	rpmSnap := s.SnapshotCandidates("mrr_u", StrategyOrder, uSpecs)
+	if rpmSnap[0].RecentRPM != 2 {
+		t.Fatalf("RecentRPM = %d, want 2 (must exclude expired and future reservations)", rpmSnap[0].RecentRPM)
+	}
 }

@@ -30,7 +30,7 @@ type wrrRound struct {
 func weightOf(c Candidate) int { return max(int(c.Weight), 1) }
 
 func memberKey(c Candidate) string {
-	return strconv.Itoa(c.Member) + "|" + c.ProviderID + "|" + c.BackendModel
+	return strconv.Itoa(c.stableMemberIndex()) + "|" + c.ProviderID + "|" + c.BackendModel
 }
 
 // weightedFirst runs NGINX smooth weighted round-robin over members first (so a member with 3

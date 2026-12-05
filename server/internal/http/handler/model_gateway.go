@@ -295,18 +295,19 @@ func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectMod
 		models = append([]string(nil), (*b.Models)...)
 	}
 	res, err := a.ModelGateway.DetectProtocols(ctx, gateway.ProtocolDetectRequest{
-		ProviderID:       deref(b.ProviderId),
-		BaseURL:          deref(b.BaseUrl),
-		BaseAPI:          deref(strPtr(b.BaseApi)),
-		ChatBaseURL:      deref(b.ChatBaseUrl),
-		ResponsesBaseURL: deref(b.ResponsesBaseUrl),
-		AnthropicBaseURL: deref(b.AnthropicBaseUrl),
-		ModelsURL:        deref(b.ModelsUrl),
-		APIKey:           deref(b.ApiKey),
-		AuthHeader:       deref(strPtr(b.AuthHeader)),
-		Model:            deref(b.Model),
-		Models:           models,
-		PerModel:         deref(b.PerModel),
+		ProviderID:          deref(b.ProviderId),
+		BaseURL:             deref(b.BaseUrl),
+		BaseAPI:             deref(strPtr(b.BaseApi)),
+		ChatBaseURL:         deref(b.ChatBaseUrl),
+		ResponsesBaseURL:    deref(b.ResponsesBaseUrl),
+		AnthropicBaseURL:    deref(b.AnthropicBaseUrl),
+		ModelsURL:           deref(b.ModelsUrl),
+		APIKey:              deref(b.ApiKey),
+		AuthHeader:          deref(strPtr(b.AuthHeader)),
+		Model:               deref(b.Model),
+		Models:              models,
+		PerModel:            deref(b.PerModel),
+		FetchModelsDisabled: b.FetchModels != nil && !*b.FetchModels,
 	})
 	if err != nil {
 		return nil, err

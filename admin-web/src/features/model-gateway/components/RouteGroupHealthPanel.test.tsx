@@ -147,34 +147,96 @@ describe("RouteGroupHealthPanel", () => {
     expect(within(panel).getAllByText(/410 ms/).length).toBeGreaterThanOrEqual(1);
     expect(within(panel).getAllByText(/64\.2 tok\/s/).length).toBeGreaterThanOrEqual(1);
 
-    // Per-account reset sends exact provider_id + backend_model + account_id
+    // Per-account reset sends exact member_id + provider_id + backend_model + protocol + account_id (P1-3)
     const alphaRow = within(panel).getByText("key-alpha").closest("tr")!;
     await user.click(within(alphaRow).getByRole("button", { name: "重置冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       path: { route_group: "mrg_health" },
       body: {
+        member_id: "mrm_1",
         provider_id: "mgw_a",
         backend_model: "claude-sonnet-5",
+        protocol: "anthropic",
         account_id: "mga_1",
+      },
+    });
+
+    // Per-member reset sends exact member_id + provider_id + backend_model + protocol (P1-3)
+    await user.click(within(panel).getByRole("button", { name: "重置成员冷却" }));
+    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
+    expect(resetCooldown).toHaveBeenLastCalledWith({
+      path: { route_group: "mrg_health" },
+      body: {
+        member_id: "mrm_1",
+        provider_id: "mgw_a",
+        backend_model: "claude-sonnet-5",
+        protocol: "anthropic",
       },
     });
 
     // Group-wide reset sends empty body
     await user.click(within(panel).getByRole("button", { name: "重置全部冷却" }));
-    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(3));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       path: { route_group: "mrg_health" },
       body: {},
     });
 
-    // Drain cursor reset sends reset_drain: true
+    // Drain cursor reset sends reset_drain: true AND drain_only: true so cooldowns stay intact (P1-2)
     await user.click(within(panel).getByRole("button", { name: "重置 Drain 游标" }));
-    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(4));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       path: { route_group: "mrg_health" },
-      body: { reset_drain: true },
+      body: { reset_drain: true, drain_only: true },
     });
+  });
+
+  it("renders degraded partial-protocol account, unmetered RPM, and clock-skew-immune countdown (P2-10/P2-13/P2-14)", async () => {
+    // Simulate severe browser clock skew: browser clock is 5 minutes ahead of server `until`,
+    // yet `remaining_seconds: 60` must still display "1m" (not "即将恢复").
+    const skewedUntil = new Date(Date.now() - 240_000).toISOString();
+    renderPanel({
+      ...LIVE_HEALTH,
+      members: [
+        {
+          ...LIVE_HEALTH.members[0]!,
+          provider_kind: "external_connector",
+          status: "degraded",
+          accounts: [
+            {
+              account_id: "",
+              account_label: "Sub2API Backend",
+              account_status: "connection",
+              status: "degraded",
+              inflight: 3,
+              queued: 0,
+              max_concurrency: 0,
+              max_rpm: 0,
+              decayed_tokens: 0,
+              sunk: false,
+              slow_starts: 0,
+              cooldown: {
+                scope: "protocol",
+                reason: "auth",
+                by: "auth",
+                protocol: "anthropic",
+                until: skewedUntil,
+                remaining_seconds: 60,
+                failures: 1,
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const panel = await screen.findByTestId("route-group-health-panel");
+    expect(within(panel).getAllByText("部分降级").length).toBeGreaterThanOrEqual(2);
+    expect(within(panel).getByText("1m")).toBeInTheDocument();
+    expect(within(panel).queryByText("即将恢复")).not.toBeInTheDocument();
+    expect(within(panel).getByText("并发 3（不限）")).toBeInTheDocument();
+    expect(within(panel).getByText("RPM 不限（未计量）")).toBeInTheDocument();
   });
 
   it("shows offline banner and disables reset controls when Gateway is unreachable", async () => {

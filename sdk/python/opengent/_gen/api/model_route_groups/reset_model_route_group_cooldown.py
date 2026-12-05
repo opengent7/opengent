@@ -136,7 +136,8 @@ def sync_detailed(
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。
+        body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当
+            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -182,7 +183,8 @@ def sync(
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。
+        body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当
+            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -223,7 +225,8 @@ async def asyncio_detailed(
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。
+        body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当
+            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -269,7 +272,8 @@ async def asyncio(
         route_group (str):  Example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。
+        body (ResetModelRouteGroupCooldownRequest): 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当
+            `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

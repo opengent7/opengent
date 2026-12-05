@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,9 +18,18 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+const (
+	// maxRouteHealthBatchSize 是控制面单次向 Gateway 发送健康查询或冷却重置的候选分片上限（与 Gateway maxRouteHealthCandidates 对齐，D-125）。
+	maxRouteHealthBatchSize = 2000
+	// resetCooldownAuditTimeout 是 Gateway 变更后追记终态审计的独立超时（脱离客户端取消，防止断连丢结果审计，D-125）。
+	resetCooldownAuditTimeout = 5 * time.Second
 )
 
 // ModelRouteHealthClient 经 Gateway mTLS 通道读取与清理路由组的内存运行态（*gateway.ConnectionTestClient 满足，D-125）。
@@ -47,7 +58,7 @@ type RouteAccountHealthView struct {
 	Inflight       int32
 	Queued         int32
 	MaxConcurrency int32
-	RecentRPM      int32
+	RecentRPM      *int32
 	MaxRPM         int32
 	DecayedTokens  int64
 	Sunk           bool
@@ -93,12 +104,15 @@ type RouteGroupHealthView struct {
 	Members          []RouteMemberHealthView
 }
 
-// ResetRouteCooldownInput 是手动重置路由组冷却的可选筛选参数。
+// ResetRouteCooldownInput 是手动重置路由组冷却或 Drain 游标的可选筛选参数。
 type ResetRouteCooldownInput struct {
+	MemberID     string
 	ProviderID   string
 	AccountID    string
 	BackendModel string
+	Protocol     string
 	ResetDrain   bool
+	DrainOnly    bool
 }
 
 // ResetRouteCooldownView 是重置路由组冷却的结果。
@@ -230,7 +244,6 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 		refs       []acctRef
 	)
 	outMembers := make([]RouteMemberHealthView, len(members))
-	usableIdx := 0
 
 	for i, m := range members {
 		pr, foundProvider := providerByID[m.ProviderID]
@@ -254,7 +267,8 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 			mv.ProviderStatus = pr.Status
 		}
 
-		// 与 buildModelRoute 对齐计算成员是否参与实际路由，确定可用序号（供 drain 游标对齐）与停用原因。
+		// 与 buildModelRoute 对齐计算成员是否参与实际路由及停用原因；SnapshotIndex 始终使用发布快照下标 i，
+		// 即使其他成员因项目可见范围被过滤，drain 游标键仍与运行时 Candidate.key() 一一对应（D-125）。
 		switch {
 		case !m.IsEnabled():
 			mv.DisabledReason = "member_disabled"
@@ -269,11 +283,7 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 				mv.DisabledReason = "catalog_disabled"
 			}
 		}
-		memberUsableIdx := -1
-		if mv.DisabledReason == "" {
-			memberUsableIdx = usableIdx
-			usableIdx++
-		}
+		memberUsable := mv.DisabledReason == ""
 		if mv.DisabledReason == "" && group.Status == domain.RouteGroupDisabled {
 			mv.DisabledReason = "route_group_disabled"
 		}
@@ -287,7 +297,9 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 			}
 			mv.Accounts = append(mv.Accounts, acctView)
 			queryCands = append(queryCands, gateway.RouteHealthCandidateQuery{
-				UsableIndex:       memberUsableIdx,
+				SnapshotIndex:     i,
+				Priority:          m.Priority,
+				Usable:            memberUsable,
 				ProviderID:        m.ProviderID,
 				AccountID:         "",
 				BackendModel:      m.BackendModel,
@@ -323,18 +335,20 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 				}
 				acctIdx := len(mv.Accounts)
 				mv.Accounts = append(mv.Accounts, acctView)
-				if isActive {
-					queryCands = append(queryCands, gateway.RouteHealthCandidateQuery{
-						UsableIndex:    memberUsableIdx,
-						ProviderID:     m.ProviderID,
-						AccountID:      ac.ID,
-						BackendModel:   m.BackendModel,
-						Protocol:       m.Protocol,
-						MaxConcurrency: int4Ptr(ac.MaxConcurrency),
-						MaxRPM:         int4Ptr(ac.MaxRpm),
-					})
-					refs = append(refs, acctRef{memberIdx: i, acctIdx: acctIdx, active: true})
-				}
+				// 停用或无凭据账户也向 Gateway 查询内存状态，使仍在生效的冷却与沉底在界面可见并可手动清理（D-125）；
+				// Usable 置为 false，防止参与 drain 活动位匹配或成员活跃路由汇总。
+				queryCands = append(queryCands, gateway.RouteHealthCandidateQuery{
+					SnapshotIndex:  i,
+					Priority:       m.Priority,
+					Usable:         memberUsable && isActive,
+					ProviderID:     m.ProviderID,
+					AccountID:      ac.ID,
+					BackendModel:   m.BackendModel,
+					Protocol:       m.Protocol,
+					MaxConcurrency: int4Ptr(ac.MaxConcurrency),
+					MaxRPM:         int4Ptr(ac.MaxRpm),
+				})
+				refs = append(refs, acctRef{memberIdx: i, acctIdx: acctIdx, active: isActive})
 			}
 		}
 
@@ -344,19 +358,18 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 	gatewayReachable := false
 	checkedAt := now
 	if s.healthClient != nil {
-		gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
-			TenantID:   sc.TenantID,
-			RevisionID: rev.ID,
-			Strategy:   strategy.Strategy,
-			Candidates: queryCands,
-		})
-		if gwErr == nil && len(gwResp.Candidates) == len(refs) {
+		snaps, drainActiveKey, gwCheckedAt, gwOK := s.fetchHealthSnapshots(ctx, sc.TenantID, rev.ID, strategy.Strategy, queryCands)
+		if gwOK && len(snaps) == len(refs) {
 			gatewayReachable = true
-			if !gwResp.CheckedAt.IsZero() {
-				checkedAt = gwResp.CheckedAt.UTC()
+			if !gwCheckedAt.IsZero() {
+				checkedAt = gwCheckedAt.UTC()
+			}
+			// 若发生分片查询（> 2000 候选）且策略为 drain，跨分片统一计算唯一的 DrainActive 候选，避免多分片重复回退。
+			if len(queryCands) > maxRouteHealthBatchSize && strategy.Strategy == domain.RouteStrategyDrain {
+				reconcileBatchedDrainActive(queryCands, snaps, drainActiveKey)
 			}
 			for i, ref := range refs {
-				sn := gwResp.Candidates[i]
+				sn := snaps[i]
 				ac := &outMembers[ref.memberIdx].Accounts[ref.acctIdx]
 				ac.Inflight = sn.Inflight
 				ac.Queued = sn.Queued
@@ -380,11 +393,17 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 						Failures:         sn.Cooldown.Failures,
 					}
 				}
+				if !ref.active {
+					ac.Status = "disabled"
+					continue
+				}
 				switch {
+				case ac.Cooldown != nil && sn.PartialCooldown:
+					ac.Status = "degraded"
 				case ac.Cooldown != nil:
 					ac.Status = "cooling"
 				case (ac.MaxConcurrency > 0 && ac.Inflight >= ac.MaxConcurrency) ||
-					(ac.MaxRPM > 0 && ac.RecentRPM >= ac.MaxRPM) ||
+					(ac.MaxRPM > 0 && ac.RecentRPM != nil && *ac.RecentRPM >= ac.MaxRPM) ||
 					ac.Queued > 0:
 					ac.Status = "busy"
 				default:
@@ -400,6 +419,7 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 		var (
 			activeTotal   int
 			coolingCount  int
+			degradedCount int
 			busyCount     int
 			healthyCount  int
 			ttftSum       int64
@@ -439,6 +459,8 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 			switch ac.Status {
 			case "cooling":
 				coolingCount++
+			case "degraded":
+				degradedCount++
 			case "busy":
 				busyCount++
 			case "healthy":
@@ -464,7 +486,7 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 		case coolingCount == activeTotal:
 			mv.Status = "cooling"
 			mv.ActiveCooldownUntil = earliestUntil
-		case coolingCount > 0 || busyCount > 0:
+		case coolingCount > 0 || degradedCount > 0 || busyCount > 0:
 			mv.Status = "degraded"
 			mv.ActiveCooldownUntil = latestUntil
 		case healthyCount == activeTotal:
@@ -481,11 +503,84 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 		RouteGroupStatus: group.Status,
 		RevisionID:       rev.ID,
 		RevisionNo:       &revNo,
-		Strategy:         strategy.Strategy,
+		Strategy:         strategy.EffectiveStrategy(),
 		GatewayReachable: gatewayReachable,
 		CheckedAt:        checkedAt,
 		Members:          outMembers,
 	}, nil
+}
+
+func (s *ModelRouteGroupService) fetchHealthSnapshots(
+	ctx context.Context,
+	tenantID, revisionID, execStrategy string,
+	queryCands []gateway.RouteHealthCandidateQuery,
+) ([]gateway.RouteHealthCandidateResult, string, time.Time, bool) {
+	if len(queryCands) == 0 {
+		gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
+			TenantID:   tenantID,
+			RevisionID: revisionID,
+			Strategy:   execStrategy,
+			Candidates: nil,
+		})
+		if gwErr != nil {
+			return nil, "", time.Time{}, false
+		}
+		return []gateway.RouteHealthCandidateResult{}, gwResp.DrainActiveKey, gwResp.CheckedAt, true
+	}
+	all := make([]gateway.RouteHealthCandidateResult, 0, len(queryCands))
+	var (
+		drainKey  string
+		checkedAt time.Time
+	)
+	for start := 0; start < len(queryCands); start += maxRouteHealthBatchSize {
+		end := min(start+maxRouteHealthBatchSize, len(queryCands))
+		chunk := queryCands[start:end]
+		gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
+			TenantID:   tenantID,
+			RevisionID: revisionID,
+			Strategy:   execStrategy,
+			Candidates: chunk,
+		})
+		if gwErr != nil || len(gwResp.Candidates) != len(chunk) {
+			return nil, "", time.Time{}, false
+		}
+		if start == 0 {
+			drainKey = gwResp.DrainActiveKey
+		}
+		if !gwResp.CheckedAt.IsZero() {
+			checkedAt = gwResp.CheckedAt
+		}
+		all = append(all, gwResp.Candidates...)
+	}
+	return all, drainKey, checkedAt, true
+}
+
+func reconcileBatchedDrainActive(queryCands []gateway.RouteHealthCandidateQuery, snaps []gateway.RouteHealthCandidateResult, activeKey string) {
+	for i := range snaps {
+		snaps[i].DrainActive = false
+	}
+	if activeKey != "" {
+		for i, q := range queryCands {
+			if q.Usable && q.SnapshotIndex >= 0 && strconv.Itoa(q.SnapshotIndex)+"|"+q.ProviderID+"/"+q.AccountID == activeKey {
+				snaps[i].DrainActive = true
+				return
+			}
+		}
+	}
+	best := -1
+	var bestPriority int32
+	for i, q := range queryCands {
+		if !q.Usable || q.SnapshotIndex < 0 {
+			continue
+		}
+		if best < 0 || q.Priority < bestPriority {
+			best = i
+			bestPriority = q.Priority
+		}
+	}
+	if best >= 0 && best < len(snaps) {
+		snaps[best].DrainActive = true
+	}
 }
 
 // ResetCooldown 手动清除路由组当前发布版本中成员与账户的内存冷却、慢启动与沉底状态（租户管理员，写审计，D-125）。
@@ -499,11 +594,26 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
 	}
 
+	in.MemberID = strings.TrimSpace(in.MemberID)
 	in.ProviderID = strings.TrimSpace(in.ProviderID)
 	in.AccountID = strings.TrimSpace(in.AccountID)
 	in.BackendModel = strings.TrimSpace(in.BackendModel)
-	if in.AccountID != "" && in.ProviderID == "" {
-		return nil, errs.New(errs.CodeInvalidArgument, "provider_id is required when account_id is specified").
+	in.Protocol = strings.TrimSpace(in.Protocol)
+	if in.Protocol != "" {
+		if _, ok := wire.ParseProtocol(in.Protocol); !ok {
+			return nil, errs.New(errs.CodeInvalidArgument, "invalid protocol").
+				WithDetails(map[string]any{"field": "protocol"})
+		}
+	}
+	hasFilter := in.MemberID != "" || in.ProviderID != "" || in.AccountID != "" || in.BackendModel != "" || in.Protocol != ""
+	if in.DrainOnly {
+		if hasFilter {
+			return nil, errs.New(errs.CodeInvalidArgument, "drain_only cannot be combined with member or account filters").
+				WithDetails(map[string]any{"field": "drain_only"})
+		}
+		in.ResetDrain = true
+	} else if in.AccountID != "" && in.ProviderID == "" && in.MemberID == "" {
+		return nil, errs.New(errs.CodeInvalidArgument, "provider_id or member_id is required when account_id is specified").
 			WithDetails(map[string]any{"field": "provider_id"})
 	}
 
@@ -563,110 +673,166 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		acctsByProvider[ac.ProviderID] = append(acctsByProvider[ac.ProviderID], ac)
 	}
 
-	type targetKey struct {
-		providerID, accountID, backendModel, protocol string
-	}
-	seen := map[targetKey]bool{}
 	var targets []gateway.RouteResetCooldownTarget
-	addTarget := func(t gateway.RouteResetCooldownTarget) {
-		k := targetKey{t.ProviderID, t.AccountID, t.BackendModel, t.Protocol}
-		if seen[k] {
-			return
+	if !in.DrainOnly {
+		type targetKey struct {
+			providerID, accountID, backendModel, protocol string
 		}
-		seen[k] = true
-		targets = append(targets, t)
-	}
+		seen := map[targetKey]bool{}
+		addTarget := func(t gateway.RouteResetCooldownTarget) {
+			k := targetKey{t.ProviderID, t.AccountID, t.BackendModel, t.Protocol}
+			if seen[k] {
+				return
+			}
+			seen[k] = true
+			targets = append(targets, t)
+		}
 
-	for _, m := range members {
-		if in.ProviderID != "" && m.ProviderID != in.ProviderID {
-			continue
-		}
-		if in.BackendModel != "" && m.BackendModel != in.BackendModel {
-			continue
-		}
-		pr, found := providerByID[m.ProviderID]
-		if !found {
-			continue
-		}
-		if pr.ProviderKind == domain.GatewayKindExternal {
-			if in.AccountID != "" {
+		for _, m := range members {
+			if in.MemberID != "" && m.ID != in.MemberID {
 				continue
 			}
-			addTarget(gateway.RouteResetCooldownTarget{
-				ProviderID:        m.ProviderID,
-				AccountID:         "",
-				BackendModel:      m.BackendModel,
-				Protocol:          m.Protocol,
-				ExternalConnector: true,
-				Conversion:        pr.Conversion,
-			})
-			continue
-		}
-		for _, ac := range acctsByProvider[m.ProviderID] {
-			if in.AccountID != "" && ac.ID != in.AccountID {
+			if in.ProviderID != "" && m.ProviderID != in.ProviderID {
 				continue
 			}
-			addTarget(gateway.RouteResetCooldownTarget{
-				ProviderID:   m.ProviderID,
-				AccountID:    ac.ID,
-				BackendModel: m.BackendModel,
-				Protocol:     m.Protocol,
-			})
+			if in.BackendModel != "" && m.BackendModel != in.BackendModel {
+				continue
+			}
+			if in.Protocol != "" && m.Protocol != in.Protocol {
+				continue
+			}
+			pr, found := providerByID[m.ProviderID]
+			if !found {
+				continue
+			}
+			if pr.ProviderKind == domain.GatewayKindExternal {
+				if in.AccountID != "" {
+					continue
+				}
+				addTarget(gateway.RouteResetCooldownTarget{
+					ProviderID:        m.ProviderID,
+					AccountID:         "",
+					BackendModel:      m.BackendModel,
+					Protocol:          m.Protocol,
+					ExternalConnector: true,
+					Conversion:        pr.Conversion,
+				})
+				continue
+			}
+			for _, ac := range acctsByProvider[m.ProviderID] {
+				if in.AccountID != "" && ac.ID != in.AccountID {
+					continue
+				}
+				addTarget(gateway.RouteResetCooldownTarget{
+					ProviderID:   m.ProviderID,
+					AccountID:    ac.ID,
+					BackendModel: m.BackendModel,
+					Protocol:     m.Protocol,
+				})
+			}
 		}
-	}
 
-	hasFilter := in.ProviderID != "" || in.AccountID != "" || in.BackendModel != ""
-	if hasFilter && len(targets) == 0 {
-		return nil, errs.NotFound("route group target")
+		if hasFilter && len(targets) == 0 {
+			return nil, errs.NotFound("route group target")
+		}
 	}
 
 	if s.healthClient == nil {
 		return nil, errGatewayTestUnavailable
 	}
 
+	correlationID := ids.New(ids.AuditLog)
+	baseAuditParams := func() map[string]any {
+		pMap := map[string]any{
+			"correlation_id": correlationID,
+			"revision_id":    rev.ID,
+			"drain_only":     in.DrainOnly,
+			"reset_drain":    in.ResetDrain,
+			"targets":        len(targets),
+		}
+		if in.MemberID != "" {
+			pMap["member_id"] = in.MemberID
+		}
+		if in.ProviderID != "" {
+			pMap["provider_id"] = in.ProviderID
+		}
+		if in.AccountID != "" {
+			pMap["account_id"] = in.AccountID
+		}
+		if in.BackendModel != "" {
+			pMap["backend_model"] = in.BackendModel
+		}
+		if in.Protocol != "" {
+			pMap["protocol"] = in.Protocol
+		}
+		return pMap
+	}
+
 	var gwResp gateway.RouteResetCooldownResponse
 	if len(targets) > 0 || in.ResetDrain {
+		// 先持久化派发前审计（fail-closed）：数据库不可用或请求已取消时绝不向 Gateway 施加内存副作用（D-125）。
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action:       "resetModelRouteGroupCooldownDispatch",
+				ResourceType: "model_route_group",
+				ResourceID:   group.ID,
+				Result:       audit.ResultSuccess,
+				Params:       baseAuditParams(),
+			})
+		}); err != nil {
+			return nil, fmt.Errorf("reset model route group cooldown dispatch audit: %w", err)
+		}
+
 		var gwErr error
-		gwResp, gwErr = s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
-			TenantID:   sc.TenantID,
-			RevisionID: rev.ID,
-			Targets:    targets,
-			ResetDrain: in.ResetDrain,
-		})
-		if err := gatewayCallError(gwErr); err != nil {
-			return nil, fmt.Errorf("reset model route group cooldown: %w", err)
+		gwResp, gwErr = s.dispatchResetCooldown(ctx, sc.TenantID, rev.ID, p.UserID, correlationID, targets, in.ResetDrain)
+		if mapped := gatewayCallError(gwErr); mapped != nil {
+			failParams := baseAuditParams()
+			failParams["code"] = errs.From(mapped).Code
+			failParams["cleared_cooldowns"] = gwResp.ClearedCooldowns
+			failParams["cleared_sunk"] = gwResp.ClearedSunk
+			failParams["cleared_slow_starts"] = gwResp.ClearedSlowStarts
+			failParams["drain_reset"] = gwResp.DrainReset
+			auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
+			if aErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+				return s.audit.Record(auditCtx, q, audit.Entry{
+					Action:       "resetModelRouteGroupCooldown",
+					ResourceType: "model_route_group",
+					ResourceID:   group.ID,
+					Result:       audit.ResultFailure,
+					Params:       failParams,
+				})
+			}); aErr != nil {
+				slog.ErrorContext(auditCtx, "record failed route cooldown reset audit",
+					"correlation_id", correlationID, "route_group_id", group.ID, "error", aErr)
+			}
+			cancel()
+			return nil, fmt.Errorf("reset model route group cooldown: %w", mapped)
 		}
 	} else {
 		gwResp.ResetAt = s.clock.Now().UTC()
 	}
 
-	params := map[string]any{
-		"revision_id":         rev.ID,
-		"reset_drain":         in.ResetDrain,
-		"targets":             len(targets),
-		"cleared_cooldowns":   gwResp.ClearedCooldowns,
-		"cleared_sunk":        gwResp.ClearedSunk,
-		"cleared_slow_starts": gwResp.ClearedSlowStarts,
-		"drain_reset":         gwResp.DrainReset,
-	}
-	if in.ProviderID != "" {
-		params["provider_id"] = in.ProviderID
-	}
-	if in.AccountID != "" {
-		params["account_id"] = in.AccountID
-	}
-	if in.BackendModel != "" {
-		params["backend_model"] = in.BackendModel
-	}
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		return s.audit.Record(ctx, q, audit.Entry{
+	params := baseAuditParams()
+	params["cleared_cooldowns"] = gwResp.ClearedCooldowns
+	params["cleared_sunk"] = gwResp.ClearedSunk
+	params["cleared_slow_starts"] = gwResp.ClearedSlowStarts
+	params["drain_reset"] = gwResp.DrainReset
+	// Gateway 已完成内存变更：脱离客户端断连取消追记终态成功审计，确保执行结果与派发记录可关联闭环（D-125）。
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
+	auditErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		return s.audit.Record(auditCtx, q, audit.Entry{
 			Action:       "resetModelRouteGroupCooldown",
 			ResourceType: "model_route_group",
 			ResourceID:   group.ID,
+			Result:       audit.ResultSuccess,
 			Params:       params,
 		})
-	}); err != nil {
-		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
+	})
+	cancel()
+	if auditErr != nil {
+		slog.ErrorContext(auditCtx, "record succeeded route cooldown reset audit",
+			"correlation_id", correlationID, "route_group_id", group.ID, "error", auditErr)
+		return nil, fmt.Errorf("reset model route group cooldown: %w", auditErr)
 	}
 
 	resetAt := gwResp.ResetAt.UTC()
@@ -682,4 +848,45 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		DrainReset:        gwResp.DrainReset,
 		ResetAt:           resetAt,
 	}, nil
+}
+
+func (s *ModelRouteGroupService) dispatchResetCooldown(
+	ctx context.Context,
+	tenantID, revisionID, actorUserID, correlationID string,
+	targets []gateway.RouteResetCooldownTarget,
+	resetDrain bool,
+) (gateway.RouteResetCooldownResponse, error) {
+	if len(targets) == 0 {
+		return s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
+			TenantID:      tenantID,
+			RevisionID:    revisionID,
+			ActorUserID:   actorUserID,
+			CorrelationID: correlationID,
+			Targets:       nil,
+			ResetDrain:    resetDrain,
+		})
+	}
+	var total gateway.RouteResetCooldownResponse
+	for start := 0; start < len(targets); start += maxRouteHealthBatchSize {
+		end := min(start+maxRouteHealthBatchSize, len(targets))
+		resp, err := s.healthClient.ResetRouteGroupCooldown(ctx, gateway.RouteResetCooldownRequest{
+			TenantID:      tenantID,
+			RevisionID:    revisionID,
+			ActorUserID:   actorUserID,
+			CorrelationID: correlationID,
+			Targets:       targets[start:end],
+			ResetDrain:    resetDrain && start == 0,
+		})
+		if err != nil {
+			return total, err
+		}
+		total.ClearedCooldowns += resp.ClearedCooldowns
+		total.ClearedSunk += resp.ClearedSunk
+		total.ClearedSlowStarts += resp.ClearedSlowStarts
+		total.DrainReset = total.DrainReset || resp.DrainReset
+		if !resp.ResetAt.IsZero() {
+			total.ResetAt = resp.ResetAt
+		}
+	}
+	return total, nil
 }

@@ -18,8 +18,12 @@ const (
 
 // CandidateHealthSpec 描述健康面板查询的一个运行态候选（不含凭据与 URL）。
 type CandidateHealthSpec struct {
-	// UsableIndex 是成员在当前可用成员列表中的序号（与 drainKey 的 Member 字段对齐）；不可用成员传 -1。
-	UsableIndex       int
+	// SnapshotIndex 是成员在发布版本 members_snapshot 中的 0-based 稳定序号（与 Candidate.key() 的成员段对齐）。
+	SnapshotIndex int
+	// Priority 是成员在发布快照中的优先级，用于在 drain 游标为空或未命中时按真实路由优先级选择默认活动候选。
+	Priority int32
+	// Usable 表示该成员与账户当前均处于可参与实际路由的状态；为 false 时不匹配也不回退为 DrainActive。
+	Usable            bool
 	ProviderID        string
 	AccountID         string
 	BackendModel      string
@@ -32,12 +36,12 @@ type CandidateHealthSpec struct {
 // Who 返回该候选在冷却、沉底、并发与 RPM 映射中的键，与 Candidate.Who 一致。
 func (c CandidateHealthSpec) Who() string { return c.ProviderID + "/" + c.AccountID }
 
-// drainCandidateKey 返回 drain 游标使用的候选键（UsableIndex < 0 时为空）。
+// drainCandidateKey 返回 drain 游标使用的候选键（不可用或 SnapshotIndex < 0 时为空）。
 func (c CandidateHealthSpec) drainCandidateKey() string {
-	if c.UsableIndex < 0 {
+	if !c.Usable || c.SnapshotIndex < 0 {
 		return ""
 	}
-	return strconv.Itoa(c.UsableIndex) + "|" + c.Who()
+	return strconv.Itoa(c.SnapshotIndex) + "|" + c.Who()
 }
 
 // CooldownSnapshot 是脱敏后的内存冷却快照（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125）。
@@ -53,16 +57,17 @@ type CooldownSnapshot struct {
 
 // CandidateHealthSnapshot 是单个候选在 Gateway 内存中的实时运行态快照（D-125）。
 type CandidateHealthSnapshot struct {
-	Inflight      int
-	Queued        int
-	RecentRPM     int
-	DecayedTokens int64
-	Sunk          bool
-	SlowStarts    int
-	DrainActive   bool
-	TTFTMS        *int64
-	TPS           *float64
-	Cooldown      *CooldownSnapshot
+	Inflight        int
+	Queued          int
+	RecentRPM       int
+	DecayedTokens   int64
+	Sunk            bool
+	SlowStarts      int
+	DrainActive     bool
+	TTFTMS          *int64
+	TPS             *float64
+	Cooldown        *CooldownSnapshot
+	PartialCooldown bool
 }
 
 // ResetTarget 指定要清除冷却的单个候选范围。
@@ -96,8 +101,16 @@ func (r *Registry) PeekTenant(tenantID string) *State {
 	return r.tenants[tenantID]
 }
 
+// DrainActiveKey 只读返回当前路由组版本的 drain 游标键；未设置或 s 为 nil 时返回空字符串。
+func (s *State) DrainActiveKey(group string) string {
+	if s == nil || group == "" {
+		return ""
+	}
+	return s.drainKey(group)
+}
+
 // SnapshotCandidates 读取一组候选在当前租户 State 中的实时运行态。每个子系统独立加锁、绝不嵌套持锁，保证无死锁且不修改热路径状态。
-// s 为 nil（租户尚未发生流量）时全部返回零值健康快照（drain 策略下仍按首个可用候选标注 DrainActive）。
+// s 为 nil（租户尚未发生流量）时全部返回零值健康快照（drain 策略下仍按优先级最高的首个可用候选标注 DrainActive）。
 func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHealthSpec) []CandidateHealthSnapshot {
 	out := make([]CandidateHealthSnapshot, len(specs))
 	if len(specs) == 0 {
@@ -105,11 +118,8 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	if s == nil {
 		if strategy == StrategyDrain {
-			for i, sp := range specs {
-				if sp.UsableIndex >= 0 {
-					out[i].DrainActive = true
-					break
-				}
+			if idx := defaultDrainFallbackIndex(specs); idx >= 0 {
+				out[idx].DrainActive = true
 			}
 		}
 		return out
@@ -121,8 +131,9 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	s.rests.mu.Lock()
 	if s.rests.m != nil {
 		for i, sp := range specs {
-			if cd := activeCooldownLocked(s.rests.m, sp, now); cd != nil {
+			if cd, partial := activeCooldownLocked(s.rests.m, sp, now); cd != nil {
 				out[i].Cooldown = cd
+				out[i].PartialCooldown = partial
 			}
 		}
 	}
@@ -140,7 +151,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.lanes.mu.Unlock()
 
-	// 3. 近 60 秒 RPM 计数（只读统计，不修改切片）
+	// 3. 近 60 秒已发往上游的 RPM 计数（只读统计，不含未来预约时间戳 at > now，不修改切片）
 	cutoff := now.Add(-rpmSpan)
 	s.rpms.mu.Lock()
 	if s.rpms.m != nil {
@@ -148,7 +159,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 			ts := s.rpms.m[sp.Who()]
 			cnt := 0
 			for _, at := range ts {
-				if at.After(cutoff) {
+				if at.After(cutoff) && !at.After(now) {
 					cnt++
 				}
 			}
@@ -222,11 +233,8 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 			}
 		}
 		if !matched {
-			for i, sp := range specs {
-				if sp.UsableIndex >= 0 {
-					out[i].DrainActive = true
-					break
-				}
+			if idx := defaultDrainFallbackIndex(specs); idx >= 0 {
+				out[idx].DrainActive = true
 			}
 		}
 	}
@@ -234,62 +242,84 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	return out
 }
 
-func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, now time.Time) *CooldownSnapshot {
-	who := sp.Who()
-	var best *CooldownSnapshot
-	consider := func(scope string, proto wire.Protocol, r Rest, ok bool) {
-		if !ok || !now.Before(r.Until) {
-			return
+func defaultDrainFallbackIndex(specs []CandidateHealthSpec) int {
+	best := -1
+	for i, sp := range specs {
+		if !sp.Usable || sp.SnapshotIndex < 0 {
+			continue
 		}
-		if best != nil && !r.Until.After(best.Until) {
-			return
-		}
-		rem := int64(math.Ceil(r.Until.Sub(now).Seconds()))
-		if rem < 1 {
-			rem = 1
-		}
-		by := r.By
-		if by == "" {
-			by = "cooldown"
-		}
-		best = &CooldownSnapshot{
-			Scope:            scope,
-			Reason:           r.Why,
-			By:               by,
-			Protocol:         proto,
-			Until:            r.Until.UTC(),
-			RemainingSeconds: rem,
-			Failures:         r.Failures,
+		if best < 0 || sp.Priority < specs[best].Priority {
+			best = i
 		}
 	}
-
-	r, ok := m[who]
-	consider(CooldownScopeAccount, "", r, ok)
-
-	if sp.BackendModel != "" {
-		r, ok := m[modelKey(who, sp.BackendModel)]
-		consider(CooldownScopeModel, "", r, ok)
-	}
-
-	if sp.ExternalConnector {
-		protos := []wire.Protocol{sp.Protocol}
-		if sp.Conversion == "backend" {
-			protos = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic}
-		}
-		for _, p := range protos {
-			if p == "" {
-				continue
-			}
-			r, ok := m[scopedKey(who, p)]
-			consider(CooldownScopeProtocol, p, r, ok)
-		}
-	}
-
 	return best
 }
 
+func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, now time.Time) (*CooldownSnapshot, bool) {
+	who := sp.Who()
+	var best *CooldownSnapshot
+	consider := func(scope string, proto wire.Protocol, r Rest, ok bool) bool {
+		if !ok || !now.Before(r.Until) {
+			return false
+		}
+		if best == nil || r.Until.After(best.Until) {
+			rem := int64(math.Ceil(r.Until.Sub(now).Seconds()))
+			if rem < 1 {
+				rem = 1
+			}
+			by := r.By
+			if by == "" {
+				by = "cooldown"
+			}
+			best = &CooldownSnapshot{
+				Scope:            scope,
+				Reason:           r.Why,
+				By:               by,
+				Protocol:         proto,
+				Until:            r.Until.UTC(),
+				RemainingSeconds: rem,
+				Failures:         r.Failures,
+			}
+		}
+		return true
+	}
+
+	accountOrModelCooling := false
+	if r, ok := m[who]; consider(CooldownScopeAccount, "", r, ok) {
+		accountOrModelCooling = true
+	}
+
+	if sp.BackendModel != "" {
+		if r, ok := m[modelKey(who, sp.BackendModel)]; consider(CooldownScopeModel, "", r, ok) {
+			accountOrModelCooling = true
+		}
+	}
+
+	partial := false
+	if sp.ExternalConnector {
+		if sp.Conversion == "backend" {
+			protos := []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic}
+			coolingProtos := 0
+			for _, p := range protos {
+				if r, ok := m[scopedKey(who, p)]; consider(CooldownScopeProtocol, p, r, ok) {
+					coolingProtos++
+				}
+			}
+			if !accountOrModelCooling && coolingProtos > 0 && coolingProtos < len(protos) {
+				partial = true
+			}
+		} else if sp.Protocol != "" {
+			r, ok := m[scopedKey(who, sp.Protocol)]
+			consider(CooldownScopeProtocol, sp.Protocol, r, ok)
+		}
+	}
+
+	return best, partial
+}
+
 // ResetCooldowns 清除给定目标集合在租户 State 中的冷却（账户级、对应模型级与外部连接协议级）、沉底记录与慢启动计数；
-// resetDrain 为 true 且 group 非空时同时清除该发布版本的 drain 游标。各子系统独立加锁，绝不嵌套。
+// resetDrain 为 true 且 group 非空时同时清除该发布版本的 drain 游标。
+// 清理 rests 与 sunk 时沿用 failedWithScope 的锁顺序（rests.mu → sunk.mu）保持原子性，避免与并发 429 交错留下无沉底的冷却状态（D-125）。
 func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain bool) ResetResult {
 	var res ResetResult
 	if s == nil {
@@ -297,7 +327,7 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 	}
 	now := s.now()
 
-	// 1. 清除冷却与连续失败计数
+	// 1 & 2. 原子清除冷却、连续失败计数与限流沉底（遵循 rests.mu → sunk.mu 锁顺序，与 failedWithScope 一致）
 	if len(targets) > 0 {
 		s.rests.mu.Lock()
 		if s.rests.m != nil {
@@ -329,9 +359,7 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 				}
 			}
 		}
-		s.rests.mu.Unlock()
 
-		// 2. 清除限流沉底
 		s.sunk.mu.Lock()
 		if s.sunk.m != nil {
 			for _, t := range targets {
@@ -343,6 +371,7 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 			}
 		}
 		s.sunk.mu.Unlock()
+		s.rests.mu.Unlock()
 
 		// 3. 清除连续慢启动计数
 		s.slowRuns.mu.Lock()

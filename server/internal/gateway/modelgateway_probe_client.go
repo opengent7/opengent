@@ -91,7 +91,7 @@ func (c *ConnectionTestClient) FetchUpstreamModels(ctx context.Context, req Fetc
 // RouteGroupHealth 请 Gateway 读取指定租户已发布路由组候选的实时运行态（RouteHealthPath，D-125）。
 func (c *ConnectionTestClient) RouteGroupHealth(ctx context.Context, req RouteHealthRequest) (RouteHealthResponse, error) {
 	var out RouteHealthResponse
-	if err := c.postJSON(ctx, RouteHealthPath, req, 1<<20, routeHealthClientTimeout, &out); err != nil {
+	if err := c.postJSON(ctx, RouteHealthPath, req, 4<<20, routeHealthClientTimeout, &out); err != nil {
 		return RouteHealthResponse{}, err
 	}
 	return out, nil

@@ -182,6 +182,7 @@
     "fetchingModels": "Fetching…",
     "clearModels": "Clear",
     "fetchModelsToggle": "Fetch model list",
+    "fetchModelsDisabledHint": "Upstream /models listing is disabled for this preset/config; use the recommended or manually added models above. Protocol detection will also skip /models.",
     "routeGroupOnlyHint": "In platform mode, agents only see published route groups and never access raw provider models directly.",
     "advanced": "Advanced",
     "moreEndpoints": "More endpoints",
@@ -1133,7 +1134,8 @@
     },
     "officialDocs": "Docs",
     "getApiKey": "Get API key",
-    "recommendedLoaded": "Loaded {count} recommended plan models — toggle or add more below."
+    "recommendedLoaded": "Loaded {count} recommended plan models — toggle or add more below.",
+    "keysCleared": "Destination changed — cleared unsaved API key(s) so credentials are never sent to the wrong provider. Please re-enter."
   },
   "routeHealth": {
     "unpublishedTitle": "Not published yet",
@@ -1151,6 +1153,8 @@
     "resetAccount": "Reset",
     "resetDone": "Cleared {cooldowns} cooldown(s) and {sunk} sunk marker(s).",
     "resetDoneWithDrain": "Cleared {cooldowns} cooldown(s) and reset the drain cursor.",
+    "resetDrainOnlyDone": "Reset the drain cursor (account cooldowns unchanged).",
+    "resetDrainNoop": "The drain cursor is already at its initial position.",
     "resetNoop": "No active cooldowns or sunk markers to clear.",
     "inMemoryNotice": "Runtime cooldowns and speed metrics live in memory on the active Gateway instance and are not persisted.",
     "drainActive": "Drain active",
@@ -1178,6 +1182,7 @@
     },
     "accountStatus": {
       "healthy": "Healthy",
+      "degraded": "Degraded",
       "cooling": "Cooling",
       "busy": "Busy",
       "disabled": "Disabled",
@@ -1220,7 +1225,7 @@
     "loadInflightUnlimited": "In-flight {inflight} (unlimited)",
     "loadQueued": "Queued {queued}",
     "loadRpm": "RPM {rpm}/{max}",
-    "loadRpmUnlimited": "RPM unlimited",
+    "loadRpmUnlimited": "RPM unlimited (unmetered)",
     "loadTokens": "Decayed {tokens} tok",
     "ttftValue": "TTFT {ms} ms",
     "tpsValue": "{tps} tok/s",
