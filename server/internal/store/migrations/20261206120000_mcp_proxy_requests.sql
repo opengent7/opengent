@@ -57,9 +57,8 @@ FOR EACH ROW EXECUTE FUNCTION og_secrets_bump_value_version();
 CREATE OR REPLACE FUNCTION og_mcp_servers_guard_gateway_downgrade() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF jsonb_typeof(OLD.config->'remote') = 'string'
-       AND OLD.config->>'remote' = 'gateway_v1'
-       AND NOT (jsonb_typeof(NEW.config->'remote') = 'string' AND NEW.config->>'remote' = 'gateway_v1')
+    IF OLD.config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text)
+       AND NEW.config->'remote' IS DISTINCT FROM to_jsonb('gateway_v1'::text)
        AND coalesce(current_setting('app.allow_mcp_gateway_downgrade', true), '') <> 'on'
     THEN
         RAISE EXCEPTION 'cannot overwrite gateway-proxied mcp_server config without explicit delivery_mode=direct'

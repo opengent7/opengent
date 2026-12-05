@@ -126,14 +126,16 @@ class UpdateMcpServerRequest:
 
 
 
-        applicable_agents = []
+        applicable_agents: Union[Unset, list[AgentKind]] = UNSET
         _applicable_agents = d.pop("applicable_agents", UNSET)
-        for applicable_agents_item_data in (_applicable_agents or []):
-            applicable_agents_item = AgentKind(applicable_agents_item_data)
+        if not isinstance(_applicable_agents, Unset):
+            applicable_agents = []
+            for applicable_agents_item_data in _applicable_agents:
+                applicable_agents_item = AgentKind(applicable_agents_item_data)
 
 
 
-            applicable_agents.append(applicable_agents_item)
+                applicable_agents.append(applicable_agents_item)
 
 
         _status = d.pop("status", UNSET)

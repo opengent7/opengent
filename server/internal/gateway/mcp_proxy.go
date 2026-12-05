@@ -353,10 +353,14 @@ func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, seri
 	if p.MCPUsage == nil {
 		return
 	}
-	// 归属查询与审计入库共用脱离客户端取消的有界审计上下文，防止客户端在收到 429 后立即断开导致审计丢失；
-	// 严禁回退调用会解密密钥的 ResolveMCP（D-126）。
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), p.usageTimeout())
+	// 归属查询与审计入库共用脱离客户端取消的有界总预算，并为归属查询切分更短的子超时，
+	// 保证即使元数据查库超时耗尽子预算，审计写入仍保有足够预算把已取得的归属落账；严禁回退调用会解密密钥的 ResolveMCP（D-126）。
+	totalBudget := p.usageTimeout()
+	lookupBudget := max(totalBudget/2, time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), totalBudget)
 	defer cancel()
+	lookupCtx, lookupCancel := context.WithTimeout(ctx, lookupBudget)
+	defer lookupCancel()
 	var (
 		up  MCPUpstream
 		err error
@@ -364,10 +368,10 @@ func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, seri
 	switch {
 	case p.MCPProxy != nil:
 		if ar, ok := p.MCPProxy.(MCPAttributionResolver); ok {
-			up, err = ar.ResolveMCPAttribution(ctx, instanceID, serial, mcpID)
+			up, err = ar.ResolveMCPAttribution(lookupCtx, instanceID, serial, mcpID)
 		} else if p.Resolver != nil {
 			var caller Upstream
-			caller, err = p.Resolver.ResolveCaller(ctx, instanceID, serial)
+			caller, err = p.Resolver.ResolveCaller(lookupCtx, instanceID, serial)
 			up = MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}
 		} else {
 			p.Logger.WarnContext(ctx, "mcp proxy rate limit skipped audit: no attribution resolver configured",
@@ -376,7 +380,7 @@ func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, seri
 		}
 	case p.Resolver != nil:
 		var caller Upstream
-		caller, err = p.Resolver.ResolveCaller(ctx, instanceID, serial)
+		caller, err = p.Resolver.ResolveCaller(lookupCtx, instanceID, serial)
 		up = MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}
 	default:
 		p.Logger.WarnContext(ctx, "mcp proxy rate limit skipped audit: no attribution resolver configured",

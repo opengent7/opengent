@@ -1058,7 +1058,44 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		if len(unknownSink.events) != 1 || unknownSink.events[0].Transport != "unknown" {
 			t.Fatalf("unresolved metadata 429 audit must record transport=unknown, got %+v", unknownSink.events)
 		}
+
+		// 元数据归属查询耗尽自身子超时预算后，外层审计写入仍必须保留充足剩余时间把 429 落账（不因 context deadline exceeded 丢失审计）。
+		var timeoutEvents []MCPProxyEvent
+		proxyBudget := &CredentialProxy{
+			Logger:       slog.New(slog.DiscardHandler),
+			UsageTimeout: 200 * time.Millisecond,
+			Limiter:      denyLimiter{retry: time.Second},
+			MCPProxy: fakeMCPAttributionResolver{
+				resolveMCP: func(_ context.Context, _, _, _ string) (MCPUpstream, error) {
+					t.Fatal("ResolveMCP must never be called on a rate-limited request")
+					return MCPUpstream{}, nil
+				},
+				resolveAttr: func(ctx context.Context, _, _, mcpID string) (MCPUpstream, error) {
+					<-ctx.Done()
+					return MCPUpstream{
+						TenantID: "tnt_rl", ProjectID: "prj_rl", UserID: "usr_rl", MCPServerID: mcpID,
+					}, ctx.Err()
+				},
+			},
+			MCPUsage: mcpUsageSinkFunc(func(ctx context.Context, ev MCPProxyEvent) error {
+				if ctx.Err() != nil {
+					t.Fatalf("audit insert context already expired after lookup timeout: %v", ctx.Err())
+				}
+				timeoutEvents = append(timeoutEvents, ev)
+				return nil
+			}),
+		}
+		proxyBudget.recordMCPRateLimited(httptest.NewRequest(http.MethodPost, "/mcp/"+mcpRLID, nil), "ins_budget", "serial-3", mcpRLID, time.Now())
+		if len(timeoutEvents) != 1 || timeoutEvents[0].Transport != "unknown" || timeoutEvents[0].ErrorClass != domain.MCPProxyErrorRateLimited {
+			t.Fatalf("expected 1 rate_limited audit event after lookup sub-timeout, got %+v", timeoutEvents)
+		}
 	})
+}
+
+type mcpUsageSinkFunc func(ctx context.Context, event MCPProxyEvent) error
+
+func (f mcpUsageSinkFunc) RecordMCPProxyRequest(ctx context.Context, event MCPProxyEvent) error {
+	return f(ctx, event)
 }
 
 type denyLimiter struct{ retry time.Duration }

@@ -81,7 +81,10 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
       ? command.trim() !== "" &&
         valueRowsValid(env, "env") &&
         (!install || (install.package.trim() !== "" && install.version.trim() !== ""))
-      : /^https:\/\/\S+$/.test(url) && url.length <= 512 && valueRowsValid(headers, "header"));
+      : /^https:\/\/\S+$/.test(url) &&
+        !url.includes("#") &&
+        url.length <= 512 &&
+        valueRowsValid(headers, "header"));
   const save = useApiMutation({
     mutationFn: () => {
       const stdio =
@@ -96,45 +99,87 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
               install: install ?? undefined,
             }
           : undefined;
+      if (initial) {
+        const initialDeliveryMode = initial.remote?.delivery_mode ?? "direct";
+        const modeChanged = kind === "remote" && deliveryMode !== initialDeliveryMode;
+        const remoteConfigChanged =
+          kind === "remote" &&
+          (url !== (initial.remote?.url ?? "") ||
+            transport !== (initial.remote?.transport ?? "streamable_http") ||
+            JSON.stringify(headers) !== JSON.stringify(initial.remote?.headers ?? []) ||
+            modeChanged);
+        const stdioConfigChanged =
+          kind === "stdio" &&
+          JSON.stringify(stdio) !==
+            JSON.stringify({
+              command: initial.stdio?.command ?? "",
+              args: initial.stdio?.args ?? [],
+              env: initial.stdio?.env ?? [],
+              install: initial.stdio?.install ?? undefined,
+            });
+        // 仅修改描述或适用 Agent 且连接配置未变时，绝不附带 remote/stdio，避免过期编辑窗口覆盖另一管理员刚刚切换的 Gateway 模式（D-126）。
+        if (!remoteConfigChanged && !stdioConfigChanged) {
+          return api.mcpServers.update({
+            path: { mcp_server: initial.id },
+            body: { description, applicable_agents: agents },
+          });
+        }
+        if (kind === "remote" && deliveryMode === "gateway") {
+          const gatewayRemote = { url, transport, delivery_mode: "gateway" as const, headers };
+          return api.mcpServers.updateGateway({
+            path: { mcp_server: initial.id },
+            body: { description, remote: gatewayRemote, applicable_agents: agents },
+          });
+        }
+        // 编辑远程连接配置但用户未主动切换模式时省略 delivery_mode，让服务端保留当前模式，不静默降级并发切换为 Gateway 的条目。
+        const patchRemote =
+          kind === "remote"
+            ? {
+                url,
+                transport,
+                ...(modeChanged ? { delivery_mode: deliveryMode } : {}),
+                headers,
+              }
+            : undefined;
+        return api.mcpServers.update({
+          path: { mcp_server: initial.id },
+          body: {
+            description,
+            ...(stdioConfigChanged ? { stdio } : {}),
+            ...(remoteConfigChanged ? { remote: patchRemote } : {}),
+            applicable_agents: agents,
+          },
+        });
+      }
       const remote =
         kind === "remote" ? { url, transport, delivery_mode: deliveryMode, headers } : undefined;
       if (remote && deliveryMode === "gateway") {
         const gatewayRemote = { url, transport, delivery_mode: "gateway" as const, headers };
-        return initial
-          ? api.mcpServers.updateGateway({
-              path: { mcp_server: initial.id },
-              body: { description, remote: gatewayRemote, applicable_agents: agents },
-            })
-          : api.mcpServers.createGateway({
-              body: {
-                scope: projectId ? "project" : "tenant",
-                project_id: projectId,
-                name: name.trim(),
-                description,
-                remote: gatewayRemote,
-                applicable_agents: agents,
-                mode,
-              },
-            });
+        return api.mcpServers.createGateway({
+          body: {
+            scope: projectId ? "project" : "tenant",
+            project_id: projectId,
+            name: name.trim(),
+            description,
+            remote: gatewayRemote,
+            applicable_agents: agents,
+            mode,
+          },
+        });
       }
-      return initial
-        ? api.mcpServers.update({
-            path: { mcp_server: initial.id },
-            body: { description, stdio, remote, applicable_agents: agents },
-          })
-        : api.mcpServers.create({
-            body: {
-              scope: projectId ? "project" : "tenant",
-              project_id: projectId,
-              name: name.trim(),
-              description,
-              kind,
-              stdio,
-              remote,
-              applicable_agents: agents,
-              mode,
-            },
-          });
+      return api.mcpServers.create({
+        body: {
+          scope: projectId ? "project" : "tenant",
+          project_id: projectId,
+          name: name.trim(),
+          description,
+          kind,
+          stdio,
+          remote,
+          applicable_agents: agents,
+          mode,
+        },
+      });
     },
     invalidate: [capKeys.all(tenant)],
     success: initial ? t("capabilities:mcp.updated") : t("capabilities:mcp.created"),

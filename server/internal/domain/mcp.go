@@ -262,8 +262,8 @@ func validValues(field string, vals []MCPValue, validName func(string) bool) err
 
 func validRemoteURL(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(raw) > 512 {
-		return mcpErr("remote.url", "must be an https URL without credentials")
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || strings.Contains(raw, "#") || len(raw) > 512 {
+		return mcpErr("remote.url", "must be an https URL without credentials or fragment")
 	}
 	if a, err := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); (err == nil && egress.IsPrivate(a)) || egress.CheckURL(u) != nil {
 		return mcpErr("remote.url", "must not point to a private or metadata address")

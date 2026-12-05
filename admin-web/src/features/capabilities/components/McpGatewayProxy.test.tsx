@@ -97,6 +97,97 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     });
   });
 
+  it("omits remote on description-only edit to avoid downgrading concurrent gateway switch", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const directMcp: Mcp = {
+      ...GATEWAY_MCP,
+      id: "mcp_dir1",
+      name: "jira",
+      description: "Old desc",
+      remote: {
+        url: "https://mcp.jira.test/mcp",
+        transport: "streamable_http",
+        delivery_mode: "direct",
+        headers: [],
+      },
+    };
+    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(directMcp);
+    const updateGatewaySpy = vi
+      .spyOn(api.mcpServers, "updateGateway")
+      .mockResolvedValue(GATEWAY_MCP);
+
+    wrap(<McpDialog tenant="acme" initial={directMcp} onClose={vi.fn()} />);
+    const descInput = screen.getByLabelText(/说明|描述|Description/);
+    await user.clear(descInput);
+    await user.type(descInput, "Updated desc");
+    await user.click(screen.getByRole("button", { name: /保存|Save/ }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateGatewaySpy).not.toHaveBeenCalled();
+    expect(updateSpy.mock.calls[0]?.[0]?.body).toEqual({
+      description: "Updated desc",
+      applicable_agents: [],
+    });
+    expect("remote" in (updateSpy.mock.calls[0]?.[0]?.body ?? {})).toBe(false);
+  });
+
+  it("omits unchanged delivery_mode on remote URL edit and rejects URL fragments", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const directMcp: Mcp = {
+      ...GATEWAY_MCP,
+      id: "mcp_dir1",
+      name: "jira",
+      description: "Old desc",
+      remote: {
+        url: "https://mcp.jira.test/mcp",
+        transport: "streamable_http",
+        delivery_mode: "direct",
+        headers: [],
+      },
+    };
+    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(directMcp);
+
+    wrap(<McpDialog tenant="acme" initial={directMcp} onClose={vi.fn()} />);
+    // Wait for Base UI Dialog's initial focus management to settle on the first enabled input.
+    await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
+    const urlInput = screen.getByLabelText(/地址|URL/);
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://mcp.jira.test/v2#frag");
+    expect(screen.getByRole("button", { name: /保存|Save/ })).toBeDisabled();
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://mcp.jira.test/v2");
+    expect(urlInput).toHaveValue("https://mcp.jira.test/v2");
+    const saveBtn = screen.getByRole("button", { name: /保存|Save/ });
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const remoteBody = (updateSpy.mock.calls[0]?.[0]?.body as { remote?: Record<string, unknown> })
+      ?.remote;
+    expect(remoteBody).toMatchObject({
+      url: "https://mcp.jira.test/v2",
+      transport: "streamable_http",
+    });
+    expect("delivery_mode" in (remoteBody ?? {})).toBe(false);
+  });
+
+  it("sends explicit delivery_mode=direct when administrator actively switches gateway back to direct", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(GATEWAY_MCP);
+
+    wrap(<McpDialog tenant="acme" initial={GATEWAY_MCP} onClose={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /直连|Direct/ }));
+    await user.click(screen.getByRole("button", { name: /保存|Save/ }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy.mock.calls[0]?.[0]?.body).toMatchObject({
+      remote: {
+        url: "https://mcp.linear.app/mcp",
+        delivery_mode: "direct",
+      },
+    });
+  });
+
   it("shows gateway + stdio badges, tests connectivity, and handles test failures cleanly", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.mcpServers, "list").mockResolvedValue({ items: [GATEWAY_MCP, STDIO_MCP] });

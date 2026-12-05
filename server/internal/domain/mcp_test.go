@@ -48,6 +48,8 @@ func TestMCPConfigValidate(t *testing.T) {
 		{"http url", "remote", remote(func(r *MCPRemote) { r.URL = "http://mcp.example.com" }), false},
 		{"metadata url", "remote", remote(func(r *MCPRemote) { r.URL = "https://169.254.169.254/x" }), false},
 		{"private url", "remote", remote(func(r *MCPRemote) { r.URL = "https://10.0.0.5/x" }), false},
+		{"url fragment", "remote", remote(func(r *MCPRemote) { r.URL = "https://example.org/mcp#docs" }), false},
+		{"url trailing hash", "remote", remote(func(r *MCPRemote) { r.URL = "https://example.org/mcp#" }), false},
 		{"bad transport", "remote", remote(func(r *MCPRemote) { r.Transport = "ws" }), false},
 		{"delivery direct ok", "remote", remote(func(r *MCPRemote) { r.DeliveryMode = MCPDeliveryDirect }), true},
 		{"delivery gateway ok", "remote", remote(func(r *MCPRemote) { r.DeliveryMode = MCPDeliveryGateway }), true},

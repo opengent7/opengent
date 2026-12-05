@@ -184,13 +184,24 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if rem := legacyPatch.body["remote"].(map[string]any); rem["delivery_mode"] != "gateway" {
 		t.Fatalf("legacy PATCH omitting delivery_mode downgraded gateway MCP: %v", rem)
 	}
-	// 模拟旧控制面副本绕过新逻辑直接以直连 JSON 覆写 gateway_v1 行：数据库触发器必须阻止！
+	// 模拟旧控制面副本绕过新逻辑直接以直连 JSON 或缺失 remote 键的 {} 覆写 gateway_v1 行：数据库触发器均必须阻止！
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, uerr := tx.Exec(ctx, `UPDATE mcp_servers SET config = '{"remote":{"url":"https://mcp.example.com/mcp","transport":"streamable_http"}}'::jsonb WHERE tenant_id = $1 AND id = $2`, w.tenantA, httpMcpID)
 		return uerr
 	}); err == nil {
 		t.Fatalf("database trigger MUST block old-replica overwrite of gateway_v1 config back to direct")
 	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, uerr := tx.Exec(ctx, `UPDATE mcp_servers SET config = '{}'::jsonb WHERE tenant_id = $1 AND id = $2`, w.tenantA, httpMcpID)
+		return uerr
+	}); err == nil {
+		t.Fatalf("database trigger MUST block unauthorized overwrite of gateway_v1 config to empty {}")
+	}
+	// 含 fragment 的远程 URL 在控制面写入入口即被拒绝，避免保存 Gateway 必定拒绝的条目。
+	expect(t, c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
+		"scope": "tenant", "name": "bad-fragment",
+		"remote": map[string]any{"url": "https://example.org/mcp#docs", "transport": "streamable_http"},
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 	// 显式传 delivery_mode=direct 允许切回直连，再通过专用 /mcp-proxy/servers/{id} 切回 gateway。
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
 		"remote": map[string]any{
@@ -846,10 +857,14 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	if markerFor(dualInstID) {
 		t.Fatalf("updating only a secret's description must NOT mark capability_restart_required_at")
 	}
-	// 模拟混部旧版控制面直接 UPDATE secrets SET value_enc = ...（不显式改 value_version）：触发器必须自动递增 value_version！
-	var vBefore, vAfter int64
+	// 在保存点内模拟混部旧版控制面直接 UPDATE secrets SET value_enc = ...（不显式改 value_version）：
+	// 触发器必须自动递增 value_version；随后回滚保存点并断言 value_version 精确恢复为基线，再独立验证移除单个请求头触发重启。
+	var vBefore, vAfter, vRestored int64
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT value_version FROM secrets WHERE tenant_id = $1 AND id = $2`, w.tenantA, sec2ID).Scan(&vBefore); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SAVEPOINT test_secret_bump`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE secrets SET value_enc = value_enc || '\x00'::bytea WHERE tenant_id = $1 AND id = $2`, w.tenantA, sec2ID); err != nil {
@@ -858,21 +873,18 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		if err := tx.QueryRow(ctx, `SELECT value_version FROM secrets WHERE tenant_id = $1 AND id = $2`, w.tenantA, sec2ID).Scan(&vAfter); err != nil {
 			return err
 		}
-		// 恢复原密文（仅演示触发器递增，保持合法密文供后续步骤解密）
-		_, err := tx.Exec(ctx, `UPDATE secrets SET value_enc = substring(value_enc from 1 for octet_length(value_enc)-1) WHERE tenant_id = $1 AND id = $2`, w.tenantA, sec2ID)
-		return err
+		if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT test_secret_bump`); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT value_version FROM secrets WHERE tenant_id = $1 AND id = $2`, w.tenantA, sec2ID).Scan(&vRestored)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if vAfter != vBefore+1 {
 		t.Fatalf("old-replica UPDATE of secrets.value_enc must bump value_version via trigger: before=%d after=%d", vBefore, vAfter)
 	}
-	// 复原 value_version 以独立验证下面仅移除单个密钥头的重启判定。
-	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE secrets SET value_version = $1 WHERE id = $2`, vBefore, sec2ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	if vRestored != vBefore {
+		t.Fatalf("savepoint rollback must restore value_version to baseline: before=%d restored=%d", vBefore, vRestored)
 	}
 
 	beforePartialPush := f.rt.pushes.Load()

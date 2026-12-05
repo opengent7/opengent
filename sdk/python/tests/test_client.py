@@ -508,3 +508,45 @@ def test_reset_model_route_group_cooldown_request_rejects_unknown_keys() -> None
 
     asyncio.run(run_async())
     assert captured[-1] == {}
+
+
+def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
+    from opengent._gen.models.create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
+    from opengent._gen.models.update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
+    from opengent._gen.models.update_mcp_server_request import UpdateMcpServerRequest
+
+    # Omitting delivery_mode and applicable_agents must keep them UNSET (not serialized as "direct" or []).
+    create_gw = CreateGatewayMcpServerRequest.from_dict(
+        {
+            "scope": "tenant",
+            "name": "linear",
+            "remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"},
+        }
+    ).to_dict()
+    assert "delivery_mode" not in create_gw["remote"]
+    assert "headers" not in create_gw["remote"]
+
+    patch_gw_omitted = UpdateGatewayMcpServerRequest.from_dict(
+        {"remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"}}
+    ).to_dict()
+    assert "applicable_agents" not in patch_gw_omitted
+    assert "delivery_mode" not in patch_gw_omitted["remote"]
+
+    # Explicit empty applicable_agents=[] MUST be preserved so callers can intentionally widen scope to all agents.
+    patch_gw_empty = UpdateGatewayMcpServerRequest.from_dict(
+        {
+            "remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"},
+            "applicable_agents": [],
+        }
+    ).to_dict()
+    assert patch_gw_empty["applicable_agents"] == []
+
+    # Legacy UpdateMcpServerRequest omitting delivery_mode and applicable_agents preserves server-side values.
+    patch_legacy = UpdateMcpServerRequest.from_dict(
+        {
+            "description": "updated",
+            "remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"},
+        }
+    ).to_dict()
+    assert "applicable_agents" not in patch_legacy
+    assert "delivery_mode" not in patch_legacy["remote"]
