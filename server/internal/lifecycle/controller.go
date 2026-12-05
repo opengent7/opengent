@@ -1947,8 +1947,11 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 				return err
 			}
 		}
-		// 启动类操作已按新的配置启动 T3：需要重启的模型变更已生效（第 219 项）。
+		// 启动类操作已按新的配置启动 T3：需要重启的模型变更与能力凭据变更均已生效（第 219 项、D-126）。
 		if err := q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+			return err
+		}
+		if err := q.ClearInstanceCapabilityRestartRequired(ctx, sqlc.ClearInstanceCapabilityRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
 		}
 		switch cur.DesiredState {
@@ -2252,11 +2255,47 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 			continue
 		}
 		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", res.RestartRequired, "warnings", len(res.Warnings))
+		if err := c.handleCapabilityRestart(ctx, inst, res.RestartRequired); err != nil {
+			failures = append(failures, fmt.Errorf("record capability restart state for %s: %w", inst.ID, err))
+		}
 		if err := c.pushModels(ctx, inst); err != nil {
 			failures = append(failures, fmt.Errorf("push models to %s: %w", inst.ID, err))
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// handleCapabilityRestart 将 Runtime Agent 报告的能力热同步重启需求（如新增环境变量或从直连 MCP 切换为 Gateway 代理后需清理旧明文凭据，D-126）
+// 持久化到实例记录并在首次标记时发出 capability_restart_required 实例警告；不再需要重启时清空标记。
+func (c *Controller) handleCapabilityRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired bool) error {
+	if !restartRequired {
+		if !inst.CapabilityRestartRequiredAt.Valid {
+			return nil
+		}
+		return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			return q.ClearInstanceCapabilityRestartRequired(ctx, sqlc.ClearInstanceCapabilityRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID})
+		})
+	}
+	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if cur.State != string(domain.StateRunning) {
+			return nil
+		}
+		marked, err := q.MarkInstanceCapabilityRestartRequired(ctx, sqlc.MarkInstanceCapabilityRestartRequiredParams{TenantID: cur.TenantID, ID: cur.ID})
+		if err != nil || marked == 0 {
+			return err
+		}
+		return EmitInstanceWarning(ctx, q, cur, map[string]any{
+			"code":    WarningCapabilityRestartRequired,
+			"message": CapabilityRestartRequiredMessage,
+		})
+	})
 }
 
 // pushModels 把模型网关的模型列表推送到运行中的实例（与能力同步同一任务，路由组、连接、目录、账户与租户策略的变更都会

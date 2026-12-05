@@ -212,6 +212,21 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 UPDATE agent_instances SET model_restart_required_at = NULL
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND model_restart_required_at IS NOT NULL;
 
+-- name: MarkInstanceCapabilityRestartRequired :one
+-- 运行中实例的能力凭据变更需要重启（D-126，例如从直连 MCP 切换为 Gateway 代理以清理旧进程环境密钥）：
+-- 只在还没有标记时写入，返回是否新标记（据此只发一次实例警告）。
+WITH marked AS (
+    UPDATE agent_instances SET capability_restart_required_at = now()
+    WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state = 'running' AND capability_restart_required_at IS NULL
+    RETURNING id
+)
+SELECT count(*)::int AS marked FROM marked;
+
+-- name: ClearInstanceCapabilityRestartRequired :exec
+-- 启动类操作完成或能力热同步不再报告需要重启时清空能力重启标记。
+UPDATE agent_instances SET capability_restart_required_at = NULL
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND capability_restart_required_at IS NOT NULL;
+
 -- name: InsertMcpProxyRequest :exec
 -- 远程 MCP Gateway 代理请求元数据记录（D-126）：不含请求/响应正文、工具参数与凭据。
 INSERT INTO mcp_proxy_requests (

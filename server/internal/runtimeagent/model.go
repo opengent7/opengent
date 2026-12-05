@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -236,10 +235,9 @@ func noProxyLoopback(env map[string]string) {
 	env["NO_PROXY"] = strings.Join(parts, ",")
 }
 
-// hasNoProxyEntry 判断逗号分隔的 NO_PROXY 值中是否包含指定主机（精确条目、通配 "*" 或包含该 IP 的 CIDR），
-// 避免 strings.Contains 将 "127.0.0.10" 误判为包含 "127.0.0.1"。
+// hasNoProxyEntry 判断逗号分隔的 NO_PROXY 值中是否包含指定主机（精确条目或通配 "*"），
+// 与沙箱内 Node.js（v26）实际支持的 NO_PROXY 语法保持一致：不把 CIDR（如 127.0.0.0/8）或子串（如 127.0.0.10）视为匹配 127.0.0.1。
 func hasNoProxyEntry(raw, host string) bool {
-	targetIP, isIP := netip.ParseAddr(host)
 	for _, entry := range strings.Split(raw, ",") {
 		e := strings.TrimSpace(entry)
 		if e == "" {
@@ -247,11 +245,6 @@ func hasNoProxyEntry(raw, host string) bool {
 		}
 		if e == "*" || strings.EqualFold(e, host) {
 			return true
-		}
-		if isIP == nil {
-			if pfx, err := netip.ParsePrefix(e); err == nil && pfx.Contains(targetIP) {
-				return true
-			}
 		}
 	}
 	return false

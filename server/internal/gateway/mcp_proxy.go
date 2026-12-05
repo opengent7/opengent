@@ -3,10 +3,12 @@ package gateway
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
@@ -49,7 +52,10 @@ var ErrMCPServerNotFound = errors.New("mcp server not found")
 // ErrMCPMissingSecret 表示远程 MCP Server 引用的密钥已删除、类型不合法或不再允许当前作用域使用。
 var ErrMCPMissingSecret = errors.New("mcp server referenced secret unavailable")
 
-var errCrossOriginMCPEndpoint = errors.New("upstream SSE endpoint points to a different origin or invalid path")
+var (
+	errCrossOriginMCPEndpoint = errors.New("upstream SSE endpoint points to a different origin or invalid path")
+	errUnsupportedSSEEncoding = errors.New("upstream SSE response uses an unsupported content encoding")
+)
 
 // MCPHeader 是一条待注入远程 MCP 上游请求的头（Value 可能为解密后的密钥，只在本次请求内存中持有，不得记录）。
 type MCPHeader struct {
@@ -248,10 +254,18 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			for _, h := range up.Headers {
 				pr.Out.Header.Set(h.Name, h.Value)
 			}
+			if up.Transport == "sse" {
+				// 强制向 SSE 上游请求未压缩流，防止压缩编码绕过 event: endpoint 改写与同源校验（D-126）。
+				pr.Out.Header.Set("Accept-Encoding", "identity")
+			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			if up.Transport == "sse" && resp.StatusCode >= 200 && resp.StatusCode < 300 && isEventStream(resp.Header.Get("Content-Type")) {
-				resp.Body = newSSEEndpointRewriter(resp.Body, up.BaseURL, instanceID, mcpID, p.signSSEEndpoint, func() {
+				decoded, err := decodeSSEBody(resp)
+				if err != nil {
+					return err
+				}
+				resp.Body = newSSEEndpointRewriter(decoded, up.BaseURL, instanceID, mcpID, p.signSSEEndpoint, func() {
 					crossOriginSSE = true
 					p.Logger.WarnContext(r.Context(), "rejected cross-origin SSE endpoint from remote MCP server",
 						"instance_id", instanceID, "tenant_id", up.TenantID, "mcp_server_id", mcpID)
@@ -266,7 +280,7 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, egress.ErrForbiddenDestination) {
 				p.Logger.WarnContext(r.Context(), "remote mcp server resolves to a forbidden destination",
-					"instance_id", instanceID, "mcp_server_id", mcpID, "error", sanitizeMCPError(err))
+					"instance_id", instanceID, "mcp_server_id", mcpID, "error_class", "forbidden_address")
 				forbidden = true
 				cw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 				cw.Header().Set("X-Content-Type-Options", "nosniff")
@@ -275,7 +289,9 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 				return
 			}
 			proxyFailed = true
-			p.Logger.WarnContext(r.Context(), "remote mcp server unreachable", "instance_id", instanceID, "mcp_server_id", mcpID, "error", sanitizeMCPError(err))
+			// 只记录固定枚举错误分类，不记录 err.Error()：上游畸形 HTTP 响应头或 *url.Error 可能携带上游文本或查询参数（D-126）。
+			p.Logger.WarnContext(r.Context(), "remote mcp server unreachable",
+				"instance_id", instanceID, "mcp_server_id", mcpID, "error_class", classifyMCPTransportError(err))
 			w.WriteHeader(http.StatusBadGateway)
 		},
 		// 错误与状态已由 ErrorHandler 与 defer 结构化日志记录，禁用 ReverseProxy 原始文本日志避免输出上游 URL 或查询参数（D-126）。
@@ -634,27 +650,82 @@ func rewriteSSEEndpointURL(rawData string, baseURL *url.URL, instanceID, mcpID s
 	return rewritten, nil
 }
 
-// sanitizeMCPError 剥离 *url.Error 中携带的上游完整地址与查询参数，避免远程 MCP URL 中的令牌进入 Gateway 日志（D-126）。
-func sanitizeMCPError(err error) string {
-	if err == nil {
+// classifyMCPTransportError 将远程 MCP 代理传输错误映射为封闭枚举标签，确保上游响应头、URL 查询参数与正文绝不进入 Gateway 日志（D-126）。
+func classifyMCPTransportError(err error) string {
+	switch {
+	case err == nil:
 		return ""
+	case errors.Is(err, egress.ErrForbiddenDestination):
+		return domain.MCPProxyErrorForbiddenAddress
+	case errors.Is(err, errUnsupportedSSEEncoding):
+		return "unsupported_encoding"
+	case errors.Is(err, context.DeadlineExceeded):
+		return domain.MCPProxyErrorTimeout
+	case errors.Is(err, context.Canceled):
+		return "canceled"
 	}
-	op := ""
-	cur := err
-	for {
-		var ue *url.Error
-		if !errors.As(cur, &ue) || ue.Err == nil {
-			break
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return domain.MCPProxyErrorTimeout
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "dns_error"
+	}
+	var tlsRecordErr tls.RecordHeaderError
+	var unknownAuthErr x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var certInvalidErr x509.CertificateInvalidError
+	if errors.As(err, &tlsRecordErr) || errors.As(err, &unknownAuthErr) || errors.As(err, &hostErr) || errors.As(err, &certInvalidErr) {
+		return "tls_error"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return "connection_error"
+	}
+	return domain.MCPProxyErrorUpstreamUnreachable
+}
+
+type gzipReadCloser struct {
+	gr         *gzip.Reader
+	underlying io.ReadCloser
+}
+
+func (g *gzipReadCloser) Read(p []byte) (int, error) { return g.gr.Read(p) }
+
+func (g *gzipReadCloser) Close() error {
+	return errors.Join(g.gr.Close(), g.underlying.Close())
+}
+
+// decodeSSEBody 确保进入 sseEndpointRewriter 的一定是未压缩事件流：
+// 无 Content-Encoding 或 identity 直接通过；单层 gzip 解压并剥离 Content-Encoding 头；
+// 其余未知/多层编码（br、deflate、zstd 等）立即关闭响应体并 fail-closed 拒绝，杜绝压缩绕过（D-126）。
+func decodeSSEBody(resp *http.Response) (io.ReadCloser, error) {
+	var encodings []string
+	for _, hdr := range resp.Header.Values("Content-Encoding") {
+		for _, tok := range strings.Split(hdr, ",") {
+			enc := strings.ToLower(strings.TrimSpace(tok))
+			if enc == "" || enc == "identity" {
+				continue
+			}
+			encodings = append(encodings, enc)
 		}
-		if op == "" && ue.Op != "" {
-			op = ue.Op
+	}
+	if len(encodings) == 0 {
+		return resp.Body, nil
+	}
+	if len(encodings) == 1 && encodings[0] == "gzip" {
+		gr, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			_ = resp.Body.Close()
+			return nil, errUnsupportedSSEEncoding
 		}
-		cur = ue.Err
+		resp.Header.Del("Content-Encoding")
+		resp.Uncompressed = true
+		return &gzipReadCloser{gr: gr, underlying: resp.Body}, nil
 	}
-	if op != "" {
-		return op + ": " + cur.Error()
-	}
-	return cur.Error()
+	_ = resp.Body.Close()
+	return nil, errUnsupportedSSEEncoding
 }
 
 // parseSSEField 按 WHATWG EventSource 规范解析单行字段（已去除行尾 \r/\n）。
@@ -670,7 +741,7 @@ func parseSSEField(line string) (name, value string, ok bool) {
 }
 
 // sseEndpointRewriter 在流式透传 SSE 响应时严格遵循 WHATWG EventSource 块语义检查与改写 `event: endpoint`：
-// 1. 支持 \r\n、\n、独立 \r 行尾与流首 UTF-8 BOM；
+// 1. 支持 \r\n、\n、独立 \r 行尾与流首 UTF-8 BOM，且不对开放流上的独立 \r 阻塞预读；
 // 2. 块内遵循"最后一个 event 字段生效"，不会在看到非 endpoint 事件时提前关闭对后续字段的检查；
 // 3. 体积超过 8 KiB 的非 endpoint 块切入零缓冲直通（支持任意大块 message），但直通期间仍在每个行首拦截被夹带的 `event: endpoint` 并立即 fail-closed 中断流，空行后对下一块恢复正常检查（D-076 / D-126）。
 type sseEndpointRewriter struct {
@@ -688,6 +759,7 @@ type sseEndpointRewriter struct {
 	eventType        string
 	blockPassthrough bool
 	inLongLine       bool
+	pendingCR        bool
 	started          bool
 	eof              bool
 	err              error
@@ -753,32 +825,54 @@ func (s *sseEndpointRewriter) flushPending() {
 }
 
 // readSSELine 按 WHATWG EventSource 规范读取一行（支持 \r\n、\n、独立 \r 行尾），单次最多返回 maxSSELineChunk 字节。
-// 仅在尚未遇到行尾就达到单次上限时返回 hitLimit=true，便于区分超长行续片与真实空行。
-func (s *sseEndpointRewriter) readSSELine() (chunk []byte, hitLimit bool, err error) {
+// 遇到 \r 时立即返回而不预读下一字节（防止开放 SSE 流在独立 \r 处卡住握手），把可选的后续 \n 留给下一次读取通过 crTrailLF 标记续接。
+func (s *sseEndpointRewriter) readSSELine() (chunk []byte, hitLimit, crTrailLF bool, err error) {
 	var out []byte
+	if s.pendingCR {
+		b, rerr := s.br.ReadByte()
+		if rerr != nil {
+			return nil, false, false, rerr
+		}
+		s.pendingCR = false
+		if b == '\n' {
+			return []byte{'\n'}, false, true, nil
+		}
+		out = append(out, b)
+		if b == '\r' {
+			s.pendingCR = true
+			return out, false, false, nil
+		}
+	}
 	for len(out) < maxSSELineChunk {
 		b, rerr := s.br.ReadByte()
 		if rerr != nil {
-			return out, false, rerr
+			return out, false, false, rerr
 		}
 		out = append(out, b)
 		if b == '\n' {
-			return out, false, nil
+			return out, false, false, nil
 		}
 		if b == '\r' {
-			next, perr := s.br.Peek(1)
-			if perr == nil && len(next) == 1 && next[0] == '\n' {
-				_, _ = s.br.ReadByte()
-				out = append(out, '\n')
-			}
-			return out, false, nil
+			s.pendingCR = true
+			return out, false, false, nil
 		}
 	}
-	return out, true, nil
+	return out, true, false, nil
 }
 
 func (s *sseEndpointRewriter) pump() error {
-	chunk, hitLimit, err := s.readSSELine()
+	chunk, hitLimit, crTrailLF, err := s.readSSELine()
+	if crTrailLF {
+		// 紧随上一行 \r 之后的 \n 是 CRLF 的后半部分：既不是新行也不是空行。
+		if len(s.pending) > 0 {
+			last := len(s.pending) - 1
+			s.pending[last] = append(s.pending[last], '\n')
+			s.pendingBytes++
+		} else {
+			s.out.WriteByte('\n')
+		}
+		return nil
+	}
 	if len(chunk) > 0 {
 		if !s.started {
 			s.started = true

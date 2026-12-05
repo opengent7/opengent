@@ -1,4 +1,12 @@
 {
+  "tabs": {
+    "logs": "Activity log",
+    "mcpProxy": "MCP proxy audit"
+  },
+  "mcpProxy": {
+    "serverColumn": "MCP server",
+    "mcpServerPlaceholder": "Filter by MCP server ID…"
+  },
   "range": "Time range",
   "ranges": {
     "24h": "24 hours",
@@ -81,6 +89,7 @@
     "updateMcpServer": "Update MCP server",
     "deleteMcpServer": "Delete MCP server",
     "allowMcpServerEgress": "Allow MCP outbound domains",
+    "testMcpServer": "Test MCP server connection",
     "createAgentPlugin": "Create Agent plugin",
     "updateAgentPlugin": "Update Agent plugin",
     "deleteAgentPlugin": "Delete Agent plugin",

@@ -27,6 +27,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -380,14 +381,38 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if len(allReqs.body["items"].([]any)) < 6 {
 		t.Fatalf("expected >= 6 tenant proxy requests, got %s", allReqs.raw())
 	}
-	// 权限与跨租户隔离：auditor 可只读审计（不能管理/测试 MCP，非项目成员按可见范围返回 404），memberA 作为 p1 普通成员读 p1/租户均 403、作为 p2 项目管理员可读 p2 审计。
+	// 跨项目拒绝隔离：p1 实例尝试访问 p2 自用 MCP 会记下 project_id=p1 的 denied 审计行；
+	// 租户管理员与审计员可见，但 p2 的项目管理员查询 p2 自用 MCP 审计时必须按 project_id=p2 过滤、不得看到 p1 的拒绝行。
+	rCrossProj, err := instClient.Post("https://"+credAddr+"/mcp/"+p2McpID, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rCrossProj.Body.Close()
+	if rCrossProj.StatusCode != http.StatusForbidden {
+		t.Fatalf("p1 instance accessing p2 MCP should return 403, got %d", rCrossProj.StatusCode)
+	}
+	p2ReqsAdmin := c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.adminA), hA)
+	expect(t, p2ReqsAdmin, http.StatusOK, "")
+	if len(p2ReqsAdmin.body["items"].([]any)) != 1 {
+		t.Fatalf("tenant admin should see p1 denied record on p2 MCP, got %s", p2ReqsAdmin.raw())
+	}
+	p2ReqsAuditor := c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.auditorA), hA)
+	expect(t, p2ReqsAuditor, http.StatusOK, "")
+	if len(p2ReqsAuditor.body["items"].([]any)) != 1 {
+		t.Fatalf("tenant auditor should see p1 denied record on p2 MCP, got %s", p2ReqsAuditor.raw())
+	}
+	// 权限与跨租户隔离：auditor 可只读审计（不能管理/测试 MCP，非项目成员按可见范围返回 404），memberA 作为 p1 普通成员读 p1/租户均 403、作为 p2 项目管理员读 p2 审计仅返回 p2 自身记录（不含 p1 拒绝行）。
 	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.auditorA), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.auditorA), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.auditorA), hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/mcp-servers/"+projMcpID+"/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
-	expect(t, c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.memberA), hA), http.StatusOK, "")
+	p2ReqsProjAdmin := c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.memberA), hA)
+	expect(t, p2ReqsProjAdmin, http.StatusOK, "")
+	if len(p2ReqsProjAdmin.body["items"].([]any)) != 0 {
+		t.Fatalf("project admin for p2 must not see cross-project p1 denied record: %s", p2ReqsProjAdmin.raw())
+	}
 	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.super), hB), http.StatusNotFound, "NOT_FOUND")
 	// 另一租户查询 /mcp-proxy/requests 受 RLS 隔离返回空
 	otherReqs := c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.super), hB)
@@ -405,4 +430,94 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	}
 	_ = bytes.NewReader
 	_ = gateway.MCPProxyTestPath
+}
+
+func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
+	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
+		cfg.Tunnel.CredentialPublicAddr = "credentials.opengent.test:8446"
+	})
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	ctx := context.Background()
+
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	f.rt.credentialProxy.Store(runtimeagent.CredentialProxyReady)
+
+	sec := c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope": "tenant", "name": "mcp-restart-tok", "type": "env", "env_name": "MCP_RESTART_TOK", "value": "direct-secret-val",
+	}, bearer(w.adminA), h)
+	expect(t, sec, http.StatusCreated, "")
+	secID := sec.str("id")
+
+	// 1. 先创建直连型远程 MCP 并启动运行中实例。
+	mcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "switchable-mcp", "kind": "remote", "mode": "default",
+		"remote": map[string]any{
+			"url":           "https://switch.example.com/mcp",
+			"transport":     "streamable_http",
+			"delivery_mode": "direct",
+			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h)
+	expect(t, mcp, http.StatusCreated, "")
+	mcpID := mcp.str("id")
+
+	inst := c.do(http.MethodPost, "/instances", map[string]any{"name": "cap-restart", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, inst, http.StatusAccepted, "")
+	instID := instOf(inst)["id"].(string)
+	lp.waitState(t, instID, "running")
+
+	marker := func() bool {
+		t.Helper()
+		var marked bool
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT capability_restart_required_at IS NOT NULL FROM agent_instances WHERE id = $1`, instID).Scan(&marked)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return marked
+	}
+	warnings := func() int {
+		t.Helper()
+		var n int
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM instance_events WHERE instance_id = $1 AND type = 'instance.warning' AND data->>'code' = 'capability_restart_required'`, instID).Scan(&n)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// 2. 切换为 Gateway 代理后，Runtime Agent 报告 restart_required=true；控制面必须持久化标记并发出一次 capability_restart_required 警告。
+	f.rt.capsRestart.Store(true)
+	beforePushes := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{
+		"remote": map[string]any{
+			"url":           "https://switch.example.com/mcp",
+			"transport":     "streamable_http",
+			"delivery_mode": "gateway",
+			"headers":       []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "capability push after direct->gateway switch", func() bool {
+		return f.rt.pushes.Load() > beforePushes
+	})
+	eventually(t, "capability_restart_required_at marked and warning emitted", func() bool {
+		return marker() && warnings() == 1
+	})
+
+	// 3. 再次推送仍需要重启时不重复刷屏警告。
+	before2 := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "retrigger"}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "second capability push", func() bool { return f.rt.pushes.Load() > before2 })
+	if warnings() != 1 {
+		t.Fatalf("expected exactly 1 capability_restart_required warning, got %d", warnings())
+	}
+
+	// 4. 重启实例应用新环境后，标记自动清空。
+	f.rt.capsRestart.Store(false)
+	expect(t, c.do(http.MethodPost, "/instances/"+instID+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, instID, "running")
+	eventually(t, "capability_restart_required_at cleared after restart", func() bool { return !marker() })
 }

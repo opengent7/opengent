@@ -27,6 +27,22 @@ func (q *Queries) ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgen
 	return err
 }
 
+const clearInstanceCapabilityRestartRequired = `-- name: ClearInstanceCapabilityRestartRequired :exec
+UPDATE agent_instances SET capability_restart_required_at = NULL
+WHERE tenant_id = $1 AND id = $2 AND capability_restart_required_at IS NOT NULL
+`
+
+type ClearInstanceCapabilityRestartRequiredParams struct {
+	TenantID string
+	ID       string
+}
+
+// 启动类操作完成或能力热同步不再报告需要重启时清空能力重启标记。
+func (q *Queries) ClearInstanceCapabilityRestartRequired(ctx context.Context, arg ClearInstanceCapabilityRestartRequiredParams) error {
+	_, err := q.db.Exec(ctx, clearInstanceCapabilityRestartRequired, arg.TenantID, arg.ID)
+	return err
+}
+
 const clearInstanceModelRestartRequired = `-- name: ClearInstanceModelRestartRequired :exec
 UPDATE agent_instances SET model_restart_required_at = NULL
 WHERE tenant_id = $1 AND id = $2 AND model_restart_required_at IS NOT NULL
@@ -1134,7 +1150,7 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 }
 
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at FROM agent_instances
 WHERE tenant_id = $1 AND state = 'running' AND node_id IS NOT NULL
   AND ($2::text IS NULL OR id = $2)
 `
@@ -1215,6 +1231,7 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 			&i.EnvironmentIDStatus,
 			&i.EnvironmentIDRunOpID,
 			&i.Revision,
+			&i.CapabilityRestartRequiredAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1358,6 +1375,29 @@ func (q *Queries) ListSkills(ctx context.Context, tenantID string) ([]Skill, err
 		return nil, err
 	}
 	return items, nil
+}
+
+const markInstanceCapabilityRestartRequired = `-- name: MarkInstanceCapabilityRestartRequired :one
+WITH marked AS (
+    UPDATE agent_instances SET capability_restart_required_at = now()
+    WHERE tenant_id = $1 AND id = $2 AND state = 'running' AND capability_restart_required_at IS NULL
+    RETURNING id
+)
+SELECT count(*)::int AS marked FROM marked
+`
+
+type MarkInstanceCapabilityRestartRequiredParams struct {
+	TenantID string
+	ID       string
+}
+
+// 运行中实例的能力凭据变更需要重启（D-126，例如从直连 MCP 切换为 Gateway 代理以清理旧进程环境密钥）：
+// 只在还没有标记时写入，返回是否新标记（据此只发一次实例警告）。
+func (q *Queries) MarkInstanceCapabilityRestartRequired(ctx context.Context, arg MarkInstanceCapabilityRestartRequiredParams) (int32, error) {
+	row := q.db.QueryRow(ctx, markInstanceCapabilityRestartRequired, arg.TenantID, arg.ID)
+	var marked int32
+	err := row.Scan(&marked)
+	return marked, err
 }
 
 const markInstanceModelRestartRequired = `-- name: MarkInstanceModelRestartRequired :one

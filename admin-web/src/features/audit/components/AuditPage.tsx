@@ -18,9 +18,11 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useAuditActionLabel, useAuditResourceTypeLabel } from "~/features/audit/actionLabels";
-import { type AuditSearch, auditQuery } from "~/features/audit/api";
+import { type AuditSearch, type AuditTab, auditQuery } from "~/features/audit/api";
+import { McpProxyAuditPanel } from "~/features/audit/components/McpProxyAuditPanel";
 import { RANGES, type AuditRange } from "~/features/audit/range";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useTenantNames } from "~/features/platform/api";
@@ -190,119 +192,141 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const filtered = Boolean(
     search.actor || search.action || search.resource_type || search.result || search.tenant,
   );
+  const activeTab: AuditTab = !platform && search.tab === "mcp_proxy" ? "mcp_proxy" : "logs";
+  const auditLogsTable = (
+    <DataTable
+      columns={columns}
+      data={query.data?.items}
+      isPending={query.isPending}
+      error={query.error}
+      onRetry={() => void query.refetch()}
+      getRowId={(e) => e.id}
+      defaultHidden={["ip"]}
+      pagination={pagination}
+      toolbar={
+        <>
+          <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-label={t("audit:range")}
+            value={[search.range]}
+            onValueChange={(v) => v[0] && set({ range: v[0] as AuditRange })}
+          >
+            {RANGES.map((r) => (
+              <ToggleGroupItem key={r} value={r}>
+                {t(`audit:ranges.${r}`)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          {platform ? (
+            <>
+              <div className="w-44">
+                <TenantPicker
+                  label={t("platform:audit.tenant")}
+                  placeholder={t("platform:allTenants")}
+                  allLabel={t("platform:allTenants")}
+                  value={search.tenant}
+                  onChange={(id) => set({ tenant: id })}
+                />
+              </div>
+              <InputGroup className="w-48">
+                <InputGroupInput
+                  placeholder={t("platform:audit.actorPlaceholder")}
+                  aria-label={t("audit:fields.actor")}
+                  value={search.actor ?? ""}
+                  onChange={(e) => set({ actor: e.target.value.trim() || undefined })}
+                />
+              </InputGroup>
+            </>
+          ) : (
+            <MemberFilterPicker
+              tenant={tenant ?? ""}
+              label={t("audit:fields.actor")}
+              allLabel={t("audit:allActors")}
+              value={search.actor}
+              extraOptions={[{ value: "system", label: t("audit:system") }]}
+              onChange={(actor) => set({ actor })}
+            />
+          )}
+          <InputGroup className="w-48">
+            <InputGroupInput
+              placeholder={t("audit:actionPlaceholder")}
+              aria-label={t("audit:fields.action")}
+              value={search.action ?? ""}
+              onChange={(e) => set({ action: e.target.value.trim() || undefined })}
+            />
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+          </InputGroup>
+          <OptionSelect
+            className="w-40"
+            label={t("audit:fields.resourceType")}
+            value={search.resource_type ?? ALL}
+            options={resourceTypeOptions}
+            onChange={(v) => set({ resource_type: v === ALL ? undefined : v })}
+          />
+          <OptionSelect
+            className="w-28"
+            label={t("audit:fields.result")}
+            value={search.result ?? ALL}
+            options={[
+              { value: ALL, label: t("audit:allResults") },
+              { value: "success", label: t("audit:results.success") },
+              { value: "failure", label: t("audit:results.failure") },
+            ]}
+            onChange={(v) => set({ result: v === ALL ? undefined : (v as "success" | "failure") })}
+          />
+          {filtered ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                set({
+                  actor: undefined,
+                  action: undefined,
+                  resource_type: undefined,
+                  result: undefined,
+                  tenant: undefined,
+                })
+              }
+            >
+              <XIcon data-icon="inline-start" />
+              {t("audit:clear")}
+            </Button>
+          ) : null}
+        </>
+      }
+      empty={{
+        icon: ScrollTextIcon,
+        title: filtered ? t("audit:emptyFiltered") : t("audit:empty"),
+      }}
+    />
+  );
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={platform ? t("platform:audit.title") : t("nav:items.audit")} />
-      <DataTable
-        columns={columns}
-        data={query.data?.items}
-        isPending={query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        getRowId={(e) => e.id}
-        defaultHidden={["ip"]}
-        pagination={pagination}
-        toolbar={
-          <>
-            <ToggleGroup
-              variant="outline"
-              size="sm"
-              aria-label={t("audit:range")}
-              value={[search.range]}
-              onValueChange={(v) => v[0] && set({ range: v[0] as AuditRange })}
-            >
-              {RANGES.map((r) => (
-                <ToggleGroupItem key={r} value={r}>
-                  {t(`audit:ranges.${r}`)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            {platform ? (
-              <>
-                <div className="w-44">
-                  <TenantPicker
-                    label={t("platform:audit.tenant")}
-                    placeholder={t("platform:allTenants")}
-                    allLabel={t("platform:allTenants")}
-                    value={search.tenant}
-                    onChange={(id) => set({ tenant: id })}
-                  />
-                </div>
-                <InputGroup className="w-48">
-                  <InputGroupInput
-                    placeholder={t("platform:audit.actorPlaceholder")}
-                    aria-label={t("audit:fields.actor")}
-                    value={search.actor ?? ""}
-                    onChange={(e) => set({ actor: e.target.value.trim() || undefined })}
-                  />
-                </InputGroup>
-              </>
-            ) : (
-              <MemberFilterPicker
-                tenant={tenant ?? ""}
-                label={t("audit:fields.actor")}
-                allLabel={t("audit:allActors")}
-                value={search.actor}
-                extraOptions={[{ value: "system", label: t("audit:system") }]}
-                onChange={(actor) => set({ actor })}
-              />
-            )}
-            <InputGroup className="w-48">
-              <InputGroupInput
-                placeholder={t("audit:actionPlaceholder")}
-                aria-label={t("audit:fields.action")}
-                value={search.action ?? ""}
-                onChange={(e) => set({ action: e.target.value.trim() || undefined })}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-            </InputGroup>
-            <OptionSelect
-              className="w-40"
-              label={t("audit:fields.resourceType")}
-              value={search.resource_type ?? ALL}
-              options={resourceTypeOptions}
-              onChange={(v) => set({ resource_type: v === ALL ? undefined : v })}
-            />
-            <OptionSelect
-              className="w-28"
-              label={t("audit:fields.result")}
-              value={search.result ?? ALL}
-              options={[
-                { value: ALL, label: t("audit:allResults") },
-                { value: "success", label: t("audit:results.success") },
-                { value: "failure", label: t("audit:results.failure") },
-              ]}
-              onChange={(v) =>
-                set({ result: v === ALL ? undefined : (v as "success" | "failure") })
-              }
-            />
-            {filtered ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  set({
-                    actor: undefined,
-                    action: undefined,
-                    resource_type: undefined,
-                    result: undefined,
-                    tenant: undefined,
-                  })
-                }
-              >
-                <XIcon data-icon="inline-start" />
-                {t("audit:clear")}
-              </Button>
-            ) : null}
-          </>
-        }
-        empty={{
-          icon: ScrollTextIcon,
-          title: filtered ? t("audit:emptyFiltered") : t("audit:empty"),
-        }}
-      />
+      {platform ? (
+        auditLogsTable
+      ) : (
+        <Tabs
+          value={activeTab}
+          onValueChange={(v) =>
+            set({ tab: v === "mcp_proxy" ? "mcp_proxy" : undefined, cursor: undefined })
+          }
+        >
+          <TabsList variant="line">
+            <TabsTrigger value="logs">{t("audit:tabs.logs")}</TabsTrigger>
+            <TabsTrigger value="mcp_proxy">{t("audit:tabs.mcpProxy")}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="logs" className="pt-4">
+            {auditLogsTable}
+          </TabsContent>
+          <TabsContent value="mcp_proxy" className="pt-4">
+            <McpProxyAuditPanel tenant={tenant} />
+          </TabsContent>
+        </Tabs>
+      )}
       <Sheet open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
         <SheetContent className="sm:max-w-lg">
           {open ? (

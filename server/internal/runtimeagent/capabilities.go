@@ -25,8 +25,11 @@ type MCPValue struct {
 }
 
 // MCPGatewayAuthEnv 是 Gateway 代理型远程 MCP Server 在实例进程环境中使用的占位认证变量名（D-126）。
-// 所有经 Gateway 代理的远程 MCP 共用这一固定变量名（值为 "Bearer og-ph-..."），使运行中新增代理型 MCP 时无需新增环境变量。
-const MCPGatewayAuthEnv = "OG_MCP_GATEWAY_AUTH"
+// 所有经 Gateway 代理的远程 MCP 共用这一固定变量名（值为 "Bearer og-ph-..."），使运行中新增代理型 MCP 时无需新增环境变量；
+// 前缀 OG_GATEWAY_ 与直连远程 MCP 请求头生成的 OG_MCP_<SERVER>_<HEADER> 命名空间完全互斥。
+const MCPGatewayAuthEnv = "OG_GATEWAY_MCP_AUTH"
+
+const mcpHeaderEnvPrefix = "OG_MCP_"
 
 // MCPPayload 是一个 MCP Server。
 type MCPPayload struct {
@@ -69,22 +72,25 @@ type PluginPayload struct {
 
 var nonEnvChar = regexp.MustCompile(`[^A-Z0-9]+`)
 
-// headerVar 是远程 MCP 请求头使用的环境变量名（平台生成，不会与成员的变量冲突）。
+// headerVar 是远程 MCP 请求头使用的环境变量名（平台生成，不会与成员的变量及 OG_GATEWAY_MCP_AUTH 冲突）。
 func headerVar(server, header string) string {
-	return "OG_MCP_" + strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_" +
+	return mcpHeaderEnvPrefix + strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_" +
 		strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(header), "_"), "_")
 }
 
 // capabilityPlan 把下发的条目转换为同步计划：密钥写入 env（stdio MCP 与插件按原名透传，远程 MCP 请求头用平台生成的名称），
-// 计划中只引用变量名。同一个变量名需要不同的值时，后出现的条目跳过该值并警告。
-func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) capsync.Plan {
+// 计划中只引用变量名，同时返回所有由能力配置写入的密钥环境变量名集合（用于热同步时检测被移除的旧凭据）。
+// 同一个变量名需要不同的值时，后出现的条目跳过该值并警告。
+func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) (capsync.Plan, map[string]struct{}) {
 	plan := capsync.Plan{Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills}
+	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
 		if cur, ok := env[name]; ok && cur != value {
 			warn("%s: environment variable %s is already set to a different value; skipped", owner, name)
 			return false
 		}
 		env[name] = value
+		managed[name] = struct{}{}
 		return true
 	}
 	for _, m := range c.MCP {
@@ -127,5 +133,5 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 		}
 		plan.Plugins = append(plan.Plugins, p.Plugin)
 	}
-	return plan
+	return plan, managed
 }

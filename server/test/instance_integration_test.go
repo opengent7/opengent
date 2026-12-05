@@ -212,6 +212,7 @@ type fakeRuntime struct {
 	// pushes 是 PUT /v1/capabilities 收到的推送次数；lastCaps 为最近一次。
 	pushes           atomic.Int32
 	failCapabilities atomic.Bool
+	capsRestart      atomic.Bool
 	lastCaps         runtimeagent.Capabilities
 	// unmanagedCapabilities is consumed once by the next managed-only config or capability push.
 	unmanagedCapabilities []string
@@ -345,7 +346,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		rt.mu.Lock()
 		rt.lastCaps = caps
-		var result runtimeagent.SyncResult
+		result := runtimeagent.SyncResult{RestartRequired: rt.capsRestart.Load()}
 		if caps.ManagedOnly {
 			result.Removed = rt.unmanagedCapabilities
 			rt.unmanagedCapabilities = nil

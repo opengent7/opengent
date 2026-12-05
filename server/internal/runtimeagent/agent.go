@@ -84,10 +84,11 @@ type Agent struct {
 	mdl      net.Listener
 	http     *http.Server
 
-	// 最近一次启动 T3 时的环境与 Codex 供应商：同步 Skill / MCP / 插件时不重启 T3，据此判断是否缺少新的环境变量。
-	applyMu  sync.Mutex
-	runEnv   map[string]string
-	provider *capsync.CodexProvider
+	// 最近一次启动 T3 时的环境、能力密钥变量集合与 Codex 供应商：同步 Skill / MCP / 插件时不重启 T3，据此判断是否新增或移除了环境变量。
+	applyMu    sync.Mutex
+	runEnv     map[string]string
+	capEnvKeys map[string]struct{}
+	provider   *capsync.CodexProvider
 	// applied 与 appliedFiles 是最近一次启动 T3 的配置（已代换、只含安装成功的 ACP Agent）与展开后的文件，运行中更新模型
 	// 列表（PUT /v1/models）时据此重新展开并判断是否只需改 T3 设置。
 	applied      *ConfigRequest
@@ -422,7 +423,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})
 		return
 	}
-	a.runEnv, a.provider = ex.Env, ex.Plan.CodexProvider
+	a.runEnv, a.capEnvKeys, a.provider = ex.Env, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
@@ -457,10 +458,21 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	need := map[string]string{}
 	res := SyncResult{}
-	plan := capabilityPlan(subCaps, need, func(format string, args ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...)) })
+	plan, _ := capabilityPlan(subCaps, need, func(format string, args ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...)) })
 	plan.CodexProvider = provider
 	for k, v := range need {
 		if cur, ok := runEnv[k]; !ok || cur != v {
+			res.RestartRequired = true
+		}
+	}
+	// 原先注入进程环境的能力密钥（如从直连 MCP 切换为 Gateway 代理后被移除的 OG_MCP_* 或 stdio/插件密钥）
+	// 无法通过热同步从运行中的 T3 进程环境中移除，必须报告 restart_required 由重启彻底清理。
+	for k := range runEnv {
+		_, managed := a.capEnvKeys[k]
+		if !managed && !strings.HasPrefix(k, mcpHeaderEnvPrefix) && k != MCPGatewayAuthEnv {
+			continue
+		}
+		if _, stillNeeded := need[k]; !stillNeeded {
 			res.RestartRequired = true
 		}
 	}

@@ -113,8 +113,9 @@ func (s *CapabilityService) ListMcpServerRequests(ctx context.Context, mcpID str
 	var out MCPProxyRequestPage
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 		var (
-			r   sqlc.McpServer
-			err error
+			r             sqlc.McpServer
+			projectFilter string
+			err           error
 		)
 		if authz.CanTenant(a.p, authz.AuditRead) == nil || authz.CanTenant(a.p, authz.CapabilityManage) == nil {
 			r, err = q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: a.tenantID, ID: mcpID})
@@ -132,8 +133,10 @@ func (s *CapabilityService) ListMcpServerRequests(ctx context.Context, mcpID str
 			if r.Scope != "project" || a.roles[r.ProjectID] != authz.ProjectAdmin {
 				return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": "mcp_proxy.read_requests"})
 			}
+			// 项目管理员只能查看所属项目实例产生的请求，禁止看到其他项目发来的拒绝记录（防止泄露其他项目的实例/用户 ID）。
+			projectFilter = r.ProjectID
 		}
-		out, err = queryMcpProxyRequests(ctx, q, a.tenantID, r.ID, "", query)
+		out, err = queryMcpProxyRequests(ctx, q, a.tenantID, r.ID, projectFilter, query)
 		return err
 	})
 	if err != nil {

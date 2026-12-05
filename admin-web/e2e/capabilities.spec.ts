@@ -209,4 +209,29 @@ test.describe("skills, MCP and plugins", () => {
         project_id: "prj_web",
       });
   });
+
+  test("pure tenant auditor reads MCP proxy audit from the tenant audit page", async ({ page }) => {
+    const state = await mockApi(page, { persona: "auditor" });
+    state.mcpProxyRequests.push({
+      id: "mrq_auditor_1",
+      project_id: "prj_web",
+      user_id: "usr_2",
+      instance_id: "ins_auditor_view",
+      mcp_server_id: "mcp_linear",
+      mcp_server_name: "linear",
+      transport: "streamable_http",
+      method: "POST",
+      status: "ok",
+      status_code: 200,
+      latency_ms: 51,
+      bytes_in: 128,
+      bytes_out: 512,
+      occurred_at: "2026-12-06T01:00:00Z",
+    });
+    await page.goto("./t/acme/audit");
+    await page.getByRole("tab", { name: "MCP 代理审计" }).click();
+    await expect(page.getByText("ins_auditor_view")).toBeVisible();
+    await expect(page.getByText("linear", { exact: true })).toBeVisible();
+    await expect(page.getByText("51 ms")).toBeVisible();
+  });
 });

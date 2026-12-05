@@ -285,9 +285,26 @@ func IsMetadata(a netip.Addr) bool {
 	return false
 }
 
-// IsPrivate 报告地址是否属于私有或特殊地址段。
+// IsPrivate 报告地址是否属于私有或特殊地址段，包含以 IPv4 映射 / 兼容、NAT64（含本地 NAT64 64:ff9b:1::/48）与 6to4 形式内嵌私有 IPv4 的 IPv6 地址。
 func IsPrivate(a netip.Addr) bool {
-	a = a.Unmap()
+	if !a.IsValid() {
+		return false
+	}
+	a = a.WithZone("").Unmap()
+	if isPrivateUnmapped(a) {
+		return true
+	}
+	if a.Is6() {
+		for _, v4 := range embeddedIPv4s(a) {
+			if isPrivateUnmapped(v4) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isPrivateUnmapped(a netip.Addr) bool {
 	for _, p := range privatePrefixes {
 		if p.Contains(a) {
 			return true

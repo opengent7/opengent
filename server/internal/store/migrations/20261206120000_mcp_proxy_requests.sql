@@ -29,5 +29,10 @@ ALTER TABLE mcp_proxy_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mcp_proxy_requests FORCE ROW LEVEL SECURITY;
 CREATE POLICY mcp_proxy_requests_scope ON mcp_proxy_requests USING (app_platform_scope() OR tenant_id = app_tenant_id());
 
+-- 运行中实例的能力凭据变更（如从直连 MCP 切换为 Gateway 代理后需清理进程环境中的旧明文凭据）需要重启时记下时间，
+-- 首次标记时发出 capability_restart_required 实例警告；下一次启动类操作完成或热同步不再需要重启时清空（D-126）。
+ALTER TABLE agent_instances ADD COLUMN capability_restart_required_at timestamptz;
+
 -- +goose Down
+ALTER TABLE agent_instances DROP COLUMN capability_restart_required_at;
 DROP TABLE mcp_proxy_requests;

@@ -34,6 +34,8 @@ type Expanded struct {
 	Warnings []string
 	// ACPAgents 是写入 T3 设置的 ACP Agent（key）。
 	ACPAgents []string
+	// CapEnvKeys 记录由能力配置（MCP / 插件密钥）写入 Env 的变量名，供运行中热同步识别被移除的旧凭据。
+	CapEnvKeys map[string]struct{}
 }
 
 // modelSources 是按客户端协议（adapter.Gateway*）选出的模型来源。T3 的每个 Provider 实例按它的 Agent 所用的协议取一个来源：
@@ -212,11 +214,12 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		out.Env["OPENGENT_SECRETS_DIR"] = oginit.SecretsDir
 	}
 	if req.Capabilities != nil {
-		plan := capabilityPlan(req.Capabilities, out.Env, func(format string, args ...any) {
+		plan, capKeys := capabilityPlan(req.Capabilities, out.Env, func(format string, args ...any) {
 			out.Warnings = append(out.Warnings, fmt.Sprintf(format, args...))
 		})
 		plan.CodexProvider = out.Plan.CodexProvider
 		out.Plan = plan
+		out.CapEnvKeys = capKeys
 	}
 	return out, nil
 }

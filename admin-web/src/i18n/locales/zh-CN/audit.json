@@ -1,4 +1,12 @@
 {
+  "tabs": {
+    "logs": "操作日志",
+    "mcpProxy": "MCP 代理审计"
+  },
+  "mcpProxy": {
+    "serverColumn": "MCP Server",
+    "mcpServerPlaceholder": "按 MCP Server ID 筛选…"
+  },
   "range": "时间范围",
   "ranges": {
     "24h": "24 小时",
@@ -81,6 +89,7 @@
     "updateMcpServer": "更新 MCP 服务",
     "deleteMcpServer": "删除 MCP 服务",
     "allowMcpServerEgress": "放行 MCP 出站域名",
+    "testMcpServer": "测试 MCP 连通性",
     "createAgentPlugin": "创建 Agent 插件",
     "updateAgentPlugin": "更新 Agent 插件",
     "deleteAgentPlugin": "删除 Agent 插件",

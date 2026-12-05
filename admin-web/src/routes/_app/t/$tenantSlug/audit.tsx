@@ -7,6 +7,7 @@ import { RANGES } from "~/features/audit/range";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/audit")({
   validateSearch: z.object({
+    tab: z.enum(["logs", "mcp_proxy"]).optional().catch(undefined),
     range: z.enum(RANGES).catch("7d").default("7d"),
     actor: z.string().optional(),
     action: z.string().optional(),

@@ -54,6 +54,8 @@ type Querier interface {
 	ClearDuplicateImageBuildTagsForWinner(ctx context.Context, arg ClearDuplicateImageBuildTagsForWinnerParams) error
 	// 开始恢复归档的实例：不再适用保留期（回收快照保留为普通快照）。
 	ClearInstanceArchive(ctx context.Context, arg ClearInstanceArchiveParams) error
+	// 启动类操作完成或能力热同步不再报告需要重启时清空能力重启标记。
+	ClearInstanceCapabilityRestartRequired(ctx context.Context, arg ClearInstanceCapabilityRestartRequiredParams) error
 	// 出站策略重新下发成功后清除警告（没有警告时不改动）。
 	ClearInstanceEgressWarning(ctx context.Context, arg ClearInstanceEgressWarningParams) error
 	// 启动类操作完成或 Runtime Agent 不再报告需要重启时清空标记。
@@ -1102,6 +1104,9 @@ type Querier interface {
 	// 待生效标记带 when_idle，运行中的实例在构建就绪且空闲时由发布计划的周期任务重启生效。已有待生效镜像变更的实例与镜像验证
 	// 实例不变。
 	MarkImageInstancesForRevision(ctx context.Context, arg MarkImageInstancesForRevisionParams) (int64, error)
+	// 运行中实例的能力凭据变更需要重启（D-126，例如从直连 MCP 切换为 Gateway 代理以清理旧进程环境密钥）：
+	// 只在还没有标记时写入，返回是否新标记（据此只发一次实例警告）。
+	MarkInstanceCapabilityRestartRequired(ctx context.Context, arg MarkInstanceCapabilityRestartRequiredParams) (int32, error)
 	// 运行中实例的模型变更需要重启（第 219、220、239 项）：只在还没有标记时写入，返回是否新标记（warn 据此只发一次警告）。
 	MarkInstanceModelRestartRequired(ctx context.Context, arg MarkInstanceModelRestartRequiredParams) (int32, error)
 	MarkInstanceSessionRevokePending(ctx context.Context, arg MarkInstanceSessionRevokePendingParams) error

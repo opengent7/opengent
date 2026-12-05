@@ -1179,6 +1179,16 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       );
       return json(route, 200, { items });
     }
+    if (key === "GET /mcp-proxy/requests") {
+      const statusFilter = url.searchParams.get("status");
+      const serverFilter = url.searchParams.get("mcp_server_id");
+      const items = state.mcpProxyRequests.filter(
+        (r) =>
+          (!statusFilter || r.status === statusFilter) &&
+          (!serverFilter || r.mcp_server_id === serverFilter),
+      );
+      return json(route, 200, { items });
+    }
     const mcpEgress = /^(GET|POST) \/(mcp-servers|agent-plugins)\/([^/:]+)\/egress(:allow)?$/.exec(
       key,
     );

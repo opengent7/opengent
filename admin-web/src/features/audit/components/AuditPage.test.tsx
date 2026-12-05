@@ -1,0 +1,168 @@
+import type { components } from "@opengent/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  isRedirect,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { z } from "zod";
+
+import { api } from "~/api/client";
+import type { TenantAccess } from "~/features/access/permissions";
+import { AuditPage } from "~/features/audit/components/AuditPage";
+import { RANGES } from "~/features/audit/range";
+import { Route as AuditRoute } from "~/routes/_app/t/$tenantSlug/audit";
+import { Route as CapabilitiesRoute } from "~/routes/_app/t/$tenantSlug/capabilities";
+
+type ProxyReq = components["schemas"]["McpProxyRequest"];
+
+const accessRef = vi.hoisted(() => ({ current: null as TenantAccess | null }));
+vi.mock("~/features/shell/context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/features/shell/context")>()),
+  useCurrentAccess: () => accessRef.current,
+}));
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  accessRef.current = null;
+});
+
+const pureAuditorAccess: TenantAccess = {
+  tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+  isSuperAdmin: false,
+  tenantRole: "auditor",
+  viaPlatform: false,
+  managedProjectIds: [],
+};
+
+function renderTenantAuditRoute(initialEntry = "/t/acme/audit") {
+  const rootRoute = createRootRoute({ component: Outlet });
+  const auditRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/t/$tenantSlug/audit",
+    validateSearch: z.object({
+      tab: z.enum(["logs", "mcp_proxy"]).optional().catch(undefined),
+      range: z.enum(RANGES).catch("7d").default("7d"),
+      actor: z.string().optional(),
+      action: z.string().optional(),
+      resource_type: z.string().optional(),
+      result: z.enum(["success", "failure"]).optional().catch(undefined),
+      cursor: z.string().optional(),
+    }),
+    component: function TestAuditRoute() {
+      const navigate = auditRoute.useNavigate();
+      const params = auditRoute.useParams() as { tenantSlug: string };
+      return (
+        <AuditPage
+          tenant={params.tenantSlug}
+          search={auditRoute.useSearch()}
+          onSearch={(search) => void navigate({ search, replace: true })}
+        />
+      );
+    },
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([auditRoute]),
+    history: createMemoryHistory({ initialEntries: [initialEntry] }),
+  });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+describe("Tenant AuditPage MCP proxy audit tab", () => {
+  it("allows pure tenant auditor through /audit route guard (not /capabilities) and loads MCP proxy audit tab", async () => {
+    const user = userEvent.setup();
+    accessRef.current = pureAuditorAccess;
+
+    // 真实路由守卫核验：纯租户审计员无法访问 /capabilities，但可以进入 /audit。
+    const capsGuard = CapabilitiesRoute.options.beforeLoad as (args: {
+      context: { access: TenantAccess };
+    }) => void;
+    let capsThrew: unknown;
+    try {
+      capsGuard({ context: { access: pureAuditorAccess } });
+    } catch (e) {
+      capsThrew = e;
+    }
+    expect(isRedirect(capsThrew)).toBe(true);
+
+    const auditGuard = AuditRoute.options.beforeLoad as (args: {
+      context: { access: TenantAccess };
+    }) => void;
+    expect(() => auditGuard({ context: { access: pureAuditorAccess } })).not.toThrow();
+
+    vi.spyOn(api.auditLogs, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    const row1: ProxyReq = {
+      id: "mrq_1",
+      project_id: "prj_1",
+      user_id: "usr_1",
+      instance_id: "ins_alpha",
+      mcp_server_id: "mcp_linear",
+      mcp_server_name: "linear",
+      transport: "streamable_http",
+      method: "POST",
+      status: "ok",
+      status_code: 200,
+      latency_ms: 42,
+      bytes_in: 64,
+      bytes_out: 256,
+      occurred_at: "2026-12-06T01:00:00Z",
+    };
+    const row2: ProxyReq = {
+      ...row1,
+      id: "mrq_2",
+      instance_id: "ins_beta",
+      status: "denied",
+      error_class: "denied",
+      status_code: 403,
+      latency_ms: 4,
+    };
+    const listSpy = vi
+      .spyOn(api.mcpServers, "listMcpProxyRequests")
+      .mockRejectedValueOnce(new Error("transient"))
+      .mockResolvedValueOnce({ items: [row1], next_page_token: "tok_next" })
+      .mockResolvedValueOnce({ items: [row2] });
+
+    const router = renderTenantAuditRoute("/t/acme/audit");
+    await screen.findByRole("tab", { name: /MCP 代理审计|MCP proxy audit/ });
+    await user.click(screen.getByRole("tab", { name: /MCP 代理审计|MCP proxy audit/ }));
+
+    await waitFor(() => expect(router.state.location.searchStr).toContain("tab=mcp_proxy"));
+    await user.click(await screen.findByRole("button", { name: /重试|Retry/ }));
+    await screen.findByText("ins_alpha");
+    expect(screen.getByText("linear")).toBeInTheDocument();
+    expect(screen.getByText("42 ms")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /下一页|Next/ }));
+    await screen.findByText("ins_beta");
+    expect(listSpy).toHaveBeenLastCalledWith({
+      query: {
+        status: undefined,
+        mcp_server_id: undefined,
+        page_token: "tok_next",
+        page_size: 50,
+      },
+    });
+  });
+});

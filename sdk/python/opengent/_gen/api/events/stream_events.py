@@ -134,7 +134,8 @@ def sync_detailed(
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
     `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn`
     时，组织的模型变更需要重启实例才能
-    生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
+    生效，`message` 为固定文案；在下一次启动类操作之前只发一次）或 `capability_restart_required`（组织的 MCP / Skill / 插件凭据或
+    远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；在下一次启动类操作之前只发一次，D-126））、
     `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID
     发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403`
     时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -209,7 +210,8 @@ def sync(
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
     `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn`
     时，组织的模型变更需要重启实例才能
-    生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
+    生效，`message` 为固定文案；在下一次启动类操作之前只发一次）或 `capability_restart_required`（组织的 MCP / Skill / 插件凭据或
+    远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；在下一次启动类操作之前只发一次，D-126））、
     `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID
     发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403`
     时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -279,7 +281,8 @@ async def asyncio_detailed(
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
     `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn`
     时，组织的模型变更需要重启实例才能
-    生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
+    生效，`message` 为固定文案；在下一次启动类操作之前只发一次）或 `capability_restart_required`（组织的 MCP / Skill / 插件凭据或
+    远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；在下一次启动类操作之前只发一次，D-126））、
     `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID
     发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403`
     时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -354,7 +357,8 @@ async def asyncio(
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
     `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn`
     时，组织的模型变更需要重启实例才能
-    生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
+    生效，`message` 为固定文案；在下一次启动类操作之前只发一次）或 `capability_restart_required`（组织的 MCP / Skill / 插件凭据或
+    远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；在下一次启动类操作之前只发一次，D-126））、
     `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID
     发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403`
     时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头

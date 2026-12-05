@@ -189,20 +189,43 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 	if syncRes.RestartRequired {
 		t.Fatalf("expected hot sync without restart when OG_MCP_GATEWAY_AUTH already exists")
 	}
-	// NO_PROXY 含近似前缀（如 127.0.0.10）或缺 localhost 时不得误判为已覆盖回环地址，必须标记 RestartRequired。
+	// 验证直连 MCP 名称为 gateway、请求头名为 Auth 时生成 OG_MCP_GATEWAY_AUTH，与 Gateway 占位变量 OG_GATEWAY_MCP_AUTH 完全互斥、不冲突。
+	collisionSub, collisionUsed, err := agent.substituteMCPCapabilities(&Capabilities{
+		Revision: 1,
+		MCP: []MCPPayload{
+			{ID: "mcp_direct_col", Name: "gateway", Kind: "remote", URL: "https://direct.example.com/mcp", Transport: "streamable_http", Headers: []MCPValue{{Name: "Auth", Value: "direct-secret-val", Secret: true}}, Version: 1},
+			{ID: "mcp_gw1", Name: "linear", Kind: "remote", Transport: "streamable_http", GatewayProxy: true, Version: 1},
+		},
+	})
+	if err != nil || !collisionUsed {
+		t.Fatalf("collision substitute: used=%v err=%v", collisionUsed, err)
+	}
+	colEx, err := Expand(ConfigRequest{Capabilities: collisionSub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if colEx.Env["OG_MCP_GATEWAY_AUTH"] != "direct-secret-val" || colEx.Env[MCPGatewayAuthEnv] != "Bearer "+ph {
+		t.Fatalf("direct and gateway MCP env vars collided: env=%v", colEx.Env)
+	}
+	if colEx.Plan.MCP[1].Headers["Authorization"].Var != MCPGatewayAuthEnv {
+		t.Fatalf("gateway MCP Authorization header lost due to collision: %+v", colEx.Plan.MCP[1].Headers)
+	}
+
+	// NO_PROXY 含近似前缀（127.0.0.10）、CIDR（127.0.0.0/8，Node.js 26 不支持 CIDR 豁免）或缺 localhost 时均必须标记 RestartRequired。
 	for _, tc := range []struct {
 		noProxy     string
 		wantRestart bool
 	}{
 		{"127.0.0.10,example.com", true},
+		{"127.0.0.0/8,LOCALHOST", true},
 		{"127.0.0.1", true},
 		{"localhost", true},
 		{"example.com, 127.0.0.1 , localhost", false},
-		{"127.0.0.0/8,LOCALHOST", false},
 		{"*", false},
 	} {
 		agent.applyMu.Lock()
 		agent.runEnv = map[string]string{MCPGatewayAuthEnv: "Bearer " + ph, "NO_PROXY": tc.noProxy}
+		agent.capEnvKeys = map[string]struct{}{MCPGatewayAuthEnv: {}}
 		agent.applyMu.Unlock()
 		rec := httptest.NewRecorder()
 		agent.putCapabilities(rec, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(syncBody))))
@@ -215,9 +238,32 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 			t.Fatalf("NO_PROXY=%q: restart_required=%v, want %v", tc.noProxy, out.RestartRequired, tc.wantRestart)
 		}
 	}
-	// 运行中首次添加 Gateway MCP（runEnv 不含 OG_MCP_GATEWAY_AUTH）必须标记 RestartRequired。
+	// 将带有真实密钥请求头的直连 MCP 切换为 Gateway 代理时，旧明文凭据仍留在已启动进程环境中：热同步必须报告 restart_required=true。
+	agent.applyMu.Lock()
+	agent.runEnv = map[string]string{
+		MCPGatewayAuthEnv:             "Bearer " + ph,
+		"OG_MCP_GITHUB_AUTHORIZATION": "Bearer real-direct-secret",
+		"NO_PROXY":                    "127.0.0.1,localhost",
+	}
+	agent.capEnvKeys = map[string]struct{}{
+		MCPGatewayAuthEnv:             {},
+		"OG_MCP_GITHUB_AUTHORIZATION": {},
+	}
+	agent.applyMu.Unlock()
+	wSwitch := httptest.NewRecorder()
+	agent.putCapabilities(wSwitch, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(syncBody))))
+	if wSwitch.Code != http.StatusOK {
+		t.Fatalf("putCapabilities direct->gateway status = %d", wSwitch.Code)
+	}
+	var switchRes SyncResult
+	_ = json.Unmarshal(wSwitch.Body.Bytes(), &switchRes)
+	if !switchRes.RestartRequired {
+		t.Fatalf("expected restart_required=true when switching direct MCP with secret header to gateway mode")
+	}
+	// 运行中首次添加 Gateway MCP（runEnv 不含 OG_GATEWAY_MCP_AUTH）必须标记 RestartRequired。
 	agent.applyMu.Lock()
 	agent.runEnv = map[string]string{}
+	agent.capEnvKeys = nil
 	agent.applyMu.Unlock()
 	w2 := httptest.NewRecorder()
 	agent.putCapabilities(w2, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(syncBody))))

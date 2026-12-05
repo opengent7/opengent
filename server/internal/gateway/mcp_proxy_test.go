@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -698,4 +700,166 @@ func TestMCPProxyErrorLogsScrubQuerySecrets(t *testing.T) {
 	if strings.Contains(logged, querySecret) || strings.Contains(logged, "mcp.example.com") {
 		t.Fatalf("upstream URL or query token leaked into gateway logs:\n%s", logged)
 	}
+}
+
+func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testing.T) {
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 压缩 SSE 响应（gzip 自动解压并改写/阻断跨源，未知压缩 br 立即 fail-closed 502，同时请求头强制发送 Accept-Encoding: identity）。
+	t.Run("compressed SSE responses", func(t *testing.T) {
+		var sawAcceptEnc string
+		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sawAcceptEnc = r.Header.Get("Accept-Encoding")
+			switch r.URL.Path {
+			case "/gzip-good":
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("Content-Encoding", "gzip")
+				w.WriteHeader(http.StatusOK)
+				gz := gzip.NewWriter(w)
+				_, _ = io.WriteString(gz, "event: endpoint\ndata: /messages?sid=gz1\n\n")
+				_ = gz.Close()
+			case "/gzip-evil":
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("Content-Encoding", "gzip")
+				w.WriteHeader(http.StatusOK)
+				gz := gzip.NewWriter(w)
+				_, _ = io.WriteString(gz, "event: endpoint\ndata: https://evil.example.com/gz\n\n")
+				_ = gz.Close()
+			case "/br-unsupported":
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("Content-Encoding", "br")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, "raw-brotli-bytes-must-not-pass")
+			}
+		}))
+		defer upstream.Close()
+
+		proxy := &CredentialProxy{
+			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
+				u, _ := url.Parse(upstream.URL + "/" + mcpID)
+				return MCPUpstream{
+					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+					MCPServerID: mcpID, MCPServerName: mcpID, Transport: "sse", BaseURL: u,
+				}, nil
+			}},
+			MCPTransport:     upstream.Client().Transport,
+			AllowLoopbackMCP: true,
+		}
+		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
+
+		// gzip 同源：客户端显式带 Accept-Encoding: gzip，仍由 Gateway 改写为 identity、解压并签名改写 endpoint。
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, gw.URL+"/mcp/gzip-good", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		resp, err := instClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if sawAcceptEnc != "identity" {
+			t.Fatalf("upstream Accept-Encoding = %q, want identity", sawAcceptEnc)
+		}
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" {
+			t.Fatalf("gzip-good status=%d encoding=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Encoding"), string(body))
+		}
+		if !strings.Contains(string(body), "data: /mcp/gzip-good/__ep/") {
+			t.Fatalf("gzip SSE endpoint was not rewritten:\n%s", string(body))
+		}
+
+		// gzip 跨源：解压后拦截并阻断流。
+		evilResp, err := instClient.Get(gw.URL + "/mcp/gzip-evil")
+		if err == nil {
+			evilBody, readErr := io.ReadAll(evilResp.Body)
+			_ = evilResp.Body.Close()
+			if strings.Contains(string(evilBody), "evil.example.com") || (readErr == nil && len(evilBody) > 0) {
+				t.Fatalf("gzip cross-origin endpoint bypassed rewriter: err=%v body=%q", readErr, string(evilBody))
+			}
+		}
+
+		// 不支持的压缩编码（br）：fail-closed 502 且不透传原始字节。
+		brResp, err := instClient.Get(gw.URL + "/mcp/br-unsupported")
+		if err != nil {
+			t.Fatal(err)
+		}
+		brBody, _ := io.ReadAll(brResp.Body)
+		_ = brResp.Body.Close()
+		if brResp.StatusCode != http.StatusBadGateway || strings.Contains(string(brBody), "raw-brotli-bytes") {
+			t.Fatalf("unsupported encoding should fail closed with 502: status=%d body=%q", brResp.StatusCode, string(brBody))
+		}
+	})
+
+	// 2. 独立 \r 行尾且上游保持开放连接时，不能因 Peek(1) 阻塞握手。
+	t.Run("open stream ending with bare CR does not block", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		defer func() { _ = pw.Close() }()
+		base, _ := url.Parse("https://mcp.example.com/v1/sse")
+		rw := newSSEEndpointRewriter(pr, base, "ins_1", "mcp_1", func(_, _, _, _ string) string { return "SIG" }, nil)
+
+		go func() {
+			_, _ = io.WriteString(pw, "event: endpoint\rdata: /messages?sid=open\r\r")
+		}()
+
+		done := make(chan string, 1)
+		errCh := make(chan error, 1)
+		go func() {
+			buf := make([]byte, 256)
+			n, rerr := rw.Read(buf)
+			if rerr != nil {
+				errCh <- rerr
+				return
+			}
+			done <- string(buf[:n])
+		}()
+
+		select {
+		case got := <-done:
+			want := "event: endpoint\rdata: /mcp/mcp_1/__ep/SIG/messages?sid=open\r\r"
+			if got != want {
+				t.Fatalf("open bare-CR chunk = %q, want %q", got, want)
+			}
+		case rerr := <-errCh:
+			t.Fatalf("unexpected read error: %v", rerr)
+		case <-time.After(1 * time.Second):
+			t.Fatalf("bare CR open SSE stream blocked waiting for next byte")
+		}
+	})
+
+	// 3. 上游畸形 HTTP 响应头解析错误绝不向 Gateway 日志泄露响应头内容。
+	t.Run("malformed upstream HTTP response error never leaks header bytes to logs", func(t *testing.T) {
+		const headerLeakMarker = "UPSTREAM_HEADER_SECRET_MARKER_9911"
+		_, parseErr := http.ReadResponse(bufio.NewReader(strings.NewReader("HTTP/1.1 200 OK\r\nBadHeaderNoColon_"+headerLeakMarker+"\r\n\r\n")), nil)
+		if parseErr == nil || !strings.Contains(parseErr.Error(), headerLeakMarker) {
+			t.Fatalf("expected malformed header error containing marker, got %v", parseErr)
+		}
+		upURL, _ := url.Parse("https://mcp.example.com/mcp")
+		var logBuf syncLogBuf
+		proxy := &CredentialProxy{
+			Logger: slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
+				return MCPUpstream{
+					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+					MCPServerID: mcpID, MCPServerName: "bad-hdr", Transport: "streamable_http", BaseURL: upURL,
+				}, nil
+			}},
+			MCPTransport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				return nil, parseErr
+			}),
+		}
+		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
+		resp, err := instClient.Post(gw.URL+"/mcp/mcp_badhdr", "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502", resp.StatusCode)
+		}
+		if strings.Contains(logBuf.String(), headerLeakMarker) {
+			t.Fatalf("upstream malformed header content leaked into gateway logs:\n%s", logBuf.String())
+		}
+	})
 }

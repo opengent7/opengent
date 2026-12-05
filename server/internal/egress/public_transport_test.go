@@ -31,6 +31,11 @@ func TestGuardPublicTransportBlocksPrivateAndLoopback(t *testing.T) {
 		{"dns rebind private", "https://mcp.example.com/mcp", []string{"10.20.30.40"}},
 		{"dns rebind metadata", "https://mcp.example.com/mcp", []string{"169.254.169.254"}},
 		{"dns rebind ipv6 ula", "https://mcp.example.com/mcp", []string{"fd00::1"}},
+		{"dns rebind nat64 private", "https://mcp.example.com/mcp", []string{"64:ff9b::10.0.0.5"}},
+		{"dns rebind local nat64 private", "https://mcp.example.com/mcp", []string{"64:ff9b:1::192.168.1.10"}},
+		{"dns rebind 6to4 private", "https://mcp.example.com/mcp", []string{"2002:0a00:0005::1"}},
+		{"dns rebind ipv4-compatible private", "https://mcp.example.com/mcp", []string{"::10.0.0.5"}},
+		{"literal nat64 private", "https://[64:ff9b::10.0.0.5]/mcp", []string{"64:ff9b::10.0.0.5"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
