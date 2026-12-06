@@ -2190,4 +2190,62 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	aWG.Wait()
 	callers.Wait()
 	aWG.Wait()
+
+	// 7) 第七轮 R7-2 回归：受保护 Stop 缺失 expected_run_op_id 须在派发前拒收 STOP_NOT_DISPATCHED 且绝不抢占/取消进行中的 Ensure。
+	fNoPreempt := newFake()
+	npEntered := make(chan struct{})
+	npRelease := make(chan struct{})
+	var npOnce sync.Once
+	fNoPreempt.waitHook = func(wctx context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		npOnce.Do(func() { close(npEntered) })
+		select {
+		case <-npRelease:
+			return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
+		case <-wctx.Done():
+			return k8s.Result{}, wctx.Err()
+		}
+	}
+	aNoPreempt := New(fNoPreempt, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aNoPreempt.SetResultStore(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	sNoPreempt := &failingOnceSender{fail: false}
+	aNoPreempt.SetSender(sNoPreempt)
+	opNP := ids.New(ids.Operation) + ".1"
+	aNoPreempt.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opNP, InstanceId: "ins_r7_no_preempt", TenantId: "tnt_1", ProjectId: "prj_1", Image: "img:1", FenceSeq: 5,
+	}}})
+	<-npEntered
+	opBadStop := ids.New(ids.Operation) + ".1"
+	aNoPreempt.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opBadStop, InstanceId: "ins_r7_no_preempt", ExpectedRunOpId: "", RequireDurableStopAck: true, FenceSeq: 6,
+	}}})
+	// 验证进行中的 Ensure 未被标记 preempted，随后放行 Ensure 完成。
+	time.Sleep(30 * time.Millisecond)
+	aNoPreempt.mu.Lock()
+	for _, entry := range aNoPreempt.ensuring["ins_r7_no_preempt"] {
+		if entry.preempted {
+			aNoPreempt.mu.Unlock()
+			t.Fatal("R7-2: protected Stop with empty expected_run_op_id preempted live Ensure!")
+		}
+	}
+	aNoPreempt.mu.Unlock()
+	close(npRelease)
+	aNoPreempt.Wait()
+	var gotEnsureOk, gotBadStopRejected bool
+	sNoPreempt.mu.Lock()
+	for _, m := range sNoPreempt.sent {
+		if r := m.GetResult(); r != nil {
+			if r.GetOperationId() == opNP && r.GetOk() {
+				gotEnsureOk = true
+			}
+			if r.GetOperationId() == opBadStop && !r.GetOk() && r.GetErrorCode() == provider.CodeStopNotDispatched {
+				gotBadStopRejected = true
+			}
+		}
+	}
+	sNoPreempt.mu.Unlock()
+	if !gotEnsureOk || !gotBadStopRejected {
+		t.Fatalf("R7-2: gotEnsureOk=%v gotBadStopRejected=%v, want both true", gotEnsureOk, gotBadStopRejected)
+	}
 }

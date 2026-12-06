@@ -3347,6 +3347,148 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if seenOpOrd != 1 {
 		t.Fatalf("R6-1: expected opOrdEnsure delivered exactly once after ReconcileReport, got %d", seenOpOrd)
 	}
+
+	// 43) 第七轮 R7-P1-1 / R7-P1-2 / R7-P2-2 / R7-P2-3 回归：
+	//   a) R7-P1-1: PendingStopOpID 仍活跃期间，snapshotReplay(true/false) 不得提前重放未核实的 TIMEOUT/PROVIDER_ERROR，
+	//      避免 OnConnected / Reconcile 预算截断 / List 错误写死 PG 一次性 node_result；待 Reconcile 观察到 stopped 后再升级重放 Ok=true。
+	instR7A := "ins_r7_pending_stop_no_poison"
+	opR7AE := makeULIDOpAt(nowMS+40, 0xE1)
+	opR7AS := makeULIDOpAt(nowMS+45, 0xE2)
+	fR6.tokens[instR7A] = "ctr-r7a-1"
+	aR6.SetSender(sink{ch: chR6})
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR7AE + ".1", InstanceId: instR7A, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	aR6.SetSender(nil)
+	fR6.mu.Lock()
+	fR6.stopErr = context.DeadlineExceeded
+	fR6.onStop = func() {
+		fR6.mu.Lock()
+		fR6.statusErr = errors.New("transient inspect failure")
+		fR6.mu.Unlock()
+	}
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR7AS + ".1", InstanceId: instR7A, GraceSeconds: 5,
+		ExpectedRunOpId: opR7AE, RequireDurableStopAck: true, FenceSeq: 11,
+	}}})
+	aR6.Wait()
+	fR6.mu.Lock()
+	fR6.onStop = nil
+	fR6.mu.Unlock()
+	// 此时 PendingStopOpID=opR7AS.1 且 PendingResult=TIMEOUT：OnConnected / snapshotReplay(true) 不得重放 TIMEOUT。
+	for _, item := range aR6.ops.snapshotReplay(true) {
+		if item.instanceID == instR7A {
+			t.Fatalf("R7-P1-1: snapshotReplay(true) leaked unconfirmed pending-stop error before Reconcile: %+v", item.res)
+		}
+	}
+	// 容器实际已停止，恢复 Status 与发送通道后，OnConnected 不毒化，Reconcile 升级并重放 Ok=true。
+	fR6.mu.Lock()
+	fR6.stopErr = nil
+	fR6.statusErr = nil
+	fR6.instances[instR7A] = docker.StateStopped
+	fR6.mu.Unlock()
+	aR6.SetSender(sink{ch: chR6})
+	aR6.OnConnected()
+	aR6.Wait()
+	for len(chR6) > 0 {
+		if r := (<-chR6).GetResult(); r != nil && r.GetOperationId() == opR7AS+".1" && !r.GetOk() {
+			t.Fatalf("R7-P1-1: OnConnected replayed unconfirmed TIMEOUT error: %+v", r)
+		}
+	}
+	if rep := aR6.Reconcile(ctx); rep == nil {
+		t.Fatal("R7-P1-1: Reconcile returned nil")
+	}
+	foundR7AOk := false
+	for len(chR6) > 0 {
+		if r := (<-chR6).GetResult(); r != nil && r.GetOperationId() == opR7AS+".1" && r.GetOk() {
+			foundR7AOk = true
+		}
+	}
+	if !foundR7AOk {
+		t.Fatal("R7-P1-1: Reconcile did not promote and replay Ok=true for stopped container")
+	}
+
+	//   b) R7-P1-2: 先前运行 op_A 已正常 Stop（LastContainerToken 已清空但 LastEnsureOpBase 仍为已淘汰的 op_A）后，
+	//      N-1 在时钟偏差下执行 Ensure(op_B) 启动新容器 ctr-2，随后用户对 op_B 发起 Stop 必须成功而非永久 STALE_STOP。
+	instR7B := "ins_r7_post_stop_skew_n1"
+	opR7BEA := makeULIDOpAt(nowMS+60, 0xE3)
+	opR7BS1 := makeULIDOpAt(nowMS+62, 0xE4)
+	opR7BEB := makeULIDOpAt(nowMS+55, 0xE5) // 时钟偏差导致 B 早于 A 与 S1
+	opR7BS2 := makeULIDOpAt(nowMS+65, 0xE6)
+	fR6.tokens[instR7B] = "ctr-r7b-1"
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR7BEA + ".1", InstanceId: instR7B, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR7BS1 + ".1", InstanceId: instR7B, GraceSeconds: 5,
+		ExpectedRunOpId: opR7BEA, RequireDurableStopAck: false, FenceSeq: 11,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	// N-1 在停机后新建容器 ctr-r7b-2（对应 opR7BEB）
+	fR6.mu.Lock()
+	fR6.instances[instR7B] = docker.StateRunning
+	fR6.tokens[instR7B] = "ctr-r7b-2"
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR7BS2 + ".1", InstanceId: instR7B, GraceSeconds: 5,
+		ExpectedRunOpId: opR7BEB, RequireDurableStopAck: false, FenceSeq: 12,
+	}}})
+	aR6.Wait()
+	if r := next(t, chR6).GetResult(); r == nil || !r.GetOk() || r.GetOperationId() != opR7BS2+".1" {
+		t.Fatalf("R7-P1-2: user Stop for clock-skewed N-1 Ensure after prior Stop failed: %+v", r)
+	}
+	drainR6(chR6)
+
+	//   c) R7-P2-2: PendingStopOpID=op.1 仍在途超时后，同操作更高尝试 op.2 预检拒收（STOP_NOT_DISPATCHED）允许写入 PendingResult 供断线重放，
+	//      且当原容器已被替换为 ctr-2 时 reconcileRuntimeToken 同步清除陈旧 PendingStopOpID 使 op.2 STALE_STOP 可重放。
+	instR7C := "ins_r7_pending_higher_attempt"
+	opR7CE := makeULIDOpAt(nowMS+70, 0xE7)
+	opR7CS := makeULIDOpAt(nowMS+75, 0xE8)
+	fR6.tokens[instR7C] = "ctr-r7c-1"
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR7CE + ".1", InstanceId: instR7C, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	fR6.mu.Lock()
+	fR6.stopErr = context.DeadlineExceeded
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR7CS + ".1", InstanceId: instR7C, GraceSeconds: 5,
+		ExpectedRunOpId: opR7CE, RequireDurableStopAck: true, FenceSeq: 11,
+	}}})
+	aR6.Wait()
+	drainR6(chR6) // op.1 TIMEOUT 已送达（PendingResult=nil, PendingStopOpID=op.1）
+	// 断线期间 op.2 因容器替换为 ctr-r7c-2 预检拒收 STALE_STOP
+	aR6.SetSender(nil)
+	fR6.mu.Lock()
+	fR6.stopErr = nil
+	fR6.tokens[instR7C] = "ctr-r7c-2"
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR7CS + ".2", InstanceId: instR7C, GraceSeconds: 5,
+		ExpectedRunOpId: opR7CE, RequireDurableStopAck: true, FenceSeq: 12,
+	}}})
+	aR6.Wait()
+	if rec := aR6.ops.instances[instR7C]; rec == nil || rec.PendingStopOpID != "" || rec.PendingResult == nil ||
+		rec.PendingResult.OperationID != opR7CS+".2" || rec.PendingResult.ErrorCode != provider.CodeStaleStop {
+		t.Fatalf("R7-P2-2: expected cleared PendingStopOpID and replayable op.2 STALE_STOP, got rec=%+v", rec)
+	}
+
+	//   d) R7-P2-3: reportOperation 传入已过期的 ctx 时仍须经 context.WithoutCancel 正常送出 OperationResult 与 Status。
+	expiredCtx, expiredCancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer expiredCancel()
+	aR6.SetSender(sink{ch: chR6})
+	aR6.reportOperation(expiredCtx, instR7B, &tunnelv1.OperationResult{OperationId: opR7BS2 + ".1", Ok: true})
+	if r := next(t, chR6).GetResult(); r == nil || !r.GetOk() || r.GetOperationId() != opR7BS2+".1" {
+		t.Fatalf("R7-P2-3: reportOperation dropped result on expired op ctx: %+v", r)
+	}
+	drainR6(chR6)
 }
 
 type blockingListProvider struct {

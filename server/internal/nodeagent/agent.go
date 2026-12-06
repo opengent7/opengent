@@ -123,10 +123,11 @@ func (a *Agent) OnConnected() {
 	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		// 先获取 reconcileMu.RLock 再启动 15s 重放超时，避免并发慢速 Reconcile 耗尽超时导致 OnConnected 静默丢弃 LastResult 重放（D-126）。
 		a.reconcileMu.RLock()
 		defer a.reconcileMu.RUnlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
 		a.ReplayResults(ctx, true)
 	}()
 }
@@ -643,26 +644,24 @@ func (a *Agent) reportPreDispatchStopRejection(ctx context.Context, instanceID, 
 const statusTimeout = 10 * time.Second
 
 // reportOperation 在 reconcileMu 读锁内读取最新状态并按顺序发送结果与状态。
+// 使用 context.WithoutCancel(ctx) 派生独立发送与状态读取预算，避免 run(ctx) 触发 operationTimeout 导致 ctx 已过期时
+// 丢弃本次 OperationResult 与紧随的 InstanceStatus（D-126）。
 func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tunnelv1.OperationResult) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
-	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil && a.ops != nil {
+	baseCtx := context.WithoutCancel(ctx)
+	if err := a.sendWithErr(baseCtx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil && a.ops != nil {
 		a.ops.markDelivered(instanceID, res)
 	}
-	statusCtx, cancel := context.WithTimeout(ctx, statusTimeout)
+	statusCtx, cancel := context.WithTimeout(baseCtx, statusTimeout)
 	defer cancel()
 	if st, err := a.prov.Status(statusCtx, instanceID); err == nil {
 		if a.ops != nil {
 			tagOpID, _ := a.ops.reconcileStopped(instanceID, st.State, st.Detail, st.RuntimeToken)
 			st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
 		}
-		a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusMsg(st)}})
+		_ = a.sendWithErr(baseCtx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusMsg(st)}})
 	}
-}
-
-// send 尽力发送；未连接时丢弃，重连后的全量对账与结果重放会补齐状态与操作回执。
-func (a *Agent) send(msg *tunnelv1.AgentMessage) {
-	_ = a.sendWithErr(context.Background(), msg)
 }
 
 func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) error {

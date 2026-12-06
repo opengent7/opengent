@@ -1426,9 +1426,24 @@ func (t *opTracker) recordCompletedSameStop(instanceID, opID string, fenceSeq ui
 	return nil
 }
 
+func isHigherAttemptOfPendingStopLocked(rec *instanceOpRecord, opID string) bool {
+	if rec == nil || rec.PendingStopOpID == "" || opID == "" {
+		return false
+	}
+	curBase, curAtt, curOK := parseOpAttempt(opID)
+	pendBase, pendAtt, pendOK := parseOpAttempt(rec.PendingStopOpID)
+	return curOK && pendOK && curBase == pendBase && curAtt > pendAtt
+}
+
 func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult, opID string, fenceSeq uint64, sr storedResult, isUndelivered bool) bool {
 	if rec.PendingStopOpID != "" {
-		return false
+		// 待确认 Stop 仍未完成时，禁止无关/旧尝试占坑；仅允许同一 Stop 操作更高尝试序号（控制面已推进 attempts）写入以便断线重放（D-126）。
+		if !isHigherAttemptOfPendingStopLocked(rec, opID) {
+			return false
+		}
+		if fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq < rec.MaxFenceSeq {
+			return false
+		}
 	}
 	if existing == nil || existing.OperationID == "" {
 		return true
@@ -1616,7 +1631,9 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string, fenceSeq
 	if expectedRunOpID != "" && rec.RetiredEnsureOps[expectedRunOpID] {
 		return nil, true, false, fmt.Sprintf("stop %s expected retired run %s", opID, expectedRunOpID)
 	}
-	if rec.LastEnsureOpBase != "" {
+	// 仅当 LastEnsureOpBase 仍是当前活动运行代次（未被 Stop 淘汰）时才校验 expectedRunOpID == LastEnsureOpBase；
+	// 若此前运行已由 Stop 淘汰（RetiredEnsureOps[LastEnsureOpBase]==true），后续 N-1 新建运行（含跨副本时钟偏差）的 Stop 不得再被已淘汰运行误拒（D-126）。
+	if rec.LastEnsureOpBase != "" && !rec.RetiredEnsureOps[rec.LastEnsureOpBase] {
 		if expectedRunOpID != "" && rec.LastEnsureOpBase != expectedRunOpID {
 			// 允许以下两类合法情形：
 			//  1) 节点回滚 N-1 后旧版 Agent 执行了更新的 Ensure B（未写 WAL），升级回新版后用户对 B 发起合法 Stop：
@@ -1752,6 +1769,11 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 	}
 	rec.LastContainerToken = ""
 	rec.LastContainerTokenOp = ""
+	// 原容器实体已被替换，此前针对原容器登记的待确认 Stop 不可能再经新容器实体确认，同步清除避免永久抑制后续预检拒收重放或误升级（D-126）。
+	rec.PendingStopOpID = ""
+	rec.PriorPendingStopOpIDs = nil
+	rec.PendingStopTokens = nil
+	rec.PendingStopFences = nil
 	_ = t.persistLocked()
 	return true
 }
@@ -2172,6 +2194,25 @@ type replayItem struct {
 	res        *tunnelv1.OperationResult
 }
 
+func isPendingStopOpLocked(rec *instanceOpRecord, opID string) bool {
+	if rec == nil || opID == "" {
+		return false
+	}
+	if rec.PendingStopOpID == opID {
+		return true
+	}
+	for _, p := range rec.PriorPendingStopOpIDs {
+		if p == opID {
+			return true
+		}
+	}
+	return false
+}
+
+func isUnconfirmedPendingStopErrorLocked(rec *instanceOpRecord, sr *storedResult) bool {
+	return sr != nil && !sr.Ok && !isDefinitiveStopRejection(sr.ErrorCode) && isPendingStopOpLocked(rec, sr.OperationID)
+}
+
 func (t *opTracker) snapshotReplay(includeLast bool) []replayItem {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -2189,10 +2230,16 @@ func (t *opTracker) snapshotReplay(includeLast bool) []replayItem {
 		if rec == nil {
 			continue
 		}
+		// 仍处于 PendingStopOpID 待实机核对的含糊错误（如 TIMEOUT / PROVIDER_ERROR）绝不先于 Reconcile 对账重放，
+		// 防止 OnConnected / Reconcile 预算截断 / List 瞬态失败提前将 PG 一次性 node_result 槽位写死为 error（D-126）。
 		if rec.PendingResult != nil && rec.PendingResult.OperationID != "" {
-			out = append(out, replayItem{instanceID: id, res: rec.PendingResult.toProto()})
+			if !isUnconfirmedPendingStopErrorLocked(rec, rec.PendingResult) {
+				out = append(out, replayItem{instanceID: id, res: rec.PendingResult.toProto()})
+			}
 		} else if includeLast && rec.LastResult != nil && rec.LastResult.OperationID != "" {
-			out = append(out, replayItem{instanceID: id, res: rec.LastResult.toProto()})
+			if !isUnconfirmedPendingStopErrorLocked(rec, rec.LastResult) {
+				out = append(out, replayItem{instanceID: id, res: rec.LastResult.toProto()})
+			}
 		}
 	}
 	return out

@@ -225,10 +225,14 @@ func (a *Agent) OnConnected() {
 	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
-		ctx, cancel := context.WithTimeout(lctx, 15*time.Second)
-		defer cancel()
+		// 先获取 reconcileMu.RLock 再启动 15s 重放超时，避免并发慢速 Reconcile 耗尽超时导致 OnConnected 丢弃唯一一次 LastResult 重放（D-126）。
 		a.reconcileMu.RLock()
 		defer a.reconcileMu.RUnlock()
+		if lctx.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(lctx, 15*time.Second)
+		defer cancel()
 		a.ReplayResults(ctx, true)
 	}()
 }
@@ -335,7 +339,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		fenceSeq = m.Stop.GetFenceSeq()
 		requireDurableStopAck = m.Stop.GetRequireDurableStopAck()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
-		preempt = true
+		// 受保护 Stop 缺失 expected_run_op_id 将在派发前直接按 STOP_NOT_DISPATCHED 拒收，不得抢占/取消正在运行的 Ensure（D-126）。
+		preempt = !requireDurableStopAck || expectedRunOpID != ""
 		run = func(ctx context.Context) error {
 			if requireDurableStopAck && expectedRunOpID == "" {
 				return fmt.Errorf("%w: protected stop for %s requires expected_run_op_id", provider.ErrStopNotDispatched, instanceID)
