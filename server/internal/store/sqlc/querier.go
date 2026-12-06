@@ -1125,7 +1125,8 @@ type Querier interface {
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
 	MarkBreakGlassSessionsRevoked(ctx context.Context, arg MarkBreakGlassSessionsRevokedParams) error
-	// 标记未被重启操作认领的条件排空持有者待释放（或在提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
+	// 标记未被重启操作认领的条件排空持有者待释放（若记录已被清扫提前删除则重新写入待释放记录，防止先清扫后迟到 DrainFor 遗留排空门闸；
+	// 提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
 	MarkCapabilityDrainHolderReleasing(ctx context.Context, arg MarkCapabilityDrainHolderReleasingParams) error
 	MarkImageBuildFailureNotified(ctx context.Context, arg MarkImageBuildFailureNotifiedParams) (int64, error)
 	// 先标记再删除 manifest：只回收仍未被引用的构建（与清扫之间实例可能刚开始引用它），标记后不会再被实例选中。

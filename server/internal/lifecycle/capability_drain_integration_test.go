@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -544,6 +545,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		drainCalls     []string
 		undrainCalls   []string
 		onActivity     func(call int)
+		onBeforeDrain  func(holder string)
 		activityCount  atomic.Int32
 		stopCalls      atomic.Int32
 		drainingAtStop atomic.Bool
@@ -568,6 +570,12 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		if rOp != "" && rOp != runOpID {
 			http.Error(w, "stale run_op_id", http.StatusConflict)
 			return
+		}
+		mu.Lock()
+		hook := onBeforeDrain
+		mu.Unlock()
+		if hook != nil {
+			hook(h)
 		}
 		mu.Lock()
 		t3Draining = true
@@ -700,7 +708,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal("stale release worker must open T3 drain gate")
 	}
 	// 门闸重新开放后新回合立即进入，但原同步任务已停在 2nd activity 返回 idle 之前。
-	undrainsAfterRelease := len(undrainCalls)
 	mu.Unlock()
 
 	close(resumeSync)
@@ -714,9 +721,9 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			cur1.State, cur1.CapabilityRestartRequiredAt.Valid, countRestarts())
 	}
 	mu.Lock()
-	if len(undrainCalls) != undrainsAfterRelease {
+	if t3Draining {
 		mu.Unlock()
-		t.Fatalf("delayed sync must not double-release lost holder: undrains=%d->%d", undrainsAfterRelease, len(undrainCalls))
+		t.Fatal("delayed sync must leave T3 drain gate open")
 	}
 	mu.Unlock()
 
@@ -773,6 +780,102 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("retry release after 503 failed: %v", err)
 	}
 
+	// 1c) P2-3（v23 回归）：清扫早于首次 DrainFor —— holder 落库后、首次 POST /v1/drain 到达前同步任务暂停，
+	// 超时清扫释放并删除了数据库记录；随后同步任务恢复才关闭 T3 门闸并发现失去所有权。
+	// 必须按原 holder 幂等释放门闸；且当首次释放返回 503 时通过 UPSERT 重新落库待释放记录，绝不留下关闭门闸 + 0 记录。
+	for _, inject503 := range []bool{false, true} {
+		rev := int64(110)
+		if inject503 {
+			rev = 111
+		}
+		beforeDrainHit := make(chan string, 1)
+		resumeBeforeDrain := make(chan struct{})
+		mu.Lock()
+		t3Draining = false
+		undrainFail503 = false
+		onBeforeDrain = func(h string) {
+			select {
+			case beforeDrainHit <- h:
+			default:
+			}
+			<-resumeBeforeDrain
+		}
+		mu.Unlock()
+		doneEarlySweep := make(chan syncOutcome, 1)
+		go func() {
+			r, a, serr := ctrl.applyCapabilitySyncResult(ctx, loadInst(), rev, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+			doneEarlySweep <- syncOutcome{restarted: r, applied: a, err: serr}
+		}()
+		var sweptHolder string
+		select {
+		case sweptHolder = <-beforeDrainHit:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for pre-drain pause")
+		}
+		// 在同步任务尚未真正关闭 T3 门闸前，由清扫任务提前释放并删除数据库记录。
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE capability_drain_holders SET created_at = now() - interval '10 minutes' WHERE tenant_id = $1 AND holder = $2`, tntID, sweptHolder)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ctrl.reconcileCapabilityDrainRelease(ctx, CapabilityDrainReleaseArgs{
+			TenantID: tntID, InstanceID: instID, RunOpID: runOpID, Holder: sweptHolder,
+		}); err != nil {
+			t.Fatalf("early sweep release failed: %v", err)
+		}
+		var rowsAfterEarlySweep int
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, sweptHolder).Scan(&rowsAfterEarlySweep)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if rowsAfterEarlySweep != 0 {
+			t.Fatalf("expected early sweep to delete holder row, got %d", rowsAfterEarlySweep)
+		}
+		mu.Lock()
+		undrainFail503 = inject503
+		onBeforeDrain = nil
+		mu.Unlock()
+		close(resumeBeforeDrain)
+		outEarly := <-doneEarlySweep
+		if outEarly.err != nil || outEarly.restarted || !outEarly.applied || countRestarts() != 0 {
+			t.Fatalf("late DrainFor after early sweep (inject503=%v) must not restart: out=%+v restarts=%d", inject503, outEarly, countRestarts())
+		}
+		var rowsAfterLateDrain int
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2 AND release_requested_at IS NOT NULL`, tntID, sweptHolder).Scan(&rowsAfterLateDrain)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !inject503 {
+			mu.Lock()
+			stillDraining := t3Draining
+			mu.Unlock()
+			if stillDraining || rowsAfterLateDrain != 0 {
+				t.Fatalf("late DrainFor after early sweep must release gate cleanly: draining=%v rows=%d", stillDraining, rowsAfterLateDrain)
+			}
+		} else {
+			if rowsAfterLateDrain != 1 {
+				t.Fatalf("late DrainFor release 503 after early sweep must re-persist releasing holder row via UPSERT, got %d", rowsAfterLateDrain)
+			}
+			mu.Lock()
+			undrainFail503 = false
+			mu.Unlock()
+			if err := ctrl.reconcileCapabilityDrainRelease(ctx, CapabilityDrainReleaseArgs{
+				TenantID: tntID, InstanceID: instID, RunOpID: runOpID, Holder: sweptHolder,
+			}); err != nil {
+				t.Fatalf("retry release of re-persisted holder failed: %v", err)
+			}
+			mu.Lock()
+			stillDraining := t3Draining
+			mu.Unlock()
+			if stillDraining {
+				t.Fatal("retry release of re-persisted holder must open T3 gate")
+			}
+		}
+	}
+
 	// 2a) P2-2：自动能力重启合法提交后，排队期间 T3 租约过期或被 og-init 拉起并开始新回合（ActiveRuns=1）：
 	// drainBeforeStop 必须以原 holder/run_op_id 重新排空并复核 Activity，发现忙碌时绝不下发 Stop，
 	// 原子回退 running、清空 24h 冷却计时、保留重启标记并发出告警、释放门闸。
@@ -782,7 +885,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	drainCalls = nil
 	undrainCalls = nil
 	mu.Unlock()
-	restarted3, applied3, err3 := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 12, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	restarted3, applied3, err3 := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 120, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
 	if err3 != nil || !restarted3 || !applied3 {
 		t.Fatalf("idle auto-restart submission failed: restarted=%v applied=%v err=%v", restarted3, applied3, err3)
 	}
@@ -794,6 +897,19 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2 AND release_requested_at IS NULL`, tntID, autoOpID).Scan(&ownedHolder)
 	}); err != nil {
 		t.Fatalf("expected active restart to own holder row: %v", err)
+	}
+	// 验证 P2-2（队列隔离）：自动能力重启必须投入专用队列 QueueCapabilityAutoRestart，而非旧版消费的 default / instance_operation_v2。
+	var capQueueJobs, v2QueueJobs int
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE queue = $1 AND kind = $2 AND args->>'operation_id' = $3`,
+		QueueCapabilityAutoRestart, CapabilityAutoRestartOpArgs{}.Kind(), autoOpID).Scan(&capQueueJobs); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE queue IN ($1, $2) AND args->>'operation_id' = $3`,
+		river.QueueDefault, QueueOperationV2, autoOpID).Scan(&v2QueueJobs); err != nil {
+		t.Fatal(err)
+	}
+	if capQueueJobs != 1 || v2QueueJobs != 0 {
+		t.Fatalf("auto capability restart must enqueue ONLY on %s: capQueue=%d oldQueues=%d", QueueCapabilityAutoRestart, capQueueJobs, v2QueueJobs)
 	}
 	// 排队超过 155 秒（甚至 1 小时）时，归属活跃自动重启的 holder 绝不能被超时清扫扫出。
 	var pendingOwned []sqlc.CapabilityDrainHolder
@@ -861,15 +977,173 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 2b) P2-2 空闲路径：回合结束后因冷却计时已清空可立即再次提交自动重启；
-	// 即使排队期间 T3 租约失效（t3Draining=false），只要仍空闲，drainBeforeStop 重新关闸并核对空闲后推进到 phaseStop。
+	// 2b) P2-1（v23 回归）：控制器在 phaseDrainBeforeStop 写入 phaseStop 之后、调用 Provider.Stop 之前中断；
+	// 期间 T3 排空租约失效且开始新回合（activeRuns=1）。恢复推进 phaseStop 时，holder 仍在库中，
+	// sendStopCommand 必须重新关闸并复检活跃度，发现活跃回合后延期且绝不下发 Stop。
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
 	drainCalls = nil
 	undrainCalls = nil
 	mu.Unlock()
-	restarted4, applied4, err4 := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 13, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	restartedCrash, appliedCrash, errCrash := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 121, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errCrash != nil || !restartedCrash || !appliedCrash {
+		t.Fatalf("phaseStop crash recovery auto-restart submission failed: restarted=%v applied=%v err=%v", restartedCrash, appliedCrash, errCrash)
+	}
+	var crashOpID, crashHolder string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&crashOpID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, crashOpID).Scan(&crashHolder)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 仅推进 2 步（begin -> phaseDrainBeforeStop -> phaseStop），在 sendStopCommand 调用 Provider.Stop 前模拟控制器中断。
+	for i := range 2 {
+		if _, err := ctrl.step(ctx, tntID, crashOpID); err != nil {
+			t.Fatalf("step %d before crash: %v", i, err)
+		}
+	}
+	var crashPhase string
+	var crashHolderStillAlive int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT phase FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, crashOpID).Scan(&crashPhase); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, crashHolder).Scan(&crashHolderStillAlive)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if crashPhase != phaseStop || crashHolderStillAlive != 1 {
+		t.Fatalf("expected op at %s with holder still alive before Stop dispatch, got phase=%q holderCount=%d", phaseStop, crashPhase, crashHolderStillAlive)
+	}
+	// 模拟中断期间 T3 租约失效并进入活跃回合，随后新控制器从 phaseStop 恢复执行。
+	mu.Lock()
+	t3Draining = false
+	activeRuns = 1
+	drainCalls = nil
+	undrainCalls = nil
+	mu.Unlock()
+	if err := ctrl.Advance(ctx, tntID, crashOpID); err != nil {
+		t.Fatalf("Advance phaseStop crash recovery: %v", err)
+	}
+	if stopCalls.Load() != 0 {
+		t.Fatalf("phaseStop recovery must NEVER call provider Stop when active turn started after crash, got %d", stopCalls.Load())
+	}
+	if st := loadInst().State; st != "running" {
+		t.Fatalf("phaseStop recovery defer must return instance to running, got %s", st)
+	}
+	var crashErrCode string
+	var crashHolderLeft int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT error_code FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, crashOpID).Scan(&crashErrCode); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, crashHolder).Scan(&crashHolderLeft)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if crashErrCode != ReasonCapabilityRestartDeferred || crashHolderLeft != 0 {
+		t.Fatalf("phaseStop recovery defer: code=%q holderLeft=%d, want %q and 0", crashErrCode, crashHolderLeft, ReasonCapabilityRestartDeferred)
+	}
+	mu.Lock()
+	if t3Draining || len(drainCalls) != 1 || drainCalls[0] != crashHolder || len(undrainCalls) != 1 || undrainCalls[0] != crashHolder {
+		mu.Unlock()
+		t.Fatalf("phaseStop recovery must re-drain and release crashHolder=%q: draining=%v drains=%v undrains=%v",
+			crashHolder, t3Draining, drainCalls, undrainCalls)
+	}
+	mu.Unlock()
+
+	// 2c) 滚动升级队列隔离（v23 P2-2 回归）：启动仅消费 default + instance_operation_v2 的模拟旧版（f9d5b303）River worker，
+	// 确认其绝不领取自动能力重启任务；随后启动新版 worker，确认其从 QueueCapabilityAutoRestart 领取并在发现活跃回合时安全延期。
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainCalls = nil
+	undrainCalls = nil
+	mu.Unlock()
+	restartedRoll, appliedRoll, errRoll := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 122, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errRoll != nil || !restartedRoll || !appliedRoll {
+		t.Fatalf("rolling-upgrade auto-restart submission failed: restarted=%v applied=%v err=%v", restartedRoll, appliedRoll, errRoll)
+	}
+	var rollOpID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&rollOpID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟排队期间 T3 租约失效并进入活跃回合。
+	mu.Lock()
+	t3Draining = false
+	activeRuns = 1
+	mu.Unlock()
+	var oldWorkerClaimed atomic.Int32
+	oldWorkers := river.NewWorkers()
+	river.AddWorker(oldWorkers, &legacyOpProbeWorker{claimed: &oldWorkerClaimed})
+	oldClient, err := river.NewClient(riverpgxv5.New(db.Pool()), &river.Config{
+		Logger:  logger,
+		Workers: oldWorkers,
+		Queues: map[string]river.QueueConfig{
+			river.QueueDefault: {MaxWorkers: 2},
+			QueueOperationV2:   {MaxWorkers: 2},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := oldClient.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if err := oldClient.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if oldWorkerClaimed.Load() != 0 || stopCalls.Load() != 0 {
+		t.Fatalf("legacy (f9d5b303) worker MUST NOT claim auto capability restart: claimed=%d stops=%d", oldWorkerClaimed.Load(), stopCalls.Load())
+	}
+	// 启动新版 River worker：自动从 QueueCapabilityAutoRestart 领取并在活跃回合下安全延期、不调 Stop。
+	_, newRunner, err := NewQueue(db.Pool(), ctrl, 4, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := newRunner.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = newRunner.Stop(context.Background()) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var st, code string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT status, error_code FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, rollOpID).Scan(&st, &code)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if st == OpStatusFailed && code == ReasonCapabilityRestartDeferred {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for v24 worker to defer %s: status=%q code=%q", rollOpID, st, code)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := newRunner.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if stopCalls.Load() != 0 || loadInst().State != "running" {
+		t.Fatalf("v24 worker must defer without calling Stop: stops=%d state=%s", stopCalls.Load(), loadInst().State)
+	}
+
+	// 2d) P2-2 空闲路径：回合结束后因冷却计时已清空可立即再次提交自动重启；
+	// 即使排队期间 T3 租约失效（t3Draining=false），只要仍空闲，drainBeforeStop 与 sendStopCommand 重新关闸并核对空闲后推进到 Stop，
+	// 且 holder 一直保留至节点回报 Stop 确认（stopped()）进入 phaseEnsure 时原子删除。
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainCalls = nil
+	undrainCalls = nil
+	mu.Unlock()
+	restarted4, applied4, err4 := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 130, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
 	if err4 != nil || !restarted4 || !applied4 {
 		t.Fatalf("retry idle auto-restart after defer failed: restarted=%v applied=%v err=%v", restarted4, applied4, err4)
 	}
@@ -894,21 +1168,54 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if stopCalls.Load() != 1 || !drainingAtStop.Load() {
 		t.Fatalf("expected Stop called once with freshly re-established drain gate: stops=%d drainingAtStop=%v", stopCalls.Load(), drainingAtStop.Load())
 	}
-	var holderLeft2 int
+	var holderDuringAwaitStop int
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, ownedHolder2).Scan(&holderLeft2)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, ownedHolder2).Scan(&holderDuringAwaitStop)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if holderLeft2 != 0 {
-		t.Fatalf("holder row must be atomically deleted when advancing to phaseStop, got %d", holderLeft2)
+	if holderDuringAwaitStop != 1 {
+		t.Fatalf("holder row must remain alive during phaseAwaitStop so retries can re-verify, got %d", holderDuringAwaitStop)
+	}
+	// 模拟节点确认旧容器已停止（node_result = 'ok'），驱动 stopped() 推进到 phaseEnsure 并原子清理 holder。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operations SET node_result = 'ok' WHERE tenant_id = $1 AND id = $2`, tntID, autoOpID2)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, autoOpID2); err != nil {
+		t.Fatalf("step stopped() after node ok: %v", err)
+	}
+	var holderAfterStopped int
+	var phaseAfterStopped string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT phase FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, autoOpID2).Scan(&phaseAfterStopped); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, ownedHolder2).Scan(&holderAfterStopped)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if phaseAfterStopped != phaseEnsure || holderAfterStopped != 0 {
+		t.Fatalf("stopped() must delete holder atomically on entering %s: phase=%q holderLeft=%d", phaseEnsure, phaseAfterStopped, holderAfterStopped)
 	}
 	mu.Lock()
-	if len(drainCalls) != 1 || drainCalls[0] != ownedHolder2 {
+	if len(drainCalls) < 1 || drainCalls[0] != ownedHolder2 {
 		mu.Unlock()
-		t.Fatalf("expected drainBeforeStop to re-drain with %q, got %v", ownedHolder2, drainCalls)
+		t.Fatalf("expected drainBeforeStop/sendStopCommand to re-drain with %q, got %v", ownedHolder2, drainCalls)
 	}
 	mu.Unlock()
+}
+
+type legacyOpProbeWorker struct {
+	river.WorkerDefaults[OperationArgs]
+	claimed *atomic.Int32
+}
+
+func (w *legacyOpProbeWorker) Work(_ context.Context, _ *river.Job[OperationArgs]) error {
+	w.claimed.Add(1)
+	return nil
 }
 
 type drainStopRecordingProvider struct {

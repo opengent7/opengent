@@ -25,6 +25,28 @@ import (
 // 上一版本副本只消费默认队列，因此新版创建或接手交接后的操作只由新版 worker 推进，不会回落到旧版 worker。
 const QueueOperationV2 = "instance_operation_v2"
 
+// QueueCapabilityAutoRestart 是需要停机前复核排空门闸与活跃回合的自动能力重启专用队列（D-126）：
+// 仅支持条件排空与停机前复核的 worker 消费，滚动升级混部期间旧版（仅消费 default / instance_operation_v2）副本绝不会领取。
+const QueueCapabilityAutoRestart = "instance_capability_restart_v1"
+
+// CapabilityAutoRestartOpArgs 是推进一个携带条件排空持有者的自动能力重启操作的任务（D-126）。
+type CapabilityAutoRestartOpArgs struct {
+	TenantID    string `json:"tenant_id"`
+	OperationID string `json:"operation_id"`
+}
+
+// Kind 实现 river.JobArgs。
+func (CapabilityAutoRestartOpArgs) Kind() string { return "instance_capability_restart" }
+
+// InsertOpts 将自动能力重启放入专用队列，与旧版操作队列完全隔离。
+func (CapabilityAutoRestartOpArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue:       QueueCapabilityAutoRestart,
+		MaxAttempts: 10,
+		UniqueOpts:  river.UniqueOpts{ByArgs: true, ByQueue: true},
+	}
+}
+
 // OperationArgs 是推进一个操作的任务。
 type OperationArgs struct {
 	TenantID    string `json:"tenant_id"`
@@ -465,6 +487,18 @@ func (q *Queue) EnqueueOperation(ctx context.Context, tx pgx.Tx, tenantID, opera
 	return nil
 }
 
+// EnqueueCapabilityAutoRestartOperation 在事务 tx 中放入推进自动能力重启操作的任务（仅投入 QueueCapabilityAutoRestart，
+// 确保滚动升级期间仅消费 default / instance_operation_v2 的旧版 worker 不会领取并跳过停机前活跃度复核，D-126）。
+func (q *Queue) EnqueueCapabilityAutoRestartOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.InsertTx(ctx, tx, CapabilityAutoRestartOpArgs{TenantID: tenantID, OperationID: operationID}, nil); err != nil {
+		return fmt.Errorf("enqueue capability auto-restart operation %s: %w", operationID, err)
+	}
+	return nil
+}
+
 // SchedulePurge 在事务 tx 中安排宽限期到期后的清除。
 func (q *Queue) SchedulePurge(ctx context.Context, tx pgx.Tx, tenantID, instanceID string, at time.Time) error {
 	if q == nil || q.client == nil {
@@ -528,6 +562,7 @@ func evalQueueStatus(q *rivertype.Queue, err error, activeLocalWorker bool, now 
 func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logger) (*Queue, *Runner, error) {
 	ws := river.NewWorkers()
 	river.AddWorker(ws, &operationWorker{c: c})
+	river.AddWorker(ws, &capabilityAutoRestartOpWorker{c: c})
 	river.AddWorker(ws, &purgeWorker{c: c})
 	river.AddWorker(ws, &idleSweepWorker{c: c})
 	river.AddWorker(ws, &reclaimSweepWorker{c: c})
@@ -558,14 +593,17 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	}
 	if workers > 0 {
 		if c.o.DrainV2Only {
+			v2Workers, capWorkers := splitDrainV2Workers(workers)
 			cfg.Queues = map[string]river.QueueConfig{
-				QueueOperationV2: {MaxWorkers: workers},
+				QueueOperationV2:           {MaxWorkers: v2Workers},
+				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers},
 			}
 		} else {
-			defaultWorkers, v2Workers := splitLifecycleWorkers(workers)
+			defaultWorkers, v2Workers, capWorkers := splitLifecycleWorkers(workers)
 			cfg.Queues = map[string]river.QueueConfig{
-				river.QueueDefault: {MaxWorkers: defaultWorkers},
-				QueueOperationV2:   {MaxWorkers: v2Workers},
+				river.QueueDefault:         {MaxWorkers: defaultWorkers},
+				QueueOperationV2:           {MaxWorkers: v2Workers},
+				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers},
 			}
 			cfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
 				river.PeriodicInterval(c.o.IdleCheckInterval),
@@ -669,14 +707,23 @@ type operationWorker struct {
 	c *Controller
 }
 
-// splitLifecycleWorkers 在默认队列（周期清扫与旧版在途任务交接）与 instance_operation_v2 队列之间分配总并发上限：
-// workers >= 2 时两队列之和严格等于配置值 workers（不突破数据库连接预算）；workers == 1 时各保底 1 个槽位以维持两队列存活。
-func splitLifecycleWorkers(workers int) (defaultWorkers, v2Workers int) {
+// splitLifecycleWorkers 在默认队列、instance_operation_v2 与自动能力重启专用队列之间分配总并发上限：
+// workers >= 3 时三队列之和严格等于配置值 workers（不突破数据库连接预算）；workers <= 2 时各保底 1 个槽位以维持三队列存活。
+func splitLifecycleWorkers(workers int) (defaultWorkers, v2Workers, capRestartWorkers int) {
+	if workers <= 2 {
+		return 1, 1, 1
+	}
+	defaultWorkers = max(1, workers/4)
+	capRestartWorkers = max(1, workers/8)
+	return defaultWorkers, max(1, workers-defaultWorkers-capRestartWorkers), capRestartWorkers
+}
+
+func splitDrainV2Workers(workers int) (v2Workers, capRestartWorkers int) {
 	if workers <= 1 {
 		return 1, 1
 	}
-	defaultWorkers = max(1, workers/4)
-	return defaultWorkers, workers - defaultWorkers
+	capRestartWorkers = max(1, workers/4)
+	return max(1, workers-capRestartWorkers), capRestartWorkers
 }
 
 // CompleteOperationJobTx 在同一业务事务内将已交接的默认队列任务标记为 completed：
@@ -716,6 +763,21 @@ func (w *operationWorker) Work(ctx context.Context, job *river.Job[OperationArgs
 
 // Timeout 为 Runtime 配置调用及状态记录预留完整执行时间。
 func (w *operationWorker) Timeout(*river.Job[OperationArgs]) time.Duration {
+	return runtimeConfigureTimeout + 2*time.Minute
+}
+
+type capabilityAutoRestartOpWorker struct {
+	river.WorkerDefaults[CapabilityAutoRestartOpArgs]
+	c *Controller
+}
+
+// Work 推进自动能力重启操作（仅由支持停机前复核排空门闸与活跃回合的新版 worker 执行，D-126）。
+func (w *capabilityAutoRestartOpWorker) Work(ctx context.Context, job *river.Job[CapabilityAutoRestartOpArgs]) error {
+	return w.c.Advance(ctx, job.Args.TenantID, job.Args.OperationID)
+}
+
+// Timeout 为自动能力重启的停机前复核与启动配置预留完整执行时间。
+func (w *capabilityAutoRestartOpWorker) Timeout(*river.Job[CapabilityAutoRestartOpArgs]) time.Duration {
 	return runtimeConfigureTimeout + 2*time.Minute
 }
 

@@ -353,13 +353,24 @@ SET restart_op_id = '',
 WHERE tenant_id = sqlc.arg('tenant_id') AND holder = sqlc.arg('holder');
 
 -- name: MarkCapabilityDrainHolderReleasing :exec
--- 标记未被重启操作认领的条件排空持有者待释放（或在提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
-UPDATE capability_drain_holders
-SET release_requested_at = COALESCE(release_requested_at, now()),
-    restart_op_id = CASE WHEN sqlc.arg('restart_op_id')::text <> '' THEN sqlc.arg('restart_op_id')::text ELSE restart_op_id END
-WHERE tenant_id = sqlc.arg('tenant_id')
-  AND holder = sqlc.arg('holder')
-  AND restart_op_id = '';
+-- 标记未被重启操作认领的条件排空持有者待释放（若记录已被清扫提前删除则重新写入待释放记录，防止先清扫后迟到 DrainFor 遗留排空门闸；
+-- 提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
+INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id, restart_op_id, release_requested_at)
+VALUES (
+    sqlc.arg('holder'),
+    sqlc.arg('tenant_id'),
+    sqlc.arg('instance_id'),
+    sqlc.arg('run_op_id'),
+    sqlc.arg('restart_op_id'),
+    now()
+)
+ON CONFLICT (holder) DO UPDATE
+SET release_requested_at = COALESCE(capability_drain_holders.release_requested_at, now()),
+    restart_op_id = CASE
+        WHEN EXCLUDED.restart_op_id <> '' THEN EXCLUDED.restart_op_id
+        ELSE capability_drain_holders.restart_op_id
+    END
+WHERE capability_drain_holders.restart_op_id = '';
 
 -- name: DeleteCapabilityDrainHolder :exec
 -- 在 Runtime 确认释放、停机前复核通过进入停止阶段或实例离开原启动轮次后清除预写的排空持有者记录（D-126）。

@@ -77,6 +77,24 @@ func (a Actor) params() (string, pgtype.Text) {
 func Begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance, opType string,
 	to domain.InstanceState, actor Actor, idempotencyKey string,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
+	return beginWithEnqueue(ctx, q, tx, inst, opType, to, actor, idempotencyKey, func(tenantID, opID string) error {
+		return queue.EnqueueOperation(ctx, tx, tenantID, opID)
+	})
+}
+
+// BeginCapabilityAutoRestart 在调用方的事务中开始一个携带条件排空持有者的自动能力重启操作，
+// 并将其投入专用队列 QueueCapabilityAutoRestart，避免滚动升级期间被旧版 worker 领取并跳过停机前复核（D-126）。
+func BeginCapabilityAutoRestart(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance,
+	actor Actor,
+) (sqlc.Operation, sqlc.AgentInstance, error) {
+	return beginWithEnqueue(ctx, q, tx, inst, OpRestart, domain.StateRestarting, actor, "", func(tenantID, opID string) error {
+		return queue.EnqueueCapabilityAutoRestartOperation(ctx, tx, tenantID, opID)
+	})
+}
+
+func beginWithEnqueue(ctx context.Context, q *sqlc.Queries, _ pgx.Tx, inst sqlc.AgentInstance, opType string,
+	to domain.InstanceState, actor Actor, idempotencyKey string, enqueue func(tenantID, opID string) error,
+) (sqlc.Operation, sqlc.AgentInstance, error) {
 	// 恢复失败不代表可丢弃恢复来源；启动、快照、自动回收和清除都可能把部分恢复卷当成完整数据。
 	// 停止/软删除仍可释放计算资源，来源引用保持到数据恢复成功。
 	if opType != OpRebuild && opType != OpRestore && opType != OpStop && opType != OpDelete && opType != OpUndelete {
@@ -111,7 +129,7 @@ func Begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst s
 			return op, inst, err
 		}
 	}
-	if err := queue.EnqueueOperation(ctx, tx, op.TenantID, op.ID); err != nil {
+	if err := enqueue(op.TenantID, op.ID); err != nil {
 		return op, inst, err
 	}
 	return op, inst, nil

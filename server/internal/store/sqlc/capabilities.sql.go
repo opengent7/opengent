@@ -1749,23 +1749,42 @@ func (q *Queries) ListSkills(ctx context.Context, tenantID string) ([]Skill, err
 }
 
 const markCapabilityDrainHolderReleasing = `-- name: MarkCapabilityDrainHolderReleasing :exec
-UPDATE capability_drain_holders
-SET release_requested_at = COALESCE(release_requested_at, now()),
-    restart_op_id = CASE WHEN $1::text <> '' THEN $1::text ELSE restart_op_id END
-WHERE tenant_id = $2
-  AND holder = $3
-  AND restart_op_id = ''
+INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id, restart_op_id, release_requested_at)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    now()
+)
+ON CONFLICT (holder) DO UPDATE
+SET release_requested_at = COALESCE(capability_drain_holders.release_requested_at, now()),
+    restart_op_id = CASE
+        WHEN EXCLUDED.restart_op_id <> '' THEN EXCLUDED.restart_op_id
+        ELSE capability_drain_holders.restart_op_id
+    END
+WHERE capability_drain_holders.restart_op_id = ''
 `
 
 type MarkCapabilityDrainHolderReleasingParams struct {
-	RestartOpID string
-	TenantID    string
 	Holder      string
+	TenantID    string
+	InstanceID  string
+	RunOpID     string
+	RestartOpID string
 }
 
-// 标记未被重启操作认领的条件排空持有者待释放（或在提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
+// 标记未被重启操作认领的条件排空持有者待释放（若记录已被清扫提前删除则重新写入待释放记录，防止先清扫后迟到 DrainFor 遗留排空门闸；
+// 提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
 func (q *Queries) MarkCapabilityDrainHolderReleasing(ctx context.Context, arg MarkCapabilityDrainHolderReleasingParams) error {
-	_, err := q.db.Exec(ctx, markCapabilityDrainHolderReleasing, arg.RestartOpID, arg.TenantID, arg.Holder)
+	_, err := q.db.Exec(ctx, markCapabilityDrainHolderReleasing,
+		arg.Holder,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.RunOpID,
+		arg.RestartOpID,
+	)
 	return err
 }
 

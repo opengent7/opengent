@@ -71,8 +71,8 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_TUNNEL__RELAY_ENTRY__CREDENTIAL_ADDR` | `tunnel.relay_entry.credential_addr` | 字符串 | — | EnrollAddr / HubAddr / CredentialAddr 是沙箱经中继访问注册服务、Tunnel Hub 与凭据代换端点的 host:port。 |
 | `OPENGENT_TUNNEL__K8S_OPERATOR_IMAGE` | `tunnel.k8s_operator_image` | 字符串 | — | K8sOperatorImage / K8sEgressImage 覆盖模式 B 集群内组件的镜像（默认为与平台同版本的公开镜像，D-052）。 |
 | `OPENGENT_TUNNEL__K8S_EGRESS_IMAGE` | `tunnel.k8s_egress_image` | 字符串 | — | K8sOperatorImage / K8sEgressImage 覆盖模式 B 集群内组件的镜像（默认为与平台同版本的公开镜像，D-052）。 |
-| `OPENGENT_LIFECYCLE__WORKERS` | `lifecycle.workers` | 数字 | `10` | Workers 是生命周期队列的总并发上限（>= 2 时在默认队列与 instance_operation_v2 操作队列之间切分，为 1 时两队列各保留 1 个最小槽位）。 |
-| `OPENGENT_LIFECYCLE__DRAIN_V2_ONLY` | `lifecycle.drain_v2_only` | 布尔 | — | DrainV2Only 开启回滚排空模式：仅消费 instance_operation_v2 队列，不注册周期清扫任务、不消费 default 队列，用于完整回滚到上一版本前阻止后台新建 v2 操作与旧任务交接，直至在途 v2 操作归零。 |
+| `OPENGENT_LIFECYCLE__WORKERS` | `lifecycle.workers` | 数字 | `10` | Workers 是生命周期队列的总并发上限（>= 3 时在默认队列、instance_operation_v2 与自动能力重启队列 instance_capability_restart_v1 之间切分，<= 2 时各队列保留 1 个最小槽位）。 |
+| `OPENGENT_LIFECYCLE__DRAIN_V2_ONLY` | `lifecycle.drain_v2_only` | 布尔 | — | DrainV2Only 开启回滚排空模式：仅消费 instance_operation_v2 与 instance_capability_restart_v1 队列，不注册周期清扫任务、不消费 default 队列，用于完整回滚到上一版本前阻止后台新建操作与旧任务交接，直至在途操作归零。 |
 | `OPENGENT_LIFECYCLE__ENSURE_TIMEOUT` | `lifecycle.ensure_timeout` | 时长 | `15m` | EnsureTimeout 是等待节点创建并启动容器（含拉取镜像）的上限。 |
 | `OPENGENT_LIFECYCLE__READY_TIMEOUT` | `lifecycle.ready_timeout` | 时长 | `5m` | ReadyTimeout 是容器启动后等待 Runtime 就绪的上限。 |
 | `OPENGENT_LIFECYCLE__SCHEDULE_TIMEOUT` | `lifecycle.schedule_timeout` | 时长 | `10m` | ScheduleTimeout 是等待容量的上限：创建实例时没有节点放得下，或模式 B 集群中的实例 Pod 无法调度时，等待其他实例释放资源或集群扩容的时间，超过后以 NO_CAPACITY 失败。 |
