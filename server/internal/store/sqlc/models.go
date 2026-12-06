@@ -312,6 +312,16 @@ type CapabilityAssignment struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type CapabilityDrainHolder struct {
+	Holder             string
+	TenantID           string
+	InstanceID         string
+	RunOpID            string
+	RestartOpID        string
+	ReleaseRequestedAt pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+}
+
 type CustomImage struct {
 	ID                string
 	TenantID          string

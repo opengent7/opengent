@@ -290,3 +290,29 @@ LIMIT sqlc.arg('page_limit');
 -- name: PruneMcpProxyRequests :execrows
 -- scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录。
 DELETE FROM mcp_proxy_requests WHERE occurred_at < sqlc.arg('before');
+
+-- name: InsertCapabilityDrainHolder :exec
+-- 在向 Runtime 发出条件排空前预写持有者记录，确保进程崩溃、503 或补偿队列短暂不可用时仍可复用原 holder 释放（D-126）。
+INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id)
+VALUES (sqlc.arg('holder'), sqlc.arg('tenant_id'), sqlc.arg('instance_id'), sqlc.arg('run_op_id'));
+
+-- name: MarkCapabilityDrainHolderReleasing :exec
+-- 标记条件排空持有者待释放（或在提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
+UPDATE capability_drain_holders
+SET release_requested_at = COALESCE(release_requested_at, now()),
+    restart_op_id = CASE WHEN sqlc.arg('restart_op_id')::text <> '' THEN sqlc.arg('restart_op_id')::text ELSE restart_op_id END
+WHERE tenant_id = sqlc.arg('tenant_id') AND holder = sqlc.arg('holder');
+
+-- name: DeleteCapabilityDrainHolder :exec
+-- 在 Runtime 确认释放、重启事务提交或实例离开原启动轮次后清除预写的排空持有者记录（D-126）。
+DELETE FROM capability_drain_holders
+WHERE tenant_id = sqlc.arg('tenant_id') AND holder = sqlc.arg('holder');
+
+-- name: ListPendingCapabilityDrainHolders :many
+-- 列出实例待释放或疑似因进程异常滞留的条件排空持有者记录（不会干扰正在执行的其他并发条件排空，D-126）。
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_requested_at, created_at
+FROM capability_drain_holders
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND instance_id = sqlc.arg('instance_id')
+  AND (release_requested_at IS NOT NULL OR created_at < sqlc.arg('stale_before')::timestamptz)
+ORDER BY created_at ASC;

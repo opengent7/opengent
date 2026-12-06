@@ -429,6 +429,22 @@ func (q *Queries) DeleteCapabilityAssignment(ctx context.Context, arg DeleteCapa
 	return err
 }
 
+const deleteCapabilityDrainHolder = `-- name: DeleteCapabilityDrainHolder :exec
+DELETE FROM capability_drain_holders
+WHERE tenant_id = $1 AND holder = $2
+`
+
+type DeleteCapabilityDrainHolderParams struct {
+	TenantID string
+	Holder   string
+}
+
+// 在 Runtime 确认释放、重启事务提交或实例离开原启动轮次后清除预写的排空持有者记录（D-126）。
+func (q *Queries) DeleteCapabilityDrainHolder(ctx context.Context, arg DeleteCapabilityDrainHolderParams) error {
+	_, err := q.db.Exec(ctx, deleteCapabilityDrainHolder, arg.TenantID, arg.Holder)
+	return err
+}
+
 const deleteCapabilityReferences = `-- name: DeleteCapabilityReferences :exec
 WITH a AS (
     DELETE FROM capability_assignments WHERE capability_assignments.tenant_id = $1 AND capability_assignments.capability_type = $2
@@ -731,6 +747,29 @@ func (q *Queries) GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdatePa
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const insertCapabilityDrainHolder = `-- name: InsertCapabilityDrainHolder :exec
+INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertCapabilityDrainHolderParams struct {
+	Holder     string
+	TenantID   string
+	InstanceID string
+	RunOpID    string
+}
+
+// 在向 Runtime 发出条件排空前预写持有者记录，确保进程崩溃、503 或补偿队列短暂不可用时仍可复用原 holder 释放（D-126）。
+func (q *Queries) InsertCapabilityDrainHolder(ctx context.Context, arg InsertCapabilityDrainHolderParams) error {
+	_, err := q.db.Exec(ctx, insertCapabilityDrainHolder,
+		arg.Holder,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.RunOpID,
+	)
+	return err
 }
 
 const insertMcpProxyRequest = `-- name: InsertMcpProxyRequest :exec
@@ -1188,6 +1227,50 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 	return items, nil
 }
 
+const listPendingCapabilityDrainHolders = `-- name: ListPendingCapabilityDrainHolders :many
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_requested_at, created_at
+FROM capability_drain_holders
+WHERE tenant_id = $1
+  AND instance_id = $2
+  AND (release_requested_at IS NOT NULL OR created_at < $3::timestamptz)
+ORDER BY created_at ASC
+`
+
+type ListPendingCapabilityDrainHoldersParams struct {
+	TenantID    string
+	InstanceID  string
+	StaleBefore pgtype.Timestamptz
+}
+
+// 列出实例待释放或疑似因进程异常滞留的条件排空持有者记录（不会干扰正在执行的其他并发条件排空，D-126）。
+func (q *Queries) ListPendingCapabilityDrainHolders(ctx context.Context, arg ListPendingCapabilityDrainHoldersParams) ([]CapabilityDrainHolder, error) {
+	rows, err := q.db.Query(ctx, listPendingCapabilityDrainHolders, arg.TenantID, arg.InstanceID, arg.StaleBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CapabilityDrainHolder{}
+	for rows.Next() {
+		var i CapabilityDrainHolder
+		if err := rows.Scan(
+			&i.Holder,
+			&i.TenantID,
+			&i.InstanceID,
+			&i.RunOpID,
+			&i.RestartOpID,
+			&i.ReleaseRequestedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
 SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision FROM agent_instances
 WHERE tenant_id = $1 AND state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
@@ -1419,6 +1502,25 @@ func (q *Queries) ListSkills(ctx context.Context, tenantID string) ([]Skill, err
 		return nil, err
 	}
 	return items, nil
+}
+
+const markCapabilityDrainHolderReleasing = `-- name: MarkCapabilityDrainHolderReleasing :exec
+UPDATE capability_drain_holders
+SET release_requested_at = COALESCE(release_requested_at, now()),
+    restart_op_id = CASE WHEN $1::text <> '' THEN $1::text ELSE restart_op_id END
+WHERE tenant_id = $2 AND holder = $3
+`
+
+type MarkCapabilityDrainHolderReleasingParams struct {
+	RestartOpID string
+	TenantID    string
+	Holder      string
+}
+
+// 标记条件排空持有者待释放（或在提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
+func (q *Queries) MarkCapabilityDrainHolderReleasing(ctx context.Context, arg MarkCapabilityDrainHolderReleasingParams) error {
+	_, err := q.db.Exec(ctx, markCapabilityDrainHolderReleasing, arg.RestartOpID, arg.TenantID, arg.Holder)
+	return err
 }
 
 const markInstanceCapabilityRestartRequired = `-- name: MarkInstanceCapabilityRestartRequired :one

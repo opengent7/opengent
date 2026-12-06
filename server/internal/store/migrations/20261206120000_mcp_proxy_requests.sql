@@ -87,6 +87,26 @@ ALTER TABLE agent_instances ADD COLUMN delivered_direct_mcp_env_keys text[] NOT 
 ALTER TABLE agent_instances ADD COLUMN mcp_gateway_unsupported_servers text[] NOT NULL DEFAULT '{}';
 ALTER TABLE agent_instances ADD COLUMN capability_sync_revision bigint NOT NULL DEFAULT 0;
 
+-- 能力变更条件排空的预写持有者记录（D-126）：
+-- 在向 Runtime 发出 POST /v1/drain?holder=... 前落库记录 (holder, run_op_id)，提交 OpRestart 时在同一事务中删除；
+-- 决定放弃重启或提交结果未知时标记 release_requested_at（并保留 restart_op_id），仅在确认释放、确认重启提交或实例离开原启动轮次后删除。
+-- 即使首次 DELETE /v1/drain 返回 503 且 River 补偿入队也同时失败，后续能力同步与周期对账也会扫描并重试释放原 holder，绝不泄漏门闸。
+CREATE TABLE capability_drain_holders (
+    holder text PRIMARY KEY,
+    tenant_id text NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+    instance_id text NOT NULL REFERENCES agent_instances (id) ON DELETE CASCADE,
+    run_op_id text NOT NULL,
+    restart_op_id text NOT NULL DEFAULT '',
+    release_requested_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX capability_drain_holders_instance_idx ON capability_drain_holders (tenant_id, instance_id, created_at);
+
+ALTER TABLE capability_drain_holders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE capability_drain_holders FORCE ROW LEVEL SECURITY;
+CREATE POLICY capability_drain_holders_scope ON capability_drain_holders USING (app_platform_scope() OR tenant_id = app_tenant_id());
+
 -- +goose Down
 -- +goose StatementBegin
 DO $$
@@ -107,6 +127,7 @@ END;
 $$;
 -- +goose StatementEnd
 
+DROP TABLE capability_drain_holders;
 ALTER TABLE agent_instances DROP COLUMN capability_sync_revision;
 ALTER TABLE agent_instances DROP COLUMN mcp_gateway_unsupported_servers;
 ALTER TABLE agent_instances DROP COLUMN delivered_direct_mcp_env_keys;

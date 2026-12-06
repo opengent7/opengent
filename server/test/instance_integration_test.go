@@ -238,6 +238,7 @@ type fakeRuntime struct {
 	drainUnconditional bool
 	drainTrace         []string
 	onDrain            func(holder string)
+	onUndrainEntry     func(holder string)
 	onUndrainHeld      func(holder string)
 	// snapshotFails 让快照任务失败；jobs 记录最近的快照 / 恢复任务（"snapshot" / "restore" → 快照 ID），lastSnapshot
 	// 是最近一次快照请求。
@@ -509,6 +510,12 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			return
 		}
 		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
+		rt.mu.Lock()
+		entryHook := rt.onUndrainEntry
+		rt.mu.Unlock()
+		if entryHook != nil {
+			entryHook(holder)
+		}
 		if remaining := rt.undrainFailures.Add(-1); remaining >= 0 {
 			rt.recordEvent("undrain_503")
 			rt.recordDrainTrace("undrain_503:" + holder)
