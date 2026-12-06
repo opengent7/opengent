@@ -513,6 +513,9 @@ def test_reset_model_route_group_cooldown_request_rejects_unknown_keys() -> None
 def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
     from opengent._gen.models.agent_kind import AgentKind
     from opengent._gen.models.create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
+    from opengent._gen.models.create_mcp_server_request import CreateMcpServerRequest
+    from opengent._gen.models.create_mcp_server_request_kind import CreateMcpServerRequestKind
+    from opengent._gen.models.create_mcp_server_request_scope import CreateMcpServerRequestScope
     from opengent._gen.models.mcp_remote import McpRemote
     from opengent._gen.models.mcp_remote_transport import McpRemoteTransport
     from opengent._gen.models.update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
@@ -528,6 +531,29 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
     # binds the 4th positional arg to applicable_agents.
     pos_update = UpdateMcpServerRequest(UNSET, UNSET, UNSET, [AgentKind.CODEX]).to_dict()
     assert pos_update == {"applicable_agents": ["codex"]}
+    # 3) CreateMcpServerRequest(scope, name, kind, project_id, description, stdio, remote, applicable_agents, mode)
+    # keeps exact v0.1.12 positional slots and appends optional delivery_mode="direct" at the end.
+    pos_create = CreateMcpServerRequest(
+        CreateMcpServerRequestScope.TENANT,
+        "legacy-pos",
+        CreateMcpServerRequestKind.REMOTE,
+        UNSET,
+        "desc",
+        UNSET,
+        McpRemote("https://mcp.example.com/mcp", McpRemoteTransport.STREAMABLE_HTTP),
+    ).to_dict()
+    assert pos_create["description"] == "desc"
+    assert "delivery_mode" not in pos_create
+    with pytest.raises(ValueError, match="gateway"):
+        CreateMcpServerRequest.from_dict(
+            {
+                "scope": "tenant",
+                "name": "reject-gw",
+                "kind": "remote",
+                "delivery_mode": "gateway",
+                "remote": {"url": "https://mcp.example.com/mcp", "transport": "streamable_http"},
+            }
+        )
 
     # Omitting optional lists and delivery_mode must keep them UNSET (not serialized as "direct" or []).
     create_gw = CreateGatewayMcpServerRequest.from_dict(

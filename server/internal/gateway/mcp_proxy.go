@@ -591,7 +591,7 @@ func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, inst
 	return target, 0, "", true
 }
 
-// joinEscapedUnder 将已校验的转义子路径拼接在 base 之后，同时保留基址与子路径中的转义形式（如 %3A）与连续斜杠（D-126）。
+// joinEscapedUnder 将已校验的转义子路径拼接在 base 之后，同时保留基址与子路径中的转义形式（如 %3A、末尾 %2F）与连续斜杠（D-126）。
 func joinEscapedUnder(base *url.URL, escapedSub string) (*url.URL, bool) {
 	if !safeEscapedSubPath(escapedSub) {
 		return nil, false
@@ -600,11 +600,15 @@ func joinEscapedUnder(base *url.URL, escapedSub string) (*url.URL, bool) {
 	if err != nil || !safeSubSegments(decodedSub) {
 		return nil, false
 	}
-	u := *base
-	basePath := strings.TrimSuffix(base.Path, "/")
 	baseEsc := strings.TrimSuffix(base.EscapedPath(), "/")
-	u.Path = basePath + "/" + decodedSub
-	u.RawPath = baseEsc + "/" + escapedSub
+	rawEscaped := baseEsc + "/" + escapedSub
+	decodedPath, err := url.PathUnescape(rawEscaped)
+	if err != nil {
+		return nil, false
+	}
+	u := *base
+	u.Path = decodedPath
+	u.RawPath = rawEscaped
 	u.RawQuery, u.Fragment = "", ""
 	return &u, true
 }

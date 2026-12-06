@@ -227,6 +227,11 @@ func (c *Client) Drain(ctx context.Context) (DrainResult, error) {
 	return out, err
 }
 
+// Undrain 解除实例内 T3 的排空状态，恢复接受新的 run（条件排空放弃重启时释放门闸，D-126）。
+func (c *Client) Undrain(ctx context.Context) error {
+	return c.do(ctx, http.MethodDelete, "/v1/drain", nil, nil, http.StatusNoContent)
+}
+
 // ErrNoJob 表示 Runtime Agent 没有该类任务的记录（例如容器重启后内存中的任务状态丢失）。
 var ErrNoJob = errors.New("runtime agent has no such job")
 

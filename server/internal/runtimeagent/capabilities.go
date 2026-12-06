@@ -94,9 +94,12 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 	plan := capsync.Plan{Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills}
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
-		if cur, ok := env[name]; ok && cur != value {
-			warn("%s: environment variable %s is already set to a different value; skipped", owner, name)
-			return false
+		if cur, ok := env[name]; ok {
+			if cur != value {
+				warn("%s: environment variable %s is already set to a different value; skipped", owner, name)
+				return false
+			}
+			return true
 		}
 		env[name] = value
 		managed[name] = struct{}{}

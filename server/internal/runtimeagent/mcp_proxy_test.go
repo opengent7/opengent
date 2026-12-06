@@ -292,6 +292,116 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 	_ = capsync.Plan{}
 }
 
+func TestPutCapabilitiesPreservesStartupEnvPrecedence(t *testing.T) {
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := New(Config{
+		ForwardAddr: "127.0.0.1:0", ControlAddr: "127.0.0.1:0", RuntimeAddr: "127.0.0.1:1",
+		CA: ca.Certificate(), Version: "test", Logger: quiet, Init: &fakeInit{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := &Capabilities{
+		Revision: 10,
+		MCP: []MCPPayload{
+			{
+				ID: "mcp_stdio_conflict", Name: "stdio-conflict", Kind: "stdio", Command: "echo",
+				Env: []MCPValue{
+					{Name: "SHARED_TOKEN", Value: "from-mcp", Secret: true},
+					{Name: "SAME_TOKEN", Value: "identical", Secret: true},
+					{Name: "MCP_ONLY_TOKEN", Value: "mcp-val", Secret: true},
+				},
+			},
+		},
+	}
+	cfgBody, _ := json.Marshal(ConfigRequest{
+		Secrets: []Secret{
+			{FileName: "shared", EnvName: "SHARED_TOKEN", Value: "from-instance"},
+			{FileName: "same", EnvName: "SAME_TOKEN", Value: "identical"},
+			{FileName: "gw_collision", EnvName: MCPGatewayAuthEnv, Value: "from-user-secret"},
+		},
+		Capabilities: caps,
+	})
+	wCfg := httptest.NewRecorder()
+	agent.putConfig(wCfg, httptest.NewRequest(http.MethodPut, "/v1/config", strings.NewReader(string(cfgBody))))
+	if wCfg.Code != http.StatusNoContent && wCfg.Code != http.StatusOK {
+		t.Fatalf("putConfig status = %d, body = %s", wCfg.Code, wCfg.Body.String())
+	}
+	if agent.runEnv["SHARED_TOKEN"] != "from-instance" {
+		t.Fatalf("startup must prefer instance secret over conflicting stdio MCP env, got %q", agent.runEnv["SHARED_TOKEN"])
+	}
+	if agent.runEnv["MCP_ONLY_TOKEN"] != "mcp-val" {
+		t.Fatalf("startup must inject non-conflicting stdio MCP env, got %q", agent.runEnv["MCP_ONLY_TOKEN"])
+	}
+
+	// 连续两次以完全相同的能力配置执行热同步：冲突警告必须保留，且两次均不得误报 restart_required=true。
+	for attempt := 1; attempt <= 2; attempt++ {
+		syncCaps := *caps
+		syncCaps.Revision = int64(10 + attempt)
+		body, _ := json.Marshal(syncCaps)
+		rec := httptest.NewRecorder()
+		agent.putCapabilities(rec, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(body))))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("attempt %d: putCapabilities status = %d body = %s", attempt, rec.Code, rec.Body.String())
+		}
+		var res SyncResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		if res.RestartRequired {
+			t.Fatalf("attempt %d: unchanged env conflict must not request restart (warnings=%v)", attempt, res.Warnings)
+		}
+		foundWarn := false
+		for _, w := range res.Warnings {
+			if strings.Contains(w, "SHARED_TOKEN") && strings.Contains(w, "already set to a different value") {
+				foundWarn = true
+			}
+		}
+		if !foundWarn {
+			t.Fatalf("attempt %d: expected collision warning for SHARED_TOKEN, got %v", attempt, res.Warnings)
+		}
+	}
+
+	// 移除与实例密钥同值的 SAME_TOKEN 也不应误触发重启（由 baseEnv 持有）；但移除 MCP 独有的 MCP_ONLY_TOKEN 必须触发重启。
+	dropSame := Capabilities{
+		Revision: 20,
+		MCP: []MCPPayload{{
+			ID: "mcp_stdio_conflict", Name: "stdio-conflict", Kind: "stdio", Command: "echo",
+			Env: []MCPValue{
+				{Name: "SHARED_TOKEN", Value: "from-mcp", Secret: true},
+				{Name: "MCP_ONLY_TOKEN", Value: "mcp-val", Secret: true},
+			},
+		}},
+	}
+	rawDropSame, _ := json.Marshal(dropSame)
+	recDropSame := httptest.NewRecorder()
+	agent.putCapabilities(recDropSame, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(rawDropSame))))
+	var resDropSame SyncResult
+	_ = json.Unmarshal(recDropSame.Body.Bytes(), &resDropSame)
+	if resDropSame.RestartRequired {
+		t.Fatalf("dropping MCP env that matched instance secret value must not require restart")
+	}
+
+	dropUnique := Capabilities{
+		Revision: 21,
+		MCP: []MCPPayload{{
+			ID: "mcp_stdio_conflict", Name: "stdio-conflict", Kind: "stdio", Command: "echo",
+			Env: []MCPValue{{Name: "SHARED_TOKEN", Value: "from-mcp", Secret: true}},
+		}},
+	}
+	rawDropUnique, _ := json.Marshal(dropUnique)
+	recDropUnique := httptest.NewRecorder()
+	agent.putCapabilities(recDropUnique, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(rawDropUnique))))
+	var resDropUnique SyncResult
+	_ = json.Unmarshal(recDropUnique.Body.Bytes(), &resDropUnique)
+	if !resDropUnique.RestartRequired {
+		t.Fatalf("removing capability-owned MCP_ONLY_TOKEN must require restart")
+	}
+}
+
 type fakeStaleInit struct{}
 
 func (fakeStaleInit) Do(context.Context, oginit.Request) (*oginit.Response, error) {

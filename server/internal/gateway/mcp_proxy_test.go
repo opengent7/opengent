@@ -1603,6 +1603,7 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		mcpHostEmptyID := ids.New(ids.MCPServer)
 		mcpQueryOnlyID := ids.New(ids.MCPServer)
 		mcpHTTPSubID := ids.New(ids.MCPServer)
+		mcpHTTPPct2FID := ids.New(ids.MCPServer)
 		proxy := &CredentialProxy{
 			Logger: slog.New(slog.DiscardHandler),
 			MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, id string) (MCPUpstream, error) {
@@ -1616,6 +1617,8 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 					rawURL, transport = upstream.URL+"/api/sse-query-only", "sse"
 				case mcpHTTPSubID:
 					rawURL, transport = upstream.URL+"/region%3A42/mcp", "streamable_http"
+				case mcpHTTPPct2FID:
+					rawURL, transport = upstream.URL+"/region%3A42%2F", "streamable_http"
 				default:
 					return MCPUpstream{}, ErrCredentialDenied
 				}
@@ -1755,6 +1758,23 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		mu.Unlock()
 		if gotHTTP != "/region%3A42/mcp/items/acct%3A42?k=1" {
 			t.Fatalf("streamable_http subpath upstream received %q, want %q", gotHTTP, "/region%3A42/mcp/items/acct%3A42?k=1")
+		}
+		// 5) 基址以转义 %2F 结尾时（/region%3A42%2F）拼接子路径不得丢失任何转义形式。
+		pct2fReq, _ := http.NewRequest(http.MethodPost, loopback+"/mcp/"+mcpHTTPPct2FID+"/acct%3A42?k=2", strings.NewReader(`{}`))
+		pct2fReq.Header.Set("Authorization", "Bearer "+ph)
+		pct2fResp, err := http.DefaultClient.Do(pct2fReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = pct2fResp.Body.Close()
+		if pct2fResp.StatusCode != http.StatusAccepted {
+			t.Fatalf("streamable_http trailing %%2F subpath status=%d, want 202", pct2fResp.StatusCode)
+		}
+		mu.Lock()
+		gotPct2F := gotUpstreamTargets[len(gotUpstreamTargets)-1]
+		mu.Unlock()
+		if gotPct2F != "/region%3A42%2F/acct%3A42?k=2" {
+			t.Fatalf("streamable_http trailing %%2F upstream received %q, want %q", gotPct2F, "/region%3A42%2F/acct%3A42?k=2")
 		}
 	})
 

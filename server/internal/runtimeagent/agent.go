@@ -84,9 +84,11 @@ type Agent struct {
 	mdl      net.Listener
 	http     *http.Server
 
-	// 最近一次启动 T3 时的环境、能力密钥变量集合与 Codex 供应商：同步 Skill / MCP / 插件时不重启 T3，据此判断是否新增或移除了环境变量。
+	// 最近一次启动 T3 时的环境、非能力基线环境、能力密钥变量集合与 Codex 供应商：同步 Skill / MCP / 插件时不重启 T3，
+	// 按与启动相同的优先级计算有效能力环境变量，据此判断是否新增、变更或移除了能力环境变量。
 	applyMu    sync.Mutex
 	runEnv     map[string]string
+	baseEnv    map[string]string
 	capEnvKeys map[string]struct{}
 	provider   *capsync.CodexProvider
 	// applied 与 appliedFiles 是最近一次启动 T3 的配置（已代换、只含安装成功的 ACP Agent）与展开后的文件，运行中更新模型
@@ -188,6 +190,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("GET /v1/status", a.status)
 	mux.HandleFunc("GET /v1/activity", a.platformOnly(a.getActivity))
 	mux.HandleFunc("POST /v1/drain", a.platformOnly(a.drainRuntime))
+	mux.HandleFunc("DELETE /v1/drain", a.platformOnly(a.undrainRuntime))
 	mux.HandleFunc("POST /v1/ide", a.platformOnly(a.startIDE))
 	mux.HandleFunc("POST /v1/snapshot", a.platformOnly(a.startSnapshot))
 	mux.HandleFunc("GET /v1/snapshot", a.platformOnly(a.jobStatus("snapshot")))
@@ -423,7 +426,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})
 		return
 	}
-	a.runEnv, a.capEnvKeys, a.provider = ex.Env, ex.CapEnvKeys, ex.Plan.CodexProvider
+	a.runEnv, a.baseEnv, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
@@ -456,12 +459,19 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the runtime has not been configured yet"})
 		return
 	}
-	need := map[string]string{}
+	need := maps.Clone(a.baseEnv)
+	if need == nil {
+		need = map[string]string{}
+	}
+	if mcpProxied {
+		// 启动时 hasGatewayProxyMCP 会保护 OG_GATEWAY_MCP_AUTH（覆盖同名实例密钥），热同步保持一致优先级。
+		delete(need, MCPGatewayAuthEnv)
+	}
 	res := SyncResult{}
-	plan, _ := capabilityPlan(subCaps, need, func(format string, args ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...)) })
+	plan, newCapKeys := capabilityPlan(subCaps, need, func(format string, args ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...)) })
 	plan.CodexProvider = provider
-	for k, v := range need {
-		if cur, ok := runEnv[k]; !ok || cur != v {
+	for k := range newCapKeys {
+		if cur, ok := runEnv[k]; !ok || cur != need[k] {
 			res.RestartRequired = true
 		}
 	}
@@ -469,10 +479,13 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 	// 无法通过热同步从运行中的 T3 进程环境中移除，必须报告 restart_required 由重启彻底清理。
 	for k := range runEnv {
 		_, managed := a.capEnvKeys[k]
+		if _, inBase := a.baseEnv[k]; inBase && !managed {
+			continue
+		}
 		if !managed && !strings.HasPrefix(k, mcpHeaderEnvPrefix) && k != MCPGatewayAuthEnv {
 			continue
 		}
-		if _, stillNeeded := need[k]; !stillNeeded {
+		if _, stillNeeded := newCapKeys[k]; !stillNeeded {
 			res.RestartRequired = true
 		}
 	}
@@ -607,6 +620,8 @@ type StatusResponse struct {
 	ModelGateway bool `json:"model_gateway,omitempty"`
 	// MCPGateway 表示本 Runtime Agent 能把 Gateway 代理型远程 MCP 指向回环端点的 `/mcp/{mcp_id}`（D-126）。
 	MCPGateway bool `json:"mcp_gateway,omitempty"`
+	// Undrain 表示本 Runtime Agent 支持 DELETE /v1/drain，用于能力自动重启的条件排空与释放门闸（D-126）。
+	Undrain bool `json:"undrain,omitempty"`
 	// IDEOptions 表示 POST /v1/ide 接受租户安全策略的 IDE 设置（终端环境、扩展市场，产品负责人 2026-10-24）；旧版不报告，
 	// 设置不是默认值时控制面不打开 IDE。
 	IDEOptions bool `json:"ide_options,omitempty"`
@@ -624,7 +639,7 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	out := StatusResponse{
 		Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState(),
 		ModelGateway: a.cfg.CredentialEndpoint != "" && a.mdl != nil,
-		MCPGateway:   a.cfg.CredentialEndpoint != "" && a.mdl != nil, IDEOptions: true,
+		MCPGateway:   a.cfg.CredentialEndpoint != "" && a.mdl != nil, Undrain: true, IDEOptions: true,
 		SnapshotFormats: []int{snapshot.FormatV1, snapshot.FormatV2},
 	}
 	if acp := a.acp.Load(); acp != nil {

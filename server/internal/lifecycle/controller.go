@@ -122,6 +122,8 @@ type ConfigOptions struct {
 	// MCPGateway 表示 Runtime Agent 能把 Gateway 代理型远程 MCP（`/mcp/{mcp_id}`）指向回环端点（D-126）；只在 Substitute 时为 true。
 	// 旧版 Runtime 不报告，此时控制面跳过 Gateway 代理型 MCP 并发出升级提示，既不回退明文也不下发空 URL 条目。
 	MCPGateway bool
+	// Undrain 表示 Runtime Agent 支持 DELETE /v1/drain（解除排空门闸），控制面据此在能力变更自动重启前执行条件排空（D-126）。
+	Undrain bool
 }
 
 // CapabilitySource 返回实例启用的 Skill、MCP 与插件（S2 / D-126，由 service 层实现），按 opts.MCPGateway 裁剪旧版 Runtime 不支持的代理条目。
@@ -1931,11 +1933,11 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	isolation := c.capabilitiesFor(ctx, inst).UserIsolation
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
-		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway}, true, nil
+		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway, Undrain: st.Undrain}, true, nil
 	case runtimeagent.CredentialProxyPending:
 		return ConfigOptions{}, false, nil
 	}
-	return ConfigOptions{UserIsolation: isolation}, true, nil
+	return ConfigOptions{UserIsolation: isolation, Undrain: st.Undrain}, true, nil
 }
 
 func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -2348,12 +2350,13 @@ func (c *Controller) applyCapabilitySyncResult(
 	if revision == 0 && !preNeedRestart && !inst.CapabilityRestartRequiredAt.Valid && len(skippedGateway) == 0 && len(inst.McpGatewayUnsupportedServers) == 0 {
 		return false, true, nil
 	}
-	allowAutoRestart := c.queue != nil && !inst.Pinned && domain.ModelPlatformRestartAllowed(timePtr(inst.CapabilityPlatformRestartedAt), timeNow())
+	allowAutoRestart := c.queue != nil && !inst.Pinned && opts.Undrain && domain.ModelPlatformRestartAllowed(timePtr(inst.CapabilityPlatformRestartedAt), timeNow())
 	inUse := true
+	drained := false
 	if preNeedRestart && allowAutoRestart {
-		// 网络调用不在数据库行锁事务内进行；读不到活动或状态未知时按活跃处理，绝不中断正在进行的回合（D-030）。
-		a, aerr := c.Activity(ctx, inst)
-		inUse = ActivityInUse(a, aerr)
+		// 网络调用不在数据库行锁事务内进行；先采样活跃度，空闲时条件排空关闭新回合入口并复核最终活跃度。
+		// 只要排空失败、未收敛或复核为忙碌/未知，立即解除排空并保留重启标记，绝不中断已开始的回合（D-030 / D-126）。
+		inUse, drained = c.conditionalDrainForCapabilityRestart(ctx, inst)
 	}
 	err = c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
@@ -2444,7 +2447,45 @@ func (c *Controller) applyCapabilitySyncResult(
 		return c.notifyInstanceOwner(ctx, q, cur, "capability_restart_required", "instance.capability_restart_required",
 			map[string]any{"Instance": cur.Name}, map[string]any{"instance_id": cur.ID})
 	})
+	if drained && !restarted {
+		c.undrainRuntime(context.WithoutCancel(ctx), inst)
+	}
 	return restarted, applied, err
+}
+
+// conditionalDrainForCapabilityRestart 在发起能力变更自动重启前执行条件排空：
+// 先快速采样活跃度；空闲时调用 POST /v1/drain 关闭新回合入口并等待副作用收敛，随后再复核一次最终活跃度。
+// 任何环节发现忙碌、状态未知、排空失败或未收敛时，立即调用 DELETE /v1/drain 释放门闸并放弃本次自动重启（D-126）。
+func (c *Controller) conditionalDrainForCapabilityRestart(ctx context.Context, inst sqlc.AgentInstance) (inUse, drained bool) {
+	if a, aerr := c.Activity(ctx, inst); ActivityInUse(a, aerr) {
+		return true, false
+	}
+	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)
+	res, derr := c.agent(inst).Drain(dctx)
+	cancel()
+	if derr != nil || !res.Settled {
+		c.o.Logger.WarnContext(ctx, "defer capability auto-restart: conditional drain did not settle",
+			"instance_id", inst.ID, "error", derr, "settled", res.Settled, "running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
+		c.undrainRuntime(context.WithoutCancel(ctx), inst)
+		return true, false
+	}
+	if a, aerr := c.Activity(ctx, inst); ActivityInUse(a, aerr) {
+		c.o.Logger.InfoContext(ctx, "defer capability auto-restart: runtime became active before drain gate closed",
+			"instance_id", inst.ID, "activity_error", aerr, "active_runs", a.ActiveRuns, "pending_approval", a.PendingApprovalSince != nil)
+		c.undrainRuntime(context.WithoutCancel(ctx), inst)
+		return true, false
+	}
+	return false, true
+}
+
+func (c *Controller) undrainRuntime(ctx context.Context, inst sqlc.AgentInstance) {
+	uctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := c.agent(inst).Undrain(uctx); err != nil {
+		c.o.Logger.WarnContext(ctx, "undrain runtime after deferred capability restart", "instance_id", inst.ID, "error", err)
+		return
+	}
+	c.o.Logger.InfoContext(ctx, "runtime undrained after deferred capability restart", "instance_id", inst.ID)
 }
 
 // directSecretMCPEnvKeys 返回能力快照中通过直连模式向实例下发的所有密钥请求头元数据键（排序去重，永不返回 nil，不含任何密钥明文）。

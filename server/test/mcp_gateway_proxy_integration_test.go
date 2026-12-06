@@ -156,7 +156,31 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if httpMcpResp.str("delivery_mode") != "gateway" {
 		t.Fatalf("expected delivery_mode=gateway, got %v", httpMcpResp.body)
 	}
-	// 非法 delivery_mode 与通过旧 /mcp-servers PATCH 提交 gateway 均被拒绝（防止滚动升级旧副本误存为直连）。
+	// 非法 delivery_mode 与通过旧 /mcp-servers POST/PATCH 提交 gateway 均被拒绝（防止滚动升级旧副本误存为直连）。
+	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "reject-legacy-create-gw", "kind": "remote", "delivery_mode": "gateway",
+		"remote": map[string]any{
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "reject-legacy-create-invalid", "kind": "remote", "delivery_mode": "invalid",
+		"remote": map[string]any{"url": "https://mcp.example.com/mcp", "transport": "streamable_http"},
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "reject-legacy-create-stdio", "kind": "stdio", "delivery_mode": "direct",
+		"stdio": map[string]any{"command": "echo"},
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	// 确认被拒绝的 POST /mcp-servers 请求未持久化任何记录。
+	listAfterReject := c.do(http.MethodGet, "/mcp-servers", nil, bearer(w.adminA), hA)
+	expect(t, listAfterReject, http.StatusOK, "")
+	for _, raw := range listAfterReject.body["items"].([]any) {
+		m := raw.(map[string]any)
+		if name, _ := m["name"].(string); strings.HasPrefix(name, "reject-legacy-create-") {
+			t.Fatalf("rejected POST /mcp-servers persisted row %q", name)
+		}
+	}
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
 		"delivery_mode": "invalid",
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -1109,4 +1133,140 @@ func TestMCPCapabilitySyncOnNodelessSandbox(t *testing.T) {
 	if strings.Contains(string(rawCfg), "sandbox-direct-secret") {
 		t.Fatalf("gateway MCP secret leaked into nodeless sandbox config after restart!")
 	}
+}
+
+func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
+	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
+		cfg.Tunnel.CredentialPublicAddr = "credentials.opengent.test:8446"
+	})
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	ctx := context.Background()
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	f.rt.credentialProxy.Store(runtimeagent.CredentialProxyReady)
+	f.rt.mcpGateway.Store(true)
+	idle := runtimeagent.Activity{Known: true}
+	busy := runtimeagent.Activity{Known: true, ActiveRuns: 1}
+	f.rt.activity.Store(&idle)
+
+	sec := c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope": "tenant", "name": "cond-drain-token", "type": "env", "env_name": "COND_DRAIN_TOK", "value": "cond-drain-secret",
+	}, bearer(w.adminA), h)
+	expect(t, sec, http.StatusCreated, "")
+	secID := sec.str("id")
+
+	mcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "cond-drain-mcp", "kind": "remote", "mode": "default",
+		"remote": map[string]any{
+			"url": "https://cond-drain.example.com/mcp", "transport": "streamable_http",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h)
+	expect(t, mcp, http.StatusCreated, "")
+	mcpID := mcp.str("id")
+
+	inst := c.do(http.MethodPost, "/instances", map[string]any{"name": "cond-drain-inst", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, inst, http.StatusAccepted, "")
+	instID := instOf(inst)["id"].(string)
+	lp.waitState(t, instID, "running")
+
+	markerFor := func() bool {
+		g := c.do(http.MethodGet, "/instances/"+instID, nil, bearer(w.memberA), h)
+		expect(t, g, http.StatusOK, "")
+		return g.str("capability_restart_required_at") != ""
+	}
+	auditCount := func() int {
+		a := c.do(http.MethodGet, "/audit-logs?action=restartInstanceForCapabilityChange&resource_id="+instID, nil, bearer(w.adminA), h)
+		expect(t, a, http.StatusOK, "")
+		return len(a.body["items"].([]any))
+	}
+	waitSync := func(prevPush int32) {
+		t.Helper()
+		eventually(t, "capability_sync job settled", func() bool {
+			if f.rt.pushes.Load() <= prevPush {
+				return false
+			}
+			var pending int
+			if err := lp.built.DB.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'capability_sync' AND args->>'tenant_id' = $1 AND state NOT IN ('completed', 'discarded', 'cancelled')`, w.tenantA).Scan(&pending)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return pending == 0
+		})
+	}
+
+	// 1) 竞态复现：首次活跃度采样为空闲，但在条件排空门闸关闭前有新回合开始（POST /v1/drain 期间 activity 变为 ActiveRuns=1）。
+	// 控制器必须在最终复核时识别忙碌、调用 DELETE /v1/drain 释放门闸、绝不停止实例，并保留 capability_restart_required_at。
+	f.rt.capsRestart.Store(true)
+	f.rt.mu.Lock()
+	f.rt.onDrain = func() { f.rt.activity.Store(&busy) }
+	f.rt.mu.Unlock()
+	beforePush := f.rt.pushes.Load()
+	beforeConfigs := f.rt.configs.Load()
+	beforeUndrains := f.rt.undrains.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+mcpID, map[string]any{
+		"remote": map[string]any{
+			"url": "https://cond-drain.example.com/mcp", "transport": "streamable_http",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h), http.StatusOK, "")
+	waitSync(beforePush)
+	if f.rt.undrains.Load() <= beforeUndrains {
+		t.Fatalf("expected DELETE /v1/drain to release gate when turn started before drain settled")
+	}
+	if f.rt.draining.Load() {
+		t.Fatalf("runtime must not remain drained after deferred restart")
+	}
+	if auditCount() != 0 || f.rt.configs.Load() != beforeConfigs {
+		t.Fatalf("must not stop/restart instance when active turn raced conditional drain (audits=%d configs=%d)", auditCount(), f.rt.configs.Load())
+	}
+	if !markerFor() {
+		t.Fatalf("capability_restart_required_at must be retained after deferred restart")
+	}
+
+	// 2) 条件排空本身失败（POST /v1/drain 返回 502）：同样释放门闸、不停止实例并保留重启标记。
+	f.rt.mu.Lock()
+	f.rt.onDrain = nil
+	f.rt.mu.Unlock()
+	f.rt.activity.Store(&idle)
+	f.rt.drainFails.Store(true)
+	beforePush2 := f.rt.pushes.Load()
+	beforeUndrains2 := f.rt.undrains.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "drain-fail-check"}, bearer(w.adminA), h), http.StatusOK, "")
+	waitSync(beforePush2)
+	if f.rt.undrains.Load() <= beforeUndrains2 || f.rt.draining.Load() {
+		t.Fatalf("drain failure must release gate via DELETE /v1/drain")
+	}
+	if auditCount() != 0 || !markerFor() {
+		t.Fatalf("drain failure must defer auto-restart and retain marker")
+	}
+
+	// 3) 不支持 DELETE /v1/drain 的旧版 Runtime Agent（Status.Undrain=false）：不触发排空、不自动重启，保留重启标记。
+	f.rt.drainFails.Store(false)
+	f.rt.noUndrain.Store(true)
+	beforePush3 := f.rt.pushes.Load()
+	beforeEvents := len(f.rt.eventSnapshot())
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "no-undrain-check"}, bearer(w.adminA), h), http.StatusOK, "")
+	waitSync(beforePush3)
+	for _, ev := range f.rt.eventSnapshot()[beforeEvents:] {
+		if ev == "drain" {
+			t.Fatalf("runtime without undrain capability must not be drained for capability auto-restart")
+		}
+	}
+	if auditCount() != 0 || !markerFor() {
+		t.Fatalf("runtime without undrain capability must defer auto-restart and retain marker")
+	}
+
+	// 4) 真正空闲且条件排空收敛时，完成自动重启清理并清除重启标记。
+	f.rt.noUndrain.Store(false)
+	f.rt.activity.Store(&idle)
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "clean-idle-restart"}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "clean idle instance completes capability auto-restart", func() bool {
+		return auditCount() == 1 && f.rt.configs.Load() > beforeConfigs
+	})
+	f.rt.capsRestart.Store(false)
+	lp.waitState(t, instID, "running")
+	eventually(t, "restart marker cleared after clean auto-restart", func() bool { return !markerFor() })
 }

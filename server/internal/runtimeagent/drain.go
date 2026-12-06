@@ -78,6 +78,35 @@ func (d *drainer) drain(ctx context.Context) (DrainResult, error) {
 	return DrainResult{}, errors.New("drain runtime: unauthorized")
 }
 
+func (d *drainer) undrain(ctx context.Context) error {
+	url := "http://" + d.runtimeAddr + "/api/opengent/drain"
+	for attempt := 0; attempt < 2; attempt++ {
+		token, err := d.sessionToken(ctx, attempt > 0)
+		if err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := d.client.Do(req)
+		if err != nil {
+			return fmt.Errorf("undrain runtime: %w", err)
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			continue
+		}
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+			return fmt.Errorf("undrain runtime: HTTP %d", resp.StatusCode)
+		}
+		return nil
+	}
+	return errors.New("undrain runtime: unauthorized")
+}
+
 func (d *drainer) sessionToken(ctx context.Context, renew bool) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -110,4 +139,19 @@ func (a *Agent) drainRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 	a.cfg.Logger.Info("runtime drained", "settled", res.Settled, "running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
 	writeJSON(w, http.StatusOK, res)
+}
+
+// undrainRuntime 解除 T3 的排空状态，恢复接收新回合（用于自动能力重启条件排空复核不通过时释放门闸，D-126）。
+func (a *Agent) undrainRuntime(w http.ResponseWriter, r *http.Request) {
+	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.Status != nil && !resp.Status.RuntimeRunning {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := a.drain.undrain(r.Context()); err != nil {
+		a.cfg.Logger.Warn("undrain runtime", "error", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "undrain failed"})
+		return
+	}
+	a.cfg.Logger.Info("runtime undrained")
+	w.WriteHeader(http.StatusNoContent)
 }

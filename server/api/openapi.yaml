@@ -27381,6 +27381,11 @@ components:
             $ref: "#/components/schemas/AgentKind"
         mode:
           $ref: "#/components/schemas/CapabilityMode"
+        delivery_mode:
+          type: string
+          enum: [direct]
+          x-enum-varnames: [CreateMcpServerRequestDeliveryModeDirect]
+          description: 仅支持省略或显式传 `direct`（直连远程 MCP）；创建经 Gateway 代理的远程 MCP Server 请使用专用端点 `POST /mcp-proxy/servers`（D-126）。
     UpdateMcpServerRequest:
       type: object
       properties:

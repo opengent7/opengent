@@ -224,8 +224,13 @@ type fakeRuntime struct {
 	revokeLabels  []string
 	legacyPairing atomic.Bool
 	events        []string
-	// drainFails 让 POST /v1/drain 返回 502（排空失败时停止仍要继续）。
-	drainFails atomic.Bool
+	// drainFails 让 POST /v1/drain 返回 502（排空失败时停止仍要继续；能力条件排空则放弃重启并解除排空）。
+	drainFails     atomic.Bool
+	drainUnsettled atomic.Bool
+	noUndrain      atomic.Bool
+	draining       atomic.Bool
+	undrains       atomic.Int32
+	onDrain        func()
 	// snapshotFails 让快照任务失败；jobs 记录最近的快照 / 恢复任务（"snapshot" / "restore" → 快照 ID），lastSnapshot
 	// 是最近一次快照请求。
 	snapshotFails           atomic.Bool
@@ -400,6 +405,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
 			Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp, RestoreProtocol: protocol,
 			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(), MCPGateway: rt.mcpGateway.Load(),
+			Undrain: !rt.noUndrain.Load(),
 		})
 	})
 	mux.HandleFunc("PUT /v1/models", func(w http.ResponseWriter, r *http.Request) {
@@ -445,11 +451,28 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 	})
 	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
 		rt.recordEvent("drain")
+		rt.draining.Store(true)
+		rt.mu.Lock()
+		hook := rt.onDrain
+		rt.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		if rt.drainFails.Load() {
 			http.Error(w, "drain failed", http.StatusBadGateway)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: true, RuntimeRunning: true})
+		_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: !rt.drainUnsettled.Load(), RuntimeRunning: true})
+	})
+	mux.HandleFunc("DELETE /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
+		if rt.noUndrain.Load() {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		rt.recordEvent("undrain")
+		rt.draining.Store(false)
+		rt.undrains.Add(1)
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /v1/sessions:revoke", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

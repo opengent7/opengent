@@ -85,6 +85,7 @@ from .create_instance_share_request import CreateInstanceShareRequest
 from .create_mcp_connection_request import CreateMcpConnectionRequest
 from .create_mcp_connection_request_access import CreateMcpConnectionRequestAccess
 from .create_mcp_server_request import CreateMcpServerRequest
+from .create_mcp_server_request_delivery_mode import CreateMcpServerRequestDeliveryMode
 from .create_mcp_server_request_kind import CreateMcpServerRequestKind
 from .create_mcp_server_request_scope import CreateMcpServerRequestScope
 from .create_model_catalog_entry_request import CreateModelCatalogEntryRequest
@@ -1258,6 +1259,7 @@ __all__ = (
     "CreateMcpConnectionRequest",
     "CreateMcpConnectionRequestAccess",
     "CreateMcpServerRequest",
+    "CreateMcpServerRequestDeliveryMode",
     "CreateMcpServerRequestKind",
     "CreateMcpServerRequestScope",
     "CreateModelCatalogEntryRequest",

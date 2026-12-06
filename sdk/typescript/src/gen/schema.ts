@@ -14877,6 +14877,11 @@ export interface components {
       remote?: components["schemas"]["McpRemote"];
       applicable_agents?: components["schemas"]["AgentKind"][];
       mode?: components["schemas"]["CapabilityMode"];
+      /**
+       * @description 仅支持省略或显式传 `direct`（直连远程 MCP）；创建经 Gateway 代理的远程 MCP Server 请使用专用端点 `POST /mcp-proxy/servers`（D-126）。
+       * @enum {string}
+       */
+      delivery_mode?: "direct";
     };
     UpdateMcpServerRequest: {
       description?: string;

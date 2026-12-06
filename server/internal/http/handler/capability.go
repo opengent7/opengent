@@ -315,6 +315,7 @@ func (a *API) CreateMcpServer(ctx context.Context, req gen.CreateMcpServerReques
 	v, err := a.Capabilities.CreateMcpServer(ctx, service.McpInput{
 		Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Kind: string(b.Kind), Mode: deref(strPtr(b.Mode)),
 		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Stdio: stdio, Remote: remote,
+		DeliveryMode: strPtr(b.DeliveryMode),
 	})
 	if err != nil {
 		return nil, err

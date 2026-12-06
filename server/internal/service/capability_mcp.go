@@ -108,6 +108,9 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 	if in.DeliveryMode != nil && *in.DeliveryMode != "" && *in.DeliveryMode != domain.MCPDeliveryDirect {
 		return McpView{}, invalidArgument("delivery_mode", errors.New("must be direct"))
 	}
+	if in.DeliveryMode != nil && *in.DeliveryMode != "" && in.Kind != "remote" {
+		return McpView{}, invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
+	}
 	return s.createMcpServer(ctx, in, "createMcpServer")
 }
 

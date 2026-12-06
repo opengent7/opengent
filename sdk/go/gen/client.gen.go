@@ -645,6 +645,21 @@ func (e CreateMcpConnectionRequestAccess) Valid() bool {
 	}
 }
 
+// Defines values for CreateMcpServerRequestDeliveryMode.
+const (
+	CreateMcpServerRequestDeliveryModeDirect CreateMcpServerRequestDeliveryMode = "direct"
+)
+
+// Valid indicates whether the value is a known member of the CreateMcpServerRequestDeliveryMode enum.
+func (e CreateMcpServerRequestDeliveryMode) Valid() bool {
+	switch e {
+	case CreateMcpServerRequestDeliveryModeDirect:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateMcpServerRequestKind.
 const (
 	CreateMcpServerRequestKindRemote CreateMcpServerRequestKind = "remote"
@@ -10637,9 +10652,12 @@ type CreateMcpConnectionRequestAccess string
 
 // CreateMcpServerRequest defines model for CreateMcpServerRequest.
 type CreateMcpServerRequest struct {
-	ApplicableAgents *[]AgentKind               `json:"applicable_agents,omitempty"`
-	Description      *string                    `json:"description,omitempty"`
-	Kind             CreateMcpServerRequestKind `json:"kind"`
+	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
+
+	// DeliveryMode 仅支持省略或显式传 `direct`（直连远程 MCP）；创建经 Gateway 代理的远程 MCP Server 请使用专用端点 `POST /mcp-proxy/servers`（D-126）。
+	DeliveryMode *CreateMcpServerRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Description  *string                             `json:"description,omitempty"`
+	Kind         CreateMcpServerRequestKind          `json:"kind"`
 
 	// Mode 下发方式：default 默认启用；optional 可选
 	Mode      *CapabilityMode             `json:"mode,omitempty"`
@@ -10649,6 +10667,9 @@ type CreateMcpServerRequest struct {
 	Scope     CreateMcpServerRequestScope `json:"scope"`
 	Stdio     *McpStdio                   `json:"stdio,omitempty"`
 }
+
+// CreateMcpServerRequestDeliveryMode 仅支持省略或显式传 `direct`（直连远程 MCP）；创建经 Gateway 代理的远程 MCP Server 请使用专用端点 `POST /mcp-proxy/servers`（D-126）。
+type CreateMcpServerRequestDeliveryMode string
 
 // CreateMcpServerRequestKind defines model for CreateMcpServerRequest.Kind.
 type CreateMcpServerRequestKind string
@@ -24136,59 +24157,6 @@ type ClientInterface interface {
 	// Corresponds with GET /lifecycle-policies:effective (the `GetEffectiveLifecyclePolicy` operationId).
 	GetEffectiveLifecyclePolicy(ctx context.Context, params *GetEffectiveLifecyclePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListMcpProxyRequests 租户范围的远程 MCP Gateway 代理请求审计列表
-	//
-	// 租户管理员与审计员查看当前租户内经 Gateway 代理发出的全部远程 MCP 元数据请求记录（按时间倒序游标分页，D-126）。
-	// 可按 `mcp_server_id`、`project_id` 与 `status` 筛选；不含任何正文、工具参数、提示词或凭据。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Corresponds with GET /mcp-proxy/requests (the `ListMcpProxyRequests` operationId).
-	ListMcpProxyRequests(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateGatewayMcpServerWithBody 创建经 Gateway 代理的远程 MCP Server
-	//
-	// 创建 `kind = remote` 且 `delivery_mode = gateway` 的远程 MCP Server（D-126）：
-	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会静默降级为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /mcp-proxy/servers (the `CreateGatewayMcpServer` operationId).
-	CreateGatewayMcpServerWithBody(ctx context.Context, params *CreateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateGatewayMcpServer 创建经 Gateway 代理的远程 MCP Server
-	//
-	// 创建 `kind = remote` 且 `delivery_mode = gateway` 的远程 MCP Server（D-126）：
-	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会静默降级为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /mcp-proxy/servers (the `CreateGatewayMcpServer` operationId).
-	CreateGatewayMcpServer(ctx context.Context, params *CreateGatewayMcpServerParams, body CreateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateGatewayMcpServerWithBody 更新或切换为经 Gateway 代理的远程 MCP Server
-	//
-	// 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
-	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PATCH /mcp-proxy/servers/{mcp_server} (the `UpdateGatewayMcpServer` operationId).
-	UpdateGatewayMcpServerWithBody(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateGatewayMcpServer 更新或切换为经 Gateway 代理的远程 MCP Server
-	//
-	// 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
-	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PATCH /mcp-proxy/servers/{mcp_server} (the `UpdateGatewayMcpServer` operationId).
-	UpdateGatewayMcpServer(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, body UpdateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// ListMcpServers MCP Server列表
 	//
 	// 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
@@ -24255,28 +24223,6 @@ type ClientInterface interface {
 	// Corresponds with PATCH /mcp-servers/{mcp_server} (the `UpdateMcpServer` operationId).
 	UpdateMcpServer(ctx context.Context, mcpServer string, params *UpdateMcpServerParams, body UpdateMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateMcpServerConfigWithBody 按配置版本乐观锁修改 MCP Server 配置
-	//
-	// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
-	// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
-	UpdateMcpServerConfigWithBody(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateMcpServerConfig 按配置版本乐观锁修改 MCP Server 配置
-	//
-	// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
-	// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
-	UpdateMcpServerConfig(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// GetMcpServerEgress MCP Server需要的出站域名
 	//
 	// MCP Server访问的远程域名及其在出站白名单中的状态（需求文档 §9.8"密钥与网络"、§8.6.7）。`status`：`allowed` 已被白名单（租户规则、预设或本项目规则）放行；`pending` 项目的放行申请等待租户管理员审批；`missing` 尚未放行；
@@ -24309,31 +24255,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /mcp-servers/{mcp_server}/egress:allow (the `AllowMcpServerEgress` operationId).
 	AllowMcpServerEgress(ctx context.Context, mcpServer string, params *AllowMcpServerEgressParams, body AllowMcpServerEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ListMcpServerRequests 远程 MCP Server 的 Gateway 代理请求审计列表
-	//
-	// 返回经 Gateway 代理访问该远程 MCP Server 的元数据审计记录（按时间倒序游标分页，D-126）。
-	// 只包含归属、传输方式、HTTP 方法、结果分类、状态码、耗时与收发字节数，不含任何请求/响应正文、工具参数、提示词、URL 或请求头值。
-	// 租户公用 MCP 仅限租户管理员与审计员查看；项目自用 MCP 额外允许所属项目的项目管理员查看。
-	// 跨租户或无权看见该条目时返回 `404`。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Corresponds with GET /mcp-servers/{mcp_server}/requests (the `ListMcpServerRequests` operationId).
-	ListMcpServerRequests(ctx context.Context, mcpServer string, params *ListMcpServerRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// TestMcpServer 测试远程 MCP Server 连通性
-	//
-	// 能维护该 MCP Server 的管理员（租户公用由租户管理员，项目自用由租户管理员或该项目管理员，D-126）。
-	// 测试经 Gateway 代换监听的内部 mTLS 端点执行，控制面不持有上游凭据；引用的密钥只在 Gateway 内存中解密，
-	// 向远程地址发送只读连通性探测（`streamable_http` 发送只读 JSON-RPC `initialize` 探测，`sse` 发送 `GET` 握手探测，
-	// 10 秒超时，不跟随重定向，拒绝私有地址 / 回环 / 链路本地 / 云元数据地址与 DNS 重绑定）。
-	// 响应正文限量丢弃，不解析、不保存、不回显。测试失败也返回 `200`（`ok: false` 与 `error_class`）。
-	// 仅支持 `kind=remote` 的 MCP Server，`stdio` 返回 `INVALID_ARGUMENT`。写审计 `testMcpServer`。
-	// 部署未配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
-	//
-	// Corresponds with POST /mcp-servers/{mcp_server}:test (the `TestMcpServer` operationId).
-	TestMcpServer(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetMe 当前用户与所属租户
 	//
@@ -64843,61 +64764,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /lifecycle-policies:effective (the `GetEffectiveLifecyclePolicy` operationId).
 	GetEffectiveLifecyclePolicyWithResponse(ctx context.Context, params *GetEffectiveLifecyclePolicyParams, reqEditors ...RequestEditorFn) (*GetEffectiveLifecyclePolicyResp, error)
 
-	// ListMcpProxyRequestsWithResponse 租户范围的远程 MCP Gateway 代理请求审计列表
-	//
-	// 租户管理员与审计员查看当前租户内经 Gateway 代理发出的全部远程 MCP 元数据请求记录（按时间倒序游标分页，D-126）。
-	// 可按 `mcp_server_id`、`project_id` 与 `status` 筛选；不含任何正文、工具参数、提示词或凭据。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /mcp-proxy/requests (the `ListMcpProxyRequests` operationId).
-	ListMcpProxyRequestsWithResponse(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpProxyRequestsResp, error)
-
-	// CreateGatewayMcpServerWithBodyWithResponse 创建经 Gateway 代理的远程 MCP Server
-	//
-	// 创建 `kind = remote` 且 `delivery_mode = gateway` 的远程 MCP Server（D-126）：
-	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会静默降级为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /mcp-proxy/servers (the `CreateGatewayMcpServer` operationId).
-	CreateGatewayMcpServerWithBodyWithResponse(ctx context.Context, params *CreateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateGatewayMcpServerResp, error)
-
-	// CreateGatewayMcpServerWithResponse 创建经 Gateway 代理的远程 MCP Server
-	//
-	// 创建 `kind = remote` 且 `delivery_mode = gateway` 的远程 MCP Server（D-126）：
-	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会静默降级为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /mcp-proxy/servers (the `CreateGatewayMcpServer` operationId).
-	CreateGatewayMcpServerWithResponse(ctx context.Context, params *CreateGatewayMcpServerParams, body CreateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateGatewayMcpServerResp, error)
-
-	// UpdateGatewayMcpServerWithBodyWithResponse 更新或切换为经 Gateway 代理的远程 MCP Server
-	//
-	// 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
-	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /mcp-proxy/servers/{mcp_server} (the `UpdateGatewayMcpServer` operationId).
-	UpdateGatewayMcpServerWithBodyWithResponse(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateGatewayMcpServerResp, error)
-
-	// UpdateGatewayMcpServerWithResponse 更新或切换为经 Gateway 代理的远程 MCP Server
-	//
-	// 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
-	// 专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /mcp-proxy/servers/{mcp_server} (the `UpdateGatewayMcpServer` operationId).
-	UpdateGatewayMcpServerWithResponse(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, body UpdateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateGatewayMcpServerResp, error)
-
 	// ListMcpServersWithResponse MCP Server列表
 	//
 	// 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
@@ -64970,28 +64836,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /mcp-servers/{mcp_server} (the `UpdateMcpServer` operationId).
 	UpdateMcpServerWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerParams, body UpdateMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMcpServerResp, error)
 
-	// UpdateMcpServerConfigWithBodyWithResponse 按配置版本乐观锁修改 MCP Server 配置
-	//
-	// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
-	// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
-	UpdateMcpServerConfigWithBodyWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateMcpServerConfigResp, error)
-
-	// UpdateMcpServerConfigWithResponse 按配置版本乐观锁修改 MCP Server 配置
-	//
-	// 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
-	// 作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /mcp-servers/{mcp_server}/config (the `UpdateMcpServerConfig` operationId).
-	UpdateMcpServerConfigWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMcpServerConfigResp, error)
-
 	// GetMcpServerEgressWithResponse MCP Server需要的出站域名
 	//
 	// MCP Server访问的远程域名及其在出站白名单中的状态（需求文档 §9.8"密钥与网络"、§8.6.7）。`status`：`allowed` 已被白名单（租户规则、预设或本项目规则）放行；`pending` 项目的放行申请等待租户管理员审批；`missing` 尚未放行；
@@ -65026,35 +64870,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /mcp-servers/{mcp_server}/egress:allow (the `AllowMcpServerEgress` operationId).
 	AllowMcpServerEgressWithResponse(ctx context.Context, mcpServer string, params *AllowMcpServerEgressParams, body AllowMcpServerEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*AllowMcpServerEgressResp, error)
-
-	// ListMcpServerRequestsWithResponse 远程 MCP Server 的 Gateway 代理请求审计列表
-	//
-	// 返回经 Gateway 代理访问该远程 MCP Server 的元数据审计记录（按时间倒序游标分页，D-126）。
-	// 只包含归属、传输方式、HTTP 方法、结果分类、状态码、耗时与收发字节数，不含任何请求/响应正文、工具参数、提示词、URL 或请求头值。
-	// 租户公用 MCP 仅限租户管理员与审计员查看；项目自用 MCP 额外允许所属项目的项目管理员查看。
-	// 跨租户或无权看见该条目时返回 `404`。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /mcp-servers/{mcp_server}/requests (the `ListMcpServerRequests` operationId).
-	ListMcpServerRequestsWithResponse(ctx context.Context, mcpServer string, params *ListMcpServerRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpServerRequestsResp, error)
-
-	// TestMcpServerWithResponse 测试远程 MCP Server 连通性
-	//
-	// 能维护该 MCP Server 的管理员（租户公用由租户管理员，项目自用由租户管理员或该项目管理员，D-126）。
-	// 测试经 Gateway 代换监听的内部 mTLS 端点执行，控制面不持有上游凭据；引用的密钥只在 Gateway 内存中解密，
-	// 向远程地址发送只读连通性探测（`streamable_http` 发送只读 JSON-RPC `initialize` 探测，`sse` 发送 `GET` 握手探测，
-	// 10 秒超时，不跟随重定向，拒绝私有地址 / 回环 / 链路本地 / 云元数据地址与 DNS 重绑定）。
-	// 响应正文限量丢弃，不解析、不保存、不回显。测试失败也返回 `200`（`ok: false` 与 `error_class`）。
-	// 仅支持 `kind=remote` 的 MCP Server，`stdio` 返回 `INVALID_ARGUMENT`。写审计 `testMcpServer`。
-	// 部署未配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /mcp-servers/{mcp_server}:test (the `TestMcpServer` operationId).
-	TestMcpServerWithResponse(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*TestMcpServerResp, error)
 
 	// GetMeWithResponse 当前用户与所属租户
 	//
