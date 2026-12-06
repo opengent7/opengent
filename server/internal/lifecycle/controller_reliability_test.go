@@ -206,6 +206,7 @@ func reliabilityInstanceValues(i sqlc.AgentInstance) []any {
 		i.AgentVersions, i.ModelPlatformRestartedAt, i.EnvironmentIDStatus, i.EnvironmentIDRunOpID, i.Revision,
 		i.CapabilityRestartRequiredAt, i.CapabilityPlatformRestartedAt,
 		i.DeliveredDirectMcpRunOpID, i.DeliveredDirectMcpEnvKeys, i.McpGatewayUnsupportedServers, i.CapabilitySyncRevision,
+		i.RuntimeRunOpID,
 	}
 }
 
@@ -541,9 +542,48 @@ func TestDirectSecretMCPEnvKeysAndStaleDetection(t *testing.T) {
 	rolloutInst := sqlc.AgentInstance{
 		EnvironmentIDRunOpID:      pgtype.Text{String: "erun_01j9z3k6x8q2w5e7r9t1y3u5i7", Valid: true},
 		DeliveredDirectMcpRunOpID: pgtype.Text{String: "op_2", Valid: true},
+		RuntimeRunOpID:            pgtype.Text{String: "op_2", Valid: true},
 	}
 	if got := runtimeRunOpID(rolloutInst); got != "op_2" || !directMCPDeliveryTracked(rolloutInst) {
 		t.Fatalf("environment_id_rollout erun_* must keep runtimeRunOpID=op_2 and tracked=true, got %q", got)
+	}
+	// 未跟踪的旧实例（delivered_direct_mcp_run_op_id 为空或滞后）只要已知当前 T3 启动操作（runtime_run_op_id=op_3），
+	// 仍必须返回 tracked=false 且保留可核验的 runtimeRunOpID=op_3 以便空闲后完成一次性清理重启（P1 回归）。
+	untrackedWithBoot := sqlc.AgentInstance{
+		EnvironmentIDRunOpID:      pgtype.Text{String: "op_3", Valid: true},
+		DeliveredDirectMcpRunOpID: pgtype.Text{String: "op_stale", Valid: true},
+		RuntimeRunOpID:            pgtype.Text{String: "op_3", Valid: true},
+	}
+	if got := runtimeRunOpID(untrackedWithBoot); got != "op_3" || directMCPDeliveryTracked(untrackedWithBoot) {
+		t.Fatalf("untracked instance with known boot op must have runtimeRunOpID=op_3 and tracked=false, got %q", got)
+	}
+	// 完全未知轮次（迁移前已处 erun_* 且 runtime_run_op_id 为空）：runtimeRunOpID 为空，且旧 erun_* 快照绝不得匹配旧控制面重启后的新 op_* 行（P2 回归）。
+	unknownErunSnap := sqlc.AgentInstance{
+		EnvironmentIDRunOpID: pgtype.Text{String: "erun_01j9z3k6x8q2w5e7r9t1y3u5i7", Valid: true},
+	}
+	oldCPRestartedCur := sqlc.AgentInstance{
+		EnvironmentIDRunOpID: pgtype.Text{String: "op_old_cp_reboot_4", Valid: true},
+		RuntimeRunOpID:       pgtype.Text{String: "op_old_cp_reboot_4", Valid: true},
+	}
+	if got := runtimeRunOpID(unknownErunSnap); got != "" {
+		t.Fatalf("unknown erun_* instance must return empty runtimeRunOpID, got %q", got)
+	}
+	if sameCapabilityRunRound(oldCPRestartedCur, unknownErunSnap) {
+		t.Fatal("stale untracked erun_* snapshot must NOT match post-restart op_* row")
+	}
+	// 即使两侧均无 runtime_run_op_id，不同 environment_id_run_op_id 也绝不得被视作同一轮次。
+	if sameCapabilityRunRound(
+		sqlc.AgentInstance{EnvironmentIDRunOpID: pgtype.Text{String: "op_old_cp_reboot_4", Valid: true}},
+		unknownErunSnap,
+	) {
+		t.Fatal("mismatched untracked erun_* vs op_* must NOT match")
+	}
+	// 已跟踪实例在同一 runtime_run_op_id 下可安全跨 environment_id_rollout（op_2 -> erun_*）。
+	if !sameCapabilityRunRound(
+		rolloutInst,
+		sqlc.AgentInstance{EnvironmentIDRunOpID: pgtype.Text{String: "op_2", Valid: true}, DeliveredDirectMcpRunOpID: pgtype.Text{String: "op_2", Valid: true}, RuntimeRunOpID: pgtype.Text{String: "op_2", Valid: true}},
+	) {
+		t.Fatal("tracked instance with identical runtime_run_op_id must stay in same run round across erun_* rollout")
 	}
 	// 干净旧版实例（tracked=true 且 delivered 为空）即使存在被跳过的 Gateway MCP 也不得触发重启。
 	if hasStaleDirectMCP(true, []string{}, []string{}, true) {

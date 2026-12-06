@@ -2095,26 +2095,28 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		}
 	}
 
-	// 7c) 验证数据库触发器在旧版控制面推进 environment_id_run_op_id 至新 op_* 时自动清空 delivered_direct_mcp_run_op_id。
+	// 7c) 验证数据库触发器在旧版控制面推进 environment_id_run_op_id 至新 op_* 时，同步把 runtime_run_op_id 推进到新 op_* 并清空 delivered_direct_mcp_run_op_id。
 	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET environment_id_run_op_id = 'op_legacy_cp_restart_1' WHERE tenant_id = $1 AND id = $2`, w.tenantA, instID)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var clearedDelivered pgtype.Text
+	var clearedDelivered, updatedRuntimeRun pgtype.Text
 	if err := lp.built.DB.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		row, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: w.tenantA, ID: instID})
 		if err != nil {
 			return err
 		}
 		clearedDelivered = row.DeliveredDirectMcpRunOpID
+		updatedRuntimeRun = row.RuntimeRunOpID
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if clearedDelivered.Valid {
-		t.Fatalf("expected DB trigger to clear delivered_direct_mcp_run_op_id when old control plane advances environment_id_run_op_id to new op_*, got %q", clearedDelivered.String)
+	if clearedDelivered.Valid || !updatedRuntimeRun.Valid || updatedRuntimeRun.String != "op_legacy_cp_restart_1" {
+		t.Fatalf("expected DB trigger to clear delivered_direct_mcp_run_op_id and advance runtime_run_op_id to op_legacy_cp_restart_1, got delivered=%+v runtime=%+v",
+			clearedDelivered, updatedRuntimeRun)
 	}
 }
 

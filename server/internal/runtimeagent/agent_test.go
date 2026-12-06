@@ -118,6 +118,7 @@ type fakeInit struct {
 	staleStart bool
 	ideStarts  int
 	drain      oginit.DrainTracker
+	baseline   json.RawMessage
 }
 
 func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
@@ -131,6 +132,7 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		}
 		f.running = true
 		f.drain.ResetForRun(req.RunOpID)
+		f.baseline = append(json.RawMessage(nil), req.CapabilityBaseline...)
 		return &oginit.Response{OK: true}, nil
 	case oginit.OpDrainState:
 		if req.Drain == nil {
@@ -138,6 +140,11 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		}
 		resp := f.drain.Handle(*req.Drain, f.running)
 		return &resp, nil
+	case oginit.OpCapabilityBaseline:
+		if !f.running {
+			return &oginit.Response{OK: true}, nil
+		}
+		return &oginit.Response{OK: true, CapabilityBaseline: append(json.RawMessage(nil), f.baseline...)}, nil
 	case oginit.OpIssuePairing:
 		return &oginit.Response{OK: true, Pairing: &oginit.Pairing{ID: "p1", Credential: "cred-1", Scopes: oginit.MemberScopes}}, nil
 	case oginit.OpRevokeSessions:

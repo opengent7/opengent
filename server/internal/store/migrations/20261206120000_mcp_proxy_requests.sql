@@ -86,21 +86,34 @@ ALTER TABLE agent_instances ADD COLUMN delivered_direct_mcp_run_op_id text;
 ALTER TABLE agent_instances ADD COLUMN delivered_direct_mcp_env_keys text[] NOT NULL DEFAULT '{}';
 ALTER TABLE agent_instances ADD COLUMN mcp_gateway_unsupported_servers text[] NOT NULL DEFAULT '{}';
 ALTER TABLE agent_instances ADD COLUMN capability_sync_revision bigint NOT NULL DEFAULT 0;
+-- runtime_run_op_id 绑定实际启动 T3 进程的操作 ID（op_*），不受 environment_id_rollout 重置为 erun_* 影响；
+-- 无论是新版还是旧版控制面重启实例推进 environment_id_run_op_id 到新的 op_*，触发器都会同步更新 runtime_run_op_id（D-126）。
+ALTER TABLE agent_instances ADD COLUMN runtime_run_op_id text;
+UPDATE agent_instances
+SET runtime_run_op_id = environment_id_run_op_id
+WHERE environment_id_run_op_id LIKE 'op_%';
 
 -- 区分实际 T3 启动操作（op_*）与环境 ID 发布闸门重置（erun_*）：
 -- SetEnvironmentIDRollout("complete") 只把 environment_id_run_op_id 改为 erun_*，不重启 T3，
--- 因此 delivered_direct_mcp_run_op_id 保持实际启动操作 op_* 不变；
+-- 因此 runtime_run_op_id 与 delivered_direct_mcp_run_op_id 均保持实际启动操作 op_* 不变；
 -- 若旧版控制面在混部/回滚期间重启实例（推进 environment_id_run_op_id 到新的 op_* 而未更新 delivered_direct_mcp_run_op_id），
--- 触发器立即清空 delivered_direct_mcp_run_op_id，确保后续即使再执行发布闸门也不会把旧启动轮次误认作当前 T3（D-126）。
+-- 触发器立即把 runtime_run_op_id 推进到新 op_* 并清空 delivered_direct_mcp_run_op_id，确保既可按新 op_* 安全执行一次性清理重启，
+-- 又绝不会把旧轮次或未跟踪的 erun_* 响应误认作当前 T3（D-126）。
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION og_agent_instances_sync_runtime_run_op() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.environment_id_run_op_id IS DISTINCT FROM OLD.environment_id_run_op_id
-       AND NEW.environment_id_run_op_id LIKE 'op_%'
-       AND NEW.delivered_direct_mcp_run_op_id IS NOT DISTINCT FROM OLD.delivered_direct_mcp_run_op_id
-       AND NEW.delivered_direct_mcp_run_op_id IS DISTINCT FROM NEW.environment_id_run_op_id THEN
-        NEW.delivered_direct_mcp_run_op_id := NULL;
+    IF NEW.environment_id_run_op_id LIKE 'op_%' THEN
+        IF TG_OP = 'INSERT' OR NEW.environment_id_run_op_id IS DISTINCT FROM OLD.environment_id_run_op_id THEN
+            NEW.runtime_run_op_id := NEW.environment_id_run_op_id;
+            IF TG_OP = 'UPDATE'
+               AND NEW.delivered_direct_mcp_run_op_id IS NOT DISTINCT FROM OLD.delivered_direct_mcp_run_op_id
+               AND NEW.delivered_direct_mcp_run_op_id IS DISTINCT FROM NEW.environment_id_run_op_id THEN
+                NEW.delivered_direct_mcp_run_op_id := NULL;
+            END IF;
+        END IF;
+    ELSIF NEW.runtime_run_op_id IS NULL AND NEW.delivered_direct_mcp_run_op_id LIKE 'op_%' THEN
+        NEW.runtime_run_op_id := NEW.delivered_direct_mcp_run_op_id;
     END IF;
     RETURN NEW;
 END;
@@ -108,7 +121,7 @@ $$;
 -- +goose StatementEnd
 
 CREATE TRIGGER og_agent_instances_sync_runtime_run_op_trg
-BEFORE UPDATE OF environment_id_run_op_id ON agent_instances
+BEFORE INSERT OR UPDATE OF environment_id_run_op_id, delivered_direct_mcp_run_op_id ON agent_instances
 FOR EACH ROW EXECUTE FUNCTION og_agent_instances_sync_runtime_run_op();
 
 -- 能力变更条件排空的预写持有者记录（D-126）：
@@ -162,6 +175,7 @@ $$;
 DROP TABLE capability_drain_holders;
 DROP TRIGGER IF EXISTS og_agent_instances_sync_runtime_run_op_trg ON agent_instances;
 DROP FUNCTION IF EXISTS og_agent_instances_sync_runtime_run_op();
+ALTER TABLE agent_instances DROP COLUMN runtime_run_op_id;
 ALTER TABLE agent_instances DROP COLUMN capability_sync_revision;
 ALTER TABLE agent_instances DROP COLUMN mcp_gateway_unsupported_servers;
 ALTER TABLE agent_instances DROP COLUMN delivered_direct_mcp_env_keys;

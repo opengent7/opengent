@@ -2561,9 +2561,9 @@ func (c *Controller) conditionalDrainForCapabilityRestart(ctx context.Context, i
 		}
 		return true, false, nil
 	}
-	if derr != nil || !res.Settled {
+	if derr != nil || !res.RuntimeRunning || !res.Settled {
 		c.o.Logger.WarnContext(ctx, "defer capability auto-restart: conditional drain did not settle",
-			"instance_id", inst.ID, "error", derr, "settled", res.Settled, "running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
+			"instance_id", inst.ID, "error", derr, "runtime_running", res.RuntimeRunning, "settled", res.Settled, "running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
 		return true, false, c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holder, "")
 	}
 	if a, aerr := c.Activity(ctx, inst); ActivityInUse(a, aerr) {
@@ -2819,40 +2819,44 @@ func sortedUniqueStrings(in []string) []string {
 	return slices.Compact(out)
 }
 
-// runtimeRunOpID 返回与当前正在运行的 T3 进程绑定的启动操作 ID（由 configure 在 PUT /v1/config 成功后写入
-// delivered_direct_mcp_run_op_id，并与发给 Runtime 的 ConfigRequest.RunOpID 一致，D-126）：
-//   - SetEnvironmentIDRollout("complete") 只把 environment_id_run_op_id 重置为 erun_*，不重启 T3，
-//     因此 runtimeRunOpID 保持原 op_* 不变，绝不会让在途排空持有者被误删或令新排空被 Runtime 返回 409；
-//   - 升级前存量实例（NULL）或回滚/混部期间被旧控制面重启的实例（environment_id_run_op_id 已推进为新的 op_* 且不同于
-//     delivered_direct_mcp_run_op_id）返回空串，确保绝不用旧轮次排空新 T3。
+// runtimeRunOpID 返回与当前正在运行的 T3 进程绑定的启动操作 ID（op_*，D-126）：
+//   - 优先读取 agent_instances.runtime_run_op_id（由迁移回填、configure 写入并由数据库触发器在新旧控制面推进
+//     environment_id_run_op_id 为任意 op_* 时同步更新，且在 SetEnvironmentIDRollout("complete") 写入 erun_* 时保持不变）；
+//   - 若实例曾未跟踪直连 MCP 交付（delivered_direct_mcp_run_op_id 为空或不匹配），只要 runtime_run_op_id（或当前 op_*）
+//     明确指向正在运行的 T3 启动操作，空闲后仍可安全通过 Runtime 的 run_op_id 校验完成一次性清理重启；
+//   - 若实例完全缺少可验证的 op_* 启动轮次（例如迁移前已处于 erun_* 且未再启动），返回空串以保留对未知轮次的保护。
 func runtimeRunOpID(inst sqlc.AgentInstance) string {
-	if !inst.DeliveredDirectMcpRunOpID.Valid || inst.DeliveredDirectMcpRunOpID.String == "" {
-		return ""
+	if inst.RuntimeRunOpID.Valid && inst.RuntimeRunOpID.String != "" {
+		return inst.RuntimeRunOpID.String
 	}
-	if inst.EnvironmentIDRunOpID.Valid &&
-		strings.HasPrefix(inst.EnvironmentIDRunOpID.String, string(ids.Operation)+"_") &&
-		inst.EnvironmentIDRunOpID.String != inst.DeliveredDirectMcpRunOpID.String {
-		return ""
+	if inst.EnvironmentIDRunOpID.Valid && strings.HasPrefix(inst.EnvironmentIDRunOpID.String, string(ids.Operation)+"_") {
+		return inst.EnvironmentIDRunOpID.String
 	}
-	return inst.DeliveredDirectMcpRunOpID.String
+	if inst.DeliveredDirectMcpRunOpID.Valid && strings.HasPrefix(inst.DeliveredDirectMcpRunOpID.String, string(ids.Operation)+"_") {
+		return inst.DeliveredDirectMcpRunOpID.String
+	}
+	return ""
 }
 
-func sameCapabilityRunRound(a, b sqlc.AgentInstance) bool {
-	ra, rb := runtimeRunOpID(a), runtimeRunOpID(b)
-	if ra != "" || rb != "" {
-		return ra == rb
+func sameCapabilityRunRound(cur, snap sqlc.AgentInstance) bool {
+	rc, rs := runtimeRunOpID(cur), runtimeRunOpID(snap)
+	if rc != "" || rs != "" {
+		return rc == rs
 	}
-	ea, eb := a.EnvironmentIDRunOpID.String, b.EnvironmentIDRunOpID.String
-	if strings.HasPrefix(ea, string(ids.EnvironmentRun)+"_") || strings.HasPrefix(eb, string(ids.EnvironmentRun)+"_") {
-		return true
-	}
-	return ea == eb
+	// 两侧均缺少可信 T3 启动 ID（runtime_run_op_id 为空）时，严禁把不同或未知的 environment_id_run_op_id 视作同一轮次，
+	// 防止未跟踪实例经旧控制面重启后被旧 erun_* 同步响应覆写重启标记与同步版本（D-126）。
+	return cur.EnvironmentIDRunOpID.Valid && snap.EnvironmentIDRunOpID.Valid &&
+		cur.EnvironmentIDRunOpID.String != "" &&
+		cur.EnvironmentIDRunOpID.String == snap.EnvironmentIDRunOpID.String
 }
 
 // directMCPDeliveryTracked 报告实例当前的交付快照是否精确绑定到当前 T3 启动轮次（D-126）。
 // 升级前已运行（NULL）或回滚期间被旧版控制面重新启动的实例均返回 false；environment_id_rollout 重置为 erun_* 不影响已跟踪状态。
 func directMCPDeliveryTracked(inst sqlc.AgentInstance) bool {
-	return runtimeRunOpID(inst) != ""
+	runOp := runtimeRunOpID(inst)
+	return runOp != "" &&
+		inst.DeliveredDirectMcpRunOpID.Valid &&
+		inst.DeliveredDirectMcpRunOpID.String == runOp
 }
 
 // hasStaleDirectMCP 判定运行中实例是否可能残留旧直连 MCP 凭据：

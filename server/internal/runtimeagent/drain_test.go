@@ -17,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
 // drainInit 模拟 og-init 的状态查询、排空状态追踪与排空会话签发。
@@ -343,7 +344,8 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := &directRuntime{}
-	initSrv := &oginit.Server{Runtime: rt, Agent: &drainTestCapAgent{}, Logger: quiet}
+	capAgent := &drainTestCapAgent{}
+	initSrv := &oginit.Server{Runtime: rt, Agent: capAgent, Logger: quiet}
 	sharedInit := directInit{server: initSrv}
 
 	startAgent := func() (*Client, func()) {
@@ -378,9 +380,27 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 		return cl, func() { cancel(); <-done }
 	}
 
-	// 1) Agent #1 启动 T3（op_run_1）并登记排空持有者 h1，使 T3 进入排空状态。
+	// 1) Agent #1 启动 T3（op_run_1），下发带直连密钥头的远程 MCP 与 Codex 模型供应商，并登记排空持有者 h1。
+	initialCaps := Capabilities{
+		Revision: 10,
+		MCP: []MCPPayload{{
+			ID:        "mcp_dir_1",
+			Name:      "linear",
+			Kind:      "remote",
+			URL:       "https://mcp.linear.example/mcp",
+			Transport: "streamable_http",
+			Headers:   []MCPValue{{Name: "Authorization", Value: "Bearer secret-v1", Secret: true}},
+		}},
+	}
 	cl1, stop1 := startAgent()
-	if err := cl1.PutConfig(context.Background(), ConfigRequest{RunOpID: "op_run_1"}); err != nil {
+	if err := cl1.PutConfig(context.Background(), ConfigRequest{
+		RunOpID: "op_run_1",
+		ModelProviders: []adapter.ModelProvider{{
+			Type: "openai", BaseURL: "https://api.openai.example/v1", APIKey: "sk-test",
+			Models: []adapter.Model{{Slug: "gpt-5", Name: "GPT-5"}},
+		}},
+		Capabilities: &initialCaps,
+	}); err != nil {
 		t.Fatalf("agent #1 PutConfig: %v", err)
 	}
 	if res, err := cl1.DrainFor(context.Background(), "cap:op_run_1:h1", "op_run_1"); err != nil || !res.Settled || !t3Draining.Load() {
@@ -412,6 +432,29 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 	}
 	if t3Draining.Load() || t3Deletes.Load() != 1 {
 		t.Fatalf("restarted agent #2 must undrain live T3 once: draining=%v deletes=%d", t3Draining.Load(), t3Deletes.Load())
+	}
+
+	// 2d) Agent #2 必须从 og-init 内存基线恢复能力热同步判定（绝不返回 409 the runtime has not been configured yet）：
+	// 未变更直连凭据时 restart_required=false 且保留 CodexProvider；移除直连凭据时精确报告 restart_required=true（P2 回归）。
+	sameCaps := initialCaps
+	sameCaps.Revision = 11
+	sameRes, err := cl2.PutCapabilities(context.Background(), sameCaps)
+	if err != nil {
+		t.Fatalf("restarted agent #2 PutCapabilities (unchanged) must succeed, got: %v", err)
+	}
+	if sameRes.RestartRequired {
+		t.Fatalf("unchanged capabilities after runtime-agent restart must not require restart: %+v", sameRes)
+	}
+	if capAgent.plan.CodexProvider == nil || capAgent.plan.CodexProvider.Model != "gpt-5" {
+		t.Fatalf("restarted agent #2 must preserve CodexProvider in synced plan, got %+v", capAgent.plan.CodexProvider)
+	}
+	removedCaps := Capabilities{Revision: 12}
+	removedRes, err := cl2.PutCapabilities(context.Background(), removedCaps)
+	if err != nil {
+		t.Fatalf("restarted agent #2 PutCapabilities (removed secret) must succeed, got: %v", err)
+	}
+	if !removedRes.RestartRequired {
+		t.Fatalf("removing direct MCP secret after runtime-agent restart must report restart_required=true: %+v", removedRes)
 	}
 
 	// 3) init.sock 不可达时必须返回可重试 502，绝不能伪造 204 确认释放。

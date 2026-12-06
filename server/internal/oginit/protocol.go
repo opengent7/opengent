@@ -55,6 +55,8 @@ const (
 	OpIssueDrainSession = "issue_drain_session"
 	// OpDrainState 维护跨 runtime-agent 重启保留的 T3 启动轮次与条件排空持有者状态（D-126）。
 	OpDrainState = "drain_state"
+	// OpCapabilityBaseline 返回 og-init 内存中保存的最近一次 T3 启动能力基线（仅含哈希摘要与非敏感字段，供 runtime-agent 单独重启后恢复热同步，D-126）。
+	OpCapabilityBaseline = "capability_baseline"
 
 	// DrainAcquire / DrainRollback / DrainPrepareRelease / DrainCommitRelease 是 OpDrainState 的原子状态机动作。
 	DrainAcquire        = "acquire"
@@ -153,6 +155,8 @@ type Request struct {
 	RunOpID string `json:"run_op_id,omitempty"`
 	// Drain 是 drain_state 请求的参数（D-126）。
 	Drain *DrainCommand `json:"drain,omitempty"`
+	// CapabilityBaseline 是 start_runtime 附带的非敏感能力热同步基线（仅存 og-init 内存，不落盘，D-126）。
+	CapabilityBaseline json.RawMessage `json:"capability_baseline,omitempty"`
 }
 
 // DrainCommand 是 init.sock 上 OpDrainState 的操作参数（D-126）。
@@ -240,6 +244,8 @@ type Response struct {
 	Logs *LogTail `json:"logs,omitempty"`
 	// Drain 是 drain_state 的结果（D-126）。
 	Drain *DrainState `json:"drain,omitempty"`
+	// CapabilityBaseline 是 capability_baseline 返回的非敏感能力热同步基线（D-126）。
+	CapabilityBaseline json.RawMessage `json:"capability_baseline,omitempty"`
 }
 
 // LogTail 是系统日志缓冲中最近的行（旧的在前）；Truncated 表示更早的行没有返回。

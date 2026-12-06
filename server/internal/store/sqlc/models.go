@@ -169,6 +169,7 @@ type AgentInstance struct {
 	DeliveredDirectMcpEnvKeys     []string
 	McpGatewayUnsupportedServers  []string
 	CapabilitySyncRevision        int64
+	RuntimeRunOpID                pgtype.Text
 }
 
 type AgentPlugin struct {

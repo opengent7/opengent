@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -93,6 +92,7 @@ type Agent struct {
 	modelSubstituted bool
 	capEnvKeys       map[string]struct{}
 	provider         *capsync.CodexProvider
+	capBaseline      *capabilityBaseline
 	// applied 与 appliedFiles 是最近一次启动 T3 的配置（已代换、只含安装成功的 ACP Agent）与展开后的文件，运行中更新模型
 	// 列表（PUT /v1/models）时据此重新展开并判断是否只需改 T3 设置。
 	applied      *ConfigRequest
@@ -414,6 +414,12 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
 		return
 	}
+	baseline := buildCapabilityBaseline(ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
+	rawBaseline, err := json.Marshal(baseline)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode capability baseline"})
+		return
+	}
 	if a.drain != nil {
 		unlockDrain, err := a.drain.acquireOp(r.Context())
 		if err != nil {
@@ -422,7 +428,15 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		defer unlockDrain()
 	}
-	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, RunOpID: req.RunOpID, Env: ex.Env, Files: ex.Files, Secrets: secrets, Capabilities: plan})
+	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{
+		Op:                 oginit.OpStartRuntime,
+		RunOpID:            req.RunOpID,
+		Env:                ex.Env,
+		Files:              ex.Files,
+		Secrets:            secrets,
+		Capabilities:       plan,
+		CapabilityBaseline: rawBaseline,
+	})
 	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, AgentPackages: pkgStatuses}
 	if resp != nil {
 		res.Warnings = append(res.Warnings, resp.Warnings...)
@@ -439,6 +453,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
+	a.capBaseline = &baseline
 	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
@@ -466,49 +481,21 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
-	runEnv, provider := a.runEnv, a.provider
-	if runEnv == nil {
+	baseline := a.resolveCapabilityBaseline(r.Context())
+	if baseline == nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the runtime has not been configured yet"})
 		return
 	}
-	need := maps.Clone(a.baseEnv)
-	if need == nil {
-		need = map[string]string{}
-	}
-	if mcpProxied {
-		// 启动时 hasGatewayProxyMCP 会保护 OG_GATEWAY_MCP_AUTH（覆盖同名实例密钥），热同步保持一致优先级。
-		delete(need, MCPGatewayAuthEnv)
-	}
 	res := SyncResult{}
-	plan, newCapKeys := capabilityPlan(subCaps, need, func(format string, args ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...)) })
-	plan.CodexProvider = provider
-	if a.applied != nil {
+	plan, need, newCapKeys := capabilityPlanAgainstBaseline(subCaps, baseline, mcpProxied, func(format string, args ...any) {
+		res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...))
+	})
+	if baseline.ApplyFinalize {
 		// 与启动配置共用同一最终进程环境计算（含 pkgEnv、AgentProxy 与 NO_PROXY 回环追加），
 		// 避免 stdio MCP 提供 NO_PROXY=example.com 等变量在未变更时与启动展开结果不一致而误报重启（D-126）。
-		a.finalizeProcessEnv(need, a.pkgEnv, a.modelSubstituted || mcpProxied)
+		a.finalizeProcessEnv(need, baseline.PkgEnv, baseline.ModelSubstituted || mcpProxied)
 	}
-	for k := range newCapKeys {
-		if cur, ok := runEnv[k]; !ok || cur != need[k] {
-			res.RestartRequired = true
-		}
-	}
-	// 原先注入进程环境的能力密钥（如从直连 MCP 切换为 Gateway 代理后被移除的 OG_MCP_* 或 stdio/插件密钥）
-	// 无法通过热同步从运行中的 T3 进程环境中移除，必须报告 restart_required 由重启彻底清理。
-	for k := range runEnv {
-		_, managed := a.capEnvKeys[k]
-		if _, inBase := a.baseEnv[k]; inBase && !managed {
-			continue
-		}
-		if !managed && !strings.HasPrefix(k, mcpHeaderEnvPrefix) && k != MCPGatewayAuthEnv {
-			continue
-		}
-		if _, stillNeeded := newCapKeys[k]; !stillNeeded {
-			res.RestartRequired = true
-		}
-	}
-	if mcpProxied && (!hasNoProxyEntry(runEnv["NO_PROXY"], "127.0.0.1") || !hasNoProxyEntry(runEnv["NO_PROXY"], "localhost")) {
-		res.RestartRequired = true
-	}
+	res.RestartRequired = baselineNeedsRestart(baseline, need, newCapKeys, mcpProxied)
 	raw, err := json.Marshal(plan)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
@@ -533,6 +520,29 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 	a.cfg.Logger.Info("capabilities synced", "skills", len(plan.Skills), "mcp", len(plan.MCP), "plugins", len(plan.Plugins),
 		"restart_required", res.RestartRequired)
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *Agent) resolveCapabilityBaseline(ctx context.Context) *capabilityBaseline {
+	if a.capBaseline != nil {
+		return a.capBaseline
+	}
+	if a.runEnv != nil {
+		b := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider, a.applied != nil)
+		return &b
+	}
+	if a.cfg.Init == nil {
+		return nil
+	}
+	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpCapabilityBaseline})
+	if err != nil || resp == nil || !resp.OK || len(resp.CapabilityBaseline) == 0 {
+		return nil
+	}
+	var restored capabilityBaseline
+	if err := json.Unmarshal(resp.CapabilityBaseline, &restored); err != nil || restored.Nonce == "" {
+		return nil
+	}
+	a.capBaseline = &restored
+	return a.capBaseline
 }
 
 func (a *Agent) logWarnings(ws []string) {

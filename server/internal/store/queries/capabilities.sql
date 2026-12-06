@@ -241,6 +241,7 @@ SELECT set_config('app.allow_mcp_gateway_downgrade', 'on', true);
 -- 告警集合与同步版本按同一条件（revision > capability_sync_revision）单调前进，低版本绝不覆盖高版本已写入的告警集合（D-126）。
 UPDATE agent_instances
 SET delivered_direct_mcp_run_op_id = sqlc.arg('run_op_id'),
+    runtime_run_op_id = COALESCE(NULLIF(sqlc.arg('run_op_id')::text, ''), runtime_run_op_id),
     delivered_direct_mcp_env_keys = sqlc.arg('delivered_direct_mcp_env_keys')::text[],
     mcp_gateway_unsupported_servers = CASE
         WHEN sqlc.arg('revision')::bigint > capability_sync_revision THEN sqlc.arg('mcp_gateway_unsupported_servers')::text[]

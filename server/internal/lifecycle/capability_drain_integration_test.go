@@ -4,13 +4,21 @@ package lifecycle
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -136,5 +144,107 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 	<-done3
 	if persisted3 || !known3 || elapsed3 < 250*time.Millisecond {
 		t.Fatalf("wait-for-rollback: persisted=%v known=%v elapsed=%v, want false/true and waited for lock", persisted3, known3, elapsed3)
+	}
+
+	// 4) 未跟踪实例经旧控制面重启（新 op_*）后，旧 erun_* 快照的同步结果必须被丢弃：
+	// 绝不得清空 capability_restart_required_at 或推进 capability_sync_revision（P2 回归）。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET environment_id_run_op_id = 'op_old_cp_reboot_99',
+			    delivered_direct_mcp_run_op_id = NULL,
+			    capability_restart_required_at = now(),
+			    capability_sync_revision = 5
+			WHERE tenant_id = $1 AND id = $2
+		`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	staleErunSnap := sqlc.AgentInstance{
+		ID:                   instID,
+		TenantID:             tntID,
+		ProjectID:            prjID,
+		OwnerID:              usrID,
+		State:                "running",
+		EnvironmentIDRunOpID: pgtype.Text{String: "erun_01j9z3k6x8q2w5e7r9t1y3u5i7", Valid: true},
+	}
+	restarted, applied, err := c.applyCapabilitySyncResult(ctx, staleErunSnap, 100, []string{}, []string{}, ConfigOptions{MCPGateway: true}, false)
+	if err != nil || restarted || applied {
+		t.Fatalf("stale untracked erun_* sync must be ignored: restarted=%v applied=%v err=%v", restarted, applied, err)
+	}
+	var curInst sqlc.AgentInstance
+	if err := db.WithScope(ctx, store.Scope{TenantID: tntID}, func(q *sqlc.Queries) error {
+		var qerr error
+		curInst, qerr = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tntID, ID: instID})
+		return qerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !curInst.CapabilityRestartRequiredAt.Valid || curInst.CapabilitySyncRevision != 5 || curInst.RuntimeRunOpID.String != "op_old_cp_reboot_99" {
+		t.Fatalf("stale erun_* sync mutated post-restart row: marker=%v rev=%d runtime_run_op_id=%q",
+			curInst.CapabilityRestartRequiredAt.Valid, curInst.CapabilitySyncRevision, curInst.RuntimeRunOpID.String)
+	}
+
+	// 5) 条件排空收到 RuntimeRunning=false, Settled=true（T3 未运行、未关闭排空门闸）时必须拒绝判定为已排空，
+	// 立即清理预写记录并推迟自动重启，绝不让随后被 og-init 拉起的新 T3 在无门闸状态下接收回合（P2 回归）。
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverCert, err := ca.IssuePlatformClient("runtime", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientCert, err := ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/activity", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(runtimeagent.Activity{ActiveRuns: 0})
+	})
+	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: true, RuntimeRunning: false})
+	})
+	mux.HandleFunc("DELETE /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	tlsLis, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{serverCert},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(tlsLis) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	ctrlWithRT := NewController(Options{
+		Logger:       logger,
+		Store:        db,
+		PlatformCert: clientCert,
+		Nodes: &reliabilityNodeControl{
+			dial: func(ctx context.Context) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "tcp", tlsLis.Addr().String())
+			},
+		},
+	})
+	curInst.NodeID = pgtype.Text{String: ids.New(ids.Node), Valid: true}
+	notRunningHolder := "cap:op_old_cp_reboot_99:not_running"
+	inUse, drained, relErr := ctrlWithRT.conditionalDrainForCapabilityRestart(ctx, curInst, notRunningHolder)
+	if !inUse || drained || relErr != nil {
+		t.Fatalf("drain with RuntimeRunning=false must defer restart: inUse=%v drained=%v err=%v", inUse, drained, relErr)
+	}
+	var leftover int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, notRunningHolder).Scan(&leftover)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if leftover != 0 {
+		t.Fatalf("not-running conditional drain must clean up pre-written holder, leftover=%d", leftover)
 	}
 }

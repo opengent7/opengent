@@ -80,6 +80,28 @@ type Server struct {
 	appliedPlan string
 	// drain 在 og-init 进程生命周期内保存当前 T3 的启动轮次与排空持有者集合，跨 runtime-agent 重启存活（D-126）。
 	drain DrainTracker
+	// baselineMu 保护仅存进程内存的 capabilityBaseline，供 runtime-agent 单独重启后恢复热同步与重启判定（D-126）。
+	baselineMu         sync.Mutex
+	capabilityBaseline json.RawMessage
+}
+
+func (s *Server) setCapabilityBaseline(raw json.RawMessage) {
+	s.baselineMu.Lock()
+	if len(raw) == 0 {
+		s.capabilityBaseline = nil
+	} else {
+		s.capabilityBaseline = append(json.RawMessage(nil), raw...)
+	}
+	s.baselineMu.Unlock()
+}
+
+func (s *Server) getCapabilityBaseline() json.RawMessage {
+	s.baselineMu.Lock()
+	defer s.baselineMu.Unlock()
+	if len(s.capabilityBaseline) == 0 {
+		return nil
+	}
+	return append(json.RawMessage(nil), s.capabilityBaseline...)
 }
 
 // Serve 接受连接直到监听关闭。
@@ -195,12 +217,18 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	case OpStopRuntime:
 		s.Runtime.Stop()
 		s.drain.ResetForRun("")
+		s.setCapabilityBaseline(nil)
 		return Response{OK: true}
 	case OpDrainState:
 		if req.Drain == nil {
 			return fail(errors.New("drain command is required"))
 		}
 		return s.drain.Handle(*req.Drain, s.Runtime.Status().RuntimeRunning)
+	case OpCapabilityBaseline:
+		if !s.Runtime.Status().RuntimeRunning {
+			return Response{OK: true}
+		}
+		return Response{OK: true, CapabilityBaseline: s.getCapabilityBaseline()}
 	case OpStartRuntime:
 		if err := ValidateEnv(req.Env); err != nil {
 			return fail(err)
@@ -234,6 +262,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return response
 		}
 		s.drain.ResetForRun("")
+		s.setCapabilityBaseline(nil)
 		if err := s.Runtime.Start(req.Env, prelaunchFiles(req.Files)); err != nil {
 			s.appliedPlan = ""
 			response := fail(err)
@@ -241,6 +270,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return response
 		}
 		s.drain.ResetForRun(req.RunOpID)
+		s.setCapabilityBaseline(req.CapabilityBaseline)
 		// T3 刚（重新）启动，已经加载了这份计划；部分失败的计划在重试成功后仍需通知。
 		s.appliedPlan = ""
 		if applyErr == nil {
