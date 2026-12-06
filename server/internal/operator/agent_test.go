@@ -1735,3 +1735,170 @@ func TestOperatorWithdrawalTakeoverUsesFenceSeqUnderClockSkew(t *testing.T) {
 		t.Fatalf("tryWithdrawInstance failed to clear older fenceSeq=12 after newer CR 13@%s.1 took over: remaining=%q", op2Skewed, rem)
 	}
 }
+
+type failingResultStore struct {
+	mu      sync.Mutex
+	failErr error
+	inner   ResultStore
+}
+
+func (s *failingResultStore) Load(ctx context.Context) (map[string]StoredOperatorResult, error) {
+	if s.inner == nil {
+		return map[string]StoredOperatorResult{}, nil
+	}
+	return s.inner.Load(ctx)
+}
+
+func (s *failingResultStore) Save(ctx context.Context, pending map[string]StoredOperatorResult) error {
+	s.mu.Lock()
+	err := s.failErr
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if s.inner == nil {
+		return nil
+	}
+	return s.inner.Save(ctx, pending)
+}
+
+// TestOperatorReplayEvictionOrderingAndDurableConfigMapStore 覆盖第二轮线程 2 的 3 项 Operator 发现：
+//  1. T2-P1-1：达到 4096 槽位上限时按 MRU 淘汰已送达条目，绝不淘汰未送达的 pendingResults；
+//  2. T2-P1-2：被抢占的旧 Ensure 在 Stop 记录 pendingResults 之后返回错误时，绝不覆盖更新的 Stop 回执；
+//  3. T2-P1-3：ConfigMapResultStore 在发送前持久化非 CR 支撑的 ErrNotFound / STALE_STOP 回执，
+//     Operator Pod 重启 / 选主切换后新 Agent 加载 ConfigMap 自动重放；ConfigMap 写入失败时 fail-closed 降级为 STATE_PERSIST_ERROR。
+func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
+	ctx := context.Background()
+
+	// 1) T2-P1-1: 填满 4096 个已送达实例，将 ins_0001 标记为未送达 pendingResults，再写入第 4097 个实例：
+	//    ins_0001 必须保留在 pendingResults 中不被淘汰。
+	fEv := newFake()
+	aEv := New(fEv, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	opInit := ids.New(ids.Operation)
+	for i := 0; i < maxTrackedOperatorResults; i++ {
+		id := fmt.Sprintf("ins_%04d", i)
+		_, _, _ = aEv.recordResultForReplay(ctx, id, 1, &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}, false, false)
+		aEv.markResultDelivered(id, opInit+".1")
+	}
+	opPend := ids.New(ids.Operation)
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_0000", 2, &tunnelv1.OperationResult{OperationId: opPend + ".1", Ok: true}, false, false)
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_4096", 3, &tunnelv1.OperationResult{OperationId: opPend + ".1", Ok: true}, false, false)
+	replays := aEv.snapshotReplay(false)
+	found0 := false
+	for _, it := range replays {
+		if it.instanceID == "ins_0000" && it.res.GetOperationId() == opPend+".1" {
+			found0 = true
+		}
+	}
+	if !found0 {
+		t.Fatalf("eviction dropped undelivered pendingResults for ins_0000; replays=%d", len(replays))
+	}
+
+	// 2) T2-P1-2: 被抢占的旧 Ensure(op1.1) 在 Stop(op2.1) 已登记 pendingResults 后结束，绝不覆写 op2.1。
+	op1 := ids.New(ids.Operation) + ".1"
+	op2 := ids.New(ids.Operation) + ".1"
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 10, &tunnelv1.OperationResult{OperationId: op2, Ok: true}, false, false)
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 9, &tunnelv1.OperationResult{OperationId: op1, Ok: false, ErrorCode: "PROVIDER_ERROR"}, false, true)
+	// 即使同毫秒无 fenceSeq（fence=0），被抢占的 Ensure 仍不得覆写 Stop 的 pendingResults / lastResults。
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 0, &tunnelv1.OperationResult{OperationId: op1, Ok: false, ErrorCode: "PROVIDER_ERROR"}, false, true)
+	aEv.mu.Lock()
+	gotPend := aEv.pendingResults["ins_preempt_order"]
+	gotLast := aEv.lastResults["ins_preempt_order"]
+	aEv.mu.Unlock()
+	if gotPend == nil || gotPend.res.GetOperationId() != op2 || gotLast == nil || gotLast.res.GetOperationId() != op2 {
+		t.Fatalf("preempted Ensure overwrote Stop result: pending=%+v last=%+v, want %s", gotPend, gotLast, op2)
+	}
+
+	// 3) T2-P1-3: ConfigMapResultStore 跨 Operator 重启持久化 ErrNotFound / STALE_STOP；写入失败时降级 STATE_PERSIST_ERROR。
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+	cmStore := NewConfigMapResultStore(k8sClient, k8sClient, "opengent-system", DefaultResultStoreConfigMap)
+
+	fPod1 := newFake()
+	aPod1 := New(fPod1, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aPod1.SetResultStore(ctx, cmStore); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟隧道断开时执行受保护 Stop（CR 不存在 -> Ok=true）与受保护 Stop（CR 在更新运行代次 -> STALE_STOP）。
+	sDown := &failingOnceSender{fail: true}
+	aPod1.SetSender(sDown)
+	opNewRun := ids.New(ids.Operation)
+	fPod1.mu.Lock()
+	fPod1.items["ins_cm_stale"] = &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{Name: "ins_cm_stale"},
+		Spec:       v1alpha1.AgentInstanceSpec{InstanceID: "ins_cm_stale", Running: true, AttemptID: opNewRun + ".1"},
+		Status:     v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opNewRun + ".1"},
+	}
+	fPod1.mu.Unlock()
+	opCMMiss := ids.New(ids.Operation) + ".1"
+	opCMStale := ids.New(ids.Operation) + ".1"
+	aPod1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opCMMiss, InstanceId: "ins_cm_missing", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true, FenceSeq: 11,
+	}}})
+	aPod1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opCMStale, InstanceId: "ins_cm_stale", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true, FenceSeq: 12,
+	}}})
+	aPod1.Wait()
+
+	// 模拟 Operator Pod 崩溃重启 / 选主切换到全新实例 aPod2：共享同一个 Kubernetes ConfigMap。
+	aPod2 := New(fPod1, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aPod2.SetResultStore(ctx, cmStore); err != nil {
+		t.Fatal(err)
+	}
+	sUp := &failingOnceSender{fail: false}
+	aPod2.SetSender(sUp)
+	_ = aPod2.Reconcile(ctx)
+	var gotCMMiss, gotCMStale *tunnelv1.OperationResult
+	sUp.mu.Lock()
+	for _, m := range sUp.sent {
+		if r := m.GetResult(); r != nil {
+			if r.GetOperationId() == opCMMiss {
+				gotCMMiss = r
+			} else if r.GetOperationId() == opCMStale {
+				gotCMStale = r
+			}
+		}
+	}
+	sUp.mu.Unlock()
+	if gotCMMiss == nil || !gotCMMiss.GetOk() {
+		t.Fatalf("new leader Operator failed to replay persisted ErrNotFound Stop from ConfigMap: %+v", gotCMMiss)
+	}
+	if gotCMStale == nil || gotCMStale.GetOk() || gotCMStale.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("new leader Operator failed to replay persisted STALE_STOP from ConfigMap: %+v", gotCMStale)
+	}
+	// 送达后 ConfigMap 必须已清空。
+	remaining, err := cmStore.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 0 {
+		t.Fatalf("ConfigMapResultStore should be empty after delivery, got %+v", remaining)
+	}
+
+	// ConfigMap Save 失败时，受保护的非 CR 支撑 Stop 必须 fail-closed 降级回报 STATE_PERSIST_ERROR。
+	aFailStore := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aFailStore.SetResultStore(ctx, &failingResultStore{failErr: errors.New("apiserver unavailable")}); err != nil {
+		t.Fatal(err)
+	}
+	sRec := &failingOnceSender{fail: false}
+	aFailStore.SetSender(sRec)
+	opFail := ids.New(ids.Operation) + ".1"
+	aFailStore.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opFail, InstanceId: "ins_cm_save_fail", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true, FenceSeq: 15,
+	}}})
+	aFailStore.Wait()
+	sRec.mu.Lock()
+	var gotFail *tunnelv1.OperationResult
+	for _, m := range sRec.sent {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opFail {
+			gotFail = r
+		}
+	}
+	sRec.mu.Unlock()
+	if gotFail == nil || gotFail.GetOk() || gotFail.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("protected non-CR Stop with ResultStore.Save failure = %+v, want STATE_PERSIST_ERROR", gotFail)
+	}
+}

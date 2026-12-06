@@ -90,6 +90,23 @@ func IsLoopbackHost(host string) bool {
 	return false
 }
 
+// IsPrivateHost 报告 URL 的主机名是否是回环或私有/内网目标（localhost、*.localhost、回环或私有 IP 字面量、
+// inet_aton 数字写法以及 IDNA / 全角 Unicode 规范化为回环或私有的写法），保证保存期与传输期判定一致（D-126）。
+func IsPrivateHost(host string) bool {
+	for _, h := range hostCandidates(host) {
+		if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+			return true
+		}
+		if a, err := netip.ParseAddr(h); err == nil && (IsLoopbackAddr(a) || IsPrivate(a)) {
+			return true
+		}
+		if a, ok := parseLegacyIPv4(h); ok && (IsLoopbackAddr(a) || IsPrivate(a)) {
+			return true
+		}
+	}
+	return false
+}
+
 // ForbiddenAddr 报告地址是否永远不能作为出站目标：云元数据地址、链路本地单播与组播（169.254.0.0/16、fe80::/10）、组播、
 // 未指定与 0.0.0.0/8，以及以 IPv4 映射 / 兼容、NAT64、6to4 形式内嵌这些 IPv4 地址的 IPv6 地址。无效地址视为禁止。
 func ForbiddenAddr(a netip.Addr) bool {

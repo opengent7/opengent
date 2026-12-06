@@ -593,12 +593,13 @@ func (t *opTracker) persistLocked() error {
 	return nil
 }
 
-// persistTransactionalLocked 采用两阶段回滚日志（.tx）持久化变更前 WAL（begin，D-126）：
+// persistTransactionalLocked 采用两阶段回滚日志（.tx）持久化变更前 WAL（begin / pre-dispatch 拒收，D-126）：
 //  1. 阶段 1：先将 committed=false 与先前 WAL 备份写入 <statePath>.tx 并同步父目录；此阶段失败未改写主 WAL；
 //  2. 阶段 2：写入临时文件 fsync → Rename 覆盖主 WAL → 同步父目录；若同步失败则按“先恢复主 WAL → syncDir → 删除 .tx → syncDir”顺序恢复：
 //     - 恢复与目录同步均成功：先前 WAL 已持久恢复，可安全回滚内存；
 //     - 恢复写或目录同步失败：保留磁盘上 committed=false 的 .tx，锁存 t.corrupted 并返回包装 errUncertainPersist 的错误；
-//  3. 阶段 3：原地覆写已存在的 .tx 为 {"committed":true} 并 f.Sync()（无需删除目录项或第 3 次 syncDir），彻底消除删 .tx 后 syncDir 失败的复活窗口。
+//  3. 阶段 3：以临时文件 fsync + 原子 Rename 将 .tx 切换为 {"committed":true} 并同步父目录（绝不原地 O_TRUNC 截断，避免崩溃锁死节点）；
+//     若 Rename 后的目录同步失败，先将 .tx 还原为 committed=false（写回失败时零块截断以作废 committed=true 页缓存），再恢复先前 WAL。
 func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) {
 	if t.statePath == "" {
 		return false, nil
@@ -660,8 +661,8 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 		t.corruptErr = fmt.Errorf("%w: sync dir: %v; restore previous WAL: %v", errUncertainPersist, syncErr, restoreErr)
 		return restoredPath, t.corruptErr
 	}
-	if cerr := commitTxInPlace(txPath); cerr != nil {
-		// 原地提交 .tx 失败时，磁盘上的 .tx 要么仍为 committed=false 要么为截断/非法 JSON（重启时必回滚或锁存 corrupted）。
+	if cerr := writeAndRenameWALTemp(txPath+".commit.tmp", txPath, []byte(`{"committed":true}`)); cerr != nil {
+		// 尚未覆盖 .tx，磁盘上仍是完整的 committed=false 备份，直接按回滚路径恢复先前 WAL。
 		restoredPath, durablyRestored, restoreErr := t.restoreFromTxLocked(dir, txPath, prevRaw, hadPrev)
 		if durablyRestored {
 			return true, fmt.Errorf("commit node op tx (previous WAL durably restored): %w", cerr)
@@ -670,23 +671,23 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 		t.corruptErr = fmt.Errorf("%w: commit tx: %v; restore previous WAL: %v", errUncertainPersist, cerr, restoreErr)
 		return restoredPath, t.corruptErr
 	}
+	if cserr := t.syncDir(dir); cserr != nil {
+		// Rename 已将 {"committed":true} 写入页缓存：先还原 .tx 为 committed=false（失败时零块截断以作废 committed=true），
+		// 再恢复先前 WAL，防止同机重启误读页缓存中的 {"committed":true} 复活未提交 WAL（D-126）。
+		if rerr := writeAndRenameWALTemp(txPath+".revert.tmp", txPath, txBytes); rerr == nil {
+			_ = t.syncDir(dir)
+		} else {
+			_ = os.Truncate(txPath, 0)
+		}
+		restoredPath, durablyRestored, restoreErr := t.restoreFromTxLocked(dir, txPath, prevRaw, hadPrev)
+		if durablyRestored {
+			return true, fmt.Errorf("sync committed node op tx (previous WAL durably restored): %w", cserr)
+		}
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("%w: sync committed tx: %v; restore previous WAL: %v", errUncertainPersist, cserr, restoreErr)
+		return restoredPath, t.corruptErr
+	}
 	return false, nil
-}
-
-func commitTxInPlace(txPath string) error {
-	f, err := os.OpenFile(txPath, os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // 节点状态目录由服务端配置限定
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write([]byte(`{"committed":true}`)); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
 }
 
 func (t *opTracker) restoreFromTxLocked(dir, txPath string, prevRaw []byte, hadPrev bool) (pathRestored, durablyRestored bool, err error) {
@@ -1213,28 +1214,47 @@ func (t *opTracker) clearInFlightStop(instanceID, opID string) {
 	}
 }
 
-func canReplacePendingResultLocked(rec *instanceOpRecord, opID string) bool {
+func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult, opID string, fenceSeq uint64, sr storedResult, isUndelivered bool) bool {
 	if rec.PendingStopOpID != "" {
 		return false
 	}
-	if rec.PendingResult == nil || rec.PendingResult.OperationID == "" || rec.PendingResult.OperationID == opID {
+	if existing == nil || existing.OperationID == "" || existing.OperationID == opID {
 		return true
 	}
-	curBase, curAtt, curOK := parseOpAttempt(opID)
-	pendBase, pendAtt, pendOK := parseOpAttempt(rec.PendingResult.OperationID)
-	if curOK && pendOK && curBase == pendBase {
-		return curAtt >= pendAtt
+	if fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq < rec.MaxFenceSeq {
+		return false
 	}
-	if _, pred := predatesReferenceOp(opBaseOf(opID), opBaseOf(rec.PendingResult.OperationID)); pred {
+	curBase, curAtt, curOK := parseOpAttempt(opID)
+	exBase, exAtt, exOK := parseOpAttempt(existing.OperationID)
+	if curOK && exOK && curBase == exBase {
+		return curAtt >= exAtt
+	}
+	// 明确属于过旧代次/已淘汰运行的 STALE_STOP 绝不能覆盖未送达的不同操作结果；
+	// 当原结果已送达（PendingResult 为空）时，仅允许严格更新的新操作（更高 fenceSeq，或无 fenceSeq 时 ULID 时间戳严格更晚）登记重放（D-126）。
+	if sr.ErrorCode == provider.CodeStaleStop {
+		if isUndelivered {
+			return false
+		}
+		if rec.MaxFenceSeq > 0 {
+			return fenceSeq > rec.MaxFenceSeq
+		}
+		if curU, ok1 := parseOpULID(opBaseOf(opID)); ok1 {
+			if exU, ok2 := parseOpULID(opBaseOf(existing.OperationID)); ok2 {
+				return curU.Time() > exU.Time()
+			}
+		}
+		return false
+	}
+	if _, pred := predatesReferenceOp(opBaseOf(opID), opBaseOf(existing.OperationID)); pred {
 		return false
 	}
 	return true
 }
 
 // recordPreDispatchStopRejection 在 Stop 派发前被明确拒收（如预检 Status 失败、缺少容器绑定、过旧围栏或 begin 前置落盘失败）时，
-// 将拒收结果持久化至 CompletedStops[opID]（并在无待确认停机且不晚于现有 PendingResult 时登记 PendingResult 供断线重连补发，绝不改写 PendingStopOpID / LastStoppedOpID / MaxFenceSeq），
-// 仅在磁盘持久化成功后才保留内存变更；失败时完整回滚并返回错误由调用方降级回报 STATE_PERSIST_ERROR（D-126）。
-func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, res *tunnelv1.OperationResult) error {
+// 经两阶段事务 WAL 将拒收结果持久化至 CompletedStops[opID]（并在无待确认停机且不覆写更新/未送达不同操作结果时登记 PendingResult 供断线重连补发），
+// 绝不改写 PendingStopOpID / LastStoppedOpID / MaxFenceSeq；落盘失败时按 pathRestored 决定回滚内存或锁存损坏，由调用方降级回报 STATE_PERSIST_ERROR（D-126）。
+func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenceSeq uint64, res *tunnelv1.OperationResult) error {
 	if instanceID == "" || opID == "" || res == nil {
 		return nil
 	}
@@ -1262,38 +1282,47 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, res 
 		rec.Deleted = true
 	}
 	putCompletedStopLocked(rec, opID, sr)
-	if canReplacePendingResultLocked(rec, opID) {
-		lastCopy := sr
+	canSetPending := canReplaceStoredResultLocked(rec, rec.PendingResult, opID, fenceSeq, sr, true)
+	if canSetPending && rec.PendingResult == nil {
+		canSetPending = canReplaceStoredResultLocked(rec, rec.LastResult, opID, fenceSeq, sr, false)
+	}
+	if canSetPending {
 		pendCopy := sr
-		rec.LastResult = &lastCopy
 		rec.PendingResult = &pendCopy
 	}
-	if err := t.persistLocked(); err != nil {
-		if mut.created {
-			delete(t.instances, instanceID)
-		} else {
-			t.instances[instanceID] = prevRec
-		}
-		if mut.hadInstTomb {
-			t.deletedTombstones[instanceID] = mut.prevInstTomb
-		}
-		if mut.evictedID != "" {
-			if mut.evictedRec != nil {
-				t.instances[mut.evictedID] = mut.evictedRec
+	if canReplaceStoredResultLocked(rec, rec.LastResult, opID, fenceSeq, sr, false) &&
+		(rec.PendingResult == nil || rec.PendingResult.OperationID == opID) {
+		lastCopy := sr
+		rec.LastResult = &lastCopy
+	}
+	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
+		if pathRestored {
+			if mut.created {
+				delete(t.instances, instanceID)
+			} else {
+				t.instances[instanceID] = prevRec
 			}
-			if mut.insertedEvictTomb {
-				if mut.hadEvictedTomb {
-					t.deletedTombstones[mut.evictedID] = mut.prevEvictedTomb
-				} else {
-					delete(t.deletedTombstones, mut.evictedID)
+			if mut.hadInstTomb {
+				t.deletedTombstones[instanceID] = mut.prevInstTomb
+			}
+			if mut.evictedID != "" {
+				if mut.evictedRec != nil {
+					t.instances[mut.evictedID] = mut.evictedRec
+				}
+				if mut.insertedEvictTomb {
+					if mut.hadEvictedTomb {
+						t.deletedTombstones[mut.evictedID] = mut.prevEvictedTomb
+					} else {
+						delete(t.deletedTombstones, mut.evictedID)
+					}
+				}
+				if mut.poppedTombID != "" {
+					t.deletedTombstones[mut.poppedTombID] = mut.poppedTomb
 				}
 			}
-			if mut.poppedTombID != "" {
-				t.deletedTombstones[mut.poppedTombID] = mut.poppedTomb
-			}
+			t.order = prevOrder
+			t.tombstoneOrder = prevTombOrder
 		}
-		t.order = prevOrder
-		t.tombstoneOrder = prevTombOrder
 		return err
 	}
 	return nil
@@ -1306,6 +1335,9 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string, fenceSeq
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.corrupted {
+		return nil, false, ""
+	}
 	rec := t.instances[instanceID]
 	stopBase := opBaseOf(opID)
 	if rec == nil {
@@ -1368,6 +1400,9 @@ func (t *opTracker) hasRuntimeToken(instanceID string) bool {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.corrupted {
+		return false
+	}
 	rec := t.instances[instanceID]
 	return rec != nil && rec.LastContainerToken != "" && rec.LastContainerTokenOp != "" && rec.LastContainerTokenOp == rec.LastEnsureOpBase
 }
@@ -1380,6 +1415,9 @@ func (t *opTracker) runtimeTokenFor(instanceID, expectedRunOpID string) string {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.corrupted {
+		return ""
+	}
 	rec := t.instances[instanceID]
 	if rec == nil || rec.LastContainerToken == "" || rec.LastContainerTokenOp == "" || rec.LastContainerTokenOp != rec.LastEnsureOpBase {
 		return ""
@@ -1476,6 +1514,9 @@ func (t *opTracker) checkEnsure(instanceID, opID string, fenceSeq uint64) (stale
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.corrupted {
+		return false, ""
+	}
 	rec := t.instances[instanceID]
 	ensureBase := opBaseOf(opID)
 	if rec == nil {
@@ -1510,6 +1551,9 @@ func (t *opTracker) checkDelete(instanceID, opID string, fenceSeq uint64) (stale
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.corrupted {
+		return false, ""
+	}
 	rec := t.instances[instanceID]
 	delBase := opBaseOf(opID)
 	if rec == nil {
@@ -1730,7 +1774,7 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 			t.order = prevOrder
 			t.tombstoneOrder = prevTombOrder
 			t.corrupted = true
-			t.corruptErr = fmt.Errorf("persist definitive stop rejection %s failed: %w", opID, err)
+			t.corruptErr = fmt.Errorf("%w: persist definitive stop rejection %s failed: %v", errUncertainPersist, opID, err)
 		}
 		return err
 	}

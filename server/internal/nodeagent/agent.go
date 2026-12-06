@@ -378,7 +378,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 			if requireDurableStopAck && expectedRunOpID == "" {
 				a.logger.Warn("rejecting protected stop without expected_run_op_id on node", "operation_id", opID, "instance_id", instanceID)
-				a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStopNotDispatched, "protected stop requires expected_run_op_id", true)
+				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched, "protected stop requires expected_run_op_id", true)
 				return
 			}
 			_, supportsContainerStop := a.prov.(containerStopper)
@@ -391,7 +391,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					if requireDurableStopAck {
 						a.logger.Warn("pre-stop container status inspect failed for protected stop; failing closed without stopping",
 							"operation_id", opID, "instance_id", instanceID, "error", serr)
-						a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStopNotDispatched,
+						a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched,
 							fmt.Sprintf("inspect container identity before protected stop: %v", serr), true)
 						return
 					}
@@ -404,14 +404,14 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 						// 无法区分实机容器是原代次还是同名替换容器，受保护 Stop 必须 fail-closed 拒收（D-126）。
 						a.logger.Warn("protected stop cannot verify container identity: WAL has no recorded container ID for current ensure",
 							"operation_id", opID, "instance_id", instanceID, "expected_run_op_id", expectedRunOpID)
-						a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStopNotDispatched,
+						a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched,
 							"container identity for current ensure is not recorded in node WAL", true)
 						return
 					}
 				} else if requireDurableStopAck && st.State != docker.StateMissing && (a.ops.hasRuntimeToken(instanceID) || supportsContainerStop) {
 					a.logger.Warn("pre-stop container identity token unavailable for protected stop; failing closed without stopping",
 						"operation_id", opID, "instance_id", instanceID)
-					a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStopNotDispatched,
+					a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched,
 						"container identity token unavailable before protected stop", true)
 					return
 				}
@@ -422,7 +422,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return
 			} else if stale {
 				a.logger.Warn("rejecting stale stop operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
-				a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStaleStop, reason, false)
+				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck)
 				return
 			}
 			verifiedContainerID = a.ops.runtimeTokenFor(instanceID, expectedRunOpID)
@@ -434,14 +434,14 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					// 最终派发点强制要求 expected_run_op_id 与不可变容器 ID 的精确绑定；缺失时绝不回退按容器名停机（D-126）。
 					a.logger.Warn("protected stop has no verified container ID binding for expected run at dispatch; failing closed without name-based stop",
 						"operation_id", opID, "instance_id", instanceID, "expected_run_op_id", expectedRunOpID)
-					a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStopNotDispatched,
+					a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched,
 						"protected stop requires verified container ID binding for expected_run_op_id", true)
 					return
 				}
 			} else if requireDurableStopAck && preflightHasToken && verifiedContainerID == "" {
 				a.logger.Warn("protected stop has no verified runtime token binding for expected run at dispatch; failing closed without stopping",
 					"operation_id", opID, "instance_id", instanceID, "expected_run_op_id", expectedRunOpID)
-				a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStopNotDispatched,
+				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched,
 					"protected stop requires verified runtime token binding for expected_run_op_id", true)
 				return
 			}
@@ -451,7 +451,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				a.logger.Error("persist node op state before execution failed; refusing to mutate instance",
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", berr)
 				if kind == "stop" && !errors.Is(berr, errUncertainPersist) {
-					a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStopNotDispatched, berr.Error(), requireDurableStopAck)
+					a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched, berr.Error(), requireDurableStopAck)
 					return
 				}
 				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
@@ -516,10 +516,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 // reportPreDispatchStopRejection 持久化并回报派发前明确拒收的 Stop（D-126）：
 // 当 requireDurableCache 为真（受保护 Stop 的预检或 begin 拒收）且本次落盘失败（含 WAL 损坏或临时写盘失败）时，
 // 一律降级回报 STATE_PERSIST_ERROR 而非 STOP_NOT_DISPATCHED，防止控制面在无持久去重记录时误清 unacked_stop_attempt。
-func (a *Agent) reportPreDispatchStopRejection(ctx context.Context, instanceID, opID, code, msg string, requireDurableCache bool) {
+func (a *Agent) reportPreDispatchStopRejection(ctx context.Context, instanceID, opID string, fenceSeq uint64, code, msg string, requireDurableCache bool) {
 	res := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: code, Message: msg}
 	if a.ops != nil {
-		if perr := a.ops.recordPreDispatchStopRejection(instanceID, opID, res); perr != nil {
+		if perr := a.ops.recordPreDispatchStopRejection(instanceID, opID, fenceSeq, res); perr != nil {
 			a.logger.Warn("persist pre-dispatch stop rejection failed",
 				"operation_id", opID, "instance_id", instanceID, "code", code, "error", perr)
 			if requireDurableCache {

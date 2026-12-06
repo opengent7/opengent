@@ -72,6 +72,7 @@ type inFlightEnsure struct {
 	attemptID string
 	fenceSeq  uint64
 	cancel    context.CancelFunc
+	preempted bool
 }
 
 type pendingWithdrawal struct {
@@ -80,6 +81,12 @@ type pendingWithdrawal struct {
 }
 
 const maxTrackedOperatorResults = 4096
+
+type trackedOperatorResult struct {
+	res       *tunnelv1.OperationResult
+	fenceSeq  uint64
+	persisted bool
+}
 
 type operatorReplayItem struct {
 	instanceID string
@@ -93,6 +100,10 @@ type Agent struct {
 	logger    *slog.Logger
 	opTimeout time.Duration
 
+	// storeMu 串行化 ResultStore（ConfigMap）写入；锁序严格为 reconcileMu -> storeMu -> mu。
+	storeMu     sync.Mutex
+	resultStore ResultStore
+
 	mu     sync.Mutex
 	sender Sender
 	locks  map[string]*sync.Mutex
@@ -102,9 +113,10 @@ type Agent struct {
 	// pendingWithdrawals 记录内联撤回尚未确认完成的超时启动尝试（instanceID -> attemptID + fenceSeq）：
 	// 在向控制面返回终态错误之前持久保留待撤回意图，即使其后容量恢复导致阶段变化，仍由对账与心跳收敛停止。
 	pendingWithdrawals map[string]pendingWithdrawal
-	// pendingResults 与 lastResults 维护有界的操作结果重放缓存，避免隧道断线丢包导致控制面永久卡在 await_stop（例如 ErrNotFound / STALE_STOP，D-126）。
-	pendingResults map[string]*tunnelv1.OperationResult
-	lastResults    map[string]*tunnelv1.OperationResult
+	// pendingResults 与 lastResults 维护有界的操作结果重放缓存，并可经 ResultStore 持久化到集群 ConfigMap，
+	// 避免隧道断线丢包、Pod 重启或选主切换导致控制面永久卡在 await_stop（例如 ErrNotFound / STALE_STOP，D-126）。
+	pendingResults map[string]*trackedOperatorResult
+	lastResults    map[string]*trackedOperatorResult
 	resultOrder    []string
 	wg             sync.WaitGroup
 	// reconcileMu 与 Node Agent 相同：保证全量对账快照不会排在更新的操作结果之后（见 nodeagent.Agent）。
@@ -131,9 +143,42 @@ func New(inst Instances, info func(ctx context.Context) *tunnelv1.NodeInfo, logg
 		inst: inst, info: info, logger: logger, opTimeout: operationTimeout,
 		locks: map[string]*sync.Mutex{}, ensuring: map[string][]*inFlightEnsure{},
 		pendingWithdrawals: map[string]pendingWithdrawal{},
-		pendingResults:     map[string]*tunnelv1.OperationResult{},
-		lastResults:        map[string]*tunnelv1.OperationResult{},
+		pendingResults:     map[string]*trackedOperatorResult{},
+		lastResults:        map[string]*trackedOperatorResult{},
 	}
+}
+
+// SetResultStore 配置并立即加载持久化的未送达 OperationResult（须在连接隧道前调用，D-126）。
+func (a *Agent) SetResultStore(ctx context.Context, store ResultStore) error {
+	a.storeMu.Lock()
+	defer a.storeMu.Unlock()
+	a.resultStore = store
+	if store == nil {
+		return nil
+	}
+	loaded, err := store.Load(ctx)
+	if err != nil {
+		return err
+	}
+	if len(loaded) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(loaded))
+	for id := range loaded {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, id := range ids {
+		st := loaded[id]
+		if id == "" || st.OperationID == "" {
+			continue
+		}
+		entry := &trackedOperatorResult{res: st.toProto(), fenceSeq: st.FenceSeq, persisted: true}
+		a.putResultLocked(id, entry, true)
+	}
+	return nil
 }
 
 // OnConnected 在隧道重连成功后异步重放未送达与最近完成的操作结果（D-126）。
@@ -196,6 +241,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		fenceSeq                          uint64
 		run                               func(ctx context.Context) error
 		ensure, preempt                   bool
+		requireDurableStopAck             bool
+		crBackedStopped                   bool
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
@@ -230,7 +277,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
 		expectedRunOpID = m.Stop.GetExpectedRunOpId()
 		fenceSeq = m.Stop.GetFenceSeq()
-		requireDurableStopAck := m.Stop.GetRequireDurableStopAck()
+		requireDurableStopAck = m.Stop.GetRequireDurableStopAck()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
 		preempt = true
 		run = func(ctx context.Context) error {
@@ -280,6 +327,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				live.Status.Phase != v1alpha1.PhaseStopped || live.Status.ObservedAttemptID != opID {
 				return fmt.Errorf("instance %s stop %s is not yet settled", instanceID, opID)
 			}
+			crBackedStopped = true
 			return nil
 		}
 	case *tunnelv1.ControlMessage_Delete:
@@ -326,9 +374,12 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	}
 	detachedCtx := context.WithoutCancel(sessionCtx)
 	baseCtx, baseCancel := context.WithCancel(detachedCtx)
-	var untrack func()
+	var (
+		untrack     func()
+		ensureEntry *inFlightEnsure
+	)
 	if ensure {
-		untrack = a.trackEnsure(instanceID, opID, fenceSeq, baseCancel)
+		ensureEntry, untrack = a.trackEnsure(instanceID, opID, fenceSeq, baseCancel)
 	}
 	a.wg.Add(1)
 	go func() {
@@ -347,22 +398,28 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		ctx, cancel := context.WithTimeout(baseCtx, timeout)
 		defer cancel()
 		err := run(ctx)
+		wasPreempted := false
+		if ensureEntry != nil {
+			a.mu.Lock()
+			wasPreempted = ensureEntry.preempted
+			a.mu.Unlock()
+		}
 		res := &tunnelv1.OperationResult{OperationId: opID, Ok: err == nil}
 		if err != nil {
 			res.ErrorCode, res.Message = errorCode(err), err.Error()
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
 		}
-		a.reportOperation(detachedCtx, instanceID, res)
+		a.reportOperation(detachedCtx, instanceID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted)
 	}()
 }
 
-// trackEnsure 登记实例已入队或进行中的启动尝试，返回的函数注销它。
-func (a *Agent) trackEnsure(instanceID, attemptID string, fenceSeq uint64, cancel context.CancelFunc) func() {
+// trackEnsure 登记实例已入队或进行中的启动尝试，返回条目与注销函数。
+func (a *Agent) trackEnsure(instanceID, attemptID string, fenceSeq uint64, cancel context.CancelFunc) (*inFlightEnsure, func()) {
 	entry := &inFlightEnsure{attemptID: attemptID, fenceSeq: fenceSeq, cancel: cancel}
 	a.mu.Lock()
 	a.ensuring[instanceID] = append(a.ensuring[instanceID], entry)
 	a.mu.Unlock()
-	return func() {
+	return entry, func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		list := a.ensuring[instanceID]
@@ -389,6 +446,7 @@ func (a *Agent) preemptEnsure(instanceID, incomingAttemptID, expectedRunOpID str
 	for _, entry := range a.ensuring[instanceID] {
 		if sameOpNewerOnly {
 			if k8s.IsSupersededAttempt(entry.attemptID, entry.fenceSeq, incomingAttemptID, incomingFenceSeq) {
+				entry.preempted = true
 				cancels = append(cancels, entry.cancel)
 			}
 		} else {
@@ -404,11 +462,13 @@ func (a *Agent) preemptEnsure(instanceID, incomingAttemptID, expectedRunOpID str
 				if incomingFenceSeq < entry.fenceSeq {
 					continue
 				}
+				entry.preempted = true
 				cancels = append(cancels, entry.cancel)
 				continue
 			}
 			targetsEntry := expectedRunOpID != "" && hasSep && entryBase == expectedRunOpID
 			if targetsEntry || !k8s.IsSupersededSameOperation(incomingAttemptID, entry.attemptID) {
+				entry.preempted = true
 				cancels = append(cancels, entry.cancel)
 			}
 		}
@@ -599,12 +659,27 @@ const withdrawSuffix = k8s.WithdrawSuffix
 // statusTimeout 限制操作结束后读取实例状态的时间。
 const statusTimeout = 10 * time.Second
 
-func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tunnelv1.OperationResult) {
+func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, requireDurableStopAck, crBackedStopped, wasPreempted bool) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
-	a.recordResultForReplay(instanceID, res)
+	needPreSendPersist := requireDurableStopAck && !crBackedStopped && !wasPreempted && a.hasResultStore()
+	recorded, persisted, perr := a.recordResultForReplay(ctx, instanceID, fenceSeq, res, needPreSendPersist, wasPreempted)
+	if perr != nil && needPreSendPersist {
+		a.logger.Error("persist durable operator stop result failed; downgrading to STATE_PERSIST_ERROR",
+			"operation_id", res.GetOperationId(), "instance_id", instanceID, "error", perr)
+		res = &tunnelv1.OperationResult{
+			OperationId: res.GetOperationId(),
+			Ok:          false,
+			ErrorCode:   "STATE_PERSIST_ERROR",
+			Message:     fmt.Sprintf("failed to persist durable stop result (%s): %v", res.GetErrorCode(), perr),
+		}
+	}
 	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil {
-		a.markResultDelivered(instanceID, res.GetOperationId())
+		if recorded {
+			a.markResultDelivered(instanceID, res.GetOperationId())
+		}
+	} else if recorded && !persisted && a.hasResultStore() {
+		a.persistPendingBestEffort(ctx)
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
@@ -621,29 +696,175 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tun
 	a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: st}})
 }
 
-func (a *Agent) recordResultForReplay(instanceID string, res *tunnelv1.OperationResult) {
-	if instanceID == "" || res == nil || res.GetOperationId() == "" {
-		return
+func (a *Agent) hasResultStore() bool {
+	a.storeMu.Lock()
+	ok := a.resultStore != nil
+	a.storeMu.Unlock()
+	return ok
+}
+
+func cloneOperationResult(res *tunnelv1.OperationResult) *tunnelv1.OperationResult {
+	if res == nil {
+		return nil
 	}
-	cp := &tunnelv1.OperationResult{
+	return &tunnelv1.OperationResult{
 		OperationId: res.GetOperationId(),
 		Ok:          res.GetOk(),
 		ErrorCode:   res.GetErrorCode(),
 		Message:     res.GetMessage(),
 	}
+}
+
+func opBaseFromAttempt(attemptID string) string {
+	if base, _, ok := strings.Cut(attemptID, "."); ok && base != "" {
+		return base
+	}
+	return attemptID
+}
+
+func isStrictlyNewerOperatorOp(incomingOpID string, incomingFenceSeq uint64, existingOpID string, existingFenceSeq uint64) bool {
+	if existingFenceSeq > 0 {
+		return incomingFenceSeq > existingFenceSeq
+	}
+	if incomingFenceSeq > 0 {
+		return true
+	}
+	return k8s.IsSupersededSameOperation(existingOpID, incomingOpID)
+}
+
+func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID string, incomingFenceSeq uint64, incoming *tunnelv1.OperationResult, wasPreempted, isUndelivered bool) bool {
+	if existing == nil || existing.res == nil || existing.res.GetOperationId() == "" || existing.res.GetOperationId() == incomingOpID {
+		return true
+	}
+	if k8s.IsSupersededAttempt(incomingOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq) {
+		return false
+	}
+	if opBaseFromAttempt(incomingOpID) != opBaseFromAttempt(existing.res.GetOperationId()) {
+		if wasPreempted {
+			return false
+		}
+		if !incoming.GetOk() && (incoming.GetErrorCode() == provider.CodeStaleStop || incoming.GetErrorCode() == "ATTEMPT_SUPERSEDED") {
+			if isUndelivered {
+				return false
+			}
+			return isStrictlyNewerOperatorOp(incomingOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq)
+		}
+	}
+	return true
+}
+
+func (a *Agent) promoteResultOrderLocked(instanceID string) {
+	for i, id := range a.resultOrder {
+		if id == instanceID {
+			a.resultOrder = append(append(a.resultOrder[:i], a.resultOrder[i+1:]...), instanceID)
+			return
+		}
+	}
+	if len(a.resultOrder) >= maxTrackedOperatorResults {
+		for i, id := range a.resultOrder {
+			if _, isPending := a.pendingResults[id]; !isPending {
+				a.resultOrder = append(a.resultOrder[:i], a.resultOrder[i+1:]...)
+				delete(a.lastResults, id)
+				break
+			}
+		}
+	}
+	a.resultOrder = append(a.resultOrder, instanceID)
+}
+
+func (a *Agent) putResultLocked(instanceID string, entry *trackedOperatorResult, setPending bool) {
+	a.promoteResultOrderLocked(instanceID)
+	a.lastResults[instanceID] = entry
+	if setPending {
+		a.pendingResults[instanceID] = entry
+	}
+}
+
+func (a *Agent) recordResultForReplay(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted bool) (recorded, persisted bool, err error) {
+	if instanceID == "" || res == nil || res.GetOperationId() == "" {
+		return false, false, nil
+	}
+	cp := cloneOperationResult(res)
+	opID := cp.GetOperationId()
+	if persistBeforeSend {
+		a.storeMu.Lock()
+		defer a.storeMu.Unlock()
+		if a.resultStore != nil {
+			a.mu.Lock()
+			canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted, true)
+			if canPend && a.pendingResults[instanceID] == nil {
+				canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false)
+			}
+			if !canPend {
+				a.mu.Unlock()
+				return false, false, nil
+			}
+			snap := a.snapshotPendingForStoreLocked()
+			snap[instanceID] = toStoredOperatorResult(cp, fenceSeq)
+			a.mu.Unlock()
+
+			if serr := a.resultStore.Save(ctx, snap); serr != nil {
+				return false, false, serr
+			}
+			a.mu.Lock()
+			entry := &trackedOperatorResult{res: cp, fenceSeq: fenceSeq, persisted: true}
+			a.putResultLocked(instanceID, entry, true)
+			a.mu.Unlock()
+			return true, true, nil
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, exists := a.lastResults[instanceID]; !exists {
-		if len(a.resultOrder) >= maxTrackedOperatorResults {
-			evict := a.resultOrder[0]
-			a.resultOrder = a.resultOrder[1:]
-			delete(a.lastResults, evict)
-			delete(a.pendingResults, evict)
-		}
-		a.resultOrder = append(a.resultOrder, instanceID)
+	canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted, true)
+	if canPend && a.pendingResults[instanceID] == nil {
+		canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false)
 	}
-	a.lastResults[instanceID] = cp
-	a.pendingResults[instanceID] = cp
+	canLast := canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false) &&
+		(a.pendingResults[instanceID] == nil || a.pendingResults[instanceID].res.GetOperationId() == opID || canPend)
+	if !canPend && !canLast {
+		return false, false, nil
+	}
+	entry := &trackedOperatorResult{res: cp, fenceSeq: fenceSeq}
+	a.promoteResultOrderLocked(instanceID)
+	if canPend {
+		a.pendingResults[instanceID] = entry
+	}
+	if canLast {
+		a.lastResults[instanceID] = entry
+	}
+	return canPend, false, nil
+}
+
+func (a *Agent) snapshotPendingForStoreLocked() map[string]StoredOperatorResult {
+	snap := make(map[string]StoredOperatorResult, len(a.pendingResults))
+	for id, pr := range a.pendingResults {
+		if pr != nil && pr.res != nil && pr.res.GetOperationId() != "" {
+			snap[id] = toStoredOperatorResult(pr.res, pr.fenceSeq)
+		}
+	}
+	return snap
+}
+
+func (a *Agent) persistPendingBestEffort(ctx context.Context) {
+	a.storeMu.Lock()
+	defer a.storeMu.Unlock()
+	if a.resultStore == nil {
+		return
+	}
+	a.mu.Lock()
+	snap := a.snapshotPendingForStoreLocked()
+	a.mu.Unlock()
+	if err := a.resultStore.Save(ctx, snap); err != nil {
+		a.logger.Warn("persist pending operator results failed", "error", err)
+		return
+	}
+	a.mu.Lock()
+	for id, st := range snap {
+		if cur, ok := a.pendingResults[id]; ok && cur != nil && cur.res.GetOperationId() == st.OperationID {
+			cur.persisted = true
+		}
+	}
+	a.mu.Unlock()
 }
 
 func (a *Agent) markResultDelivered(instanceID, opID string) {
@@ -651,9 +872,16 @@ func (a *Agent) markResultDelivered(instanceID, opID string) {
 		return
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if cur, ok := a.pendingResults[instanceID]; ok && cur.GetOperationId() == opID {
-		delete(a.pendingResults, instanceID)
+	cur, ok := a.pendingResults[instanceID]
+	if !ok || cur == nil || cur.res.GetOperationId() != opID {
+		a.mu.Unlock()
+		return
+	}
+	wasPersisted := cur.persisted
+	delete(a.pendingResults, instanceID)
+	a.mu.Unlock()
+	if wasPersisted {
+		a.persistPendingBestEffort(context.Background())
 	}
 }
 
@@ -663,18 +891,27 @@ func (a *Agent) snapshotReplay(includeLast bool) []operatorReplayItem {
 	if len(a.pendingResults) == 0 && (!includeLast || len(a.lastResults) == 0) {
 		return nil
 	}
-	ids := make([]string, 0, len(a.lastResults))
-	for id := range a.lastResults {
+	seen := make(map[string]struct{}, len(a.lastResults)+len(a.pendingResults))
+	ids := make([]string, 0, len(a.lastResults)+len(a.pendingResults))
+	for id := range a.pendingResults {
+		seen[id] = struct{}{}
 		ids = append(ids, id)
+	}
+	if includeLast {
+		for id := range a.lastResults {
+			if _, ok := seen[id]; !ok {
+				ids = append(ids, id)
+			}
+		}
 	}
 	sort.Strings(ids)
 	var out []operatorReplayItem
 	for _, id := range ids {
-		if pr, ok := a.pendingResults[id]; ok && pr != nil {
-			out = append(out, operatorReplayItem{instanceID: id, res: pr})
+		if pr, ok := a.pendingResults[id]; ok && pr != nil && pr.res != nil {
+			out = append(out, operatorReplayItem{instanceID: id, res: cloneOperationResult(pr.res)})
 		} else if includeLast {
-			if lr, ok := a.lastResults[id]; ok && lr != nil {
-				out = append(out, operatorReplayItem{instanceID: id, res: lr})
+			if lr, ok := a.lastResults[id]; ok && lr != nil && lr.res != nil {
+				out = append(out, operatorReplayItem{instanceID: id, res: cloneOperationResult(lr.res)})
 			}
 		}
 	}

@@ -217,19 +217,38 @@ func (p *CredentialProxy) checkMCPURL(u *url.URL) error {
 	if u == nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
 		return egress.ErrForbiddenDestination
 	}
-	if a, err := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); err == nil {
-		if egress.IsPrivate(a) && (!p.AllowLoopbackMCP || !a.IsLoopback()) {
-			return egress.ErrForbiddenDestination
-		}
-		if egress.ForbiddenAddr(a) {
-			return egress.ErrForbiddenDestination
-		}
-		return nil
-	}
 	if egress.CheckURL(u) != nil {
 		return egress.ErrForbiddenDestination
 	}
+	host := u.Hostname()
+	if egress.IsPrivateHost(host) {
+		if p.AllowLoopbackMCP {
+			if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && a.IsLoopback() {
+				return nil
+			}
+		}
+		return egress.ErrForbiddenDestination
+	}
 	return nil
+}
+
+// applyMCPUpstreamHeaders 将远程 MCP 配置头写入上游请求，跳过任何逐跳/协议升级/帧边界保留头，
+// 防止历史配置或异常配置向 Gateway 出站连接回填 Connection / Upgrade 等保留头（D-126）。
+func applyMCPUpstreamHeaders(dst http.Header, headers []MCPHeader) {
+	for _, h := range headers {
+		if domain.IsForbiddenMCPHeader(h.Name) {
+			continue
+		}
+		dst.Del(h.Name)
+	}
+	for _, h := range headers {
+		if domain.IsForbiddenMCPHeader(h.Name) {
+			continue
+		}
+		dst.Set(h.Name, h.Value)
+	}
+	dst.Del("Connection")
+	dst.Del("Upgrade")
 }
 
 // serveMCPProxy 处理实例经 mTLS 发来的远程 MCP 代理请求（`/mcp/{mcp_id}` 与 `/mcp/{mcp_id}/{rest...}`，D-126）。
@@ -335,16 +354,11 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("X-OpenGent-Authorization")
-			// 剥离 ReverseProxy 在 Rewrite 前回填的协议升级头，禁止沙箱经 MCP HTTP 代理穿透为 WebSocket / 任意原始 TCP 隧道（D-126）。
+			// 剥离 ReverseProxy 在 Rewrite 前回填的协议升级头，并在写入配置头时过滤逐跳/升级头，禁止沙箱经 MCP HTTP 代理穿透为 WebSocket / 任意原始 TCP 隧道（D-126）。
 			pr.Out.Header.Del("Connection")
 			pr.Out.Header.Del("Upgrade")
 			// 先按配置头名（不区分大小写）删除实例发来的同名头，防止覆盖或拼接认证头，再写入真实值。
-			for _, h := range up.Headers {
-				pr.Out.Header.Del(h.Name)
-			}
-			for _, h := range up.Headers {
-				pr.Out.Header.Set(h.Name, h.Value)
-			}
+			applyMCPUpstreamHeaders(pr.Out.Header, up.Headers)
 			if up.Transport == "sse" {
 				// 强制向 SSE 上游请求未压缩流，防止压缩编码绕过 event: endpoint 改写与同源校验（D-126）。
 				pr.Out.Header.Set("Accept-Encoding", "identity")
@@ -832,9 +846,7 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 	if err != nil {
 		return done(domain.MCPProxyErrorForbiddenAddress, 0)
 	}
-	for _, h := range up.Headers {
-		req.Header.Set(h.Name, h.Value)
-	}
+	applyMCPUpstreamHeaders(req.Header, up.Headers)
 	client := &http.Client{
 		Transport:     p.mcpTransport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -850,18 +862,22 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 			return done(domain.MCPProxyErrorUpstreamUnreachable, 0)
 		}
 	}
+	defer func() { _ = resp.Body.Close() }()
+	// 立即拒绝 1xx（尤其是 101 Switching Protocols）并不读取正文：Go net/http 会将 101 响应体包装为脱离 req.Context 的原始连接，
+	// 直接读取会在上游不关连接时永久阻塞并泄漏 Goroutine 与 TLS Socket（D-126）。
+	if resp.StatusCode < 200 {
+		return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
+	}
 	ct := resp.Header.Get("Content-Type")
 	eventStream := isEventStream(ct)
-	// SSE 事件流不会主动结束：收到响应头后直接关闭即可；普通响应最多读取 mcpProbeMaxBodyBytes+1 字节以区分完整读到 EOF、
-	// 读取中途截断/超时与超出探测正文预算（绝不把截断或超出预算的 200 误判为 ok=true，D-126）。
+	// SSE 事件流与非 2xx JSON 响应不读取正文；仅对 2xx 非 SSE JSON 响应最多读取 mcpProbeMaxBodyBytes+1 字节以校验完整性与预算（D-126）。
 	var (
 		bodyBytes   int64
 		bodyReadErr error
 	)
-	if !eventStream {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && transport != "sse" && !eventStream && isJSONMediaType(ct) {
 		bodyBytes, bodyReadErr = io.Copy(io.Discard, io.LimitReader(resp.Body, mcpProbeMaxBodyBytes+1))
 	}
-	_ = resp.Body.Close()
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		if transport == "sse" {

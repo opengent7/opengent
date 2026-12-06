@@ -1789,7 +1789,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("protected Stop when transient WAL dir sync fails (durably restored) = %+v, want %s", res, provider.CodeStopNotDispatched)
 	}
 	fSync.mu.Lock()
-	if dirSyncCalls != 4 || fSync.stopCalls != 0 || fSync.instances[instSync] != docker.StateRunning {
+	if dirSyncCalls != 6 || fSync.stopCalls != 0 || fSync.instances[instSync] != docker.StateRunning {
 		fSync.mu.Unlock()
 		t.Fatalf("transient WAL dir sync failure must restore WAL and block Provider.Stop: dirSyncCalls=%d stopCalls=%d state=%q",
 			dirSyncCalls, fSync.stopCalls, fSync.instances[instSync])
@@ -2722,6 +2722,152 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	if tag, ok := provider.StopAttemptConfirmed(repUB.GetInstances()[0].GetDetail()); !ok || tag != opUBStop+".1" {
 		t.Fatalf("unprotected Stop for run B must NOT bind stale ctr-old-A; want confirmed tag %s.1, got detail=%q", opUBStop, repUB.GetInstances()[0].GetDetail())
+	}
+
+	// 33) 第二轮 T1-P1-1：阶段 3 原子 Rename .tx -> {"committed":true} 后 syncDir 失败时，
+	//     先回滚 .tx 为 committed=false（或极端情况下截断为 0 字节）再恢复主 WAL；即使所有后续恢复也失败，
+	//     同机重启绝不能从页缓存误读 {"committed":true} 复活未提交的 PendingStopOpID。
+	txStage3Dir := t.TempDir()
+	fStg3 := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aStg3 := New(fStg3, "test", quiet)
+	aStg3.SetStateDir(txStage3Dir)
+	chStg3 := make(chan *tunnelv1.AgentMessage, 16)
+	aStg3.SetSender(sink{ch: chStg3})
+	instStg3 := "ins_tx_stage3"
+	opStg3Ensure := makeULIDOpAt(nowMS, 0xD0)
+	opStg3Stop := makeULIDOpAt(nowMS+10, 0xD1)
+	fStg3.tokens[instStg3] = "ctr-stg3"
+	aStg3.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opStg3Ensure + ".1", InstanceId: instStg3, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aStg3.Wait()
+	for len(chStg3) > 0 {
+		<-chStg3
+	}
+	stg3Syncs := 0
+	aStg3.ops.syncDirFn = func(string) error {
+		stg3Syncs++
+		// 第 1 次 syncDir（写 .tx committed=false）与第 2 次 syncDir（写主 WAL）成功；
+		// 从第 3 次（阶段 3 提交 {"committed":true} 后的 syncDir）起持续失败。
+		if stg3Syncs >= 3 {
+			return errors.New("injected stage-3 syncDir EIO")
+		}
+		return nil
+	}
+	aStg3.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opStg3Stop + ".1", InstanceId: instStg3, GraceSeconds: 5,
+		ExpectedRunOpId: opStg3Ensure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aStg3.Wait()
+	if res := next(t, chStg3).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("stage-3 commit syncDir failure = %+v, want STATE_PERSIST_ERROR", res)
+	}
+	if !aStg3.ops.isCorrupted() {
+		t.Fatal("stage-3 syncDir failure with un-synced restore must latch corrupted=true")
+	}
+	// 同机重启：.tx 已被回滚为 committed=false，recoverUncommittedTx 必须干净恢复至 Ensure 状态且不含未提交的 PendingStopOpID！
+	aStg3Restart := New(fStg3, "test", quiet)
+	aStg3Restart.SetStateDir(txStage3Dir)
+	if aStg3Restart.ops.isCorrupted() {
+		t.Fatalf("restarted node after stage-3 rollback should cleanly recover from committed=false .tx, got err=%v", aStg3Restart.ops.corruptErr)
+	}
+	if pend := aStg3Restart.ops.pendingStopInstanceIDs(); len(pend) != 0 {
+		t.Fatalf("restarted node resurrected uncommitted PendingStopOpID after stage-3 failure: %v", pend)
+	}
+
+	// 34) 第二轮 T1-P1-2：运行期 corrupted=true 时，checkEnsure / checkDelete / checkStop / hasRuntimeToken / runtimeTokenFor
+	//     一律不得读取未提交脏内存返回 ATTEMPT_SUPERSEDED 或 STALE_STOP。
+	if prev, stale, _ := aStg3.ops.checkStop(instStg3, opStg3Stop+".1", opStg3Ensure, 2); prev != nil || stale {
+		t.Fatalf("corrupted tracker checkStop leaked dirty memory: prev=%v stale=%v", prev, stale)
+	}
+	if stale, _ := aStg3.ops.checkEnsure(instStg3, makeULIDOpAt(nowMS-5, 0xCF)+".1", 1); stale {
+		t.Fatal("corrupted tracker checkEnsure must not reject using dirty memory")
+	}
+	if stale, _ := aStg3.ops.checkDelete(instStg3, makeULIDOpAt(nowMS-5, 0xCE)+".1", 1); stale {
+		t.Fatal("corrupted tracker checkDelete must not reject using dirty memory")
+	}
+	if aStg3.ops.hasRuntimeToken(instStg3) || aStg3.ops.runtimeTokenFor(instStg3, opStg3Ensure) != "" {
+		t.Fatal("corrupted tracker must not expose dirty runtime token")
+	}
+
+	// 35) 第二轮 T1-P1-3：
+	//     a) 未送达的 Ensure op_2.1（PendingResult 非空）不得被时间戳更晚的 STALE_STOP op_3.1 覆写；
+	//     b) 已送达的 Ensure op_2.1（PendingResult 为空、LastResult=op_2.1）不得被更旧的 STALE_STOP op_1.1 覆写或抢占 PendingResult。
+	fStaleClob := newFake()
+	aStaleClob := New(fStaleClob, "test", quiet)
+	instSC := "ins_stale_no_clobber"
+	opSC1 := makeULIDOpAt(nowMS, 0xD2)
+	opSC2 := makeULIDOpAt(nowMS+5, 0xD3)
+	opSC3 := makeULIDOpAt(nowMS+10, 0xD4)
+	aStaleClob.SetSender(nil) // 模拟断线使 Ensure opSC2.1 停留在 PendingResult
+	aStaleClob.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opSC2 + ".1", InstanceId: instSC, TenantId: "tnt_1", Image: "img:1", FenceSeq: 20,
+	}}})
+	aStaleClob.Wait()
+	// opSC3.1 时间戳晚于 opSC2.1，但期望旧代次 opSC1 -> STALE_STOP，绝不能覆写未送达的 opSC2.1。
+	aStaleClob.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opSC3 + ".1", InstanceId: instSC, GraceSeconds: 5,
+		ExpectedRunOpId: opSC1, RequireDurableStopAck: true, FenceSeq: 21,
+	}}})
+	aStaleClob.Wait()
+	if got := aStaleClob.ops.snapshotReplay(false); len(got) != 1 || got[0].res.GetOperationId() != opSC2+".1" || !got[0].res.GetOk() {
+		t.Fatalf("STALE_STOP clobbered undelivered Ensure PendingResult: got=%+v, want %s.1 Ok=true", got, opSC2)
+	}
+	// 送达 opSC2.1（清除 PendingResult，保留 LastResult=opSC2.1），再发更旧的 opSC1.1 STALE_STOP（fenceSeq=5 < 20）：
+	// 既不得覆写 LastResult，也不得写入 PendingResult 遮蔽半开重连的 LastResult。
+	aStaleClob.ops.markDelivered(instSC, opSC2+".1")
+	aStaleClob.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opSC1 + ".1", InstanceId: instSC, GraceSeconds: 5,
+		ExpectedRunOpId: opSC1, RequireDurableStopAck: true, FenceSeq: 5,
+	}}})
+	aStaleClob.Wait()
+	if got := aStaleClob.ops.snapshotReplay(true); len(got) != 1 || got[0].res.GetOperationId() != opSC2+".1" || !got[0].res.GetOk() {
+		t.Fatalf("old STALE_STOP clobbered delivered LastResult: got=%+v, want %s.1 Ok=true", got, opSC2)
+	}
+
+	// 36) 第二轮 T1-P2-4：recordPreDispatchStopRejection 走事务 WAL，Rename 后 syncDir 失败须干净回滚磁盘（绝不出现内存回滚而磁盘残留）。
+	preTxDir := t.TempDir()
+	fPreTx := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aPreTx := New(fPreTx, "test", quiet)
+	aPreTx.SetStateDir(preTxDir)
+	chPreTx := make(chan *tunnelv1.AgentMessage, 16)
+	aPreTx.SetSender(sink{ch: chPreTx})
+	instPT := "ins_pre_tx_rollback"
+	opPTEns := makeULIDOpAt(nowMS, 0xD5)
+	opPTStop := makeULIDOpAt(nowMS+10, 0xD6)
+	fPreTx.tokens[instPT] = "ctr-pt"
+	aPreTx.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opPTEns + ".1", InstanceId: instPT, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aPreTx.Wait()
+	for len(chPreTx) > 0 {
+		<-chPreTx
+	}
+	fPreTx.mu.Lock()
+	fPreTx.statusErr = errors.New("preflight inspect failed")
+	fPreTx.mu.Unlock()
+	preSyncs := 0
+	aPreTx.ops.syncDirFn = func(string) error {
+		preSyncs++
+		// 第 2 次 syncDir（主 WAL Rename 后）瞬态失败；随后恢复用的 syncDir（第 3、4 次）成功。
+		if preSyncs == 2 {
+			return errors.New("injected post-rename syncDir error")
+		}
+		return nil
+	}
+	aPreTx.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opPTStop + ".1", InstanceId: instPT, GraceSeconds: 5,
+		ExpectedRunOpId: opPTEns, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aPreTx.Wait()
+	if res := next(t, chPreTx).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("pre-dispatch rejection with post-rename syncDir failure = %+v, want STATE_PERSIST_ERROR", res)
+	}
+	// 重启后磁盘上绝不能残留被回滚的 STOP_NOT_DISPATCHED！
+	aPreTxRestart := New(fPreTx, "test", quiet)
+	aPreTxRestart.SetStateDir(preTxDir)
+	if prev := aPreTxRestart.ops.completedStop(instPT, opPTStop+".1"); prev != nil {
+		t.Fatalf("restarted node leaked rolled-back pre-dispatch rejection from disk: %+v", prev)
 	}
 }
 

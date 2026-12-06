@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -310,59 +311,74 @@ func (s *InstanceService) CancelOperation(ctx context.Context, operationID strin
 	}
 	var out sqlc.Operation
 	var cancelErr error
-	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		initial, err := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: sc.TenantID, ID: operationID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("operation")
-		}
-		if err != nil {
-			return err
-		}
-		// 固定锁序（先 agent_instances、后 operations），与控制器放置和终态事务一致，避免并发取消与调度死锁。
-		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: sc.TenantID, ID: initial.InstanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			if inst, err = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: sc.TenantID, ID: initial.InstanceID}); err != nil {
-				return err
-			}
-		} else if err != nil {
-			return err
-		}
-		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
-			var denied *errs.Error
-			if errors.As(err, &denied) && denied.Code == errs.CodeNotFound {
+	// 混部滚动升级期间，旧版控制面副本的 send() 尚未先锁 agent_instances，可能与本事务在 operations 上产生短暂 40P01 死锁；有界退避重试（D-126）。
+	for attempt := 0; attempt < 3; attempt++ {
+		out = sqlc.Operation{}
+		cancelErr = nil
+		err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			initial, err := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: sc.TenantID, ID: operationID})
+			if errors.Is(err, pgx.ErrNoRows) {
 				return errs.NotFound("operation")
 			}
-			return err
-		}
-		op, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: sc.TenantID, ID: operationID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("operation")
-		}
-		if err != nil {
-			return err
-		}
-		repeated := op.CancelRequestedAt.Valid
-		switch {
-		case repeated:
-			out = op
-		case !lifecycle.Cancellable(op):
-			cancelErr = errs.New(errs.CodeInvalidState, "the operation is not waiting for capacity").WithDetails(map[string]any{
-				"status": op.Status, "type": op.Type,
-			})
-			return s.audit.Record(ctx, q, audit.Entry{
-				Action: "cancelOperation", ResourceType: "operation", ResourceID: op.ID, Result: audit.ResultFailure,
-				Params: map[string]any{"code": errs.CodeInvalidState, "instance_id": inst.ID, "type": op.Type, "status": op.Status},
-			})
-		default:
-			if out, err = q.RequestOperationCancel(ctx, sqlc.RequestOperationCancelParams{TenantID: sc.TenantID, ID: op.ID}); err != nil {
+			if err != nil {
 				return err
 			}
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "cancelOperation", ResourceType: "operation", ResourceID: op.ID,
-			Params: map[string]any{"instance_id": inst.ID, "type": op.Type, "waiting_reason": op.WaitingReason, "repeated": repeated},
+			// 固定锁序（先 agent_instances、后 operations），与控制器放置和终态事务一致，避免并发取消与调度死锁。
+			inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: sc.TenantID, ID: initial.InstanceID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				if inst, err = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: sc.TenantID, ID: initial.InstanceID}); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			}
+			if _, err := instanceAccess(ctx, q, inst, p); err != nil {
+				var denied *errs.Error
+				if errors.As(err, &denied) && denied.Code == errs.CodeNotFound {
+					return errs.NotFound("operation")
+				}
+				return err
+			}
+			op, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: sc.TenantID, ID: operationID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.NotFound("operation")
+			}
+			if err != nil {
+				return err
+			}
+			repeated := op.CancelRequestedAt.Valid
+			switch {
+			case repeated:
+				out = op
+			case !lifecycle.Cancellable(op):
+				cancelErr = errs.New(errs.CodeInvalidState, "the operation is not waiting for capacity").WithDetails(map[string]any{
+					"status": op.Status, "type": op.Type,
+				})
+				return s.audit.Record(ctx, q, audit.Entry{
+					Action: "cancelOperation", ResourceType: "operation", ResourceID: op.ID, Result: audit.ResultFailure,
+					Params: map[string]any{"code": errs.CodeInvalidState, "instance_id": inst.ID, "type": op.Type, "status": op.Status},
+				})
+			default:
+				if out, err = q.RequestOperationCancel(ctx, sqlc.RequestOperationCancelParams{TenantID: sc.TenantID, ID: op.ID}); err != nil {
+					return err
+				}
+			}
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action: "cancelOperation", ResourceType: "operation", ResourceID: op.ID,
+				Params: map[string]any{"instance_id": inst.ID, "type": op.Type, "waiting_reason": op.WaitingReason, "repeated": repeated},
+			})
 		})
-	})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "40P01" && attempt < 2 {
+			select {
+			case <-ctx.Done():
+				return OperationView{}, fmt.Errorf("cancel operation %s: %w", operationID, ctx.Err())
+			case <-time.After(time.Duration(attempt+1) * 15 * time.Millisecond):
+			}
+			continue
+		}
+		break
+	}
 	if err != nil {
 		return OperationView{}, fmt.Errorf("cancel operation %s: %w", operationID, err)
 	}

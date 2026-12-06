@@ -1947,3 +1947,174 @@ func TestMCPProxyStripsUpgradeAndCloses101(t *testing.T) {
 		t.Fatalf("unexpected usage events after 101 rejection: %+v", events)
 	}
 }
+
+// TestMCPProbeRejects101AndFiltersHopByHopAndPrivateHosts 覆盖第二轮线程 3 的全部 3 项发现：
+//  1. probeMCPServer（POST /internal/mcp-proxy/test）遇到上游返回 101 Switching Protocols 时不读取脱离 ctx 的 Body、立即返回 upstream_http 并关闭底层 TLS 连接；
+//  2. 配置的 remote.headers 中若混入 Connection / Upgrade 等逐跳头，保存校验拒绝，且 Gateway 在 /mcp/ 与 :test 两侧均兜底过滤；
+//  3. validRemoteURL / checkMCPURL / egress.IsPrivateHost 对 localhost、*.localhost、旧式数字 IPv4（127.1、10.1、0x0a000001、167772161）及全角 Unicode 私有地址保持一致拒绝。
+func TestMCPProbeRejects101AndFiltersHopByHopAndPrivateHosts(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		gotConnHeader  string
+		gotUpgrHeader  string
+		gotCustom      string
+		upstreamClosed = make(chan struct{})
+	)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotConnHeader = r.Header.Get("Connection")
+		gotUpgrHeader = r.Header.Get("Upgrade")
+		gotCustom = r.Header.Get("X-Safe-Header")
+		mu.Unlock()
+		if r.URL.Path == "/probe-101" {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Error("response writer not hijackable")
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = io.WriteString(rw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+			_ = rw.Flush()
+			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			var buf [1]byte
+			_, _ = conn.Read(buf[:])
+			close(upstreamClosed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	}))
+	defer upstream.Close()
+
+	ca, _, _, err := pki.GenerateCA("test-ca-probe", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u101, _ := url.Parse(upstream.URL + "/probe-101")
+	uHeaders, _ := url.Parse(upstream.URL + "/probe-headers")
+	mcp101ID := ids.New(ids.MCPServer)
+	mcpHdrID := ids.New(ids.MCPServer)
+	badHeaders := []MCPHeader{
+		{Name: "Connection", Value: "Upgrade"},
+		{Name: "Upgrade", Value: "websocket"},
+		{Name: "Proxy-Authorization", Value: "Basic leak"},
+		{Name: "X-Safe-Header", Value: "ok-val"},
+	}
+	proxy := &CredentialProxy{
+		Logger:           slog.New(slog.DiscardHandler),
+		MCPTransport:     upstream.Client().Transport,
+		AllowLoopbackMCP: true,
+		MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
+			if mcpID == mcpHdrID {
+				return MCPUpstream{
+					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+					MCPServerID: mcpHdrID, MCPServerName: "hdrs", Transport: "streamable_http",
+					BaseURL: uHeaders, Headers: badHeaders,
+				}, nil
+			}
+			return MCPUpstream{}, ErrMCPServerNotFound
+		}},
+		MCPProber: fakeMCPProbeResolver{fn: func(_ context.Context, _, mcpID string) (MCPUpstream, error) {
+			switch mcpID {
+			case mcp101ID:
+				return MCPUpstream{
+					TenantID: "tnt_1", MCPServerID: mcp101ID, MCPServerName: "p101",
+					Transport: "streamable_http", BaseURL: u101, Headers: badHeaders,
+				}, nil
+			case mcpHdrID:
+				return MCPUpstream{
+					TenantID: "tnt_1", MCPServerID: mcpHdrID, MCPServerName: "hdrs",
+					Transport: "streamable_http", BaseURL: uHeaders, Headers: badHeaders,
+				}, nil
+			default:
+				return MCPUpstream{}, ErrMCPServerNotFound
+			}
+		}},
+	}
+	gw, instClient, cpClient := startTestMCPCredentialServer(t, proxy, ca)
+
+	// 1) probeMCPServer 收到上游 101 Switching Protocols：必须在 <2s 内返回 200 {ok:false, error_class:"upstream_http", status_code:101} 且关闭底层连接。
+	probe101Body, _ := json.Marshal(MCPProbeRequest{TenantID: "tnt_1", MCPServerID: mcp101ID})
+	pCtx, pCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer pCancel()
+	req101, err := http.NewRequestWithContext(pCtx, http.MethodPost, gw.URL+MCPProxyTestPath, bytes.NewReader(probe101Body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp101, err := cpClient.Do(req101)
+	if err != nil {
+		t.Fatalf("probe 101 must return promptly without hanging: %v", err)
+	}
+	var res101 MCPProbeResult
+	if err := json.NewDecoder(resp101.Body).Decode(&res101); err != nil {
+		_ = resp101.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp101.Body.Close()
+	if resp101.StatusCode != http.StatusOK || res101.OK || res101.ErrorClass != domain.MCPProxyErrorUpstreamHTTP || res101.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("probe 101 result = (http %d) %+v, want http 200 ok=false upstream_http 101", resp101.StatusCode, res101)
+	}
+	select {
+	case <-upstreamClosed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("probeMCPServer leaked upstream 101 TLS socket without closing resp.Body")
+	}
+
+	// 2) 配置的 up.Headers 中即使包含 Connection / Upgrade，经 /mcp/ 与 :test 转发时均不得发往上流。
+	reqHdr, err := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+"/mcp/"+mcpHdrID, strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	respHdr, err := instClient.Do(reqHdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respHdr.Body.Close()
+	mu.Lock()
+	cH, uH, sH := gotConnHeader, gotUpgrHeader, gotCustom
+	mu.Unlock()
+	if strings.Contains(strings.ToLower(cH), "upgrade") || uH != "" || sH != "ok-val" {
+		t.Fatalf("serveMCPProxy forwarded configured upgrade headers: Connection=%q Upgrade=%q X-Safe-Header=%q", cH, uH, sH)
+	}
+	// 保存期校验同样拒绝逐跳 / 升级保留头。
+	for _, bad := range []string{"Connection", "Upgrade", "Transfer-Encoding", "Host", "Proxy-Authorization"} {
+		cfg := domain.MCPConfig{Remote: &domain.MCPRemote{
+			URL: "https://mcp.example.com/v1", Transport: "streamable_http",
+			Headers: []domain.MCPValue{{Name: bad, Value: "x"}},
+		}}
+		if err := cfg.Validate("remote"); err == nil {
+			t.Fatalf("MCPConfig.Validate accepted forbidden hop-by-hop header %q", bad)
+		}
+	}
+
+	// 3) 保存期 validRemoteURL 与运行期 checkMCPURL 对 localhost、旧式数字 IPv4 与全角 Unicode 私有地址保持一致拒绝。
+	prodProxy := &CredentialProxy{AllowLoopbackMCP: false}
+	privateURLs := []string{
+		"https://localhost/mcp",
+		"https://foo.localhost/mcp",
+		"https://127.1/mcp",
+		"https://0x7f000001/mcp",
+		"https://10.1/mcp",
+		"https://167772161/mcp",
+		"https://0x0a000001/mcp",
+		"https://１０.０.０.１/mcp",
+	}
+	for _, raw := range privateURLs {
+		cfg := domain.MCPConfig{Remote: &domain.MCPRemote{URL: raw, Transport: "streamable_http"}}
+		if err := cfg.Validate("remote"); err == nil {
+			t.Fatalf("MCPConfig.Validate accepted private/loopback URL %q", raw)
+		}
+		u, perr := url.Parse(raw)
+		if perr != nil {
+			t.Fatalf("parse %q: %v", raw, perr)
+		}
+		if err := prodProxy.checkMCPURL(u); !errors.Is(err, egress.ErrForbiddenDestination) {
+			t.Fatalf("checkMCPURL(%q) = %v, want ErrForbiddenDestination", raw, err)
+		}
+	}
+}

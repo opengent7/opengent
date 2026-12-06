@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -228,7 +227,7 @@ func (c MCPConfig) Validate(kind string) error {
 		if r.DeliveryMode != "" && r.DeliveryMode != MCPDeliveryDirect && r.DeliveryMode != MCPDeliveryGateway {
 			return mcpErr("remote.delivery_mode", "must be direct or gateway")
 		}
-		if err := validValues("remote.headers", r.Headers, headerNamePattern.MatchString); err != nil {
+		if err := validValues("remote.headers", r.Headers, validMCPHeaderName); err != nil {
 			return err
 		}
 	}
@@ -260,12 +259,28 @@ func validValues(field string, vals []MCPValue, validName func(string) bool) err
 	return nil
 }
 
+// IsForbiddenMCPHeader 报告请求头名是否属于协议升级、逐跳或帧边界保留头，
+// 不允许通过远程 MCP 配置注入到上游请求中（D-126）。
+func IsForbiddenMCPHeader(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "connection", "upgrade", "proxy-connection", "keep-alive",
+		"transfer-encoding", "te", "trailer", "host", "content-length", "proxy-authorization":
+		return true
+	default:
+		return false
+	}
+}
+
+func validMCPHeaderName(name string) bool {
+	return headerNamePattern.MatchString(name) && !IsForbiddenMCPHeader(name)
+}
+
 func validRemoteURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || strings.Contains(raw, "#") || len(raw) > 512 {
 		return mcpErr("remote.url", "must be an https URL without credentials or fragment")
 	}
-	if a, err := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); (err == nil && egress.IsPrivate(a)) || egress.CheckURL(u) != nil {
+	if egress.IsPrivateHost(u.Hostname()) || egress.CheckURL(u) != nil {
 		return mcpErr("remote.url", "must not point to a private or metadata address")
 	}
 	return nil

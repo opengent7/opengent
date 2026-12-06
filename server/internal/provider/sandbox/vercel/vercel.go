@@ -525,22 +525,20 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 				}
 			}
 			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(targetSession)+"/stop", nil, map[string]any{}, nil) // 不带 JSON 正文时 415
-			if err != nil {
-				if isGone(err) || isNotFound(err) {
-					// 原 session 在服务端已不存在（可能已被新会话替代或已停机）：绝不把 stopDispatched 标为 true，
-					// 立即复查沙箱当前状态（若已 stopped 返回 nil，若已切到新 running 会话则按未派发返回 ErrStaleStop，D-126）。
-					continue
-				}
-				if !isBusy(err) {
-					if !stopDispatched {
-						if ae, ok := asAPI(err); ok && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
-							return fmt.Errorf("%w: vercel: stop sandbox %s: %w", provider.ErrStopNotDispatched, name, err)
-						}
+			switch {
+			case err == nil:
+				stopDispatched = true
+			case isGone(err) || isNotFound(err) || isBusy(err):
+				// 原 session 已不存在或正在快照/停机中（422 sandbox_snapshotting / sandbox_stopping）：
+				// 服务端并未受理本次 /stop，绝不把 stopDispatched 置为 true，按 pollInterval 退避后复查状态（防止 404/410 零延迟空转，D-126）。
+			default:
+				if !stopDispatched {
+					if ae, ok := asAPI(err); ok && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
+						return fmt.Errorf("%w: vercel: stop sandbox %s: %w", provider.ErrStopNotDispatched, name, err)
 					}
-					return fmt.Errorf("vercel: stop sandbox %s: %w", name, err)
 				}
+				return fmt.Errorf("vercel: stop sandbox %s: %w", name, err)
 			}
-			stopDispatched = true
 		}
 		if err := d.sleep(ctx, "waiting for sandbox "+name+" to stop"); err != nil {
 			if !stopDispatched {

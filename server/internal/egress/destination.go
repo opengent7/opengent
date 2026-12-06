@@ -32,6 +32,9 @@ func ForbiddenAddr(a netip.Addr) bool { return policy.ForbiddenAddr(a) }
 // ForbiddenHost 报告主机名或 IP 字面量是否是红线目标。
 func ForbiddenHost(host string) bool { return policy.ForbiddenHost(host) }
 
+// IsPrivateHost 报告主机名或 IP 字面量是否是回环或私有/内网目标（含 localhost、旧式数字 IPv4 与全角 Unicode 写法）。
+func IsPrivateHost(host string) bool { return policy.IsPrivateHost(host) }
+
 // CheckURL 在 u 的主机是红线目标时返回 ErrForbiddenDestination。
 func CheckURL(u *url.URL) error { return policy.CheckURL(u) }
 
@@ -269,10 +272,8 @@ func (t *guardedTransport) check(req *http.Request) (bool, error) {
 	if ForbiddenHost(host) || (blockLoopback && policy.IsLoopbackHost(host)) {
 		return false, fmt.Errorf("%w: %s", ErrForbiddenDestination, host)
 	}
-	if t.blockPrivate {
-		if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && (ForbiddenAddr(a) || policy.IsLoopbackAddr(a) || policy.IsPrivate(a)) {
-			return false, fmt.Errorf("%w: %s", ErrForbiddenDestination, host)
-		}
+	if t.blockPrivate && policy.IsPrivateHost(host) {
+		return false, fmt.Errorf("%w: %s", ErrForbiddenDestination, host)
 	}
 	if t.base.Proxy == nil {
 		return false, nil
