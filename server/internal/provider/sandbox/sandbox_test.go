@@ -537,3 +537,56 @@ func TestRouterRedactsRequestSecrets(t *testing.T) {
 		t.Fatalf("redacted error: %v", err)
 	}
 }
+
+type inspectableDriver struct {
+	plainDriver
+	stopped bool
+	err     error
+}
+
+func (d *inspectableDriver) IsStopped(context.Context, Target, provider.Instance) (bool, error) {
+	return d.stopped, d.err
+}
+
+func TestRouterIsStopped(t *testing.T) {
+	const secretKey = "sandbox-api-key-super-secret"
+	inst := provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"}
+
+	plainRouter := &Router{
+		Drivers: map[string]Driver{"plain": &plainDriver{}},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", Driver: "plain", APIKey: secretKey}, nil
+		},
+	}
+	stopped, known, err := plainRouter.IsStopped(context.Background(), inst)
+	if err != nil || known || stopped {
+		t.Fatalf("plain driver IsStopped = (%v, %v, %v), want (false, false, nil)", stopped, known, err)
+	}
+
+	pausedDriver := &inspectableDriver{stopped: true}
+	inspRouter := &Router{
+		Drivers: map[string]Driver{"insp": pausedDriver},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", Driver: "insp", APIKey: secretKey}, nil
+		},
+	}
+	stopped, known, err = inspRouter.IsStopped(context.Background(), inst)
+	if err != nil || !known || !stopped {
+		t.Fatalf("paused driver IsStopped = (%v, %v, %v), want (true, true, nil)", stopped, known, err)
+	}
+
+	pausedDriver.stopped = false
+	stopped, known, err = inspRouter.IsStopped(context.Background(), inst)
+	if err != nil || !known || stopped {
+		t.Fatalf("running driver IsStopped = (%v, %v, %v), want (false, true, nil)", stopped, known, err)
+	}
+
+	pausedDriver.err = errors.New("upstream failed with key " + secretKey)
+	stopped, known, err = inspRouter.IsStopped(context.Background(), inst)
+	if err == nil || known || stopped {
+		t.Fatalf("error driver IsStopped = (%v, %v, %v), want (false, false, err)", stopped, known, err)
+	}
+	if strings.Contains(err.Error(), secretKey) || !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatalf("expected api key redacted in IsStopped error: %v", err)
+	}
+}

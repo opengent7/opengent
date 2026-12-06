@@ -156,6 +156,12 @@ type Driver interface {
 	Delete(ctx context.Context, t Target, r provider.DeleteRequest) error
 }
 
+// StopStateInspector 可选由沙箱驱动实现，用于以只读方式查询实例在外部平台当前是否已暂停/停止/不存在（D-126）：
+// 当自动能力重启已下发 Stop 但异步确认丢失且 Runtime 不可达时，控制器据此确认是否已停止后再继续重发幂等 Stop 收敛。
+type StopStateInspector interface {
+	IsStopped(ctx context.Context, t Target, inst provider.Instance) (bool, error)
+}
+
 // Limits 由单个沙箱有资源上限的驱动实现（M7-1，例如 Daytona 4 vCPU / 8 GiB / 10 GiB）：调度器不把超出上限的规格放到该
 // 驱动的目标（domain.PickSandboxTarget）。0 表示该项不限。
 type Limits interface {
@@ -544,6 +550,27 @@ func (r *Router) KeepsData(ctx context.Context, inst provider.Instance) bool {
 // Dial 实现 lifecycle.Provider：经实例主动隧道。
 func (r *Router) Dial(ctx context.Context, inst provider.Instance, port uint32) (net.Conn, error) {
 	return r.Dialer.Dial(ctx, inst, port)
+}
+
+// IsStopped 实现 lifecycle.StopStateInspector：只读查询驱动确认实例沙箱当前是否已暂停/停止/不存在（D-126）。
+// 驱动未实现 StopStateInspector 时返回 known=false；查询出错时返回 known=false 及脱敏后的错误。
+func (r *Router) IsStopped(ctx context.Context, inst provider.Instance) (stopped, known bool, err error) {
+	if inst.TargetID == "" {
+		return false, false, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return false, false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
+	}
+	ins, ok := r.Drivers[t.Driver].(StopStateInspector)
+	if !ok {
+		return false, false, nil
+	}
+	stopped, err = ins.IsStopped(ctx, t, inst)
+	if err != nil {
+		return false, false, RedactError(err, t.APIKey)
+	}
+	return stopped, true, nil
 }
 
 // Redact 把 s 中出现的凭据替换为 [redacted]。沙箱平台可能在错误应答中回显请求里的 API Key、引导令牌或仓库凭据，这些文本

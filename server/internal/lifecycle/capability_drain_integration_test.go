@@ -22,6 +22,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -541,13 +542,17 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		mu             sync.Mutex
 		activeRuns     int
 		t3Draining     bool
+		drainFail502   bool
 		undrainFail503 bool
+		stopErr        error
 		drainCalls     []string
 		undrainCalls   []string
 		onActivity     func(call int)
 		onBeforeDrain  func(holder string)
 		onAfterUndrain func(holder string)
 		runtimePaused  atomic.Bool
+		inspectKnown   atomic.Bool
+		inspectStopped atomic.Bool
 		activityCount  atomic.Int32
 		stopCalls      atomic.Int32
 		drainingAtStop atomic.Bool
@@ -574,8 +579,13 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			return
 		}
 		mu.Lock()
+		fail502 := drainFail502
 		hook := onBeforeDrain
 		mu.Unlock()
+		if fail502 {
+			http.Error(w, "drain failed", http.StatusBadGateway)
+			return
+		}
 		if hook != nil {
 			hook(h)
 		}
@@ -623,11 +633,16 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", tlsLis.Addr().String())
 		},
-		onStop: func() {
+		onStop: func() error {
 			stopCalls.Add(1)
 			mu.Lock()
 			drainingAtStop.Store(t3Draining)
+			err := stopErr
 			mu.Unlock()
+			return err
+		},
+		inspectStopped: func() (bool, bool, error) {
+			return inspectStopped.Load(), inspectKnown.Load(), nil
 		},
 	}
 	ctrl := NewController(Options{
@@ -1296,9 +1311,16 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if stopCalls.Load() != stopsBeforeLostAck+1 {
 		t.Fatalf("expected 1 Stop call on first attempt, got %d", stopCalls.Load()-stopsBeforeLostAck)
 	}
-	// 沙箱已被第一次 Stop 暂停（Runtime 不可达），且异步结果丢失导致超时回退到 phaseStop（attempts=1, phase_attempts=1）。
+	// 沙箱已被第一次 Stop 暂停（Runtime 不可达），且当前 Provider 经只读接口明确确认沙箱已暂停，
+	// 异步结果丢失导致超时回退到 phaseStop（attempts=1, phase_attempts=1）：必须继续重发幂等 Stop 并收敛到 stopped() -> phaseEnsure。
 	runtimePaused.Store(true)
-	t.Cleanup(func() { runtimePaused.Store(false) })
+	inspectKnown.Store(true)
+	inspectStopped.Store(true)
+	t.Cleanup(func() {
+		runtimePaused.Store(false)
+		inspectKnown.Store(false)
+		inspectStopped.Store(false)
+	})
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operations SET phase = $3, phase_attempts = 1, node_result = '' WHERE tenant_id = $1 AND id = $2`, tntID, lostAckOpID, phaseStop)
 		return err
@@ -1337,6 +1359,8 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("after lost-ack retry confirmed stopped: phase=%q holderLeft=%d, want %q and 0", lostAckPhase, lostAckHolderLeft, phaseEnsure)
 	}
 	runtimePaused.Store(false)
+	inspectKnown.Store(false)
+	inspectStopped.Store(false)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, lostAckOpID); err != nil {
 			return err
@@ -1455,6 +1479,279 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if err := drainOnlyRunner.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
+
+	// 2i) v25 P1a 回归：首次 Provider.Stop 失败（op.Attempts=1），活体 Runtime 报告 active_runs=1 且 POST /v1/drain 返回 HTTP 502：
+	// 控制器绝不可仅凭 op.Attempts>0 再次调用 Provider.Stop 中断活跃回合，必须安全延期回 running 并释放门闸。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', actual_state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	undrainFail503 = false
+	stopErr = errors.New("first stop dispatch failed")
+	mu.Unlock()
+	restarted502, applied502, err502 := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 150, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if err502 != nil || !restarted502 || !applied502 {
+		t.Fatalf("502-retry auto-restart submit failed: restarted=%v applied=%v err=%v", restarted502, applied502, err502)
+	}
+	var op502ID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&op502ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopsBefore502 := stopCalls.Load()
+	if err := ctrl.Advance(ctx, tntID, op502ID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("first failed Stop attempt: %v", err)
+	}
+	if stopCalls.Load() != stopsBefore502+1 {
+		t.Fatalf("expected 1 failed Stop attempt, got %d", stopCalls.Load()-stopsBefore502)
+	}
+	// 首次 Stop 失败后：新回合正在执行（activeRuns=1），且 POST /v1/drain 返回 HTTP 502。
+	mu.Lock()
+	stopErr = nil
+	activeRuns = 1
+	drainFail502 = true
+	mu.Unlock()
+	if err := ctrl.Advance(ctx, tntID, op502ID); err != nil {
+		t.Fatalf("retry Advance with HTTP 502 drain + active_runs=1: %v", err)
+	}
+	mu.Lock()
+	drainFail502 = false
+	stillDraining502 := t3Draining
+	mu.Unlock()
+	if stopCalls.Load() != stopsBefore502+1 {
+		t.Fatalf("HTTP 502 drain with active_runs=1 MUST NOT dispatch a second Stop: stops=%d->%d", stopsBefore502+1, stopCalls.Load())
+	}
+	if st := loadInst().State; st != "running" || stillDraining502 {
+		t.Fatalf("HTTP 502 drain retry must defer cleanly to running and release gate: state=%s draining=%v", st, stillDraining502)
+	}
+
+	// 2j) v25 P1b 回归：首次 Stop 派发后 Runtime 遭遇传输层不可达且 Provider 状态未知（known=false）：
+	// 控制器既不可下发 Stop 也不可误写 running，必须保持 restarting 并退避重试探测；待隧道恢复并发现活跃回合时安全延期。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	stopErr = errors.New("stop attempt 1 ambiguous")
+	mu.Unlock()
+	restartedUnk, appliedUnk, errUnk := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 151, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errUnk != nil || !restartedUnk || !appliedUnk {
+		t.Fatalf("unknown-state auto-restart submit failed: restarted=%v applied=%v err=%v", restartedUnk, appliedUnk, errUnk)
+	}
+	var opUnkID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opUnkID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopsBeforeUnk := stopCalls.Load()
+	if err := ctrl.Advance(ctx, tntID, opUnkID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("first Stop attempt for unknown-state test: %v", err)
+	}
+	if stopCalls.Load() != stopsBeforeUnk+1 {
+		t.Fatalf("expected 1 Stop attempt before probe retry, got %d", stopCalls.Load()-stopsBeforeUnk)
+	}
+	mu.Lock()
+	stopErr = nil
+	mu.Unlock()
+	runtimePaused.Store(true)
+	inspectKnown.Store(false)
+	inspectStopped.Store(false)
+	errProbe := ctrl.Advance(ctx, tntID, opUnkID)
+	if !errors.As(errProbe, &snoozeErr) {
+		t.Fatalf("unknown provider state with unreachable runtime must snooze/retry probing, got err=%v", errProbe)
+	}
+	if stopCalls.Load() != stopsBeforeUnk+1 {
+		t.Fatalf("unknown provider state MUST NOT call Stop: stops=%d->%d", stopsBeforeUnk+1, stopCalls.Load())
+	}
+	if st := loadInst().State; st != "restarting" {
+		t.Fatalf("unknown provider state must keep state=restarting (not running), got %s", st)
+	}
+	// 隧道恢复且 T3 已有活跃回合 -> 下一次探测必须安全延期而非调用 Stop。
+	runtimePaused.Store(false)
+	mu.Lock()
+	activeRuns = 1
+	mu.Unlock()
+	if err := ctrl.Advance(ctx, tntID, opUnkID); err != nil {
+		t.Fatalf("Advance after tunnel recovery with active_runs=1: %v", err)
+	}
+	if stopCalls.Load() != stopsBeforeUnk+1 || loadInst().State != "running" {
+		t.Fatalf("after tunnel recovery must defer without Stop: stops=%d state=%s", stopCalls.Load()-stopsBeforeUnk, loadInst().State)
+	}
+
+	// 2k) v25 P2-1 回归：Provider 持续报告 Stop 失败直至重试耗尽（failWith -> StateFailed），同时 T3 仍在运行且处于排空状态：
+	// failWith 绝不可删除仍在生效的 holder，必须转为待释放并同事务入队补偿任务；reconcileCapabilityDrainRelease 在 StateFailed
+	// 下按原 run_op_id 解除 T3 排空门闸并清理 holder 记录。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	undrainFail503 = true
+	stopErr = errors.New("persistent stop failure")
+	mu.Unlock()
+	restartedFail, appliedFail, errFail := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 152, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errFail != nil || !restartedFail || !appliedFail {
+		t.Fatalf("exhaust-stop auto-restart submit failed: restarted=%v applied=%v err=%v", restartedFail, appliedFail, errFail)
+	}
+	var opFailID, failHolder string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opFailID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opFailID).Scan(&failHolder)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		err := ctrl.Advance(ctx, tntID, opFailID)
+		if err == nil {
+			break
+		}
+		if !errors.As(err, &snoozeErr) {
+			t.Fatalf("Advance exhausting stop retries (attempt %d): %v", attempt, err)
+		}
+	}
+	if st := loadInst().State; st != string(domain.StateFailed) {
+		t.Fatalf("expected instance in failed after stop retries exhausted, got %s", st)
+	}
+	var failHolderCount int
+	var failHolderRestartOp string
+	var failRelJobCount int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2 AND release_requested_at IS NOT NULL`, tntID, failHolder).Scan(&failHolderCount); err != nil {
+			return err
+		}
+		if failHolderCount == 1 {
+			if err := tx.QueryRow(ctx, `SELECT restart_op_id FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, failHolder).Scan(&failHolderRestartOp); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND queue = $2 AND args->>'holder' = $3 AND state IN ('available', 'retryable', 'scheduled')`,
+		CapabilityDrainReleaseArgs{}.Kind(), QueueCapabilityAutoRestart, failHolder).Scan(&failRelJobCount); err != nil {
+		t.Fatal(err)
+	}
+	if failHolderCount != 1 || failHolderRestartOp != "" || failRelJobCount != 1 {
+		t.Fatalf("failWith before stop confirmed must preserve holder as releasing and enqueue release job: count=%d restartOp=%q jobs=%d",
+			failHolderCount, failHolderRestartOp, failRelJobCount)
+	}
+	mu.Lock()
+	stopErr = nil
+	undrainFail503 = false
+	mu.Unlock()
+	if err := ctrl.reconcileCapabilityDrainRelease(ctx, CapabilityDrainReleaseArgs{
+		TenantID: tntID, InstanceID: instID, RunOpID: runOpID, Holder: failHolder,
+	}); err != nil {
+		t.Fatalf("reconcileCapabilityDrainRelease on failed instance: %v", err)
+	}
+	var failHolderAfter int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, failHolder).Scan(&failHolderAfter)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	stillDrainingAfterFail := t3Draining
+	mu.Unlock()
+	if failHolderAfter != 0 || stillDrainingAfterFail {
+		t.Fatalf("reconcileCapabilityDrainRelease on failed instance must open T3 gate and delete holder: left=%d draining=%v",
+			failHolderAfter, stillDrainingAfterFail)
+	}
+
+	// 2l) v25 P2-2 回归：DrainV2Only 回滚副本启动时存在尚未到期的预写 holder（无释放任务），
+	// 该记录在回滚副本启动后到期：回滚副本必须持续扫描并在到期后自动补调度释放、打开门闸并清零 capability_drain_holders。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running' WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	origDrainInterval := drainV2HolderSweepInterval
+	drainV2HolderSweepInterval = 100 * time.Millisecond
+	t.Cleanup(func() { drainV2HolderSweepInterval = origDrainInterval })
+
+	postStartHolder := "cap:" + runOpID + ":drain_v2_post_start_expiry"
+	if err := ctrl.persistCapabilityDrainHolder(ctx, loadInst(), runOpID, postStartHolder); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	t3Draining = true
+	undrainFail503 = false
+	mu.Unlock()
+	drainOnlyCtrl2 := NewController(Options{
+		Logger:       logger,
+		Store:        db,
+		PlatformCert: clientCert,
+		DrainV2Only:  true,
+		ProviderFor:  func(context.Context, sqlc.AgentInstance) Provider { return prov },
+	})
+	_, drainOnlyRunner2, err := NewQueue(db.Pool(), drainOnlyCtrl2, 2, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := drainOnlyRunner2.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = drainOnlyRunner2.Stop(context.Background()) }()
+	// 启动瞬间尚未到期，不应提前误删或误释放。
+	time.Sleep(250 * time.Millisecond)
+	var unexpiredLeft int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, postStartHolder).Scan(&unexpiredLeft)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if unexpiredLeft != 1 {
+		t.Fatalf("unexpired pre-written holder must not be prematurely swept before stale age, left=%d", unexpiredLeft)
+	}
+	// 推进记录创建时间使其在 DrainV2Only 启动后到期：回滚副本必须在无重启的情况下自动调度并清零。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE capability_drain_holders SET created_at = now() - interval '200 seconds' WHERE tenant_id = $1 AND holder = $2`, tntID, postStartHolder)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	postStartDeadline := time.Now().Add(10 * time.Second)
+	for {
+		var left int
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, postStartHolder).Scan(&left)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		dr := t3Draining
+		mu.Unlock()
+		if left == 0 && !dr {
+			break
+		}
+		if time.Now().After(postStartDeadline) {
+			t.Fatalf("DrainV2Only runner did not sweep holder expiring after startup: left=%d draining=%v", left, dr)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := drainOnlyRunner2.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type legacyOpProbeWorker struct {
@@ -1468,15 +1765,16 @@ func (w *legacyOpProbeWorker) Work(_ context.Context, _ *river.Job[OperationArgs
 }
 
 type drainStopRecordingProvider struct {
-	dial   func(context.Context) (net.Conn, error)
-	onStop func()
+	dial           func(context.Context) (net.Conn, error)
+	onStop         func() error
+	inspectStopped func() (bool, bool, error)
 }
 
 func (*drainStopRecordingProvider) Ensure(context.Context, provider.EnsureRequest) error { return nil }
 
 func (p *drainStopRecordingProvider) Stop(context.Context, provider.StopRequest) error {
 	if p.onStop != nil {
-		p.onStop()
+		return p.onStop()
 	}
 	return nil
 }
@@ -1489,4 +1787,11 @@ func (p *drainStopRecordingProvider) Dial(ctx context.Context, _ provider.Instan
 
 func (*drainStopRecordingProvider) Capabilities() provider.Capabilities {
 	return provider.Capabilities{}
+}
+
+func (p *drainStopRecordingProvider) IsStopped(context.Context, provider.Instance) (bool, bool, error) {
+	if p.inspectStopped != nil {
+		return p.inspectStopped()
+	}
+	return false, false, nil
 }

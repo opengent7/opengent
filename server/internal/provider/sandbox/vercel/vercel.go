@@ -476,6 +476,15 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	}
 }
 
+// IsStopped 实现 sandbox.StopStateInspector：只读确认沙箱是否已停止或不存在（不触发恢复，D-126）。
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (bool, error) {
+	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	if err != nil {
+		return false, err
+	}
+	return s == nil || s.Sandbox.Status == "stopped", nil
+}
+
 // Delete 实现 sandbox.Driver：删除沙箱（deleteOrphanSnapshots=true），再按沙箱名列出快照逐个删除，直到确认沙箱与快照
 // 都不存在（最终清除与重建共用：重建的数据由 OpenGent 快照保护）。确认不了时返回 ErrDataCleanupRequired，控制器重试。
 // KeepData 时返回 provider.ErrDataNotProtected：数据只在沙箱的快照中，删除沙箱即删除数据。

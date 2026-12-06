@@ -6,6 +6,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -38,11 +39,33 @@ type TargetCapabilities interface {
 	CapabilitiesFor(ctx context.Context, inst provider.Instance) (provider.Capabilities, error)
 }
 
+// StopStateInspector 可选由 Provider 实现，用于只读确认实例在外部平台当前是否已暂停/停止/不存在（D-126）：
+// 当自动能力重启已下发过 Stop（op.Attempts > 0）但异步确认丢失且 Runtime 不可达时，
+// 仅在 Provider 明确返回 stopped=true && known=true 才走丢失确认恢复路径重发幂等 Stop；
+// 未实现、查询失败或状态未知时绝不下发 Stop，也不误写 running。
+type StopStateInspector interface {
+	IsStopped(ctx context.Context, inst provider.Instance) (stopped, known bool, err error)
+}
+
 var (
 	_ Provider           = (*node.Provider)(nil)
 	_ Provider           = (*sandbox.Router)(nil)
 	_ TargetCapabilities = (*sandbox.Router)(nil)
+	_ StopStateInspector = (*sandbox.Router)(nil)
 )
+
+const stopStateInspectTimeout = 10 * time.Second
+
+func (c *Controller) providerConfirmStopped(ctx context.Context, inst sqlc.AgentInstance) (stopped, known bool, err error) {
+	p := c.providerFor(ctx, inst)
+	insp, ok := p.(StopStateInspector)
+	if !ok {
+		return false, false, nil
+	}
+	ictx, cancel := context.WithTimeout(ctx, stopStateInspectTimeout)
+	defer cancel()
+	return insp.IsStopped(ictx, instanceRef(inst))
+}
 
 // capabilitiesFor 返回实例所在目标的能力：Provider 能按目标回答时用目标的能力；读取目标失败时退回家族能力，并按最严处理
 // 用户隔离（UserIsolation=false：不注入租户 / 项目级密钥，模型 Key 只能代换）。

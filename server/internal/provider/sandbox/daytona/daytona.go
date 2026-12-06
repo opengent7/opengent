@@ -695,6 +695,23 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	return err
 }
 
+// IsStopped 实现 sandbox.StopStateInspector：只读确认沙箱是否已停止、归档、销毁、出错或不存在（D-126）。
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (bool, error) {
+	s, err := d.get(ctx, t, inst.ID)
+	if err != nil {
+		return false, err
+	}
+	if s == nil {
+		return true, nil
+	}
+	switch s.State {
+	case stateStopped, stateArchived, stateError, stateBuildFail, stateDestroyed:
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
 // Delete 实现 sandbox.Driver：删除沙箱与其数据（Daytona 没有独立于沙箱保留的数据，KeepData 时拒绝），等待平台确认。没有
 // 沙箱时视为已删除。
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {

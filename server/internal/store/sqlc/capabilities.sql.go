@@ -475,6 +475,48 @@ func (q *Queries) DeferCapabilityRestartDrainHolder(ctx context.Context, arg Def
 	return err
 }
 
+const deferCapabilityRestartDrainHoldersByRestartOp = `-- name: DeferCapabilityRestartDrainHoldersByRestartOp :many
+UPDATE capability_drain_holders
+SET restart_op_id = '',
+    release_token = '',
+    release_requested_at = COALESCE(release_requested_at, now())
+WHERE tenant_id = $1
+  AND restart_op_id = $2
+RETURNING holder, run_op_id
+`
+
+type DeferCapabilityRestartDrainHoldersByRestartOpParams struct {
+	TenantID    string
+	RestartOpID string
+}
+
+type DeferCapabilityRestartDrainHoldersByRestartOpRow struct {
+	Holder  string
+	RunOpID string
+}
+
+// 当自动能力重启在确认停止前失败时，解除 holder 与该重启操作的绑定并标记待释放，
+// 保留记录供补偿任务按原 run_op_id 解除 Runtime 排空门闸，直至确认释放、停止或启动轮次变化（D-126）。
+func (q *Queries) DeferCapabilityRestartDrainHoldersByRestartOp(ctx context.Context, arg DeferCapabilityRestartDrainHoldersByRestartOpParams) ([]DeferCapabilityRestartDrainHoldersByRestartOpRow, error) {
+	rows, err := q.db.Query(ctx, deferCapabilityRestartDrainHoldersByRestartOp, arg.TenantID, arg.RestartOpID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeferCapabilityRestartDrainHoldersByRestartOpRow{}
+	for rows.Next() {
+		var i DeferCapabilityRestartDrainHoldersByRestartOpRow
+		if err := rows.Scan(&i.Holder, &i.RunOpID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteAgentPlugin = `-- name: DeleteAgentPlugin :execrows
 DELETE FROM agent_plugins WHERE tenant_id = $1 AND id = $2
 `
@@ -559,7 +601,7 @@ type DeleteCapabilityDrainHoldersByRestartOpParams struct {
 	RestartOpID string
 }
 
-// 在自动能力重启完成、停止或失败收尾时清理仍绑定到该操作的排空持有者记录，避免残留阻断迁移回滚（D-126）。
+// 在自动能力重启完成或确认停止后清理仍绑定到该操作的排空持有者记录，避免残留阻断迁移回滚（D-126）。
 func (q *Queries) DeleteCapabilityDrainHoldersByRestartOp(ctx context.Context, arg DeleteCapabilityDrainHoldersByRestartOpParams) error {
 	_, err := q.db.Exec(ctx, deleteCapabilityDrainHoldersByRestartOp, arg.TenantID, arg.RestartOpID)
 	return err
@@ -1161,6 +1203,72 @@ func (q *Queries) ListAgentPlugins(ctx context.Context, tenantID string) ([]Agen
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllCapabilityDrainHoldersScope = `-- name: ListAllCapabilityDrainHoldersScope :many
+SELECT
+    h.holder,
+    h.tenant_id,
+    h.instance_id,
+    h.run_op_id,
+    h.restart_op_id,
+    h.release_token,
+    h.release_requested_at,
+    h.created_at,
+    (
+        h.restart_op_id <> ''
+        AND EXISTS (
+            SELECT 1 FROM operations o
+            WHERE o.tenant_id = h.tenant_id
+              AND o.id = h.restart_op_id
+              AND o.status IN ('pending', 'running')
+        )
+    )::boolean AS restart_op_active
+FROM capability_drain_holders h
+ORDER BY h.created_at ASC
+`
+
+type ListAllCapabilityDrainHoldersScopeRow struct {
+	Holder             string
+	TenantID           string
+	InstanceID         string
+	RunOpID            string
+	RestartOpID        string
+	ReleaseToken       string
+	ReleaseRequestedAt pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	RestartOpActive    bool
+}
+
+// scope: platform DrainV2Only 回滚排空副本持续扫描未清理的条件排空持有者（含尚未到期的预写记录，用于到期时及时补调度释放，D-126）。
+func (q *Queries) ListAllCapabilityDrainHoldersScope(ctx context.Context) ([]ListAllCapabilityDrainHoldersScopeRow, error) {
+	rows, err := q.db.Query(ctx, listAllCapabilityDrainHoldersScope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllCapabilityDrainHoldersScopeRow{}
+	for rows.Next() {
+		var i ListAllCapabilityDrainHoldersScopeRow
+		if err := rows.Scan(
+			&i.Holder,
+			&i.TenantID,
+			&i.InstanceID,
+			&i.RunOpID,
+			&i.RestartOpID,
+			&i.ReleaseToken,
+			&i.ReleaseRequestedAt,
+			&i.CreatedAt,
+			&i.RestartOpActive,
 		); err != nil {
 			return nil, err
 		}

@@ -417,6 +417,23 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	return d.wait(ctx, t, s.ID, "Paused")
 }
 
+// IsStopped 实现 sandbox.StopStateInspector：只读确认沙箱是否已暂停、失败、终止或不存在（D-126）。
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (bool, error) {
+	s, err := d.find(ctx, t, inst.ID)
+	if err != nil {
+		return false, err
+	}
+	if s == nil {
+		return true, nil
+	}
+	switch s.Status.State {
+	case "Paused", "Failed", "Terminated":
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
 // deleteCompute waits for termination before another sandbox can attach the retained volumes.
 func (d *Driver) deleteCompute(ctx context.Context, t sandbox.Target, id string) error {
 	if err := d.do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(id), nil, nil); err != nil && !notFound(err) {

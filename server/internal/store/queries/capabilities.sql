@@ -391,9 +391,20 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND release_token = sqlc.arg('release_token');
 
 -- name: DeleteCapabilityDrainHoldersByRestartOp :exec
--- 在自动能力重启完成、停止或失败收尾时清理仍绑定到该操作的排空持有者记录，避免残留阻断迁移回滚（D-126）。
+-- 在自动能力重启完成或确认停止后清理仍绑定到该操作的排空持有者记录，避免残留阻断迁移回滚（D-126）。
 DELETE FROM capability_drain_holders
 WHERE tenant_id = sqlc.arg('tenant_id') AND restart_op_id = sqlc.arg('restart_op_id');
+
+-- name: DeferCapabilityRestartDrainHoldersByRestartOp :many
+-- 当自动能力重启在确认停止前失败时，解除 holder 与该重启操作的绑定并标记待释放，
+-- 保留记录供补偿任务按原 run_op_id 解除 Runtime 排空门闸，直至确认释放、停止或启动轮次变化（D-126）。
+UPDATE capability_drain_holders
+SET restart_op_id = '',
+    release_token = '',
+    release_requested_at = COALESCE(release_requested_at, now())
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND restart_op_id = sqlc.arg('restart_op_id')
+RETURNING holder, run_op_id;
 
 -- name: ListPendingCapabilityDrainHolders :many
 -- 列出实例待释放、疑似因进程异常滞留或对应重启操作已结束的条件排空持有者记录（不会干扰正在执行的其他并发条件排空或排队中的自动重启，D-126）。
@@ -434,4 +445,27 @@ WHERE (sqlc.narg('tenant_id')::text IS NULL OR h.tenant_id = sqlc.narg('tenant_i
           )
       )
   )
+ORDER BY h.created_at ASC;
+
+-- name: ListAllCapabilityDrainHoldersScope :many
+-- scope: platform DrainV2Only 回滚排空副本持续扫描未清理的条件排空持有者（含尚未到期的预写记录，用于到期时及时补调度释放，D-126）。
+SELECT
+    h.holder,
+    h.tenant_id,
+    h.instance_id,
+    h.run_op_id,
+    h.restart_op_id,
+    h.release_token,
+    h.release_requested_at,
+    h.created_at,
+    (
+        h.restart_op_id <> ''
+        AND EXISTS (
+            SELECT 1 FROM operations o
+            WHERE o.tenant_id = h.tenant_id
+              AND o.id = h.restart_op_id
+              AND o.status IN ('pending', 'running')
+        )
+    )::boolean AS restart_op_active
+FROM capability_drain_holders h
 ORDER BY h.created_at ASC;

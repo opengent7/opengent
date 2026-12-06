@@ -491,6 +491,15 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	return d.waitState(ctx, t, r.Instance.ID, "paused", missing)
 }
 
+// IsStopped 实现 sandbox.StopStateInspector：只读确认沙箱是否已暂停或不存在（D-126）。
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (bool, error) {
+	s, err := d.find(ctx, t, inst.ID)
+	if err != nil {
+		return false, err
+	}
+	return s == nil || s.State == "paused", nil
+}
+
 // waitState 轮询实例的沙箱直到进入 want。
 // missingPolls 是 pause 返回 503 后等待时容忍沙箱不在列表中的查询次数（按 PollInterval，默认约 1 分钟）。
 const missingPolls = 30

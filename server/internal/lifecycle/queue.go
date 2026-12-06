@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -518,17 +519,40 @@ func (q *Queue) SchedulePurge(ctx context.Context, tx pgx.Tx, tenantID, instance
 // river_queue.updated_at（queueReportIntervalDefault = 10m），取 2.5 倍（25 分钟）避免正常周期内误判为 degraded。
 const QueueHeartbeatStaleThreshold = 25 * time.Minute
 
+// drainV2HolderSweepInterval 是 DrainV2Only 回滚排空模式下复扫 capability_drain_holders 的轮询上限（D-126）：
+// 表为空时不插入任何 River 任务；存在尚未到期的预写记录时会按最早到期时刻提前唤醒，并在到期后立即调度释放。
+var drainV2HolderSweepInterval = 2 * time.Second
+
 // Runner 是运行中的 River 客户端。
 type Runner struct {
 	client     *river.Client[pgx.Tx]
 	controller *Controller
 	hasWorkers bool
 	started    atomic.Bool
+
+	drainMu     sync.Mutex
+	drainCancel context.CancelFunc
+	drainDone   chan struct{}
 }
 
 // Stop 等待进行中的任务结束后停止（受 ctx 约束）。
 func (r *Runner) Stop(ctx context.Context) error {
 	r.started.Store(false)
+	r.drainMu.Lock()
+	cancel := r.drainCancel
+	done := r.drainDone
+	r.drainCancel = nil
+	r.drainDone = nil
+	r.drainMu.Unlock()
+	if cancel != nil {
+		cancel()
+		if done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
+		}
+	}
 	return r.client.Stop(ctx)
 }
 
@@ -697,17 +721,46 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	return q, &Runner{client: client, controller: c, hasWorkers: workers > 0}, nil
 }
 
-// Start 开始执行任务；在 DrainV2Only 回滚排空模式下若数据库中仍有待释放的 capability_drain_holders 记录，
-// 启动时补调度一次补偿任务至 QueueCapabilityAutoRestart（无残留记录时不插入任何任务），避免阻塞迁移回滚（D-126）。
+// Start 开始执行任务；在 DrainV2Only 回滚排空模式下启动只处理 capability_drain_holders 的轻量化清扫循环，
+// 启动时立即扫描一次并在后续预写记录到期时准时补调度至 QueueCapabilityAutoRestart（表为空时不插入任何任务，D-126）。
 func (r *Runner) Start(ctx context.Context) error {
 	if err := r.client.Start(ctx); err != nil {
 		return err
 	}
 	r.started.Store(true)
 	if r.controller != nil && r.controller.o.DrainV2Only {
-		r.controller.schedulePendingCapabilityDrainHoldersOnDrainStart(ctx)
+		r.startDrainHolderLoop(ctx)
 	}
 	return nil
+}
+
+func (r *Runner) startDrainHolderLoop(startCtx context.Context) {
+	r.drainMu.Lock()
+	if r.drainCancel != nil {
+		r.drainMu.Unlock()
+		return
+	}
+	loopCtx, cancel := context.WithCancel(context.WithoutCancel(startCtx))
+	done := make(chan struct{})
+	r.drainCancel = cancel
+	r.drainDone = done
+	r.drainMu.Unlock()
+
+	wait := r.controller.scheduleCapabilityDrainHoldersForDrain(startCtx)
+	go func() {
+		defer close(done)
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		for {
+			select {
+			case <-loopCtx.Done():
+				return
+			case <-timer.C:
+				nextWait := r.controller.scheduleCapabilityDrainHoldersForDrain(loopCtx)
+				timer.Reset(nextWait)
+			}
+		}
+	}()
 }
 
 type operationWorker struct {
