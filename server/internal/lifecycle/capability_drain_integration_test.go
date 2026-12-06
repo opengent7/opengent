@@ -3424,6 +3424,30 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// v37 P1-2 SQL 守卫：同一 attempt 已写入明确拒收（node_result='error', STALE_STOP）时，
+	// 后续重放或竞态抵达的 ok 回执绝不可通过 RecordOperationNodeResult 覆盖已有结果（影响行数必须为 0）。
+	var overwriteRows int64
+	if err := db.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		overwriteRows, err = q.RecordOperationNodeResult(ctx, sqlc.RecordOperationNodeResultParams{
+			ID: opStaleClear, Attempts: 1, NodeID: pgtype.Text{String: nodID, Valid: true}, NodeResult: "ok", NodeError: "",
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("RecordOperationNodeResult overwrite probe: %v", err)
+	}
+	if overwriteRows != 0 {
+		t.Fatalf("RecordOperationNodeResult must NOT overwrite already-recorded STALE_STOP rejection, affected=%d want 0", overwriteRows)
+	}
+	var preservedRes, preservedErr string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT node_result, node_error FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opStaleClear).Scan(&preservedRes, &preservedErr)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if preservedRes != "error" || !strings.HasPrefix(preservedErr, "STALE_STOP:") {
+		t.Fatalf("recorded STALE_STOP was overwritten: node_result=%q node_error=%q", preservedRes, preservedErr)
+	}
 	if _, err := ctrl.step(ctx, tntID, opStaleClear); err != nil {
 		t.Fatalf("step STALE_STOP in await_stop: %v", err)
 	}

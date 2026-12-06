@@ -1760,6 +1760,12 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, op.Attempts); cerr != nil {
 					return next{}, cerr
 				}
+			} else if (inst.ActualState == "stopped" || inst.ActualState == "missing") &&
+				stopAttemptDetailMatchesOp(inst.ActualDetail, op) {
+				// 节点在先回报含糊错误（如 TIMEOUT）后通过停机终态对账确认本次尝试已停机：直接收敛至 stopped() → phaseEnsure（D-126）。
+				c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via node stopped_attempt tag",
+					"instance_id", inst.ID, "operation_id", op.ID, "node_error", op.NodeError, "actual_detail", inst.ActualDetail)
+				return c.stopped(ctx, op, inst)
 			} else if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
 				// 异步 Stop 虽因状态轮询失败等原因回报不确定 error（例如 E2B 接受 /pause 后查状态报错），
 				// 但只读探测已明确确认原沙箱进入暂停/停止终态：直接收敛至 stopped() → phaseEnsure（D-126）。
@@ -1974,6 +1980,11 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 func nodeErrorCode(detail string) string {
 	code, _, _ := strings.Cut(detail, ":")
 	return strings.TrimSpace(code)
+}
+
+func stopAttemptDetailMatchesOp(detail string, op sqlc.Operation) bool {
+	attemptID, ok := provider.StopAttemptConfirmed(detail)
+	return ok && stopAttemptMatchesOp(attemptID, op)
 }
 
 func stopAttemptMatchesOp(attemptID string, op sqlc.Operation) bool {

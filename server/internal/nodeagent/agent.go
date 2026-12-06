@@ -365,6 +365,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return
 			}
 			_, supportsContainerStop := a.prov.(containerStopper)
+			var preflightHasToken bool
 			if expectedRunOpID != "" && (requireDurableStopAck || a.ops.hasRuntimeToken(instanceID)) {
 				tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 				st, serr := a.prov.Status(tokCtx, instanceID)
@@ -380,6 +381,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 						return
 					}
 				} else if st.RuntimeToken != "" {
+					preflightHasToken = true
 					if a.ops.hasRuntimeToken(instanceID) {
 						a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken)
 					} else if requireDurableStopAck {
@@ -415,9 +417,28 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return
 			}
 			verifiedContainerID = a.ops.runtimeTokenFor(instanceID, expectedRunOpID)
-			if cs, ok := a.prov.(containerStopper); ok && verifiedContainerID != "" {
-				cid := verifiedContainerID
-				run = func(ctx context.Context) error { return cs.StopContainer(ctx, instanceID, cid, stopGrace) }
+			if cs, ok := a.prov.(containerStopper); ok {
+				if verifiedContainerID != "" {
+					cid := verifiedContainerID
+					run = func(ctx context.Context) error { return cs.StopContainer(ctx, instanceID, cid, stopGrace) }
+				} else if requireDurableStopAck {
+					// 最终派发点强制要求 expected_run_op_id 与不可变容器 ID 的精确绑定；缺失时绝不回退按容器名停机（D-126）。
+					a.logger.Warn("protected stop has no verified container ID binding for expected run at dispatch; failing closed without name-based stop",
+						"operation_id", opID, "instance_id", instanceID, "expected_run_op_id", expectedRunOpID)
+					a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+						OperationId: opID, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
+						Message: "protected stop requires verified container ID binding for expected_run_op_id",
+					})
+					return
+				}
+			} else if requireDurableStopAck && preflightHasToken && verifiedContainerID == "" {
+				a.logger.Warn("protected stop has no verified runtime token binding for expected run at dispatch; failing closed without stopping",
+					"operation_id", opID, "instance_id", instanceID, "expected_run_op_id", expectedRunOpID)
+				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					OperationId: opID, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
+					Message: "protected stop requires verified runtime token binding for expected_run_op_id",
+				})
+				return
 			}
 		}
 		if a.ops != nil {
@@ -425,7 +446,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				a.logger.Error("persist node op state before execution failed; refusing to mutate instance",
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", berr)
 				code := "STATE_PERSIST_ERROR"
-				if kind == "stop" {
+				if kind == "stop" && !errors.Is(berr, errUncertainPersist) {
 					code = provider.CodeStopNotDispatched
 				}
 				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
@@ -436,11 +457,13 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		err := run(ctx)
 		if err != nil && kind == "stop" && !errors.Is(err, provider.ErrStaleStop) && !errors.Is(err, provider.ErrStopNotDispatched) {
-			// Provider 返回含糊错误（如 TIMEOUT）时立即以真实容器状态对账：仅当容器已确认进入停机终态或已不存在（排除 created/paused/restarting）才升级为成功（D-126）。
+			// Provider 返回含糊错误（如 TIMEOUT）时立即以真实容器状态对账：仅当容器已确认进入停机终态（且实体 ID 未被替换）或已不存在才升级为成功（D-126）。
 			checkCtx, checkCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 			st, serr := a.prov.Status(checkCtx, instanceID)
 			checkCancel()
-			if serr == nil && (st.State == docker.StateMissing || isConfirmedStoppedStatus(st.State, st.Detail)) {
+			if serr == nil && (st.State == docker.StateMissing ||
+				(isConfirmedStoppedStatus(st.State, st.Detail) &&
+					(verifiedContainerID == "" || st.RuntimeToken == "" || st.RuntimeToken == verifiedContainerID))) {
 				a.logger.Warn("stop returned error but container is confirmed stopped; reconciling result to ok",
 					"operation_id", opID, "instance_id", instanceID, "error", err, "state", st.State, "detail", st.Detail)
 				err = nil
@@ -520,12 +543,12 @@ func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) 
 // Reconcile 返回本节点全部实例的实际状态（以容器标签为准，需求文档 §8.4.3），
 // 先将真实停机状态与持久化的停止意图对账（必要时升级为成功回执），再重放未送达的 OperationResult 并在已停止实例说明中附带确认标签（D-126）。
 func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
-	listCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	recCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
 	defer cancel()
-	list, err := a.prov.List(listCtx)
+	list, err := a.prov.List(recCtx)
 	if err != nil {
 		a.logger.WarnContext(ctx, "reconcile", "error", err)
-		a.ReplayResults(ctx, false)
+		a.ReplayResults(recCtx, false)
 		return nil
 	}
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
@@ -539,13 +562,17 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 		r.Instances = append(r.Instances, statusMsg(s))
 	}
 	if a.ops != nil {
-		// 对 WAL 中存在未决 Stop（PendingStopOpID）但未出现在 Docker List 中的实例逐一 Inspect：
-		// 仅当明确确认容器已不存在（missing）或已进入停机终态（exited/dead）时，将其持久化为对应尝试的成功回执并纳入重放（D-126）。
+		// 对 WAL 中存在未决 Stop（PendingStopOpID）但未出现在 List 中的实例在共享对账预算 recCtx 内逐一 Inspect：
+		// 仅当明确确认容器已不存在（missing）或已进入停机终态（exited/dead/inactive）时，将其持久化为对应尝试的成功回执并纳入重放；
+		// 共享预算耗尽时立即停止扫描，未检查的条目留在 WAL 中交由下一轮对账继续处理，避免持锁串行拖住其他实例回执（D-126）。
 		for _, instID := range a.ops.pendingStopInstanceIDs() {
 			if _, ok := seen[instID]; ok {
 				continue
 			}
-			stCtx, stCancel := context.WithTimeout(ctx, statusTimeout)
+			if recCtx.Err() != nil {
+				break
+			}
+			stCtx, stCancel := context.WithTimeout(recCtx, statusTimeout)
 			st, serr := a.prov.Status(stCtx, instID)
 			stCancel()
 			if serr != nil {
@@ -558,7 +585,7 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 			}
 		}
 	}
-	a.ReplayResults(ctx, false)
+	a.ReplayResults(recCtx, false)
 	return r
 }
 

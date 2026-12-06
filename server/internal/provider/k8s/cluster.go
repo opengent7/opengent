@@ -552,7 +552,18 @@ func (k *Cluster) WithdrawAttempt(ctx context.Context, instanceID, expectedAttem
 			base.ResourceVersion = resourceVersion
 		}
 		patch := client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
+		existingFenceSeq := fenceSeqForAttempt(ai.Annotations, ai.Spec.AttemptID)
 		ai.Spec.Running, ai.Spec.AttemptID = false, withdrawAttemptID
+		if existingFenceSeq > 0 && withdrawAttemptID != "" {
+			if ai.Annotations == nil {
+				ai.Annotations = map[string]string{}
+			}
+			// 在同一乐观锁 Patch 中将已核验的数据库围栏序号重新绑定到 withdrawAttemptID，
+			// 避免后续更高 fence_seq 但 ULID 早 1ms 的合法 Ensure 退回时间戳比较被误拒（D-126）。
+			ai.Annotations[AnnotationFenceSeq] = FormatFenceSeqAnnotation(existingFenceSeq, withdrawAttemptID)
+		} else {
+			delete(ai.Annotations, AnnotationFenceSeq)
+		}
 		if err := k.c.Patch(ctx, ai, patch); err != nil {
 			if apierrors.IsConflict(err) {
 				resourceVersion = ""

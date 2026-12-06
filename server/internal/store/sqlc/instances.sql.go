@@ -3328,6 +3328,7 @@ FROM agent_instances i
 WHERE o.id = $3
   AND o.attempts = $4
   AND o.status = 'running' AND starts_with(o.phase, 'await_')
+  AND o.node_result = ''
   AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id = $5
 `
 
@@ -3341,6 +3342,7 @@ type RecordOperationNodeResultParams struct {
 
 // scope: identity 节点凭隧道身份按操作 ID 与命令序号写回放置在自身上的操作结果。
 // 节点回报指令结果。operation_id 中带有单调递增的 attempts，新旧版本副本均按 o.attempts 严格匹配当前等待阶段这一次发送的结果，
+// 仅在尚未写入结果（o.node_result = ”）时一次性落库以防止后续重放覆写已确认的拒收或成功回执，
 // 并且只接受实例放置在该节点上的操作（平台作用域，按节点限定）。
 func (q *Queries) RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordOperationNodeResult,
@@ -3363,6 +3365,7 @@ FROM agent_instances i
 WHERE o.id = $3
   AND o.attempts = $4
   AND o.status = 'running' AND starts_with(o.phase, 'await_')
+  AND o.node_result = ''
   AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id IS NULL
 `
 
@@ -3374,7 +3377,7 @@ type RecordOperationProviderResultParams struct {
 }
 
 // scope: platform 控制面在沙箱平台调用返回后按操作 ID 与命令序号写回结果。
-// API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前等待阶段这一次发送、且实例没有节点
+// API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前等待阶段这一次发送、尚未写入结果且实例没有节点
 // （平台作用域）。
 func (q *Queries) RecordOperationProviderResult(ctx context.Context, arg RecordOperationProviderResultParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordOperationProviderResult,
