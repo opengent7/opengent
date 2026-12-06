@@ -1097,6 +1097,19 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	require.False(t, errors.Is(err, provider.ErrStaleStop), "post-pause supersession must NOT return pre-mutation ErrStaleStop")
 	require.False(t, errors.Is(err, provider.ErrStopNotDispatched), "post-pause supersession must NOT return ErrStopNotDispatched")
 
+	// 线程 2 B2 回归：即使新运行代次（startedAt > stopStartedAt）处于 running（例如 OpStop/RequestStop 期间被旧 Ensure 恢复），
+	// waitStateSince 也绝不能返回 nil 误报停机成功，必须返回 ErrPauseSupersededRun。
+	f.mu.Lock()
+	for _, s := range f.sandboxes {
+		s.started = tOld
+		s.state = "running"
+	}
+	f.mu.Unlock()
+	err = d.waitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
+	require.ErrorIs(t, err, ErrPauseSupersededRun, "running newer generation must NOT be reported as nil Stop success")
+	require.False(t, errors.Is(err, provider.ErrStaleStop))
+	require.False(t, errors.Is(err, provider.ErrStopNotDispatched))
+
 	// v31 P1-2b 回归：当列表响应缺少 startedAt（sandboxRunID 返回空串）且请求携带 ExpectedRunID 时，
 	// 必须拒绝派发 /pause 并返回 ErrStopNotDispatched，避免跳过代次核验。
 	f.mu.Lock()

@@ -473,6 +473,10 @@ var (
 	_ sandbox.StopGenerationFencer = (*Driver)(nil)
 )
 
+// ErrStopSupersededSession 表示已派发 /stop 后轮询观察到沙箱正以更新的 session 运行：
+// 绝不向新会话发送 /stop，也绝不返回 nil 误报停机成功（防止 OpStop / OpHibernate / RequestStop 将仍在运行的沙箱标为 stopped，D-126）。
+var ErrStopSupersededSession = errors.New("vercel: sandbox moved to newer running session after stop dispatch")
+
 // StopGenerationFenced 实现 sandbox.StopGenerationFencer：Vercel 停机端点 POST /v2/sandboxes/sessions/{sessionID}/stop
 // 由服务端按不可变 sessionID 隔离，迟到的旧会话停机请求在服务端无法停掉随后 Ensure 创建的新会话（D-126）。
 func (*Driver) StopGenerationFenced() bool { return true }
@@ -505,12 +509,11 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 			if targetSession == "" {
 				targetSession = s.Sandbox.CurrentSessionID
 			} else if s.Sandbox.CurrentSessionID != targetSession {
-				// 原会话已停止且平台已切到新会话（例如控制面通过 IsStopped 确认并执行 Ensure）：
-				// 绝不向新会话发送 /stop，立即结束旧操作（D-126）。
+				// 原会话已被新会话替代：绝不向新会话发送 /stop，也绝不返回 nil 把运行中沙箱误标为已停机（D-126）。
 				if !stopDispatched {
 					return fmt.Errorf("%w: vercel sandbox %s moved to session %s (expected %s)", provider.ErrStaleStop, name, s.Sandbox.CurrentSessionID, targetSession)
 				}
-				return nil
+				return fmt.Errorf("%w (%s: session %s replaced %s)", ErrStopSupersededSession, name, s.Sandbox.CurrentSessionID, targetSession)
 			}
 			if !stopDispatched && r.AllowStop != nil {
 				allow, ferr := r.AllowStop(ctx)
@@ -522,13 +525,20 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 				}
 			}
 			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(targetSession)+"/stop", nil, map[string]any{}, nil) // 不带 JSON 正文时 415
-			if err != nil && !isGone(err) && !isBusy(err) && !isNotFound(err) {
-				if !stopDispatched {
-					if ae, ok := asAPI(err); ok && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
-						return fmt.Errorf("%w: vercel: stop sandbox %s: %w", provider.ErrStopNotDispatched, name, err)
-					}
+			if err != nil {
+				if isGone(err) || isNotFound(err) {
+					// 原 session 在服务端已不存在（可能已被新会话替代或已停机）：绝不把 stopDispatched 标为 true，
+					// 立即复查沙箱当前状态（若已 stopped 返回 nil，若已切到新 running 会话则按未派发返回 ErrStaleStop，D-126）。
+					continue
 				}
-				return fmt.Errorf("vercel: stop sandbox %s: %w", name, err)
+				if !isBusy(err) {
+					if !stopDispatched {
+						if ae, ok := asAPI(err); ok && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
+							return fmt.Errorf("%w: vercel: stop sandbox %s: %w", provider.ErrStopNotDispatched, name, err)
+						}
+					}
+					return fmt.Errorf("vercel: stop sandbox %s: %w", name, err)
+				}
 			}
 			stopDispatched = true
 		}

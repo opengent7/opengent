@@ -724,8 +724,12 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	}
 	inst := provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1", TargetID: "tgt_v"}
 
-	// 1) 单次 Stop 在 sess_1 停机并切到 sess_2 后必须立即结束，绝不对 sess_2 发第二次 /stop。
-	require.NoError(t, d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_pin.1", Instance: inst}))
+	// 1) 单次 Stop 在 sess_1 停机并切到 sess_2（running）后绝不对 sess_2 发第二次 /stop，且绝不返回 nil 把运行中沙箱误标为 stopped，
+	//    必须返回 ErrStopSupersededSession（非 ErrStaleStop / ErrStopNotDispatched）。
+	err := d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_pin.1", Instance: inst})
+	require.ErrorIs(t, err, ErrStopSupersededSession, "running newer session after stop dispatch must return ErrStopSupersededSession")
+	require.False(t, errors.Is(err, provider.ErrStaleStop))
+	require.False(t, errors.Is(err, provider.ErrStopNotDispatched))
 	mu.Lock()
 	assert.Equal(t, []string{"sess_1"}, stoppedSess, "Stop must never stop a replacement session")
 	assert.Equal(t, "sess_2", currentSession)
@@ -733,11 +737,50 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	mu.Unlock()
 
 	// 2) 携带旧会话 ExpectedRunID=sess_1 的迟到 Stop 必须被拒绝，且仍不向 sess_2 发 /stop。
-	err := d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_stale.1", Instance: inst, ExpectedRunID: "sess_1"})
+	err = d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_stale.1", Instance: inst, ExpectedRunID: "sess_1"})
 	require.ErrorIs(t, err, provider.ErrStaleStop)
 	mu.Lock()
 	assert.Equal(t, []string{"sess_1"}, stoppedSess)
 	mu.Unlock()
+
+	// 2b) 线程 2 B2：POST /sessions/sess_old/stop 返回 404/410（原会话已被 sess_new 替代）时绝不能标记 stopDispatched=true，
+	//     下一次 GET 看到 sess_new running 时必须按未派发返回 ErrStaleStop（绝不返回 nil）。
+	var (
+		mu404   sync.Mutex
+		cur404  = "sess_old"
+		stop404 []string
+	)
+	srv404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu404.Lock()
+		defer mu404.Unlock()
+		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/v2/sandboxes/"):
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sandbox": map[string]any{"name": "og-01ABC", "status": "running", "currentSessionId": cur404},
+			})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
+			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+			sid := parts[len(parts)-2]
+			stop404 = append(stop404, sid)
+			cur404 = "sess_new"
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv404.Close()
+	d404 := &Driver{HTTP: srv404.Client(), PollInterval: 2 * time.Millisecond}
+	tgt404 := sandbox.Target{
+		ID: "tgt_v404", Driver: "vercel", Endpoint: srv404.URL, APIKey: "tok",
+		Options: map[string]string{OptionTeamID: "team_1", OptionProjectID: "prj_1"},
+	}
+	err = d404.Stop(context.Background(), tgt404, provider.StopRequest{AttemptID: "op_404.1", Instance: inst, ExpectedRunID: "sess_old"})
+	require.ErrorIs(t, err, provider.ErrStaleStop, "404 on /stop followed by newer running session must return ErrStaleStop")
+	mu404.Lock()
+	assert.Equal(t, []string{"sess_old"}, stop404)
+	mu404.Unlock()
 
 	// 3) 404 缺失在 AllowAbsent=false 时绝不返回 nil，且携带 ErrStopNotDispatched；AllowAbsent=true 返回 nil。
 	mu.Lock()

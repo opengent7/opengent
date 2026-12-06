@@ -178,7 +178,7 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: id.HubAddr, ServerName: id.ServerName, CA: id.CA, Certs: store,
 		Node: agent.NodeInfo, NodeRefresh: tunnel.DefaultNodeRefresh, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
-		Handler: agent, Dial: agent.Dial, Logger: logger,
+		Handler: agent, Dial: agent.Dial, OnConnected: agent.OnConnected, Logger: logger,
 	})
 	agent.SetSender(tun)
 	blocks := &operator.EgressBlocks{Client: t.clientset, Namespace: t.opts.Namespace, Send: tun.Send, Logger: logger.With("component", "egress-blocks")}

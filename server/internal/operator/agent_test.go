@@ -1611,3 +1611,127 @@ func TestOperatorMixedVersionStaleFenceSeqAndPreemption(t *testing.T) {
 		t.Fatalf("stale Stop(.2@32) result = %+v, want Ok=false", got2)
 	}
 }
+
+type failingOnceSender struct {
+	mu   sync.Mutex
+	fail bool
+	sent []*tunnelv1.AgentMessage
+}
+
+func (s *failingOnceSender) Send(_ context.Context, msg *tunnelv1.AgentMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail {
+		return errors.New("tunnel disconnected")
+	}
+	s.sent = append(s.sent, msg)
+	return nil
+}
+
+// TestOperatorReplaysDroppedOperationResultOnReconnectAndReconcile 覆盖线程 2 B1：
+// Operator 宣称 DurableStopAck=true；若 Stop 遇到 k8s.ErrNotFound（Ok=true）或 STALE_STOP 时隧道恰好断开丢失回执，
+// 后续重连 Reconcile / ReplayResults 必须可靠重放丢失的 OperationResult，避免控制面永久卡在 await_stop。
+func TestOperatorReplaysDroppedOperationResultOnReconnectAndReconcile(t *testing.T) {
+	f := newFake()
+	a := New(f, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := &failingOnceSender{fail: true}
+	a.SetSender(s)
+
+	// 1) CR 不存在（k8s.ErrNotFound -> Ok=true）且隧道断开，初始 OperationResult 丢失。
+	opMiss := ids.New(ids.Operation) + ".1"
+	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId: opMiss, InstanceId: "ins_op_missing", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true,
+		}},
+	})
+	// 2) CR 已在更新运行代次 op_new（返回 STALE_STOP）且隧道断开，初始 OperationResult 丢失。
+	opNew := ids.New(ids.Operation)
+	f.mu.Lock()
+	f.items["ins_op_stale"] = &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{Name: "ins_op_stale"},
+		Spec:       v1alpha1.AgentInstanceSpec{InstanceID: "ins_op_stale", Running: true, AttemptID: opNew + ".1"},
+		Status:     v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opNew + ".1"},
+	}
+	f.mu.Unlock()
+	opStale := ids.New(ids.Operation) + ".1"
+	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId: opStale, InstanceId: "ins_op_stale", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true,
+		}},
+	})
+	a.Wait()
+	s.mu.Lock()
+	if len(s.sent) != 0 {
+		s.mu.Unlock()
+		t.Fatalf("expected 0 delivered messages while disconnected, got %d", len(s.sent))
+	}
+	s.fail = false
+	s.mu.Unlock()
+
+	// 隧道恢复后 Reconcile 必须重放两条丢失的 OperationResult（Ok=true 与 STALE_STOP）。
+	_ = a.Reconcile(context.Background())
+	s.mu.Lock()
+	got := append([]*tunnelv1.AgentMessage(nil), s.sent...)
+	s.mu.Unlock()
+	var gotMiss, gotStale *tunnelv1.OperationResult
+	for _, m := range got {
+		res := m.GetResult()
+		if res == nil {
+			continue
+		}
+		if res.GetOperationId() == opMiss {
+			gotMiss = res
+		} else if res.GetOperationId() == opStale {
+			gotStale = res
+		}
+	}
+	if gotMiss == nil || !gotMiss.GetOk() {
+		t.Fatalf("replayed missing-CR Stop result = %+v, want Ok=true %s", gotMiss, opMiss)
+	}
+	if gotStale == nil || gotStale.GetOk() || gotStale.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("replayed STALE_STOP result = %+v, want %s for %s", gotStale, provider.CodeStaleStop, opStale)
+	}
+}
+
+// TestOperatorWithdrawalTakeoverUsesFenceSeqUnderClockSkew 覆盖线程 2 B4：
+// pendingWithdrawals 记录 op1.1@fenceSeq=12（ULID T）；随后合法新 Ensure op2.1@fenceSeq=13（签发副本时钟早 1ms）
+// 接管 CR 后，clearPendingWithdrawalIfNot 与 tryWithdrawInstance 均必须按绑定 fence_seq 识别接管并清除旧撤回记录。
+func TestOperatorWithdrawalTakeoverUsesFenceSeqUnderClockSkew(t *testing.T) {
+	makeOpAt := func(ms uint64, fill byte) string {
+		var u ulid.ULID
+		_ = u.SetTime(ms)
+		for i := 6; i < len(u); i++ {
+			u[i] = fill
+		}
+		return "op_" + strings.ToLower(u.String())
+	}
+	nowMS := uint64(time.Now().UTC().UnixMilli()) //nolint:gosec // 当前时间戳必为正数
+	op1 := makeOpAt(nowMS, 0x22)
+	op2Skewed := makeOpAt(nowMS-1, 0x11)
+
+	f := newFake()
+	a, _ := newAgent(f)
+	const instID = "ins_withdraw_skew"
+
+	// 1) clearPendingWithdrawalIfNot 按 fence_seq 识别 op2Skewed.1@13 接管 op1.1@12。
+	a.rememberPendingWithdrawal(instID, op1+".1", 12)
+	a.clearPendingWithdrawalIfNot(instID, op2Skewed+".1", 13)
+	if rem := a.pendingWithdrawal(instID); rem != "" {
+		t.Fatalf("clearPendingWithdrawalIfNot failed to clear older fenceSeq=12 under -1ms clock skew: remaining=%q", rem)
+	}
+
+	// 2) tryWithdrawInstance 同样按实时 CR 绑定注解 13@op2Skewed.1 识别接管并清除 pendingWithdrawals[instID]。
+	f.items[instID] = &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        instID,
+			Annotations: map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(13, op2Skewed+".1")},
+		},
+		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: instID, Running: true, AttemptID: op2Skewed + ".1"},
+		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: op2Skewed + ".1"},
+	}
+	a.rememberPendingWithdrawal(instID, op1+".1", 12)
+	a.tryWithdrawInstance(context.Background(), instID, f.items[instID], nil)
+	if rem := a.pendingWithdrawal(instID); rem != "" {
+		t.Fatalf("tryWithdrawInstance failed to clear older fenceSeq=12 after newer CR 13@%s.1 took over: remaining=%q", op2Skewed, rem)
+	}
+}

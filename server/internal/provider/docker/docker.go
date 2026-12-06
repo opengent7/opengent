@@ -1322,7 +1322,11 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 		case container.StateRunning, container.StatePaused, container.StateRestarting:
 			st = StateRunning
 		}
-		out = append(out, Status{InstanceID: id, State: st, Detail: string(c.State), RuntimeToken: c.ID})
+		detail := string(c.State)
+		if detail == "" {
+			detail = "unknown"
+		}
+		out = append(out, Status{InstanceID: id, State: st, Detail: detail, RuntimeToken: c.ID})
 	}
 	return out, nil
 }
@@ -1466,6 +1470,9 @@ func statusOf(instanceID string, st *container.State) Status {
 		return Status{InstanceID: instanceID, State: StateRunning, Detail: string(st.Status)}
 	}
 	detail := string(st.Status)
+	if detail == "" {
+		detail = "unknown"
+	}
 	if st.ExitCode != 0 {
 		detail += " (exit " + strconv.Itoa(st.ExitCode) + ")"
 	}

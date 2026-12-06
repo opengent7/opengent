@@ -1359,19 +1359,19 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 		fenceSeq uint64
 	)
 	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		// 遵循全库统一锁序（agent_instances -> operations）：og_operations_sync_last_ensure_op_trg 会在
+		// BeginOperationCommand 更新 operations 时同步更新 agent_instances，先锁实例行可杜绝与 CancelOperation/Act 的 AB/BA 死锁（D-126）。
+		if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{
+			TenantID: op.TenantID, ID: inst.ID,
+		}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+			return lerr
+		}
 		var err error
 		updated, err = q.BeginOperationCommand(ctx, sqlc.BeginOperationCommandParams{
 			TenantID: op.TenantID, ID: op.ID, Phase: awaitPhase,
 		})
 		if err != nil {
 			return err
-		}
-		if awaitPhase == phaseAwaitEnsure || awaitPhase == phaseAwaitSnapshotEnsure {
-			if err := q.SetInstanceLastEnsureOpID(ctx, sqlc.SetInstanceLastEnsureOpIDParams{
-				TenantID: op.TenantID, ID: inst.ID, LastEnsureOpID: text(op.ID),
-			}); err != nil {
-				return err
-			}
 		}
 		if seq, serr := q.GetInstanceNodeFenceSeq(ctx, sqlc.GetInstanceNodeFenceSeqParams{
 			TenantID: op.TenantID, ID: inst.ID,
@@ -1919,6 +1919,12 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							advanced   bool
 						)
 						if terr := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+							// 遵循统一锁序（agent_instances -> operations），避免与 CancelOperation/Act 形成 AB/BA 死锁（D-126）。
+							if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{
+								TenantID: op.TenantID, ID: inst.ID,
+							}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+								return lerr
+							}
 							n, err := q.AdvanceOperationAwaitAttempt(ctx, sqlc.AdvanceOperationAwaitAttemptParams{
 								TenantID: op.TenantID, ID: op.ID, Phase: op.Phase, Attempts: op.Attempts,
 							})

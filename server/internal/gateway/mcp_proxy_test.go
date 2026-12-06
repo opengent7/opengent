@@ -1829,3 +1829,121 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		}
 	})
 }
+
+// TestMCPProxyStripsUpgradeAndCloses101 覆盖线程 3 C1：
+//  1. 实例请求携带 Connection: Upgrade 与 Upgrade: websocket 时，Gateway 必须在 Rewrite 中剥离，绝不透传给远程 MCP 上游；
+//  2. 上游强行返回 101 Switching Protocols 时，Gateway 必须返回 502 并立即关闭上游底层连接（服务端读取到 EOF，零 Socket/FD 泄漏）。
+func TestMCPProxyStripsUpgradeAndCloses101(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		gotConnHeader  string
+		gotUpgrHeader  string
+		upstreamClosed = make(chan struct{})
+	)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotConnHeader = r.Header.Get("Connection")
+		gotUpgrHeader = r.Header.Get("Upgrade")
+		mu.Unlock()
+		if r.URL.Path == "/upgrade-101" {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Error("response writer not hijackable")
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = io.WriteString(rw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+			_ = rw.Flush()
+			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			var buf [1]byte
+			_, _ = conn.Read(buf[:])
+			close(upstreamClosed)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer upstream.Close()
+
+	ca, _, _, err := pki.GenerateCA("test-ca", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uStrip, _ := url.Parse(upstream.URL + "/mcp")
+	u101, _ := url.Parse(upstream.URL + "/upgrade-101")
+	mcpStripID := ids.New(ids.MCPServer)
+	mcp101ID := ids.New(ids.MCPServer)
+	sink := &fakeMCPUsageSink{}
+	proxy := &CredentialProxy{
+		Logger:           slog.New(slog.DiscardHandler),
+		MCPTransport:     upstream.Client().Transport,
+		AllowLoopbackMCP: true,
+		MCPUsage:         sink,
+		MCPProxy: fakeMCPProxyResolver{fn: func(_ context.Context, _, _, mcpID string) (MCPUpstream, error) {
+			switch mcpID {
+			case mcpStripID:
+				return MCPUpstream{
+					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+					MCPServerID: mcpStripID, MCPServerName: "strip", Transport: "streamable_http", BaseURL: uStrip,
+				}, nil
+			case mcp101ID:
+				return MCPUpstream{
+					TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+					MCPServerID: mcp101ID, MCPServerName: "upgr101", Transport: "streamable_http", BaseURL: u101,
+				}, nil
+			default:
+				return MCPUpstream{}, ErrMCPServerNotFound
+			}
+		}},
+	}
+	gw, client, _ := startTestMCPCredentialServer(t, proxy, ca)
+
+	// 1) 剥离客户端 Connection: Upgrade 与 Upgrade: websocket 头。
+	req1, err := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+"/mcp/"+mcpStripID, strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req1.Header.Set("Connection", "Upgrade")
+	req1.Header.Set("Upgrade", "websocket")
+	resp1, err := client.Do(req1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusOK {
+		t.Fatalf("strip-upgrade request status=%d, want 200", resp1.StatusCode)
+	}
+	mu.Lock()
+	cHdr, uHdr := gotConnHeader, gotUpgrHeader
+	mu.Unlock()
+	if strings.Contains(strings.ToLower(cHdr), "upgrade") || uHdr != "" {
+		t.Fatalf("Gateway forwarded protocol upgrade headers: Connection=%q Upgrade=%q", cHdr, uHdr)
+	}
+
+	// 2) 上游强行返回 101 Switching Protocols：返回 502 并立即关闭底层连接。
+	req2, err := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+"/mcp/"+mcp101ID, strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2, err := client.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusBadGateway {
+		t.Fatalf("upstream 101 response status=%d, want 502", resp2.StatusCode)
+	}
+	select {
+	case <-upstreamClosed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Gateway leaked upstream 101 TLS connection without closing resp.Body")
+	}
+	events := sink.snapshot()
+	if len(events) != 2 || events[1].StatusCode != http.StatusBadGateway || events[1].ErrorClass != "upstream_http" {
+		t.Fatalf("unexpected usage events after 101 rejection: %+v", events)
+	}
+}

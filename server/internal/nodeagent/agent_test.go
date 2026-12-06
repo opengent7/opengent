@@ -1789,7 +1789,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("protected Stop when transient WAL dir sync fails (durably restored) = %+v, want %s", res, provider.CodeStopNotDispatched)
 	}
 	fSync.mu.Lock()
-	if dirSyncCalls != 3 || fSync.stopCalls != 0 || fSync.instances[instSync] != docker.StateRunning {
+	if dirSyncCalls != 4 || fSync.stopCalls != 0 || fSync.instances[instSync] != docker.StateRunning {
 		fSync.mu.Unlock()
 		t.Fatalf("transient WAL dir sync failure must restore WAL and block Provider.Stop: dirSyncCalls=%d stopCalls=%d state=%q",
 			dirSyncCalls, fSync.stopCalls, fSync.instances[instSync])
@@ -2119,6 +2119,33 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if replayedSSH := next(t, chSSH).GetResult(); replayedSSH == nil || !replayedSSH.GetOk() || replayedSSH.GetOperationId() != "op_ssh_restart.1" {
 		t.Fatalf("systemd inactive Reconcile replayed result = %+v, want Ok=true op_ssh_restart.1", replayedSSH)
 	}
+	// (23b) SSH（systemd）TimeoutStopSec/SIGKILL 或非零退出进入 ActiveState=failed 终态也必须确认停机，而 unknown 不得确认。
+	if err := aSSH2.ops.begin(instSSH, "stop", "op_ssh_failed.1", 2); err != nil {
+		t.Fatal(err)
+	}
+	fSSH.mu.Lock()
+	fSSH.detail = "unknown"
+	fSSH.mu.Unlock()
+	repSSHUnknown := aSSH2.Reconcile(ctx)
+	if repSSHUnknown == nil || len(repSSHUnknown.GetInstances()) != 1 {
+		t.Fatalf("Reconcile during unknown detail = %+v", repSSHUnknown)
+	}
+	if tag, ok := provider.StopAttemptConfirmed(repSSHUnknown.GetInstances()[0].GetDetail()); ok {
+		t.Fatalf("unknown detail must NOT confirm stop, got tag=%q", tag)
+	}
+	fSSH.mu.Lock()
+	fSSH.detail = "failed"
+	fSSH.mu.Unlock()
+	repSSHFailed := aSSH2.Reconcile(ctx)
+	if repSSHFailed == nil || len(repSSHFailed.GetInstances()) != 1 {
+		t.Fatalf("Reconcile after systemd failed = %+v", repSSHFailed)
+	}
+	if tag, ok := provider.StopAttemptConfirmed(repSSHFailed.GetInstances()[0].GetDetail()); !ok || tag != "op_ssh_failed.1" {
+		t.Fatalf("systemd failed terminal state must confirm stop tag op_ssh_failed.1, got detail=%q", repSSHFailed.GetInstances()[0].GetDetail())
+	}
+	if replayedSSHFailed := next(t, chSSH).GetResult(); replayedSSHFailed == nil || !replayedSSHFailed.GetOk() || replayedSSHFailed.GetOperationId() != "op_ssh_failed.1" {
+		t.Fatalf("systemd failed Reconcile replayed result = %+v, want Ok=true op_ssh_failed.1", replayedSSHFailed)
+	}
 
 	// 24) v37 P2-6: Reconcile 对缺失待确认 Stop 实例的补查必须共享统一截止时间，不得在剩余 4s 时再延长 6s；
 	//     预算耗尽时立即停止扫描，未检查的实例留在 WAL 中交由下一轮对账继续确认。
@@ -2398,7 +2425,26 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if !aPostFail.ops.corrupted {
 		t.Fatal("post-Provider record() failure on definitive stop rejection must latch corrupted=true")
 	}
+	// A1 防御：损坏态下 snapshotReplay 与 completedStop 绝不能对外泄漏未落盘的 STALE_STOP，且 markDelivered 绝不能覆写磁盘 WAL。
+	if leak := aPostFail.ops.snapshotReplay(true); len(leak) != 0 {
+		t.Fatalf("corrupted tracker must NOT leak unpersisted STALE_STOP via snapshotReplay, got %+v", leak)
+	}
+	if leak := aPostFail.ops.completedStop(instPF, opPFStop+".1"); leak != nil {
+		t.Fatalf("corrupted tracker must NOT return unpersisted STALE_STOP via completedStop, got %+v", leak)
+	}
 	_ = os.Chmod(postFailDir, 0o700) //nolint:gosec // 恢复测试临时目录权限
+	walBeforeMark, err := os.ReadFile(filepath.Join(postFailDir, opStateFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aPostFail.ops.markDelivered(instPF, opPFStop+".1")
+	walAfterMark, err := os.ReadFile(filepath.Join(postFailDir, opStateFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(walAfterMark) != string(walBeforeMark) {
+		t.Fatal("markDelivered must NOT overwrite WAL on disk while corrupted=true")
+	}
 	aPostFailReload := New(fPostFail, "test", quiet)
 	aPostFailReload.SetStateDir(postFailDir)
 	chPostReload := make(chan *tunnelv1.AgentMessage, 8)
@@ -2460,21 +2506,18 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	// Pass 1：前 3 个实例各耗时 35ms（在 110ms 预算内耗尽），ins_rr_4 尚未轮到。
+	// Pass 1：前 3 个实例各耗时 40ms（在 115ms 扫描预算内耗尽），ins_rr_4 尚未轮到。
+	aRR.reconcileBudget = 115 * time.Millisecond
 	fRR.hangDur = 40 * time.Millisecond
-	pass1Ctx, pass1Cancel := context.WithTimeout(ctx, 115*time.Millisecond)
-	_ = aRR.Reconcile(pass1Ctx)
-	pass1Cancel()
+	_ = aRR.Reconcile(ctx)
 	fRR.mu.Lock()
 	c1, c2, c3, c4Before := fRR.counts["ins_rr_1"], fRR.counts["ins_rr_2"], fRR.counts["ins_rr_3"], fRR.counts["ins_rr_4"]
 	fRR.mu.Unlock()
 	if c1 == 0 || c2 == 0 || c3 == 0 || c4Before != 0 {
 		t.Fatalf("pass 1 expected first 3 inspected and 4th deferred: counts=(%d,%d,%d,%d)", c1, c2, c3, c4Before)
 	}
-	// Pass 2：相同 115ms 预算，轮转游标必须从 ins_rr_4 起步并立即完成 missing 确认与回执重放！
-	pass2Ctx, pass2Cancel := context.WithTimeout(ctx, 115*time.Millisecond)
-	repRR2 := aRR.Reconcile(pass2Ctx)
-	pass2Cancel()
+	// Pass 2：相同 115ms 扫描预算（父会话 ctx 未过期），轮转游标必须从 ins_rr_4 起步并立即完成 missing 确认与回执重放！
+	repRR2 := aRR.Reconcile(ctx)
 	fRR.mu.Lock()
 	c4After := fRR.counts["ins_rr_4"]
 	fRR.mu.Unlock()
@@ -2486,6 +2529,199 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	if aRR.ops.instances["ins_rr_4"].PendingStopOpID != "" {
 		t.Fatalf("ins_rr_4 PendingStopOpID must be cleared after pass 2, got %q", aRR.ops.instances["ins_rr_4"].PendingStopOpID)
+	}
+	// A5 断言：即使 pass2Ctx 在随后挂起的 ins_rr_1..3 上耗尽，ReplayResults 使用父 ctx 派生预算仍须把 ins_rr_4 的 Ok=true 送达！
+	if replayedRR := next(t, chRR).GetResult(); replayedRR == nil || !replayedRR.GetOk() || replayedRR.GetOperationId() != "op_ins_rr_4.1" {
+		t.Fatalf("pass 2 ReplayResults after exhausted scan budget = %+v, want Ok=true op_ins_rr_4.1", replayedRR)
+	}
+
+	// 30) A2/A3 回归：
+	//   a) 受保护 Stop 预检 Status 失败且 WAL 落盘也失败时，首次与同进程重放均必须报 STATE_PERSIST_ERROR（绝不从内存缓存泄漏未落盘的 STOP_NOT_DISPATCHED）；
+	//   b) 处于可恢复 corrupted=true 状态（只读目录残留 .tx）时，受保护 Stop 必须报 STATE_PERSIST_ERROR 而非 STOP_NOT_DISPATCHED。
+	unpersistedDir := t.TempDir()
+	t.Cleanup(func() { _ = os.Chmod(unpersistedDir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
+	fUnp := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aUnp := New(fUnp, "test", quiet)
+	aUnp.SetStateDir(unpersistedDir)
+	chUnp := make(chan *tunnelv1.AgentMessage, 16)
+	aUnp.SetSender(sink{ch: chUnp})
+	instUnp := "ins_unpersisted_rej"
+	opUnpEnsure := makeULIDOpAt(nowMS, 0xA0)
+	opUnpStop := makeULIDOpAt(nowMS+10, 0xA1)
+	fUnp.tokens[instUnp] = "ctr-unp"
+	aUnp.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opUnpEnsure + ".1", InstanceId: instUnp, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aUnp.Wait()
+	for len(chUnp) > 0 {
+		<-chUnp
+	}
+	fUnp.mu.Lock()
+	fUnp.statusErr = errors.New("transient inspect failure")
+	fUnp.mu.Unlock()
+	if err := os.Chmod(unpersistedDir, 0o500); err != nil { //nolint:gosec // 测试注入只读目录
+		t.Fatal(err)
+	}
+	aUnp.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opUnpStop + ".1", InstanceId: instUnp, GraceSeconds: 5,
+		ExpectedRunOpId: opUnpEnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aUnp.Wait()
+	if res := next(t, chUnp).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("protected Stop with preflight failure + WAL write failure = %+v, want STATE_PERSIST_ERROR", res)
+	}
+	for len(chUnp) > 0 {
+		<-chUnp
+	}
+	// 同进程立即重放同一个 opID：绝不能命中未落盘的内存缓存返回 STOP_NOT_DISPATCHED！
+	aUnp.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opUnpStop + ".1", InstanceId: instUnp, GraceSeconds: 5,
+		ExpectedRunOpId: opUnpEnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aUnp.Wait()
+	if res := next(t, chUnp).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("same-process replay after failed rejection persist = %+v, want STATE_PERSIST_ERROR", res)
+	}
+	_ = os.Chmod(unpersistedDir, 0o700) //nolint:gosec // 恢复测试临时目录权限
+	// (30b) 可恢复 corrupted=true（例如只读 .tx）下受保护 Stop 必须回报 STATE_PERSIST_ERROR。
+	aTxRO.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: makeULIDOpAt(nowMS+20, 0xA2) + ".1", InstanceId: instTxFail, GraceSeconds: 5,
+		ExpectedRunOpId: opTxEnsure, RequireDurableStopAck: true, FenceSeq: 4,
+	}}})
+	aTxRO.Wait()
+	if res := next(t, chTxRO).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("protected Stop while corrupted=true = %+v, want STATE_PERSIST_ERROR", res)
+	}
+
+	// 31) A7 回归：
+	//   a) 已淘汰进 deleted_tombstones 的实例收到受保护 Stop（即便 preflight Status 失败）必须先被墓碑拒收为 STALE_STOP，绝不复活为 Deleted=false 泄露活跃槽位；
+	//   b) 隧道断开期间产生的受保护预检 STOP_NOT_DISPATCHED 写入 PendingResult，重连 ReplayResults 补发给控制面。
+	fTombStop := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aTombStop := New(fTombStop, "test", quiet)
+	chTombStop := make(chan *tunnelv1.AgentMessage, 16)
+	aTombStop.SetSender(sink{ch: chTombStop})
+	instTS := "ins_tomb_stop"
+	aTombStop.ops.deletedTombstones[instTS] = deletedTombstone{MaxFenceSeq: 100, LastOpBase: makeULIDOpAt(nowMS, 0xB0), LastAttempt: 1}
+	aTombStop.ops.tombstoneOrder = []string{instTS}
+	fTombStop.mu.Lock()
+	fTombStop.statusErr = errors.New("status unavailable")
+	fTombStop.mu.Unlock()
+	aTombStop.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: makeULIDOpAt(nowMS+1, 0xB1) + ".1", InstanceId: instTS, GraceSeconds: 5,
+		ExpectedRunOpId: makeULIDOpAt(nowMS, 0xB0), RequireDurableStopAck: true, FenceSeq: 100,
+	}}})
+	aTombStop.Wait()
+	if res := next(t, chTombStop).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("protected Stop against deleted tombstone = %+v, want %s", res, provider.CodeStaleStop)
+	}
+	if _, resurrected := aTombStop.ops.instances[instTS]; resurrected {
+		t.Fatal("deleted tombstone must NOT be resurrected into active instances on protected Stop")
+	}
+	if _, stillTomb := aTombStop.ops.deletedTombstones[instTS]; !stillTomb {
+		t.Fatal("deleted tombstone must remain intact")
+	}
+	// (31b) 断线时预检 STOP_NOT_DISPATCHED 落入 PendingResult，重连后 ReplayResults 补发。
+	fDisc := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aDisc := New(fDisc, "test", quiet)
+	instDisc := "ins_disc_rej"
+	opDiscEnsure := makeULIDOpAt(nowMS, 0xB2)
+	opDiscStop := makeULIDOpAt(nowMS+10, 0xB3)
+	fDisc.tokens[instDisc] = "ctr-disc"
+	aDisc.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opDiscEnsure + ".1", InstanceId: instDisc, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aDisc.Wait()
+	aDisc.SetSender(nil) // 模拟隧道断开
+	fDisc.mu.Lock()
+	fDisc.statusErr = errors.New("inspect transient error")
+	fDisc.mu.Unlock()
+	aDisc.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opDiscStop + ".1", InstanceId: instDisc, GraceSeconds: 5,
+		ExpectedRunOpId: opDiscEnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aDisc.Wait()
+	chDisc := make(chan *tunnelv1.AgentMessage, 8)
+	aDisc.SetSender(sink{ch: chDisc})
+	aDisc.ReplayResults(ctx, false)
+	if replayed := next(t, chDisc).GetResult(); replayed == nil || replayed.GetOk() || replayed.GetOperationId() != opDiscStop+".1" || replayed.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("replayed disconnected pre-dispatch rejection = %+v, want %s for %s.1", replayed, provider.CodeStopNotDispatched, opDiscStop)
+	}
+
+	// 32) A8 回归：
+	//   a) expectedRunOpID==""（如 N-1 控制面 Stop）在容器由 ctr-A 换为 ctr-B 后，仍应通过预检 reconcileRuntimeToken 识别新容器而非卡死在旧 ctr-A；
+	//   b) 非受保护 Stop（expectedRunOpID=B > A）遇瞬态 Status 失败走容器名停掉 ctr-B 后，不得绑定旧 ctr-A 阻塞 ctr-B 的对账确认。
+	fLegacyStop := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aLegacyStop := New(fLegacyStop, "test", quiet)
+	chLegacyStop := make(chan *tunnelv1.AgentMessage, 16)
+	aLegacyStop.SetSender(sink{ch: chLegacyStop})
+	instLS := "ins_empty_expected_reconcile"
+	opLSA := makeULIDOpAt(nowMS, 0xC0)
+	opLSB := makeULIDOpAt(nowMS+10, 0xC1)
+	fLegacyStop.tokens[instLS] = "ctr-A"
+	aLegacyStop.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opLSA + ".1", InstanceId: instLS, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aLegacyStop.Wait()
+	for len(chLegacyStop) > 0 {
+		<-chLegacyStop
+	}
+	fLegacyStop.mu.Lock()
+	fLegacyStop.tokens[instLS] = "ctr-B"
+	fLegacyStop.mu.Unlock()
+	aLegacyStop.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opLSB + ".1", InstanceId: instLS, GraceSeconds: 5,
+		ExpectedRunOpId: "", RequireDurableStopAck: false, FenceSeq: 2,
+	}}})
+	aLegacyStop.Wait()
+	if res := next(t, chLegacyStop).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("N-1 Stop with empty expectedRunOpID after container replacement = %+v, want Ok=true", res)
+	}
+	fLegacyStop.mu.Lock()
+	if fLegacyStop.lastStoppedContainerID != "" {
+		fLegacyStop.mu.Unlock()
+		t.Fatalf("N-1 Stop after ctr-A->ctr-B replacement must NOT call StopContainer with stale ctr-A, got %q", fLegacyStop.lastStoppedContainerID)
+	}
+	fLegacyStop.mu.Unlock()
+	// (32b) 非受保护 Stop（expectedRunOpID=B > A）+ 瞬态 Status 失败 + Stop TIMEOUT -> 随后 ctr-B exited 必须正常确认！
+	fUnpB := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aUnpB := New(fUnpB, "test", quiet)
+	chUnpB := make(chan *tunnelv1.AgentMessage, 16)
+	aUnpB.SetSender(sink{ch: chUnpB})
+	instUB := "ins_unprot_newer_run"
+	opUBA := makeULIDOpAt(nowMS, 0xC2)
+	opUBB := makeULIDOpAt(nowMS+10, 0xC3)
+	opUBStop := makeULIDOpAt(nowMS+20, 0xC4)
+	fUnpB.tokens[instUB] = "ctr-old-A"
+	aUnpB.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opUBA + ".1", InstanceId: instUB, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aUnpB.Wait()
+	for len(chUnpB) > 0 {
+		<-chUnpB
+	}
+	fUnpB.mu.Lock()
+	fUnpB.tokens[instUB] = "ctr-new-B"
+	fUnpB.statusErr = errors.New("transient inspect failure")
+	fUnpB.stopErr = context.DeadlineExceeded
+	fUnpB.mu.Unlock()
+	aUnpB.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opUBStop + ".1", InstanceId: instUB, GraceSeconds: 5,
+		ExpectedRunOpId: opUBB, RequireDurableStopAck: false, FenceSeq: 2,
+	}}})
+	aUnpB.Wait()
+	for len(chUnpB) > 0 {
+		<-chUnpB
+	}
+	fUnpB.mu.Lock()
+	fUnpB.statusErr = nil
+	fUnpB.instances[instUB] = docker.StateStopped
+	fUnpB.mu.Unlock()
+	repUB := aUnpB.Reconcile(ctx)
+	if repUB == nil || len(repUB.GetInstances()) != 1 {
+		t.Fatalf("Reconcile after unprotected newer-run Stop = %+v", repUB)
+	}
+	if tag, ok := provider.StopAttemptConfirmed(repUB.GetInstances()[0].GetDetail()); !ok || tag != opUBStop+".1" {
+		t.Fatalf("unprotected Stop for run B must NOT bind stale ctr-old-A; want confirmed tag %s.1, got detail=%q", opUBStop, repUB.GetInstances()[0].GetDetail())
 	}
 }
 

@@ -57,6 +57,7 @@ var (
 	errCrossOriginMCPEndpoint = errors.New("upstream SSE endpoint points to a different origin or invalid path")
 	errUnsupportedSSEEncoding = errors.New("upstream SSE response uses an unsupported content encoding")
 	errUpstreamMCPRedirect    = errors.New("upstream MCP server returned a redirect")
+	errUpstreamMCPUpgrade     = errors.New("upstream MCP server returned protocol upgrade")
 )
 
 // MCPMethodNotAllowedError 表示客户端使用了当前远程 MCP 传输方式 / 路径形态不允许的 HTTP 方法（在解密凭据前拒绝，D-126）。
@@ -334,6 +335,9 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("X-OpenGent-Authorization")
+			// 剥离 ReverseProxy 在 Rewrite 前回填的协议升级头，禁止沙箱经 MCP HTTP 代理穿透为 WebSocket / 任意原始 TCP 隧道（D-126）。
+			pr.Out.Header.Del("Connection")
+			pr.Out.Header.Del("Upgrade")
 			// 先按配置头名（不区分大小写）删除实例发来的同名头，防止覆盖或拼接认证头，再写入真实值。
 			for _, h := range up.Headers {
 				pr.Out.Header.Del(h.Name)
@@ -347,6 +351,11 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			// 拒绝上游 1xx 协议升级（如 101 Switching Protocols）并立即关闭底层连接，防止 ReverseProxy 卸载连接后因 Body 包装而泄漏上游 TLS Socket（D-126）。
+			if resp.StatusCode < 200 {
+				_ = resp.Body.Close()
+				return errUpstreamMCPUpgrade
+			}
 			// 禁止把上游 3xx 重定向与原始 Location 透传给实例，且立即关闭响应体（不读取重定向正文，避免慢速重定向正文拖住请求与审计记录，D-126）。
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 				_ = resp.Body.Close()
@@ -389,6 +398,16 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 				cw.Header().Set("X-Content-Type-Options", "nosniff")
 				cw.WriteHeader(http.StatusForbidden)
 				_, _ = io.WriteString(cw, forbiddenMCPAddressMsg+"\n")
+				return
+			}
+			if errors.Is(err, errUpstreamMCPUpgrade) {
+				p.Logger.WarnContext(r.Context(), "remote mcp server protocol upgrade blocked",
+					"instance_id", instanceID, "mcp_server_id", mcpID, "error_class", domain.MCPProxyErrorUpstreamHTTP)
+				redirectBlocked = true
+				cw.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				cw.Header().Set("X-Content-Type-Options", "nosniff")
+				cw.WriteHeader(http.StatusBadGateway)
+				_, _ = io.WriteString(cw, "remote MCP server protocol upgrade is not allowed\n")
 				return
 			}
 			if errors.Is(err, errUpstreamMCPRedirect) {

@@ -322,8 +322,12 @@ func FormatFenceSeqAnnotation(fenceSeq uint64, attemptID string) string {
 	return strconv.FormatUint(fenceSeq, 10) + "@" + attemptID
 }
 
-// fenceSeqForAttempt 仅当 AnnotationFenceSeq 明确绑定于当前对象上的 currentAttemptID 时才返回其序号；
+// FenceSeqForAttempt 仅当 AnnotationFenceSeq 明确绑定于当前对象上的 currentAttemptID 时才返回其序号；
 // 旧版覆盖 AttemptID 留下的陈旧或不匹配注解一律返回 0 退回兼容判定（D-126）。
+func FenceSeqForAttempt(ann map[string]string, currentAttemptID string) uint64 {
+	return fenceSeqForAttempt(ann, currentAttemptID)
+}
+
 func fenceSeqForAttempt(ann map[string]string, currentAttemptID string) uint64 {
 	if len(ann) == 0 || currentAttemptID == "" {
 		return 0

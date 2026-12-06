@@ -631,13 +631,10 @@ func (d *Driver) waitStateSince(ctx context.Context, t sandbox.Target, instanceI
 		if s == nil {
 			missing--
 		} else if want == "paused" && !stopStartedAt.IsZero() && s.StartedAt.After(stopStartedAt) {
-			if s.State == "running" {
-				// 目标轮次已完成暂停并由后续 Ensure 恢复进入新轮次（startedAt 推进），直接结束旧 Stop 轮询（D-126）。
-				return nil
-			}
-			// 沙箱虽已 paused，但 startedAt 已晚于本次目标轮次：使用独立错误 ErrPauseSupersededRun（绝非 ErrStaleStop / ErrStopNotDispatched），
-			// 保留已派发语义并交由控制面通过停机对账收敛（D-126）。
-			return fmt.Errorf("%w (%s: %s)", ErrPauseSupersededRun, instanceID, sandboxRunID(s))
+			// 沙箱 startedAt 已晚于本次目标轮次（无论处于 running 还是 paused）：绝不返回 nil 伪报停机成功
+			// （若控制面仍在 await_stop 会把运行中沙箱误标为 stopped/hibernated；若控制面已离开 await_stop 则安全忽略本错误），
+			// 返回独立错误 ErrPauseSupersededRun（绝非 ErrStaleStop / ErrStopNotDispatched）保留已派发语义（D-126）。
+			return fmt.Errorf("%w (%s: state=%s run=%s)", ErrPauseSupersededRun, instanceID, s.State, sandboxRunID(s))
 		} else if s.State == want {
 			return nil
 		}

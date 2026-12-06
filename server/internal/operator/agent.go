@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -73,6 +74,18 @@ type inFlightEnsure struct {
 	cancel    context.CancelFunc
 }
 
+type pendingWithdrawal struct {
+	attemptID string
+	fenceSeq  uint64
+}
+
+const maxTrackedOperatorResults = 4096
+
+type operatorReplayItem struct {
+	instanceID string
+	res        *tunnelv1.OperationResult
+}
+
 // Agent 处理控制消息。同一实例的操作串行执行，不同实例并行。
 type Agent struct {
 	inst      Instances
@@ -86,10 +99,14 @@ type Agent struct {
 	// ensuring 记录各实例已入队或进行中的启动尝试（attemptID 与取消函数）：停止、删除或同一操作的更新尝试到达时在同一把锁下判断抢占资格，
 	// 既避免等待调度的旧启动阻塞合法停止（D-115），又防止迟到的旧序号 Stop / Delete 误取消更新的启动。
 	ensuring map[string][]*inFlightEnsure
-	// pendingWithdrawals 记录内联撤回尚未确认完成的超时启动尝试（instanceID -> attemptID）：
+	// pendingWithdrawals 记录内联撤回尚未确认完成的超时启动尝试（instanceID -> attemptID + fenceSeq）：
 	// 在向控制面返回终态错误之前持久保留待撤回意图，即使其后容量恢复导致阶段变化，仍由对账与心跳收敛停止。
-	pendingWithdrawals map[string]string
-	wg                 sync.WaitGroup
+	pendingWithdrawals map[string]pendingWithdrawal
+	// pendingResults 与 lastResults 维护有界的操作结果重放缓存，避免隧道断线丢包导致控制面永久卡在 await_stop（例如 ErrNotFound / STALE_STOP，D-126）。
+	pendingResults map[string]*tunnelv1.OperationResult
+	lastResults    map[string]*tunnelv1.OperationResult
+	resultOrder    []string
+	wg             sync.WaitGroup
 	// reconcileMu 与 Node Agent 相同：保证全量对账快照不会排在更新的操作结果之后（见 nodeagent.Agent）。
 	reconcileMu sync.RWMutex
 
@@ -112,7 +129,31 @@ func (a *Agent) SetEgress(setPolicy func(*tunnelv1.EgressPolicy), proxy func(con
 func New(inst Instances, info func(ctx context.Context) *tunnelv1.NodeInfo, logger *slog.Logger) *Agent {
 	return &Agent{
 		inst: inst, info: info, logger: logger, opTimeout: operationTimeout,
-		locks: map[string]*sync.Mutex{}, ensuring: map[string][]*inFlightEnsure{}, pendingWithdrawals: map[string]string{},
+		locks: map[string]*sync.Mutex{}, ensuring: map[string][]*inFlightEnsure{},
+		pendingWithdrawals: map[string]pendingWithdrawal{},
+		pendingResults:     map[string]*tunnelv1.OperationResult{},
+		lastResults:        map[string]*tunnelv1.OperationResult{},
+	}
+}
+
+// OnConnected 在隧道重连成功后异步重放未送达与最近完成的操作结果（D-126）。
+func (a *Agent) OnConnected() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		a.ReplayResults(ctx, true)
+	}()
+}
+
+// ReplayResults 经当前隧道重放待确认的操作结果；includeLast 为真时同时幂等重放各实例最近一次完成结果（防止半开连接丢包，D-126）。
+func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
+	for _, item := range a.snapshotReplay(includeLast) {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: item.res}}); err == nil {
+			a.markResultDelivered(item.instanceID, item.res.GetOperationId())
+		}
 	}
 }
 
@@ -179,11 +220,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			if err != nil {
 				return err
 			}
-			a.clearPendingWithdrawalIfNot(instanceID, opID)
+			a.clearPendingWithdrawalIfNot(instanceID, opID, fenceSeq)
 			if ai != nil && !ai.Spec.Running && ai.Spec.AttemptID == opID+withdrawSuffix {
-				return a.finishWithdrawal(ctx, instanceID, opID, "the pod was previously withdrawn after scheduling timeout")
+				return a.finishWithdrawal(ctx, instanceID, opID, fenceSeq, "the pod was previously withdrawn after scheduling timeout")
 			}
-			return a.waitStarted(ctx, instanceID, opID)
+			return a.waitStarted(ctx, instanceID, opID, fenceSeq)
 		}
 	case *tunnelv1.ControlMessage_Stop:
 		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
@@ -418,7 +459,7 @@ func (a *Agent) waitStopped(ctx context.Context, instanceID, attemptID string) e
 // waitStarted 等待启动结果。Pod 进入或离开调度等待时立即回报一次实例状态，控制面据此及时显示和清除等待原因。
 // 等待超时后撤回这次启动并确认停止（StatefulSet 缩到 0，卷保留）：撤回确认成功后附带 DetailUnschedulableWithdrawn 回报
 // UNSCHEDULABLE；撤回或确认失败时回报带 [withdraw_pending] 的 UNSCHEDULABLE（新版控制面持久转入停止阶段重试，且集群侧在对账/心跳中自愈收敛）。
-func (a *Agent) waitStarted(ctx context.Context, instanceID, attemptID string) error {
+func (a *Agent) waitStarted(ctx context.Context, instanceID, attemptID string, fenceSeq uint64) error {
 	reported := ""
 	wasWaiting := false
 	err := a.wait(ctx, instanceID, attemptID, func(ai *v1alpha1.AgentInstance) {
@@ -440,10 +481,10 @@ func (a *Agent) waitStarted(ctx context.Context, instanceID, attemptID string) e
 		return err
 	}
 	diag := strings.TrimSpace(strings.TrimPrefix(err.Error(), errUnschedulable.Error()+":"))
-	return a.finishWithdrawal(ctx, instanceID, attemptID, diag)
+	return a.finishWithdrawal(ctx, instanceID, attemptID, fenceSeq, diag)
 }
 
-func (a *Agent) finishWithdrawal(ctx context.Context, instanceID, attemptID, diag string) error {
+func (a *Agent) finishWithdrawal(ctx context.Context, instanceID, attemptID string, fenceSeq uint64, diag string) error {
 	withdrawID := attemptID + withdrawSuffix
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
@@ -453,12 +494,13 @@ func (a *Agent) finishWithdrawal(ctx context.Context, instanceID, attemptID, dia
 			a.clearPendingWithdrawal(instanceID, attemptID)
 			return fmt.Errorf("%w: %s%s", errUnschedulable, provider.DetailUnschedulableWithdrawn, diag)
 		}
-		a.rememberPendingWithdrawal(instanceID, attemptID)
+		a.rememberPendingWithdrawal(instanceID, attemptID, fenceSeq)
 		return fmt.Errorf("%w: [withdraw_pending] withdraw the unscheduled pod (%s): %v", errUnschedulable, diag, stopErr)
 	}
-	// 仅当实时 CR 已被真正的新尝试接管（既不是原 attemptID、不是本次 withdrawID，也不是更旧的序号）时才跳过停止等待并保护新 Pod；
+	// 仅当实时 CR 已被真正的新尝试接管（优先按绑定 fence_seq 判定，兼容回退 ULID，且既不是原 attemptID 也不是本次 withdrawID）时才跳过停止等待并保护新 Pod；
 	// 若实时 CR 仍处于本次 withdrawID 或原 attemptID，一律经统一停止判定在直连读取上复核。
-	if cur != nil && cur.Spec.AttemptID != attemptID && cur.Spec.AttemptID != withdrawID && !k8s.IsSupersededSameOperation(cur.Spec.AttemptID, attemptID) {
+	if cur != nil && cur.Spec.AttemptID != attemptID && cur.Spec.AttemptID != withdrawID &&
+		!k8s.IsSupersededAttempt(cur.Spec.AttemptID, k8s.FenceSeqForAttempt(cur.Annotations, cur.Spec.AttemptID), attemptID, fenceSeq) {
 		a.clearPendingWithdrawal(instanceID, attemptID)
 		return fmt.Errorf("%w: %s%s", errUnschedulable, provider.DetailUnschedulableWithdrawn, diag)
 	}
@@ -471,13 +513,14 @@ func (a *Agent) finishWithdrawal(ctx context.Context, instanceID, attemptID, dia
 		return fmt.Errorf("%w: %s%s", errUnschedulable, provider.DetailUnschedulableWithdrawn, diag)
 	}
 	if findErr != nil || live == nil {
-		a.rememberPendingWithdrawal(instanceID, attemptID)
+		a.rememberPendingWithdrawal(instanceID, attemptID, fenceSeq)
 		if waitErr != nil {
 			return fmt.Errorf("%w: [withdraw_pending] confirm withdrawal of the unscheduled pod (%s): %v", errUnschedulable, diag, waitErr)
 		}
 		return fmt.Errorf("%w: [withdraw_pending] verify withdrawn state (%s): %v", errUnschedulable, diag, findErr)
 	}
-	if live.Spec.AttemptID != attemptID && live.Spec.AttemptID != withdrawID && !k8s.IsSupersededSameOperation(live.Spec.AttemptID, attemptID) {
+	if live.Spec.AttemptID != attemptID && live.Spec.AttemptID != withdrawID &&
+		!k8s.IsSupersededAttempt(live.Spec.AttemptID, k8s.FenceSeqForAttempt(live.Annotations, live.Spec.AttemptID), attemptID, fenceSeq) {
 		a.clearPendingWithdrawal(instanceID, attemptID)
 		return fmt.Errorf("%w: %s%s", errUnschedulable, provider.DetailUnschedulableWithdrawn, diag)
 	}
@@ -485,7 +528,7 @@ func (a *Agent) finishWithdrawal(ctx context.Context, instanceID, attemptID, dia
 		a.clearPendingWithdrawal(instanceID, attemptID)
 		return fmt.Errorf("%w: %s%s", errUnschedulable, provider.DetailUnschedulableWithdrawn, diag)
 	}
-	a.rememberPendingWithdrawal(instanceID, attemptID)
+	a.rememberPendingWithdrawal(instanceID, attemptID, fenceSeq)
 	if waitErr != nil {
 		return fmt.Errorf("%w: [withdraw_pending] confirm withdrawal of the unscheduled pod (%s): %v", errUnschedulable, diag, waitErr)
 	}
@@ -501,32 +544,40 @@ func withdrawalSettledStopped(ai *v1alpha1.AgentInstance, withdrawID string) boo
 		ai.Status.ObservedAttemptID == withdrawID
 }
 
-func (a *Agent) rememberPendingWithdrawal(instanceID, attemptID string) {
+func (a *Agent) rememberPendingWithdrawal(instanceID, attemptID string, fenceSeq uint64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.pendingWithdrawals[instanceID] = attemptID
+	if cur, ok := a.pendingWithdrawals[instanceID]; ok && cur.attemptID == attemptID && fenceSeq == 0 {
+		fenceSeq = cur.fenceSeq
+	}
+	a.pendingWithdrawals[instanceID] = pendingWithdrawal{attemptID: attemptID, fenceSeq: fenceSeq}
 }
 
 func (a *Agent) clearPendingWithdrawal(instanceID, attemptID string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if attemptID == "" || a.pendingWithdrawals[instanceID] == attemptID {
+	if attemptID == "" || a.pendingWithdrawals[instanceID].attemptID == attemptID {
 		delete(a.pendingWithdrawals, instanceID)
 	}
 }
 
-func (a *Agent) clearPendingWithdrawalIfNot(instanceID, activeAttemptID string) {
+func (a *Agent) clearPendingWithdrawalIfNot(instanceID, activeAttemptID string, activeFenceSeq uint64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if cur := a.pendingWithdrawals[instanceID]; cur != "" && cur != activeAttemptID && !k8s.IsSupersededSameOperation(activeAttemptID, cur) {
+	if cur, ok := a.pendingWithdrawals[instanceID]; ok && cur.attemptID != "" && cur.attemptID != activeAttemptID &&
+		!k8s.IsSupersededAttempt(activeAttemptID, activeFenceSeq, cur.attemptID, cur.fenceSeq) {
 		delete(a.pendingWithdrawals, instanceID)
 	}
 }
 
-func (a *Agent) pendingWithdrawal(instanceID string) string {
+func (a *Agent) pendingWithdrawalEntry(instanceID string) pendingWithdrawal {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.pendingWithdrawals[instanceID]
+}
+
+func (a *Agent) pendingWithdrawal(instanceID string) string {
+	return a.pendingWithdrawalEntry(instanceID).attemptID
 }
 
 func (a *Agent) pendingWithdrawalIDs() []string {
@@ -551,7 +602,10 @@ const statusTimeout = 10 * time.Second
 func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tunnelv1.OperationResult) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
-	a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}})
+	a.recordResultForReplay(instanceID, res)
+	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil {
+		a.markResultDelivered(instanceID, res.GetOperationId())
+	}
 	statusCtx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
 	ai, err := a.inst.FindDirect(statusCtx, instanceID)
@@ -567,19 +621,85 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tun
 	a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: st}})
 }
 
-// send 尽力发送；未连接时丢弃，重连后的全量对账会补齐实例状态。
+func (a *Agent) recordResultForReplay(instanceID string, res *tunnelv1.OperationResult) {
+	if instanceID == "" || res == nil || res.GetOperationId() == "" {
+		return
+	}
+	cp := &tunnelv1.OperationResult{
+		OperationId: res.GetOperationId(),
+		Ok:          res.GetOk(),
+		ErrorCode:   res.GetErrorCode(),
+		Message:     res.GetMessage(),
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, exists := a.lastResults[instanceID]; !exists {
+		if len(a.resultOrder) >= maxTrackedOperatorResults {
+			evict := a.resultOrder[0]
+			a.resultOrder = a.resultOrder[1:]
+			delete(a.lastResults, evict)
+			delete(a.pendingResults, evict)
+		}
+		a.resultOrder = append(a.resultOrder, instanceID)
+	}
+	a.lastResults[instanceID] = cp
+	a.pendingResults[instanceID] = cp
+}
+
+func (a *Agent) markResultDelivered(instanceID, opID string) {
+	if instanceID == "" || opID == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if cur, ok := a.pendingResults[instanceID]; ok && cur.GetOperationId() == opID {
+		delete(a.pendingResults, instanceID)
+	}
+}
+
+func (a *Agent) snapshotReplay(includeLast bool) []operatorReplayItem {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.pendingResults) == 0 && (!includeLast || len(a.lastResults) == 0) {
+		return nil
+	}
+	ids := make([]string, 0, len(a.lastResults))
+	for id := range a.lastResults {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []operatorReplayItem
+	for _, id := range ids {
+		if pr, ok := a.pendingResults[id]; ok && pr != nil {
+			out = append(out, operatorReplayItem{instanceID: id, res: pr})
+		} else if includeLast {
+			if lr, ok := a.lastResults[id]; ok && lr != nil {
+				out = append(out, operatorReplayItem{instanceID: id, res: lr})
+			}
+		}
+	}
+	return out
+}
+
+// send 尽力发送；未连接时丢弃，重连后的全量对账与结果重放会补齐状态与操作回执。
 func (a *Agent) send(msg *tunnelv1.AgentMessage) {
+	_ = a.sendWithErr(context.Background(), msg)
+}
+
+func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) error {
 	a.mu.Lock()
 	s := a.sender
 	a.mu.Unlock()
 	if s == nil {
-		return
+		return errors.New("operator sender is not connected")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	if err := s.Send(ctx, msg); err != nil {
-		a.logger.Debug("message not delivered; reconcile will catch up", "error", err)
+		a.logger.Debug("message not delivered; reconcile/replay will catch up", "error", err)
+		return err
 	}
+	return nil
 }
 
 // reconcileTimeout 限制一次全量对账的读取时间。
@@ -647,15 +767,22 @@ func (a *Agent) tryWithdrawInstance(ctx context.Context, instanceID string, snap
 	}
 	defer l.Unlock()
 
-	pendingAttempt := a.pendingWithdrawal(instanceID)
-	expectedAttempt := pendingAttempt
+	pendingEntry := a.pendingWithdrawalEntry(instanceID)
+	expectedAttempt := pendingEntry.attemptID
+	expectedFenceSeq := pendingEntry.fenceSeq
 	resourceVersion := ""
 	if expectedAttempt != "" {
 		if snapshotAI != nil && snapshotAI.Spec.Running && snapshotAI.Spec.AttemptID == expectedAttempt {
 			resourceVersion = snapshotAI.ResourceVersion
+			if expectedFenceSeq == 0 {
+				expectedFenceSeq = k8s.FenceSeqForAttempt(snapshotAI.Annotations, snapshotAI.Spec.AttemptID)
+			}
+		} else if snapshotAI != nil && expectedFenceSeq == 0 && snapshotAI.Spec.AttemptID == expectedAttempt+withdrawSuffix {
+			expectedFenceSeq = k8s.FenceSeqForAttempt(snapshotAI.Annotations, snapshotAI.Spec.AttemptID)
 		}
 	} else if crAttempt := unfinishedWithdrawAttempt(snapshotAI); crAttempt != "" {
 		expectedAttempt = crAttempt
+		expectedFenceSeq = k8s.FenceSeqForAttempt(snapshotAI.Annotations, snapshotAI.Spec.AttemptID)
 		if snapshotAI.Spec.Running && snapshotAI.Spec.AttemptID == expectedAttempt {
 			resourceVersion = snapshotAI.ResourceVersion
 		}
@@ -672,7 +799,7 @@ func (a *Agent) tryWithdrawInstance(ctx context.Context, instanceID string, snap
 		return
 	}
 	if err != nil {
-		a.rememberPendingWithdrawal(instanceID, expectedAttempt)
+		a.rememberPendingWithdrawal(instanceID, expectedAttempt, expectedFenceSeq)
 		a.logger.Warn("retry pending unschedulable withdrawal", "instance_id", instanceID, "attempt_id", expectedAttempt, "error", err)
 		return
 	}
@@ -684,7 +811,7 @@ func (a *Agent) tryWithdrawInstance(ctx context.Context, instanceID string, snap
 		return
 	}
 	if findErr != nil || live == nil {
-		a.rememberPendingWithdrawal(instanceID, expectedAttempt)
+		a.rememberPendingWithdrawal(instanceID, expectedAttempt, expectedFenceSeq)
 		if updated != nil && slot != nil {
 			*slot = *updated
 		}
@@ -694,20 +821,24 @@ func (a *Agent) tryWithdrawInstance(ctx context.Context, instanceID string, snap
 		*slot = *live
 	}
 	if withdrawalSettledStopped(live, withdrawID) ||
-		(live.Spec.AttemptID != expectedAttempt && live.Spec.AttemptID != withdrawID && !k8s.IsSupersededSameOperation(live.Spec.AttemptID, expectedAttempt)) {
+		(live.Spec.AttemptID != expectedAttempt && live.Spec.AttemptID != withdrawID &&
+			!k8s.IsSupersededAttempt(live.Spec.AttemptID, k8s.FenceSeqForAttempt(live.Annotations, live.Spec.AttemptID), expectedAttempt, expectedFenceSeq)) {
 		a.clearPendingWithdrawal(instanceID, expectedAttempt)
 		return
 	}
-	a.rememberPendingWithdrawal(instanceID, expectedAttempt)
+	a.rememberPendingWithdrawal(instanceID, expectedAttempt, expectedFenceSeq)
 }
 
-// Reconcile 返回集群中全部实例的实际状态（以 AgentInstance 为准）。
+// Reconcile 返回集群中全部实例的实际状态（以 AgentInstance 为准），并在本轮对账结束时重放未送达的 OperationResult（D-126）。
 func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 	listCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
 	defer cancel()
 	list, err := a.inst.List(listCtx)
 	if err != nil {
 		a.logger.WarnContext(ctx, "reconcile", "error", err)
+		replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
+		a.ReplayResults(replayCtx, false)
+		replayCancel()
 		return nil
 	}
 	a.sweepPendingWithdrawals(listCtx, list)
@@ -718,6 +849,9 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 		}
 		r.Instances = append(r.Instances, statusOf(&list[i]))
 	}
+	replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
+	a.ReplayResults(replayCtx, false)
+	replayCancel()
 	return r
 }
 

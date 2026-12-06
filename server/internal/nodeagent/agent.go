@@ -94,6 +94,9 @@ type Agent struct {
 	// packages 是 Agent 制品的节点缓存（PRD §9.7）；为空时忽略 Ensure 中的制品，实例使用镜像中的 CLI。
 	packages *PackageCache
 
+	// reconcileBudget 仅测试可覆盖；默认使用 reconcileTimeout。
+	reconcileBudget time.Duration
+
 	// ops 维护实例级操作围栏、停止确认标签与断线重连待重放结果（D-126）。
 	ops *opTracker
 	// pendingStopCursor 记录上次 Reconcile 补查缺失待确认 Stop 停下的实例 ID，下一轮从其后轮转继续，防止前方超时实例永久饿死后续实例（D-126）。
@@ -358,6 +361,21 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				a.reportOperation(ctx, instanceID, prev)
 				return
 			}
+			if requireDurableStopAck && a.ops.isCorrupted() {
+				a.logger.Error("refusing protected stop while node WAL is corrupted", "operation_id", opID, "instance_id", instanceID)
+				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					OperationId: opID, Ok: false, ErrorCode: "STATE_PERSIST_ERROR",
+					Message: "node op state is corrupted; refusing protected stop",
+				})
+				return
+			}
+			if stale, reason := a.ops.checkStopTombstone(instanceID, opID, fenceSeq); stale {
+				a.logger.Warn("rejecting stale stop against deleted tombstone on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
+				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					OperationId: opID, Ok: false, ErrorCode: provider.CodeStaleStop, Message: reason,
+				})
+				return
+			}
 			if requireDurableStopAck && expectedRunOpID == "" {
 				a.logger.Warn("rejecting protected stop without expected_run_op_id on node", "operation_id", opID, "instance_id", instanceID)
 				a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStopNotDispatched, "protected stop requires expected_run_op_id", true)
@@ -365,7 +383,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 			_, supportsContainerStop := a.prov.(containerStopper)
 			var preflightHasToken bool
-			if expectedRunOpID != "" && (requireDurableStopAck || a.ops.hasRuntimeToken(instanceID)) {
+			if (expectedRunOpID != "" && requireDurableStopAck) || a.ops.hasRuntimeToken(instanceID) {
 				tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 				st, serr := a.prov.Status(tokCtx, instanceID)
 				tokCancel()
@@ -429,11 +447,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 		}
 		if a.ops != nil {
-			if berr := a.ops.beginForExecution(instanceID, kind, opID, fenceSeq, verifiedContainerID); berr != nil {
+			if berr := a.ops.beginForExecution(instanceID, kind, opID, expectedRunOpID, fenceSeq, verifiedContainerID); berr != nil {
 				a.logger.Error("persist node op state before execution failed; refusing to mutate instance",
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", berr)
 				if kind == "stop" && !errors.Is(berr, errUncertainPersist) {
-					a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStopNotDispatched, berr.Error(), false)
+					a.reportPreDispatchStopRejection(ctx, instanceID, opID, provider.CodeStopNotDispatched, berr.Error(), requireDurableStopAck)
 					return
 				}
 				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
@@ -496,15 +514,15 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 }
 
 // reportPreDispatchStopRejection 持久化并回报派发前明确拒收的 Stop（D-126）：
-// 当 requireDurableCache 为真（瞬态预检拒收，如 Status 失败或缺少容器绑定）且 WAL 未损坏但本次落盘失败时，
-// 降级回报 STATE_PERSIST_ERROR 而非 STOP_NOT_DISPATCHED，同时仍在内存缓存拦截同进程重放。
+// 当 requireDurableCache 为真（受保护 Stop 的预检或 begin 拒收）且本次落盘失败（含 WAL 损坏或临时写盘失败）时，
+// 一律降级回报 STATE_PERSIST_ERROR 而非 STOP_NOT_DISPATCHED，防止控制面在无持久去重记录时误清 unacked_stop_attempt。
 func (a *Agent) reportPreDispatchStopRejection(ctx context.Context, instanceID, opID, code, msg string, requireDurableCache bool) {
 	res := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: code, Message: msg}
 	if a.ops != nil {
 		if perr := a.ops.recordPreDispatchStopRejection(instanceID, opID, res); perr != nil {
 			a.logger.Warn("persist pre-dispatch stop rejection failed",
 				"operation_id", opID, "instance_id", instanceID, "code", code, "error", perr)
-			if requireDurableCache && !a.ops.isCorrupted() {
+			if requireDurableCache {
 				res.ErrorCode = "STATE_PERSIST_ERROR"
 				res.Message = fmt.Sprintf("failed to persist stop rejection (%s): %v", code, perr)
 			}
@@ -558,12 +576,18 @@ func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) 
 // Reconcile 返回本节点全部实例的实际状态（以容器标签为准，需求文档 §8.4.3），
 // 先将真实停机状态与持久化的停止意图对账（必要时升级为成功回执），再重放未送达的 OperationResult 并在已停止实例说明中附带确认标签（D-126）。
 func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
-	recCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	budget := a.reconcileBudget
+	if budget <= 0 {
+		budget = reconcileTimeout
+	}
+	recCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	list, err := a.prov.List(recCtx)
 	if err != nil {
 		a.logger.WarnContext(ctx, "reconcile", "error", err)
-		a.ReplayResults(recCtx, false)
+		replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
+		a.ReplayResults(replayCtx, false)
+		replayCancel()
 		return nil
 	}
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
@@ -621,7 +645,11 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 			a.mu.Unlock()
 		}
 	}
-	a.ReplayResults(recCtx, false)
+	// 重放待送达 OperationResult 使用由父会话 ctx 派生的独立有界预算，
+	// 避免前方挂起的缺失实例 Status 耗尽 recCtx 时连带饿死本轮已确认或其他实例的结果重放（D-126）。
+	replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
+	a.ReplayResults(replayCtx, false)
+	replayCancel()
 	return r
 }
 
