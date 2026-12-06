@@ -332,12 +332,15 @@ type CapabilityDrainReleaseArgs struct {
 // Kind 实现 river.JobArgs。
 func (CapabilityDrainReleaseArgs) Kind() string { return "capability_drain_release" }
 
-// InsertOpts 实现 river.JobArgsWithInsertOpts。
+// InsertOpts 实现 river.JobArgsWithInsertOpts：投入专用队列 QueueCapabilityAutoRestart，
+// 既保证滚动升级期间旧版（f9d5b303）worker 不会误领，也保证 DrainV2Only 回滚排空模式可消费待释放补偿任务（D-126）。
 func (CapabilityDrainReleaseArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
+		Queue:       QueueCapabilityAutoRestart,
 		MaxAttempts: 25,
 		UniqueOpts: river.UniqueOpts{
-			ByArgs: true,
+			ByArgs:  true,
+			ByQueue: true,
 			ByState: []rivertype.JobState{
 				rivertype.JobStateAvailable, rivertype.JobStatePending,
 				rivertype.JobStateRetryable, rivertype.JobStateRunning, rivertype.JobStateScheduled,
@@ -518,6 +521,7 @@ const QueueHeartbeatStaleThreshold = 25 * time.Minute
 // Runner 是运行中的 River 客户端。
 type Runner struct {
 	client     *river.Client[pgx.Tx]
+	controller *Controller
 	hasWorkers bool
 	started    atomic.Bool
 }
@@ -690,15 +694,19 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	}
 	q := &Queue{client: client}
 	c.queue = q
-	return q, &Runner{client: client, hasWorkers: workers > 0}, nil
+	return q, &Runner{client: client, controller: c, hasWorkers: workers > 0}, nil
 }
 
-// Start 开始执行任务。
+// Start 开始执行任务；在 DrainV2Only 回滚排空模式下若数据库中仍有待释放的 capability_drain_holders 记录，
+// 启动时补调度一次补偿任务至 QueueCapabilityAutoRestart（无残留记录时不插入任何任务），避免阻塞迁移回滚（D-126）。
 func (r *Runner) Start(ctx context.Context) error {
 	if err := r.client.Start(ctx); err != nil {
 		return err
 	}
 	r.started.Store(true)
+	if r.controller != nil && r.controller.o.DrainV2Only {
+		r.controller.schedulePendingCapabilityDrainHoldersOnDrainStart(ctx)
+	}
 	return nil
 }
 

@@ -297,8 +297,8 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		t.Fatalf("down must turn rotate back to order, got %s", downgraded)
 	}
 
-	// Re-apply Up cleanly as non-superuser owner.
-	if _, err := nonSuperMigrator.Up(ctx); err != nil {
-		t.Fatalf("re-Up failed as non-superuser: %v", err)
+	// Re-apply Up cleanly to the tested migration version as non-superuser owner.
+	if _, err := nonSuperMigrator.UpTo(ctx, version); err != nil {
+		t.Fatalf("re-UpTo(%d) failed as non-superuser: %v", version, err)
 	}
 }

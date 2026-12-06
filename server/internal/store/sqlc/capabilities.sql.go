@@ -69,19 +69,22 @@ func (q *Queries) ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgen
 const claimCapabilityDrainHolderForRelease = `-- name: ClaimCapabilityDrainHolderForRelease :execrows
 UPDATE capability_drain_holders
 SET release_requested_at = COALESCE(release_requested_at, now()),
-    restart_op_id = ''
-WHERE tenant_id = $1
-  AND holder = $2
+    restart_op_id = '',
+    release_token = $1
+WHERE tenant_id = $2
+  AND holder = $3
 `
 
 type ClaimCapabilityDrainHolderForReleaseParams struct {
-	TenantID string
-	Holder   string
+	ReleaseToken string
+	TenantID     string
+	Holder       string
 }
 
-// 在实例行锁事务内原子声明释放持有者所有权（标记 release_requested_at 并清除非活跃重启绑定），阻止迟到同步提交 OpRestart（D-126）。
+// 在实例行锁事务内原子声明释放持有者所有权（标记 release_requested_at、清除非活跃重启绑定并写入唯一 release_token），
+// 既阻止迟到同步提交 OpRestart，也防止早先迟到的 204 误删新一轮补偿记录（D-126）。
 func (q *Queries) ClaimCapabilityDrainHolderForRelease(ctx context.Context, arg ClaimCapabilityDrainHolderForReleaseParams) (int64, error) {
-	result, err := q.db.Exec(ctx, claimCapabilityDrainHolderForRelease, arg.TenantID, arg.Holder)
+	result, err := q.db.Exec(ctx, claimCapabilityDrainHolderForRelease, arg.ReleaseToken, arg.TenantID, arg.Holder)
 	if err != nil {
 		return 0, err
 	}
@@ -456,6 +459,7 @@ func (q *Queries) CreateSkillVersion(ctx context.Context, arg CreateSkillVersion
 const deferCapabilityRestartDrainHolder = `-- name: DeferCapabilityRestartDrainHolder :exec
 UPDATE capability_drain_holders
 SET restart_op_id = '',
+    release_token = '',
     release_requested_at = now()
 WHERE tenant_id = $1 AND holder = $2
 `
@@ -519,9 +523,29 @@ type DeleteCapabilityDrainHolderParams struct {
 	Holder   string
 }
 
-// 在 Runtime 确认释放、停机前复核通过进入停止阶段或实例离开原启动轮次后清除预写的排空持有者记录（D-126）。
+// 在实例退出原启动轮次、收到 409 stale 或确认重启已接管后清除预写的排空持有者记录（D-126）。
 func (q *Queries) DeleteCapabilityDrainHolder(ctx context.Context, arg DeleteCapabilityDrainHolderParams) error {
 	_, err := q.db.Exec(ctx, deleteCapabilityDrainHolder, arg.TenantID, arg.Holder)
+	return err
+}
+
+const deleteCapabilityDrainHolderIfToken = `-- name: DeleteCapabilityDrainHolderIfToken :exec
+DELETE FROM capability_drain_holders
+WHERE tenant_id = $1
+  AND holder = $2
+  AND release_token = $3
+`
+
+type DeleteCapabilityDrainHolderIfTokenParams struct {
+	TenantID     string
+	Holder       string
+	ReleaseToken string
+}
+
+// 仅当持有者当前的 release_token 与本次释放前声明的唯一令牌一致时才删除记录，
+// 防止早先清扫迟到的 204 响应误删后续迟到 DrainFor 写入的新一轮补偿记录（D-126）。
+func (q *Queries) DeleteCapabilityDrainHolderIfToken(ctx context.Context, arg DeleteCapabilityDrainHolderIfTokenParams) error {
+	_, err := q.db.Exec(ctx, deleteCapabilityDrainHolderIfToken, arg.TenantID, arg.Holder, arg.ReleaseToken)
 	return err
 }
 
@@ -724,7 +748,7 @@ func (q *Queries) GetAgentPluginVersion(ctx context.Context, arg GetAgentPluginV
 }
 
 const getCapabilityDrainHolderByRestartOp = `-- name: GetCapabilityDrainHolderByRestartOp :one
-SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_requested_at, created_at
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, release_requested_at, created_at
 FROM capability_drain_holders
 WHERE tenant_id = $1
   AND restart_op_id = $2
@@ -747,6 +771,7 @@ func (q *Queries) GetCapabilityDrainHolderByRestartOp(ctx context.Context, arg G
 		&i.InstanceID,
 		&i.RunOpID,
 		&i.RestartOpID,
+		&i.ReleaseToken,
 		&i.ReleaseRequestedAt,
 		&i.CreatedAt,
 	)
@@ -754,7 +779,7 @@ func (q *Queries) GetCapabilityDrainHolderByRestartOp(ctx context.Context, arg G
 }
 
 const getCapabilityDrainHolderForUpdate = `-- name: GetCapabilityDrainHolderForUpdate :one
-SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_requested_at, created_at
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, release_requested_at, created_at
 FROM capability_drain_holders
 WHERE tenant_id = $1 AND holder = $2
 FOR UPDATE
@@ -775,6 +800,7 @@ func (q *Queries) GetCapabilityDrainHolderForUpdate(ctx context.Context, arg Get
 		&i.InstanceID,
 		&i.RunOpID,
 		&i.RestartOpID,
+		&i.ReleaseToken,
 		&i.ReleaseRequestedAt,
 		&i.CreatedAt,
 	)
@@ -1405,7 +1431,7 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 }
 
 const listPendingCapabilityDrainHolders = `-- name: ListPendingCapabilityDrainHolders :many
-SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_requested_at, h.created_at
+SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.release_requested_at, h.created_at
 FROM capability_drain_holders h
 WHERE h.tenant_id = $1
   AND h.instance_id = $2
@@ -1447,6 +1473,7 @@ func (q *Queries) ListPendingCapabilityDrainHolders(ctx context.Context, arg Lis
 			&i.InstanceID,
 			&i.RunOpID,
 			&i.RestartOpID,
+			&i.ReleaseToken,
 			&i.ReleaseRequestedAt,
 			&i.CreatedAt,
 		); err != nil {
@@ -1461,7 +1488,7 @@ func (q *Queries) ListPendingCapabilityDrainHolders(ctx context.Context, arg Lis
 }
 
 const listPendingCapabilityDrainHoldersScope = `-- name: ListPendingCapabilityDrainHoldersScope :many
-SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_requested_at, h.created_at
+SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.release_requested_at, h.created_at
 FROM capability_drain_holders h
 WHERE ($1::text IS NULL OR h.tenant_id = $1::text)
   AND (
@@ -1501,6 +1528,7 @@ func (q *Queries) ListPendingCapabilityDrainHoldersScope(ctx context.Context, ar
 			&i.InstanceID,
 			&i.RunOpID,
 			&i.RestartOpID,
+			&i.ReleaseToken,
 			&i.ReleaseRequestedAt,
 			&i.CreatedAt,
 		); err != nil {
@@ -1748,14 +1776,15 @@ func (q *Queries) ListSkills(ctx context.Context, tenantID string) ([]Skill, err
 	return items, nil
 }
 
-const markCapabilityDrainHolderReleasing = `-- name: MarkCapabilityDrainHolderReleasing :exec
-INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id, restart_op_id, release_requested_at)
+const markCapabilityDrainHolderReleasing = `-- name: MarkCapabilityDrainHolderReleasing :execrows
+INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, release_requested_at)
 VALUES (
     $1,
     $2,
     $3,
     $4,
     $5,
+    $6,
     now()
 )
 ON CONFLICT (holder) DO UPDATE
@@ -1763,29 +1792,35 @@ SET release_requested_at = COALESCE(capability_drain_holders.release_requested_a
     restart_op_id = CASE
         WHEN EXCLUDED.restart_op_id <> '' THEN EXCLUDED.restart_op_id
         ELSE capability_drain_holders.restart_op_id
-    END
+    END,
+    release_token = EXCLUDED.release_token
 WHERE capability_drain_holders.restart_op_id = ''
 `
 
 type MarkCapabilityDrainHolderReleasingParams struct {
-	Holder      string
-	TenantID    string
-	InstanceID  string
-	RunOpID     string
-	RestartOpID string
+	Holder       string
+	TenantID     string
+	InstanceID   string
+	RunOpID      string
+	RestartOpID  string
+	ReleaseToken string
 }
 
-// 标记未被重启操作认领的条件排空持有者待释放（若记录已被清扫提前删除则重新写入待释放记录，防止先清扫后迟到 DrainFor 遗留排空门闸；
-// 提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
-func (q *Queries) MarkCapabilityDrainHolderReleasing(ctx context.Context, arg MarkCapabilityDrainHolderReleasingParams) error {
-	_, err := q.db.Exec(ctx, markCapabilityDrainHolderReleasing,
+// 标记未被重启操作认领的条件排空持有者待释放并写入本次释放唯一 release_token（若记录已被清扫提前删除则重新写入待释放记录，
+// 防止先清扫后迟到 DrainFor 遗留排空门闸；提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
+func (q *Queries) MarkCapabilityDrainHolderReleasing(ctx context.Context, arg MarkCapabilityDrainHolderReleasingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markCapabilityDrainHolderReleasing,
 		arg.Holder,
 		arg.TenantID,
 		arg.InstanceID,
 		arg.RunOpID,
 		arg.RestartOpID,
+		arg.ReleaseToken,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markInstanceCapabilityRestartRequired = `-- name: MarkInstanceCapabilityRestartRequired :one

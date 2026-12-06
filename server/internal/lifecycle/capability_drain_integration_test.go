@@ -546,6 +546,8 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		undrainCalls   []string
 		onActivity     func(call int)
 		onBeforeDrain  func(holder string)
+		onAfterUndrain func(holder string)
+		runtimePaused  atomic.Bool
 		activityCount  atomic.Int32
 		stopCalls      atomic.Int32
 		drainingAtStop atomic.Bool
@@ -587,6 +589,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		h := r.URL.Query().Get("holder")
 		mu.Lock()
 		fail := undrainFail503
+		hook := onAfterUndrain
 		if !fail {
 			t3Draining = false
 		}
@@ -595,6 +598,9 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		if fail {
 			http.Error(w, "temporary undrain 503", http.StatusServiceUnavailable)
 			return
+		}
+		if hook != nil {
+			hook(h)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -611,6 +617,9 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 
 	prov := &drainStopRecordingProvider{
 		dial: func(ctx context.Context) (net.Conn, error) {
+			if runtimePaused.Load() {
+				return nil, errors.New("sandbox paused: runtime unreachable")
+			}
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", tlsLis.Addr().String())
 		},
@@ -1206,6 +1215,246 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("expected drainBeforeStop/sendStopCommand to re-drain with %q, got %v", ownedHolder2, drainCalls)
 	}
 	mu.Unlock()
+
+	// 2e) v24 P1 回归：数据库残留过期 actual_state='stopped'，但活体 T3 已恢复并正在执行活跃回合（activeRuns=1）：
+	// verifyAutoCapabilityRestartBeforeStop 绝不可因 actual_state='stopped' 跳过活体复核，必须探测到活跃回合后延期且 0 次下发 Stop。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, autoOpID2); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', actual_state = 'stopped', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainCalls = nil
+	undrainCalls = nil
+	mu.Unlock()
+	restartedStaleAct, appliedStaleAct, errStaleAct := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 140, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errStaleAct != nil || !restartedStaleAct || !appliedStaleAct {
+		t.Fatalf("stale actual_state auto-restart submit failed: restarted=%v applied=%v err=%v", restartedStaleAct, appliedStaleAct, errStaleAct)
+	}
+	var staleActOpID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&staleActOpID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopsBeforeStaleAct := stopCalls.Load()
+	mu.Lock()
+	t3Draining = false
+	activeRuns = 1
+	mu.Unlock()
+	if err := ctrl.Advance(ctx, tntID, staleActOpID); err != nil {
+		t.Fatalf("Advance stale actual_state auto-restart: %v", err)
+	}
+	if stopCalls.Load() != stopsBeforeStaleAct {
+		t.Fatalf("stale actual_state='stopped' must NEVER bypass pre-stop live check and call Stop: stops=%d->%d", stopsBeforeStaleAct, stopCalls.Load())
+	}
+	if st := loadInst().State; st != "running" {
+		t.Fatalf("stale actual_state defer must return running, got %s", st)
+	}
+	mu.Lock()
+	stillDrainingStaleAct := t3Draining
+	mu.Unlock()
+	if stillDrainingStaleAct {
+		t.Fatal("stale actual_state defer must release drain gate")
+	}
+
+	// 2f) v24 P2 回归（丢失 Stop 异步确认）：首次 Provider.Stop 已下发（op.Attempts=1）并暂停沙箱（Runtime 不可达），
+	// 但异步确认丢失，等待超时后回到 phaseStop 重试：绝不可误将已暂停沙箱写回 running，必须继续重发幂等 Stop 并收敛到 stopped() -> phaseEnsure。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET actual_state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	mu.Unlock()
+	restartedLostAck, appliedLostAck, errLostAck := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 141, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errLostAck != nil || !restartedLostAck || !appliedLostAck {
+		t.Fatalf("lost-ack auto-restart submit failed: restarted=%v applied=%v err=%v", restartedLostAck, appliedLostAck, errLostAck)
+	}
+	var lostAckOpID, lostAckHolder string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&lostAckOpID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, lostAckOpID).Scan(&lostAckHolder)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopsBeforeLostAck := stopCalls.Load()
+	if err := ctrl.Advance(ctx, tntID, lostAckOpID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("first Advance to Stop: %v", err)
+	}
+	if stopCalls.Load() != stopsBeforeLostAck+1 {
+		t.Fatalf("expected 1 Stop call on first attempt, got %d", stopCalls.Load()-stopsBeforeLostAck)
+	}
+	// 沙箱已被第一次 Stop 暂停（Runtime 不可达），且异步结果丢失导致超时回退到 phaseStop（attempts=1, phase_attempts=1）。
+	runtimePaused.Store(true)
+	t.Cleanup(func() { runtimePaused.Store(false) })
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operations SET phase = $3, phase_attempts = 1, node_result = '' WHERE tenant_id = $1 AND id = $2`, tntID, lostAckOpID, phaseStop)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, lostAckOpID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("retry Advance on paused sandbox: %v", err)
+	}
+	if stopCalls.Load() != stopsBeforeLostAck+2 {
+		t.Fatalf("lost-ack retry on paused sandbox must re-send idempotent Stop instead of deferring, stops=%d", stopCalls.Load()-stopsBeforeLostAck)
+	}
+	if st := loadInst().State; st != "restarting" {
+		t.Fatalf("lost-ack retry on paused sandbox must stay restarting (not running), got %s", st)
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operations SET node_result = 'ok' WHERE tenant_id = $1 AND id = $2`, tntID, lostAckOpID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, lostAckOpID); err != nil {
+		t.Fatalf("step stopped() after lost-ack retry: %v", err)
+	}
+	var lostAckPhase string
+	var lostAckHolderLeft int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT phase FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, lostAckOpID).Scan(&lostAckPhase); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, lostAckHolder).Scan(&lostAckHolderLeft)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if lostAckPhase != phaseEnsure || lostAckHolderLeft != 0 {
+		t.Fatalf("after lost-ack retry confirmed stopped: phase=%q holderLeft=%d, want %q and 0", lostAckPhase, lostAckHolderLeft, phaseEnsure)
+	}
+	runtimePaused.Store(false)
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, lostAckOpID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2g) v24 P2 回归（迟到 204 ABA 删除保护）：旧清扫任务的 DELETE 已生效但 204 响应延迟在途；
+	// 期间迟到同步写入新 release_token 且其 DELETE 返回 503；旧 204 到达后按 release_token 删除不得删掉新补偿记录，
+	// 随后重放释放必须找到该记录并打开 T3 门闸。
+	abaHolder := "cap:" + runOpID + ":aba_late_204"
+	if err := ctrl.persistCapabilityDrainHolder(ctx, loadInst(), runOpID, abaHolder); err != nil {
+		t.Fatal(err)
+	}
+	delayed204Hit := make(chan struct{})
+	release204 := make(chan struct{})
+	mu.Lock()
+	t3Draining = false
+	undrainFail503 = false
+	onAfterUndrain = func(h string) {
+		if h == abaHolder {
+			close(delayed204Hit)
+			<-release204
+		}
+	}
+	mu.Unlock()
+	sweepDone := make(chan error, 1)
+	go func() {
+		sweepDone <- ctrl.reconcileCapabilityDrainRelease(ctx, CapabilityDrainReleaseArgs{
+			TenantID: tntID, InstanceID: instID, RunOpID: runOpID, Holder: abaHolder,
+		})
+	}()
+	select {
+	case <-delayed204Hit:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for delayed 204 barrier")
+	}
+	// 旧 204 在途期间：迟到同步再次关闸（t3Draining=true），且其补偿释放遇到 503 并写入新 release_token。
+	mu.Lock()
+	onAfterUndrain = nil
+	t3Draining = true
+	undrainFail503 = true
+	mu.Unlock()
+	if err := ctrl.releaseOrScheduleDrainHolder(ctx, loadInst(), runOpID, abaHolder, ""); err != nil {
+		t.Fatalf("releaseOrScheduleDrainHolder on 503: %v", err)
+	}
+	// 放行旧清扫的 204 响应：旧 release_token 与新行不匹配，不得删除新补偿记录。
+	close(release204)
+	if err := <-sweepDone; err != nil {
+		t.Fatalf("delayed sweep returned error: %v", err)
+	}
+	var abaRowsAfterLate204 int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2 AND release_requested_at IS NOT NULL`, tntID, abaHolder).Scan(&abaRowsAfterLate204)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if abaRowsAfterLate204 != 1 {
+		t.Fatalf("late 204 MUST NOT delete newer releasing holder record: durable_rows=%d, want 1", abaRowsAfterLate204)
+	}
+
+	// 2h) v24 P2 回归（DrainV2Only 回滚排空消费释放补偿）：验证上述 503 入队的 capability_drain_release 位于
+	// QueueCapabilityAutoRestart（而非 default），且开启 DrainV2Only=true 的回滚排空副本能消费它、打开门闸并清零 capability_drain_holders。
+	var relInCapQueue, relInDefault int
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND queue = $2 AND args->>'holder' = $3 AND state IN ('available', 'retryable', 'scheduled')`,
+		CapabilityDrainReleaseArgs{}.Kind(), QueueCapabilityAutoRestart, abaHolder).Scan(&relInCapQueue); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND queue = $2 AND args->>'holder' = $3`,
+		CapabilityDrainReleaseArgs{}.Kind(), river.QueueDefault, abaHolder).Scan(&relInDefault); err != nil {
+		t.Fatal(err)
+	}
+	if relInCapQueue != 1 || relInDefault != 0 {
+		t.Fatalf("capability_drain_release must enqueue on %s (not default): capQueue=%d default=%d", QueueCapabilityAutoRestart, relInCapQueue, relInDefault)
+	}
+	mu.Lock()
+	undrainFail503 = false
+	mu.Unlock()
+	drainOnlyCtrl := NewController(Options{
+		Logger:       logger,
+		Store:        db,
+		PlatformCert: clientCert,
+		DrainV2Only:  true,
+		ProviderFor:  func(context.Context, sqlc.AgentInstance) Provider { return prov },
+	})
+	_, drainOnlyRunner, err := NewQueue(db.Pool(), drainOnlyCtrl, 2, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := drainOnlyRunner.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = drainOnlyRunner.Stop(context.Background()) }()
+	drainDeadline := time.Now().Add(10 * time.Second)
+	for {
+		var left int
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, abaHolder).Scan(&left)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		dr := t3Draining
+		mu.Unlock()
+		if left == 0 && !dr {
+			break
+		}
+		if time.Now().After(drainDeadline) {
+			t.Fatalf("DrainV2Only runner did not drain capability_drain_release: left=%d draining=%v", left, dr)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := drainOnlyRunner.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type legacyOpProbeWorker struct {

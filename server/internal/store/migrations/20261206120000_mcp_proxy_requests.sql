@@ -144,6 +144,7 @@ CREATE TABLE capability_drain_holders (
     instance_id text NOT NULL REFERENCES agent_instances (id) ON DELETE CASCADE,
     run_op_id text NOT NULL,
     restart_op_id text NOT NULL DEFAULT '',
+    release_token text NOT NULL DEFAULT '',
     release_requested_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now()
 );

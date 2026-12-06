@@ -52,11 +52,10 @@ func TestModelGatewayMigration(t *testing.T) {
 	defer s.Close()
 	tenant, _, _ := seed(t, s)
 	secretID := ids.New(ids.Secret)
-	if err := s.WithScope(ctx, Scope{TenantID: tenant}, func(q *sqlc.Queries) error {
-		_, err := q.CreateModelGatewaySecret(ctx, sqlc.CreateModelGatewaySecretParams{
-			ID: secretID, TenantID: tenant, Name: "mga_x.upstream_credential", ValueEnc: []byte{1}, Last4: "abcd",
-			Purpose: "upstream_credential",
-		})
+	if err := s.WithScopeTx(ctx, Scope{TenantID: tenant}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO secrets (id, tenant_id, scope, name, type, value_enc, last4, purpose)
+			VALUES ($1, $2, 'tenant', 'mga_x.upstream_credential', 'api_key', $3, 'abcd', 'upstream_credential')`,
+			secretID, tenant, []byte{1})
 		return err
 	}); err != nil {
 		t.Fatal(err)

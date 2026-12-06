@@ -572,16 +572,18 @@ var projectMemberReadable = map[string]bool{
 	"getSecret": true, "getSkill": true, "listSkillVersions": true, "getMcpServer": true,
 }
 
-// auditorReadable 是审计员另外可以成功调用的接口：租户审计日志与全租户 LLM 用量（只读，需求文档 §3.2）。
+// auditorReadable 是审计员另外可以成功调用的接口：租户审计日志、全租户 LLM 用量与远程 MCP 代理元数据审计（只读，需求文档 §3.2、D-126）。
 var auditorReadable = map[string]bool{
 	"listAuditLogs": true, "getLlmUsageOverview": true, "getLlmUsageReport": true, "exportLlmUsageReport": true, "listLlmUsageRequests": true,
+	"listMcpProxyRequests": true, "listMcpServerRequests": true,
 }
 
-// capabilityEntryOps 是维护 Skill / MCP 条目的接口：能看到条目（p1 的成员，条目默认下发）但不能维护时 403；
+// capabilityEntryOps 是维护 Skill / MCP 条目或访问可见条目的受限操作接口：能看到条目（p1 的成员，条目默认下发）但无权限时 403；
 // 看不到条目的调用者（不在任何项目中的成员、审计员）与随机 ID 一样得到 404（回归：曾返回 403，泄露条目存在）。
 var capabilityEntryOps = map[string]bool{
 	"updateSkill": true, "deleteSkill": true, "createSkillVersion": true,
-	"updateMcpServer": true, "deleteMcpServer": true, "getMcpServerEgress": true, "allowMcpServerEgress": true,
+	"updateMcpServer": true, "updateMcpServerConfig": true, "updateGatewayMcpServer": true, "deleteMcpServer": true,
+	"getMcpServerEgress": true, "allowMcpServerEgress": true, "testMcpServer": true, "listMcpServerRequests": true,
 }
 
 // tenantScoped403 是成员可见其存在的租户资源：成员缺少维护权限时，真实 ID 返回 403、随机 ID 返回 404，

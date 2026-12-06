@@ -319,6 +319,7 @@ type CapabilityDrainHolder struct {
 	InstanceID         string
 	RunOpID            string
 	RestartOpID        string
+	ReleaseToken       string
 	ReleaseRequestedAt pgtype.Timestamptz
 	CreatedAt          pgtype.Timestamptz
 }
