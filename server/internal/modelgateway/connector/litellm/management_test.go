@@ -179,4 +179,104 @@ func TestLiteLLMQuotaEdgeStates(t *testing.T) {
 			t.Fatalf("error leaked upstream body: %v", err)
 		}
 	})
+
+	t.Run("space_separated_offset_expires", func(t *testing.T) {
+		srv.SetKeyInfo(map[string]any{"info": map[string]any{"spend": 1, "expires": "2026-12-01 08:30:00.123456+00:00"}})
+		q, err := c.ReadQuota(context.Background(), target)
+		if err != nil || q.KeyStatus != modelgateway.KeyStatusExpired || q.ExpiresAt == nil {
+			t.Fatalf("expected expired status for space-separated offset timestamp, got %+v err=%v", q, err)
+		}
+	})
+
+	t.Run("unparseable_expires_fails_closed", func(t *testing.T) {
+		srv.SetKeyInfo(map[string]any{"info": map[string]any{"spend": 0, "expires": "not-a-timestamp"}})
+		_, err := c.ReadQuota(context.Background(), target)
+		var me *modelgateway.Error
+		if !errors.As(err, &me) || me.Class != modelgateway.ErrorUpstreamHTTP {
+			t.Fatalf("expected ErrorUpstreamHTTP for unparseable expires, got %v", err)
+		}
+	})
+
+	t.Run("huge_exponent_rejected_without_amplification", func(t *testing.T) {
+		srv.SetKeyInfo(map[string]any{"info": map[string]any{"spend": json.Number("1e999")}})
+		_, err := c.ReadQuota(context.Background(), target)
+		var me *modelgateway.Error
+		if !errors.As(err, &me) || me.Class != modelgateway.ErrorUpstreamHTTP {
+			t.Fatalf("expected ErrorUpstreamHTTP for 1e999 spend, got %v", err)
+		}
+	})
+
+	t.Run("pricing_bounds_truncation_and_negative_rejection", func(t *testing.T) {
+		// Huge exponent in pricing is rejected.
+		srv.SetModelInfo(map[string]any{
+			"data": []map[string]any{{
+				"model_name": "evil",
+				"model_info": map[string]any{
+					"input_cost_per_token":  json.Number("1e-999"),
+					"output_cost_per_token": json.Number("1e999"),
+				},
+			}},
+		})
+		if _, err := c.ReadPricing(context.Background(), target); err == nil {
+			t.Fatal("expected error for extreme exponent pricing")
+		}
+
+		// Negative cost is rejected.
+		srv.SetModelInfo(map[string]any{
+			"data": []map[string]any{{
+				"model_name": "neg",
+				"model_info": map[string]any{
+					"input_cost_per_token":  -0.000001,
+					"output_cost_per_token": 0.000005,
+				},
+			}},
+		})
+		if _, err := c.ReadPricing(context.Background(), target); err == nil {
+			t.Fatal("expected error for negative cost")
+		}
+
+		// Zero-input + positive-output model is skipped rather than falsely reported as free ($0).
+		srv.SetModelInfo(map[string]any{
+			"data": []map[string]any{
+				{
+					"model_name": "output-only-paid",
+					"model_info": map[string]any{
+						"input_cost_per_token":  0,
+						"output_cost_per_token": 0.00001,
+					},
+				},
+				{
+					"model_name": "truly-free",
+					"model_info": map[string]any{
+						"input_cost_per_token":  0,
+						"output_cost_per_token": 0,
+					},
+				},
+			},
+		})
+		pr, err := c.ReadPricing(context.Background(), target)
+		if err != nil {
+			t.Fatalf("ReadPricing: %v", err)
+		}
+		if len(pr.Models) != 1 || pr.Models[0].Model != "truly-free" || pr.Models[0].ModelRatio != "0" {
+			t.Fatalf("expected only truly-free model, got %+v", pr.Models)
+		}
+
+		// >MaxPricedModels truncates early and sets ModelsTruncated=true.
+		many := make([]map[string]any, 0, modelgateway.MaxPricedModels+25)
+		for i := range modelgateway.MaxPricedModels + 25 {
+			many = append(many, map[string]any{
+				"model_name": "m-" + string(rune('a'+i%26)) + "-" + time.Unix(int64(i), 0).UTC().Format("150405") + "-" + strings.Repeat("x", 2),
+				"model_info": map[string]any{"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000002},
+			})
+		}
+		srv.SetModelInfo(map[string]any{"data": many})
+		prMany, err := c.ReadPricing(context.Background(), target)
+		if err != nil {
+			t.Fatalf("ReadPricing many: %v", err)
+		}
+		if len(prMany.Models) != modelgateway.MaxPricedModels || !prMany.ModelsTruncated {
+			t.Fatalf("expected %d truncated models, got %d truncated=%v", modelgateway.MaxPricedModels, len(prMany.Models), prMany.ModelsTruncated)
+		}
+	})
 }

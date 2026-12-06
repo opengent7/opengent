@@ -3,15 +3,43 @@
 package test
 
 import (
+	"bytes"
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 func TestModelGatewayPhase4LiteLLMPluginAndPolicies(t *testing.T) {
-	c, _, w := newServer(t)
+	c := newClient(t, func(cfg *config.Server) {
+		cfg.Secrets.MasterKey = gatewayMasterKey
+		cfg.ModelGateway.Enabled = true
+		cfg.ModelGateway.PublicURL = "https://llm.opengent.test"
+	})
+	w := setupWorld(t, c)
+	ctx := context.Background()
+
+	// Create a tenant_admin in tenant B for cross-tenant isolation checks.
+	const pw = "authz-password-1"
+	adminBEmail := "adminb-p4-" + w.slugA + "@example.com"
+	adminBID := createUser(t, adminBEmail, pw)
+	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		_, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{
+			TenantID: w.tenantB, UserID: adminBID, Role: "tenant_admin",
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loginB := c.login(adminBEmail, pw)
+	expect(t, loginB, http.StatusOK, "")
+	adminB := loginB.str("access_token")
+
 	hA := tenantHeader(w.slugA)
 	hB := tenantHeader(w.slugB)
 
@@ -53,7 +81,33 @@ func TestModelGatewayPhase4LiteLLMPluginAndPolicies(t *testing.T) {
 		t.Fatalf("unexpected provider id: %q", provA)
 	}
 
-	// 2. Policy CRUD, priority ordering, pagination, cross-tenant 404, reference validation, auditor RBAC, dry-run evaluate.
+	// 2. Strict JSON binding rejects typos, explicit nulls, missing time_window_utc end_hour, and empty enum strings.
+	rawPost := func(method, path, rawJSON, tok string, h opt) int {
+		req := httptest.NewRequestWithContext(ctx, method, "/api/v1"+path, bytes.NewBufferString(rawJSON))
+		req.Header.Set("Content-Type", "application/json")
+		bearer(tok)(req)
+		h(req)
+		rec := httptest.NewRecorder()
+		c.h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"unknown condition typo", `{"name":"Typo","conditions":{"model_slug":["claude-*"]},"actions":{"deny":true}}`},
+		{"unknown action typo", `{"name":"Typo2","actions":{"cap_max_tokens":100,"require_pii":true}}`},
+		{"missing time_window_utc end_hour", `{"name":"Window","conditions":{"time_window_utc":{"start_hour":22}},"actions":{"deny":true}}`},
+		{"explicit null conditions", `{"name":"NullCond","conditions":null,"actions":{"deny":true}}`},
+		{"explicit empty mode", `{"name":"EmptyMode","mode":"","actions":{"deny":true}}`},
+		{"explicit empty effort", `{"name":"EmptyEff","actions":{"cap_max_tokens":512,"set_reasoning_effort":""}}`},
+	} {
+		if code := rawPost(http.MethodPost, "/model-gateway/policies", tc.body, w.adminA, hA); code != http.StatusBadRequest {
+			t.Fatalf("strict POST %s: status=%d want 400", tc.name, code)
+		}
+	}
+
+	// 3. Policy CRUD, priority ordering, pagination, cross-tenant 404, reference validation, auditor RBAC, dry-run evaluate.
 	pol1Res := c.do(http.MethodPost, "/model-gateway/policies", map[string]any{
 		"name":        "Prefer LiteLLM for Claude",
 		"description": "Route claude models to LiteLLM first and cap tokens",
@@ -62,7 +116,7 @@ func TestModelGatewayPhase4LiteLLMPluginAndPolicies(t *testing.T) {
 		"mode":        "enforce",
 		"conditions": map[string]any{
 			"caller_kinds": []string{"instance"},
-			"project_ids":  []string{w.projectA},
+			"project_ids":  []string{w.p1},
 			"model_slugs":  []string{"claude-*"},
 			"protocols":    []string{"anthropic"},
 		},
@@ -77,6 +131,13 @@ func TestModelGatewayPhase4LiteLLMPluginAndPolicies(t *testing.T) {
 		t.Fatalf("unexpected policy id: %q", pol1ID)
 	}
 
+	// Strict PATCH rejects explicit null and empty mode.
+	for _, badPatch := range []string{`null`, `{"conditions":null}`, `{"mode":""}`, `{"conditions":{"model_slug":["x"]}}`} {
+		if code := rawPost(http.MethodPatch, "/model-gateway/policies/"+pol1ID, badPatch, w.adminA, hA); code != http.StatusBadRequest {
+			t.Fatalf("strict PATCH %s: status=%d want 400", badPatch, code)
+		}
+	}
+
 	// Duplicate name in same tenant -> 409 CONFLICT.
 	expect(t, c.do(http.MethodPost, "/model-gateway/policies", map[string]any{
 		"name":    "Prefer LiteLLM for Claude",
@@ -86,7 +147,7 @@ func TestModelGatewayPhase4LiteLLMPluginAndPolicies(t *testing.T) {
 	// Cross-tenant project reference rejected with 400 INVALID_ARGUMENT.
 	expect(t, c.do(http.MethodPost, "/model-gateway/policies", map[string]any{
 		"name":       "Cross Tenant Project Ref",
-		"conditions": map[string]any{"project_ids": []string{w.projectB}},
+		"conditions": map[string]any{"project_ids": []string{w.pB}},
 		"actions":    map[string]any{"deny": true},
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
@@ -133,14 +194,19 @@ func TestModelGatewayPhase4LiteLLMPluginAndPolicies(t *testing.T) {
 	expect(t, c.do(http.MethodDelete, "/model-gateway/policies/"+pol1ID, nil, bearer(w.auditorA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 
 	// Cross-tenant GET/PATCH/DELETE returns 404.
-	expect(t, c.do(http.MethodGet, "/model-gateway/policies/"+pol1ID, nil, bearer(w.adminB), hB), http.StatusNotFound, "NOT_FOUND")
-	expect(t, c.do(http.MethodPatch, "/model-gateway/policies/"+pol1ID, map[string]any{"enabled": false}, bearer(w.adminB), hB), http.StatusNotFound, "NOT_FOUND")
-	expect(t, c.do(http.MethodDelete, "/model-gateway/policies/"+pol1ID, nil, bearer(w.adminB), hB), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodGet, "/model-gateway/policies/"+pol1ID, nil, bearer(adminB), hB), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodPatch, "/model-gateway/policies/"+pol1ID, map[string]any{"enabled": false}, bearer(adminB), hB), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodDelete, "/model-gateway/policies/"+pol1ID, nil, bearer(adminB), hB), http.StatusNotFound, "NOT_FOUND")
+
+	// Strict :evaluate rejects unknown typo field without polluting audit logs.
+	if code := rawPost(http.MethodPost, "/model-gateway/policies:evaluate", `{"model":"claude-sonnet-4-5"}`, w.auditorA, hA); code != http.StatusBadRequest {
+		t.Fatalf("strict :evaluate unknown field status=%d want 400", code)
+	}
 
 	// Dry-Run Simulator before enabling content routing: content policy is skipped, pol1 matches.
 	evalInput := map[string]any{
 		"caller_kind":   "instance",
-		"project_id":    w.projectA,
+		"project_id":    w.p1,
 		"model_slug":    "claude-sonnet-4-5",
 		"protocol":      "anthropic",
 		"stream":        true,
@@ -162,6 +228,8 @@ func TestModelGatewayPhase4LiteLLMPluginAndPolicies(t *testing.T) {
 
 	// Enable tenant model_gateway_content_routing -> now pol2 (priority 10) denies in dry-run!
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level":             "standard",
+		"allow_member_capabilities":     true,
 		"model_gateway_content_routing": true,
 	}, bearer(w.adminA)), http.StatusOK, "")
 	eval2 := c.do(http.MethodPost, "/model-gateway/policies:evaluate", evalInput, bearer(w.adminA), hA)
@@ -180,7 +248,22 @@ func TestModelGatewayPhase4LiteLLMPluginAndPolicies(t *testing.T) {
 		t.Fatalf("audit_only pol2 must not deny, got %+v", eval3.body)
 	}
 
+	// Deleting a referenced provider must not trap toggling enabled=false on pol1 (partial PATCH skips untouched actions).
+	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+provA, nil, bearer(w.adminA), hA), http.StatusNoContent, "")
+	expect(t, c.do(http.MethodPatch, "/model-gateway/policies/"+pol1ID, map[string]any{
+		"enabled": false,
+	}, bearer(w.adminA), hA), http.StatusOK, "")
+
 	// Delete pol2 -> 204, subsequent GET -> 404.
 	expect(t, c.do(http.MethodDelete, "/model-gateway/policies/"+pol2ID, nil, bearer(w.adminA), hA), http.StatusNoContent, "")
 	expect(t, c.do(http.MethodGet, "/model-gateway/policies/"+pol2ID, nil, bearer(w.adminA), hA), http.StatusNotFound, "NOT_FOUND")
+
+	// Confirm read-only :evaluate wrote zero audit_logs entries (selfAudited).
+	var evalAuditCount int
+	if err := db.DB().QueryRowContext(ctx, `SELECT count(*) FROM audit_logs WHERE action = 'evaluateModelGatewayPolicies'`).Scan(&evalAuditCount); err != nil {
+		t.Fatal(err)
+	}
+	if evalAuditCount != 0 {
+		t.Fatalf("evaluateModelGatewayPolicies should not write audit_logs, found %d", evalAuditCount)
+	}
 }

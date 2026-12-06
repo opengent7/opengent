@@ -483,3 +483,36 @@ it("reports a failed request detail read without hiding the usage", async () => 
   expect(within(usage).getByText(/请求明细读取失败：后端的前置条件未满足/)).toBeInTheDocument();
   expect(within(usage).getByText(/标准费用 0\.75 美元/)).toBeInTheDocument();
 });
+
+it("formats LiteLLM usd_per_million_tokens pricing with USD per 1M input unit", async () => {
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(
+    caps(["pricing.read"]) as never,
+  );
+  vi.spyOn(api.modelGateway, "getProviderExternalPricing").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    pricing: {
+      ...META,
+      billing_scope: "usd_per_million_tokens",
+      multipliers: [],
+      models: [
+        {
+          model: "claude-sonnet-4-5",
+          billing_mode: "ratio",
+          model_ratio: "3",
+          completion_ratio: "5",
+        },
+      ],
+    },
+  } as never);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ExternalUsageCard tenant="acme" provider={{ ...PROVIDER, plugin_key: "litellm" }} />
+    </QueryClientProvider>,
+  );
+  const pricing = await screen.findByTestId("external-pricing");
+  expect(within(pricing).getByText(/\$3 \/ 1M 输入 Token/)).toBeInTheDocument();
+  expect(within(pricing).getByText(/补全倍率 5/)).toBeInTheDocument();
+});

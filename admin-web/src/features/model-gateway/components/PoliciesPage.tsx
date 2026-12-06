@@ -32,10 +32,10 @@ import {
 import { useCan } from "~/features/access/useCan";
 import {
   allGatewayProvidersQuery,
+  allRouteGroupsQuery,
   gatewayPoliciesQuery,
   type GatewayPolicy,
   modelGatewayKeys,
-  routeGroupsPageQuery,
 } from "~/features/model-gateway/api";
 import { PolicyDialog } from "~/features/model-gateway/components/PolicyDialog";
 import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
@@ -64,7 +64,7 @@ export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
   const query = useQuery({ ...gatewayPoliciesQuery(tenant, cursor), enabled: canRead });
   const projectsQuery = useQuery({ ...tenantProjectsQuery(tenant), enabled: canRead });
   const providersQuery = useQuery({ ...allGatewayProvidersQuery(tenant), enabled: canManage });
-  const routeGroupsQuery = useQuery({ ...routeGroupsPageQuery(tenant), enabled: canManage });
+  const routeGroupsQuery = useQuery({ ...allRouteGroupsQuery(tenant), enabled: canManage });
 
   const pagination = useCursorPage(
     cursor,
@@ -106,7 +106,7 @@ export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
 
   const projects = projectsQuery.data ?? [];
   const providers = providersQuery.data ?? [];
-  const routeGroups = routeGroupsQuery.data?.items ?? [];
+  const routeGroups = routeGroupsQuery.data ?? [];
 
   return (
     <div className="flex flex-col gap-6">

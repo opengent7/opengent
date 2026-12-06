@@ -195,6 +195,9 @@ func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayP
 
 	var out *domain.ModelGatewayPolicy
 	err = withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, userID string) error {
+		if err := q.LockTenantModelGatewayPolicies(ctx, tenantID); err != nil {
+			return fmt.Errorf("lock tenant model gateway policies: %w", err)
+		}
 		count, err := q.CountModelGatewayPolicies(ctx, tenantID)
 		if err != nil {
 			return fmt.Errorf("count model gateway policies: %w", err)
@@ -203,7 +206,7 @@ func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayP
 			return errs.New(errs.CodeQuotaExceeded, "model gateway policy limit reached").
 				WithDetails(map[string]any{"limit": domain.MaxModelGatewayPoliciesPerTenant})
 		}
-		if err := verifyPolicyReferences(ctx, q, tenantID, spec); err != nil {
+		if err := verifyPolicyReferences(ctx, q, tenantID, spec, true, true); err != nil {
 			return err
 		}
 		id := ids.New(ids.ModelGatewayPolicy)
@@ -304,7 +307,7 @@ func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in Mo
 		if err != nil {
 			return mapPolicyErr(err)
 		}
-		if err := verifyPolicyReferences(ctx, q, tenantID, spec); err != nil {
+		if err := verifyPolicyReferences(ctx, q, tenantID, spec, in.Conditions != nil, in.Actions != nil); err != nil {
 			return err
 		}
 		condJSON, err := json.Marshal(spec.Conditions)
@@ -454,8 +457,8 @@ func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePol
 	return out, err
 }
 
-func verifyPolicyReferences(ctx context.Context, q *sqlc.Queries, tenantID string, spec domain.ModelGatewayPolicySpec) error {
-	if len(spec.Conditions.ProjectIDs) > 0 {
+func verifyPolicyReferences(ctx context.Context, q *sqlc.Queries, tenantID string, spec domain.ModelGatewayPolicySpec, checkConditions, checkActions bool) error {
+	if checkConditions && len(spec.Conditions.ProjectIDs) > 0 {
 		found, err := q.ListExistingProjectIDs(ctx, sqlc.ListExistingProjectIDsParams{
 			TenantID: tenantID,
 			Ids:      spec.Conditions.ProjectIDs,
@@ -467,7 +470,7 @@ func verifyPolicyReferences(ctx context.Context, q *sqlc.Queries, tenantID strin
 			return errs.New(errs.CodeInvalidArgument, "conditions.project_ids contains an unknown project")
 		}
 	}
-	if len(spec.Conditions.RouteGroupIDs) > 0 {
+	if checkConditions && len(spec.Conditions.RouteGroupIDs) > 0 {
 		found, err := q.ListExistingModelRouteGroupIDs(ctx, sqlc.ListExistingModelRouteGroupIDsParams{
 			TenantID: tenantID,
 			Ids:      spec.Conditions.RouteGroupIDs,
@@ -479,7 +482,7 @@ func verifyPolicyReferences(ctx context.Context, q *sqlc.Queries, tenantID strin
 			return errs.New(errs.CodeInvalidArgument, "conditions.route_group_ids contains an unknown route group")
 		}
 	}
-	if len(spec.Actions.PreferProviderIDs) > 0 {
+	if checkActions && len(spec.Actions.PreferProviderIDs) > 0 {
 		found, err := q.ListExistingModelGatewayProviderIDs(ctx, sqlc.ListExistingModelGatewayProviderIDsParams{
 			TenantID: tenantID,
 			Ids:      spec.Actions.PreferProviderIDs,

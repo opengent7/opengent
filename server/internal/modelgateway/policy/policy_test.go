@@ -2,6 +2,7 @@ package policy
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,6 +120,37 @@ func TestEvaluatePriorityMergeAuditAndDeny(t *testing.T) {
 	if !res2.Denied || res2.DeniedByPolicyID != "mgpol_content" || res2.CapMaxTokens != nil || res2.RequirePIIRedaction {
 		t.Fatalf("expected enforce deny short-circuit, got %+v", res2)
 	}
+	if len(res2.Enforced) != 1 || res2.Enforced[0].PolicyID != "mgpol_content" || !res2.Enforced[0].Actions.Deny {
+		t.Fatalf("Enforced must contain only winning deny policy, got %+v", res2.Enforced)
+	}
+}
+
+func TestEvaluateEnforcedExcludesClearedAndShortCircuitedRules(t *testing.T) {
+	policies := []domain.ModelGatewayPolicy{
+		{
+			ID: "mgpol_1", Name: "cap", Enabled: true, Priority: 10, Mode: domain.PolicyModeEnforce,
+			Actions: domain.ModelGatewayPolicyActions{CapMaxTokens: intPtr(4096)},
+		},
+		{
+			ID: "mgpol_2", Name: "deny1", Enabled: true, Priority: 20, Mode: domain.PolicyModeEnforce,
+			Actions: domain.ModelGatewayPolicyActions{Deny: true},
+		},
+		{
+			ID: "mgpol_3", Name: "deny2", Enabled: true, Priority: 30, Mode: domain.PolicyModeEnforce,
+			Actions: domain.ModelGatewayPolicyActions{Deny: true},
+		},
+		{
+			ID: "mgpol_4", Name: "pii", Enabled: true, Priority: 40, Mode: domain.PolicyModeEnforce,
+			Actions: domain.ModelGatewayPolicyActions{RequirePIIRedaction: true},
+		},
+	}
+	res := Evaluate(policies, Input{})
+	if len(res.Matched) != 4 {
+		t.Fatalf("Matched=%d want 4 (simulator trace)", len(res.Matched))
+	}
+	if len(res.Enforced) != 1 || res.Enforced[0].PolicyID != "mgpol_2" {
+		t.Fatalf("Enforced must only include the single winning deny rule, got %+v", res.Enforced)
+	}
 }
 
 func TestEvaluateRequestBytesAndMessageChars(t *testing.T) {
@@ -188,16 +220,116 @@ func TestCapMaxTokens(t *testing.T) {
 	}
 }
 
-func TestPreferProvidersPreservesRoomySplit(t *testing.T) {
+func TestCapMaxTokensEdgeCasesThinkingAndNoHTMLEscape(t *testing.T) {
+	// 1. Float/scientific notation exceeding cap must be capped (no bypass); within cap must NOT be raised.
+	out, chg := CapMaxTokens(wire.Chat, []byte(`{"model":"gpt-4o","max_completion_tokens":1e5,"max_tokens":256,"messages":[]}`), 512)
+	if !chg {
+		t.Fatal("expected scientific notation 1e5 to be capped")
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatal(err)
+	}
+	if int(m["max_completion_tokens"].(float64)) != 512 || int(m["max_tokens"].(float64)) != 256 {
+		t.Fatalf("unexpected chat dual cap result: %s", out)
+	}
+
+	// Huge exponent DoS check must be capped without panic/OOM.
+	out, chg = CapMaxTokens(wire.Responses, []byte(`{"model":"gpt-5","max_output_tokens":1e9999999,"input":"hi"}`), 1024)
+	if !chg || !strings.Contains(string(out), `"max_output_tokens":1024`) {
+		t.Fatalf("expected huge exponent capped, got chg=%v out=%s", chg, out)
+	}
+
+	// Smaller float (100.0) must NOT be raised to 4096; non-number string must NOT be masked.
+	if _, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":100.0,"messages":[]}`), 4096); chg {
+		t.Fatal("must not raise 100.0 to 4096")
+	}
+	if _, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":"abc","messages":[]}`), 4096); chg {
+		t.Fatal("must not silently replace non-numeric string")
+	}
+
+	// 2. wire.Chat explicit null sibling must NEVER be turned into a second non-null token field.
+	if _, chg := CapMaxTokens(wire.Chat, []byte(`{"model":"o3","max_completion_tokens":200,"max_tokens":null,"messages":[]}`), 512); chg {
+		t.Fatal("must not touch null max_tokens sibling when max_completion_tokens is within cap")
+	}
+	if _, chg := CapMaxTokens(wire.Chat, []byte(`{"model":"gpt-4o","max_tokens":200,"max_completion_tokens":null,"messages":[]}`), 512); chg {
+		t.Fatal("must not touch null max_completion_tokens sibling when max_tokens is within cap")
+	}
+	out, chg = CapMaxTokens(wire.Chat, []byte(`{"model":"o3","max_completion_tokens":1e5,"messages":[]}`), 512)
+	if !chg || strings.Contains(string(out), `"max_tokens"`) || !strings.Contains(string(out), `"max_completion_tokens":512`) {
+		t.Fatalf("expected only max_completion_tokens capped without adding max_tokens: %s", out)
+	}
+
+	// 3. Anthropic extended thinking: clamp budget_tokens when cap > 1024, delete thinking when cap <= 1024.
+	thinkBody := `{"model":"claude-sonnet-4-5","max_tokens":16000,"thinking":{"type":"enabled","budget_tokens":8000},"messages":[{"role":"user","content":"a < b && c > d"}]}`
+	out, chg = CapMaxTokens(wire.Anthropic, []byte(thinkBody), 4096)
+	if !chg {
+		t.Fatal("expected anthropic thinking cap change")
+	}
+	if strings.Contains(string(out), `\u003c`) || strings.Contains(string(out), `\u0026`) {
+		t.Fatalf("CapMaxTokens must not HTML-escape prompt characters: %s", out)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	thinking := parsed["thinking"].(map[string]any)
+	if int(parsed["max_tokens"].(float64)) != 4096 || int(thinking["budget_tokens"].(float64)) != 4095 {
+		t.Fatalf("expected max_tokens=4096 and budget_tokens=4095, got %s", out)
+	}
+
+	outLow, chgLow := CapMaxTokens(wire.Anthropic, []byte(thinkBody), 1024)
+	if !chgLow {
+		t.Fatal("expected anthropic low cap change")
+	}
+	var parsedLow map[string]any
+	if err := json.Unmarshal(outLow, &parsedLow); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasThinking := parsedLow["thinking"]; hasThinking {
+		t.Fatalf("expected thinking removed when cap <= 1024, got %s", outLow)
+	}
+}
+
+func TestPreferProvidersPreservesRoomySplitAndCooldown(t *testing.T) {
 	cands := []route.Candidate{
-		{ProviderID: "mgw_a", AccountID: "acc_1", ContextTokens: 200_000},
 		{ProviderID: "mgw_b", AccountID: "acc_2", ContextTokens: 128_000},
+		{ProviderID: "mgw_a", AccountID: "acc_1", ContextTokens: 200_000},
 		{ProviderID: "mgw_small", AccountID: "acc_3", ContextTokens: 8_000},
 	}
 	// Request needs 50,000 tokens: mgw_small does not fit! Even if policy prefers mgw_small first,
-	// mgw_b (which fits) must come before mgw_a, and mgw_small must stay behind fits.
-	out := PreferProviders(cands, []string{"mgw_small", "mgw_b"}, 50_000)
-	if len(out) != 3 || out[0].ProviderID != "mgw_b" || out[1].ProviderID != "mgw_a" || out[2].ProviderID != "mgw_small" {
+	// mgw_b (which fits) must come before mgw_a when preferred, and mgw_small must stay behind fits.
+	out := PreferProviders(cands, []string{"mgw_small", "mgw_a"}, 50_000, nil)
+	if len(out) != 3 || out[0].ProviderID != "mgw_a" || out[1].ProviderID != "mgw_b" || out[2].ProviderID != "mgw_small" {
 		t.Fatalf("RoomySplit violated: got %+v", out)
+	}
+
+	// Now mark preferred mgw_a as resting/cooling: healthy mgw_b must stay ahead of cooling mgw_a!
+	outCool := PreferProviders(cands, []string{"mgw_a"}, 50_000, func(c route.Candidate) bool {
+		return c.ProviderID == "mgw_a"
+	})
+	if len(outCool) != 3 || outCool[0].ProviderID != "mgw_b" || outCool[1].ProviderID != "mgw_a" || outCool[2].ProviderID != "mgw_small" {
+		t.Fatalf("cooling candidate must not be promoted ahead of healthy candidate: got %+v", outCool)
+	}
+}
+
+func TestExtractFeaturesRawJSON(t *testing.T) {
+	// Float max_tokens + Anthropic server-side tool (no input_schema) + image block.
+	ant := `{"model":"claude-5","max_tokens":1024.0,"system":"sys","tools":[{"type":"web_search_20250305","name":"web_search"}],"messages":[{"role":"user","content":[{"type":"text","text":"hello"},{"type":"image","source":{"type":"base64"}}]}]}`
+	f, ok := ExtractFeatures(wire.Anthropic, []byte(ant))
+	if !ok || !f.HasTools || !f.HasImages || f.MessageChars != len("sys")+len("hello") {
+		t.Fatalf("anthropic features=%+v ok=%v", f, ok)
+	}
+
+	// Responses built-in tool + string input + instructions.
+	resp := `{"model":"gpt-5","max_output_tokens":1e3,"instructions":"be concise","tools":[{"type":"web_search_preview"}],"input":"check this"}`
+	f2, ok2 := ExtractFeatures(wire.Responses, []byte(resp))
+	if !ok2 || !f2.HasTools || f2.HasImages || f2.MessageChars != len("be concise")+len("check this") {
+		t.Fatalf("responses features=%+v ok=%v", f2, ok2)
+	}
+
+	// Malformed / trailing JSON must fail closed (ok=false).
+	if _, ok := ExtractFeatures(wire.Chat, []byte(`{"model":"gpt-4o"}{"trailing":true}`)); ok {
+		t.Fatal("expected trailing JSON to fail closed")
 	}
 }

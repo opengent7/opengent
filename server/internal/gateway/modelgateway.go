@@ -195,12 +195,14 @@ type ModelRouteResolver interface {
 	ModelCredential(ctx context.Context, tenantID, providerID, accountID string) (modelgateway.Credential, error)
 }
 
-// ModelRoute 是一次请求解析出的路由：路由组、发布版本、策略与成员（含账户），以及每个连接的上游地址。不含凭据。
+// ModelRoute 是一次请求解析出的路由：路由组、模型 slug、发布版本、策略与成员（含账户），以及每个连接的上游地址。不含凭据。
 type ModelRoute struct {
 	RouteGroupID string
-	RevisionID   string
-	Strategy     string
-	Members      []route.Member
+	// ModelSlug 是路由组对外发布的模型 slug；在 continuation_model_mismatch=ignore 时仍以路由组 slug 作为策略匹配口径。
+	ModelSlug  string
+	RevisionID string
+	Strategy   string
+	Members    []route.Member
 	// MemberIndexes 与 Members 一一对应：成员在发布版本快照（members_snapshot）中的序号，continuation 绑定按它找回成员。为空时
 	// 按 Members 的序号。
 	MemberIndexes []int
@@ -543,34 +545,46 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeContinuationRevoked, continuationRevokedMessage)
 		return
 	}
+	isInferencePath := strings.Trim(path, "/") == translate.Path(proto)
 	contentRoutingActive := rt.ContentRoutingEnabled && rt.ContentRouting.Active()
-	if continuation && (rt.PIIMasking || contentRoutingActive) {
-		// D-122 §3③: PII masking and per-turn content routing are mutually exclusive with D-085 stateful continuation.
+	enforcedContentPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyEnforcedNeedsContent(rt.Policies)
+	contentPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyNeedsContent(rt.Policies)
+	if continuation && (rt.PIIMasking || contentRoutingActive || enforcedContentPolicyActive) {
+		// D-122 §3③ / D-127: PII masking, per-turn content routing, and enforced content-inspection policies are mutually exclusive with D-085 stateful continuation.
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported, continuationPhase3ConflictMessage)
 		return
 	}
 	// 租户级声明式策略规则预派发评估（D-127）：纯内存 O(N) 有界计算，不记录提示词或正文。
 	var policyRes mgpolicy.Result
 	if len(rt.Policies) > 0 {
+		policyModelSlug := rt.ModelSlug
+		if policyModelSlug == "" {
+			policyModelSlug = meta.Model
+		}
 		pin := mgpolicy.Input{
 			CallerKind:   mc.callerKind(),
 			ProjectID:    caller.ProjectID,
 			RouteGroupID: rt.RouteGroupID,
-			ModelSlug:    meta.Model,
+			ModelSlug:    policyModelSlug,
 			Protocol:     string(proto),
 			Stream:       meta.Stream,
 			RequestBytes: bytesIn,
 			NowUTC:       p.now().UTC(),
 		}
-		if !continuation && rt.ContentRoutingEnabled && mgpolicy.AnyNeedsContent(rt.Policies) {
-			f := contentroute.ExtractFeatures(proto, body)
+		if !continuation && contentPolicyActive {
+			f, ok := mgpolicy.ExtractFeatures(proto, body)
+			if !ok {
+				fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
+					"the request must be a JSON object naming a model")
+				return
+			}
 			pin.ContentAvailable = true
 			pin.HasTools = f.HasTools
 			pin.HasImages = f.HasImages
 			pin.MessageChars = f.MessageChars
 		}
 		policyRes = mgpolicy.Evaluate(rt.Policies, pin)
-		for _, m := range policyRes.Matched {
+		recordPolicyMatch := func(m mgpolicy.MatchedPolicy) {
 			acts := m.Actions.ActionNames()
 			for _, act := range acts {
 				g.Metrics.policyEvaluated(m.Mode, act)
@@ -578,6 +592,14 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			p.Logger.InfoContext(r.Context(), "model gateway policy matched",
 				"tenant_id", caller.TenantID, "route_group_id", rt.RouteGroupID,
 				"policy_id", m.PolicyID, "mode", m.Mode, "actions", acts)
+		}
+		for _, m := range policyRes.Matched {
+			if m.Mode == domain.PolicyModeAuditOnly {
+				recordPolicyMatch(m)
+			}
+		}
+		for _, m := range policyRes.Enforced {
+			recordPolicyMatch(m)
 		}
 		if policyRes.Denied {
 			fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodePolicyDenied,
@@ -614,7 +636,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			defer clear(masked)
 		}
 	}
-	if policyRes.CapMaxTokens != nil {
+	if isInferencePath && policyRes.CapMaxTokens != nil {
 		if capped, changed := mgpolicy.CapMaxTokens(proto, reqBody, *policyRes.CapMaxTokens); changed {
 			reqBody = capped
 			defer clear(capped)
@@ -654,21 +676,24 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				defer clear(routedBody)
 			}
 		}
-		if policyRes.SetReasoningEffort != "" {
-			if rewritten := contentroute.ApplyReasoningEffort(proto, reqBody, policyRes.SetReasoningEffort); len(rewritten) > 0 && (len(reqBody) == 0 || &rewritten[0] != &reqBody[0]) {
-				reqBody = rewritten
-				defer clear(rewritten)
-			}
-			contentAppliedEffort = true
-		}
 		if len(policyRes.PreferProviderIDs) > 0 {
-			ordered = mgpolicy.PreferProviders(ordered, policyRes.PreferProviderIDs, routePolicy.RequestTokens)
+			ordered = mgpolicy.PreferProviders(ordered, policyRes.PreferProviderIDs, routePolicy.RequestTokens, func(c route.Candidate) bool {
+				_, resting := state.RestOf(c)
+				return resting
+			})
 		}
 	}
+	if isInferencePath && policyRes.SetReasoningEffort != "" {
+		if rewritten := contentroute.ApplyReasoningEffort(proto, reqBody, policyRes.SetReasoningEffort); len(rewritten) > 0 && (len(reqBody) == 0 || &rewritten[0] != &reqBody[0]) {
+			reqBody = rewritten
+			defer clear(rewritten)
+		}
+		contentAppliedEffort = true
+	}
 	// a stored Responses reply can be continued later: bind it to the connection, account and revision that produced it
-	// (mutually exclusive with PII masking and per-turn content routing per D-122 §3③)
+	// (mutually exclusive with PII masking, per-turn content routing, and enforced content-inspection policies per D-122 §3③ / D-127)
 	bindable := g.Continuations != nil && proto == wire.Responses && rs.Stored() &&
-		strings.Trim(path, "/") == translate.Path(wire.Responses) && !effectivePIIMasking && !contentRoutingActive
+		isInferencePath && !effectivePIIMasking && !contentRoutingActive && !enforcedContentPolicyActive
 	bindCaller := mc.continuationCaller()
 
 	var (

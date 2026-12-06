@@ -159,6 +159,7 @@ const listEnabledModelGatewayPolicies = `-- name: ListEnabledModelGatewayPolicie
 SELECT id, tenant_id, name, description, enabled, priority, mode, conditions, actions, created_by, created_at, updated_at FROM model_gateway_policies
 WHERE tenant_id = $1 AND enabled = true
 ORDER BY priority ASC, id ASC
+LIMIT 100
 `
 
 func (q *Queries) ListEnabledModelGatewayPolicies(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error) {
@@ -338,6 +339,16 @@ func (q *Queries) ListModelGatewayPolicies(ctx context.Context, arg ListModelGat
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockTenantModelGatewayPolicies = `-- name: LockTenantModelGatewayPolicies :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_gateway_policies:' || $1::text, 0))
+`
+
+// 同一租户内创建策略时串行化数量上限（100）检查；事务结束自动释放。
+func (q *Queries) LockTenantModelGatewayPolicies(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, lockTenantModelGatewayPolicies, tenantID)
+	return err
 }
 
 const updateModelGatewayPolicy = `-- name: UpdateModelGatewayPolicy :one

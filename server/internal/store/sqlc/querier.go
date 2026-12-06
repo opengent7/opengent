@@ -1149,6 +1149,8 @@ type Querier interface {
 	// 实例与异步操作（M1a 任务 B5）。
 	// 同一租户内创建 / 启动实例时串行化配额检查（事务级 advisory lock，事务结束自动释放）。
 	LockTenantInstances(ctx context.Context, tenantID string) error
+	// 同一租户内创建策略时串行化数量上限（100）检查；事务结束自动释放。
+	LockTenantModelGatewayPolicies(ctx context.Context, tenantID string) error
 	// 同一租户内创建项目时串行化套餐上限检查；事务结束自动释放。
 	LockTenantProjects(ctx context.Context, tenantID string) error
 	// 部分更新租户设置（安全策略、镜像策略等：读取当前值 → 合并 → 整体写回）前加行锁（第 330 项），与 LockPlatformSettings 相同。

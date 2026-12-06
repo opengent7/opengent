@@ -11,7 +11,12 @@ LIMIT sqlc.arg('page_limit');
 -- name: ListEnabledModelGatewayPolicies :many
 SELECT * FROM model_gateway_policies
 WHERE tenant_id = $1 AND enabled = true
-ORDER BY priority ASC, id ASC;
+ORDER BY priority ASC, id ASC
+LIMIT 100;
+
+-- name: LockTenantModelGatewayPolicies :exec
+-- 同一租户内创建策略时串行化数量上限（100）检查；事务结束自动释放。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_gateway_policies:' || sqlc.arg('tenant_id')::text, 0));
 
 -- name: CountModelGatewayPolicies :one
 SELECT count(*)::bigint FROM model_gateway_policies

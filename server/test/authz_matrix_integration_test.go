@@ -630,7 +630,7 @@ func prefixedIDs(m map[string]string, keys ...string) map[string]string {
 				continue
 			}
 		}
-		if i := strings.IndexByte(v, '_'); i > 0 && i <= 4 && len(v) > 20 {
+		if i := strings.IndexByte(v, '_'); i > 0 && i <= 5 && len(v) > 20 {
 			out[k] = v
 		}
 	}
@@ -908,6 +908,24 @@ func TestAuthzMatrix(t *testing.T) {
 			},
 		},
 		{
+			name: "createModelGatewayPolicy project_ids", method: http.MethodPost, path: same("/model-gateway/policies"), key: "project", token: f.adminB,
+			body: func(id string) any {
+				return map[string]any{"name": "x-prj", "conditions": map[string]any{"project_ids": []string{id}}, "actions": map[string]any{"deny": true}}
+			},
+		},
+		{
+			name: "createModelGatewayPolicy route_group_ids", method: http.MethodPost, path: same("/model-gateway/policies"), key: "route_group", token: f.adminB,
+			body: func(id string) any {
+				return map[string]any{"name": "x-rg", "conditions": map[string]any{"route_group_ids": []string{id}}, "actions": map[string]any{"deny": true}}
+			},
+		},
+		{
+			name: "createModelGatewayPolicy prefer_provider_ids", method: http.MethodPost, path: same("/model-gateway/policies"), key: "gw_provider", token: f.adminB,
+			body: func(id string) any {
+				return map[string]any{"name": "x-prov", "actions": map[string]any{"prefer_provider_ids": []string{id}}}
+			},
+		},
+		{
 			name: "setCapabilityAssignment capability_id", method: http.MethodPut, path: same("/capability-assignments"), key: "skill", token: f.adminB,
 			body: func(id string) any {
 				return map[string]any{"capability_type": "skill", "capability_id": id, "mode": "default"}
@@ -986,6 +1004,7 @@ func TestAuthzMatrix(t *testing.T) {
 		{"/targets/" + f.real["target"], w.adminA},
 		{"/projects/" + w.p1, w.adminA},
 		{"/model-gateway/providers/" + f.real["gw_provider"], w.adminA},
+		{"/model-gateway/policies/" + f.real["policy"], w.adminA},
 		{"/model-route-groups/" + f.real["route_group"], w.adminA},
 		{"/custom-images/" + f.real["custom_image"], w.adminA},
 		{"/skills/" + f.real["skill"], w.adminA},

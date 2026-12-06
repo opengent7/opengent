@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -105,5 +106,65 @@ func TestStrictJSONObjectMiddleware_WhitespaceAndEmptyBody(t *testing.T) {
 				t.Fatalf("body %q err = %v, want INVALID_ARGUMENT", tc.body, gotErr)
 			}
 		})
+	}
+}
+
+func TestValidateStrictNestedJSON_ModelGatewayPolicy(t *testing.T) {
+	createReq := map[string][]string{
+		"":                           {"name", "actions"},
+		"conditions.time_window_utc": {"start_hour", "end_hour"},
+	}
+	updateReq := map[string][]string{
+		"conditions.time_window_utc": {"start_hour", "end_hour"},
+	}
+
+	validCreate := `{"name":"Cap Night","enabled":true,"priority":10,"mode":"enforce","conditions":{"model_slugs":["claude-*"],"time_window_utc":{"start_hour":22,"end_hour":6}},"actions":{"cap_max_tokens":4096}}`
+	if err := validateStrictNestedJSON[gen.CreateModelGatewayPolicyRequest]([]byte(validCreate), reflect.TypeFor[gen.CreateModelGatewayPolicyRequest](), createReq); err != nil {
+		t.Fatalf("valid create rejected: %v", err)
+	}
+	validEval := `{"caller_kind":"instance","model_slug":"claude-5","evaluated_at":"2026-12-07T23:00:00Z","has_tools":true}`
+	if err := validateStrictNestedJSON[gen.EvaluateModelGatewayPoliciesRequest]([]byte(validEval), reflect.TypeFor[gen.EvaluateModelGatewayPoliciesRequest](), nil); err != nil {
+		t.Fatalf("valid evaluate rejected: %v", err)
+	}
+
+	invalidCreate := []struct {
+		name string
+		body string
+	}{
+		{"top-level null", `null`},
+		{"missing actions", `{"name":"X"}`},
+		{"typo in conditions", `{"name":"X","conditions":{"model_slug":["claude-*"]},"actions":{"deny":true}}`},
+		{"typo in actions", `{"name":"X","actions":{"cap_max_tokens":512,"require_pii":true}}`},
+		{"wrong case nested key", `{"name":"X","conditions":{"Model_Slugs":["claude-*"]},"actions":{"deny":true}}`},
+		{"duplicate nested key", `{"name":"X","actions":{"deny":true,"deny":false}}`},
+		{"explicit null nested field", `{"name":"X","conditions":{"model_slugs":null},"actions":{"deny":true}}`},
+		{"null element in array", `{"name":"X","conditions":{"model_slugs":[null]},"actions":{"deny":true}}`},
+		{"missing time_window_utc end_hour", `{"name":"X","conditions":{"time_window_utc":{"start_hour":22}},"actions":{"deny":true}}`},
+		{"missing time_window_utc start_hour", `{"name":"X","conditions":{"time_window_utc":{"end_hour":6}},"actions":{"deny":true}}`},
+		{"trailing tokens", `{"name":"X","actions":{"deny":true}}{}`},
+	}
+	for _, tc := range invalidCreate {
+		t.Run("create/"+tc.name, func(t *testing.T) {
+			err := validateStrictNestedJSON[gen.CreateModelGatewayPolicyRequest]([]byte(tc.body), reflect.TypeFor[gen.CreateModelGatewayPolicyRequest](), createReq)
+			if err == nil || err.Code != errs.CodeInvalidArgument {
+				t.Fatalf("expected INVALID_ARGUMENT for %s, got %v", tc.body, err)
+			}
+		})
+	}
+
+	invalidUpdate := []string{
+		`null`,
+		`{"conditions":null}`,
+		`{"actions":null}`,
+		`{"description":null}`,
+		`{"conditions":{"time_window_utc":{"start_hour":22}}}`,
+	}
+	for _, body := range invalidUpdate {
+		if err := validateStrictNestedJSON[gen.UpdateModelGatewayPolicyRequest]([]byte(body), reflect.TypeFor[gen.UpdateModelGatewayPolicyRequest](), updateReq); err == nil || err.Code != errs.CodeInvalidArgument {
+			t.Fatalf("expected INVALID_ARGUMENT for update %s, got %v", body, err)
+		}
+	}
+	if err := validateStrictNestedJSON[gen.EvaluateModelGatewayPoliciesRequest]([]byte(`{"model":"claude-5"}`), reflect.TypeFor[gen.EvaluateModelGatewayPoliciesRequest](), nil); err == nil || err.Code != errs.CodeInvalidArgument {
+		t.Fatalf("expected INVALID_ARGUMENT for unknown evaluate field, got %v", err)
 	}
 }

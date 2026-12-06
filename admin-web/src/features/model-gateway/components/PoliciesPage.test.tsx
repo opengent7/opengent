@@ -97,10 +97,88 @@ describe("PoliciesPage", () => {
     expect(screen.getByText("允许放行")).toBeVisible();
   });
 
-  it("renders read-only view with simulator for auditors without write buttons", async () => {
+  it("renders read-only view and lets auditors dry-run with manual project_id and route_group_id", async () => {
+    const evalSpy = vi.spyOn(api.modelGatewayPolicies, "evaluate").mockResolvedValue({
+      content_inspection_enabled: false,
+      skipped_content_policies: 0,
+      denied: false,
+      require_pii_redaction: false,
+      matched: [],
+    });
+
     renderPage(AUDITOR);
     expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
     expect(screen.queryByRole("button", { name: "新建策略" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "干跑模拟" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "干跑模拟" }));
+    const projectInput = await screen.findByLabelText("项目（可选）");
+    const routeGroupInput = screen.getByLabelText("路由组（可选）");
+    fireEvent.change(projectInput, { target: { value: "prj_01j9example0000000000000001" } });
+    fireEvent.change(routeGroupInput, { target: { value: "mrg_01j9example0000000000000002" } });
+    fireEvent.click(screen.getByRole("button", { name: "运行模拟" }));
+
+    await waitFor(() =>
+      expect(evalSpy).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          project_id: "prj_01j9example0000000000000001",
+          route_group_id: "mrg_01j9example0000000000000002",
+        }),
+      }),
+    );
+
+    // Invalid evaluated_at clears previous result and shows validation error instead of calling API.
+    expect(await screen.findByTestId("simulator-result")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("模拟 UTC 时间（ISO-8601，留空取当前时间）"), {
+      target: { value: "2026-12-07 23:00:00" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "运行模拟" }));
+    expect(await screen.findByText(/RFC 3339/)).toBeVisible();
+    expect(screen.queryByTestId("simulator-result")).not.toBeInTheDocument();
+    expect(evalSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes stale deleted IDs in edit dialog so admins can remove them and save", async () => {
+    const stalePolicy: GatewayPolicy = {
+      ...POLICY,
+      conditions: { project_ids: ["prj_deleted_000000000000000000"] },
+      actions: { cap_max_tokens: 2048, prefer_provider_ids: ["mgw_deleted_00000000000000000"] },
+    };
+    mocks.access.mockReturnValue(ADMIN);
+    vi.spyOn(api.modelGatewayPolicies, "list").mockResolvedValue({ items: [stalePolicy] });
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+    const updateSpy = vi.spyOn(api.modelGatewayPolicies, "update").mockResolvedValue(POLICY);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PoliciesPage tenant="acme" />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+
+    const staleProjBtn = await screen.findByRole("button", {
+      name: /prj_deleted_000000000000000000/,
+    });
+    const staleProvBtn = screen.getByRole("button", {
+      name: /mgw_deleted_00000000000000000/,
+    });
+    fireEvent.click(staleProjBtn);
+    fireEvent.click(staleProvBtn);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith({
+        path: { policy: POLICY.id },
+        body: expect.objectContaining({
+          conditions: {},
+          actions: { cap_max_tokens: 2048 },
+        }),
+      }),
+    );
   });
 });

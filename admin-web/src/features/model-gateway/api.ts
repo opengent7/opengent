@@ -414,6 +414,14 @@ export const routeGroupsPageQuery = (tenant: string, cursor?: string) =>
       api.modelRouteGroups.list({ query: { page_size: PAGE_SIZE, page_token: cursor } }),
   });
 
+/** 租户下的全部模型路由组（供策略规则编辑器与干跑模拟器选择，避免单页 50 条截断）。 */
+export const allRouteGroupsQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.routeGroups(tenant), "all"],
+    queryFn: () =>
+      collect((page_token) => api.modelRouteGroups.list({ query: { page_size: 200, page_token } })),
+  });
+
 export const routeGroupQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.routeGroup(tenant, id),

@@ -2,9 +2,11 @@ package handler
 
 import (
 	"context"
+	"strings"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -40,7 +42,10 @@ func (a *API) CreateModelGatewayPolicy(ctx context.Context, req gen.CreateModelG
 		return nil, errInvalidBody
 	}
 	b := req.Body
-	acts := policyActionsIn(b.Actions)
+	acts, err := policyActionsIn(b.Actions)
+	if err != nil {
+		return nil, err
+	}
 	var cond *domain.ModelGatewayPolicyConditions
 	if b.Conditions != nil {
 		c := policyConditionsIn(*b.Conditions)
@@ -83,7 +88,10 @@ func (a *API) UpdateModelGatewayPolicy(ctx context.Context, req gen.UpdateModelG
 	}
 	var acts *domain.ModelGatewayPolicyActions
 	if b.Actions != nil {
-		aVal := policyActionsIn(*b.Actions)
+		aVal, err := policyActionsIn(*b.Actions)
+		if err != nil {
+			return nil, err
+		}
 		acts = &aVal
 	}
 	p, err := a.ModelGatewayPolicies.Update(ctx, req.Policy, service.ModelGatewayPolicyInput{
@@ -115,6 +123,14 @@ func (a *API) EvaluateModelGatewayPolicies(ctx context.Context, req gen.Evaluate
 		return nil, errInvalidBody
 	}
 	b := req.Body
+	if b.CallerKind != nil && strings.TrimSpace(string(*b.CallerKind)) == "" {
+		return nil, errs.New(errs.CodeInvalidArgument, "caller_kind must be instance or virtual_key").
+			WithDetails(map[string]any{"field": "caller_kind"})
+	}
+	if b.Protocol != nil && strings.TrimSpace(string(*b.Protocol)) == "" {
+		return nil, errs.New(errs.CodeInvalidArgument, "protocol must be anthropic, chat or responses").
+			WithDetails(map[string]any{"field": "protocol"})
+	}
 	res, err := a.ModelGatewayPolicies.Evaluate(ctx, service.EvaluatePolicyInput{
 		CallerKind:   deref(strPtr(b.CallerKind)),
 		ProjectID:    deref(b.ProjectId),
@@ -205,7 +221,11 @@ func policyConditionsIn(in gen.ModelGatewayPolicyConditions) domain.ModelGateway
 	return out
 }
 
-func policyActionsIn(in gen.ModelGatewayPolicyActions) domain.ModelGatewayPolicyActions {
+func policyActionsIn(in gen.ModelGatewayPolicyActions) (domain.ModelGatewayPolicyActions, error) {
+	if in.SetReasoningEffort != nil && strings.TrimSpace(string(*in.SetReasoningEffort)) == "" {
+		return domain.ModelGatewayPolicyActions{}, errs.New(errs.CodeInvalidArgument, "actions.set_reasoning_effort must be none, low, medium, high, xhigh or max").
+			WithDetails(map[string]any{"field": "actions.set_reasoning_effort"})
+	}
 	out := domain.ModelGatewayPolicyActions{
 		Deny:                deref(in.Deny),
 		CapMaxTokens:        in.CapMaxTokens,
@@ -215,7 +235,7 @@ func policyActionsIn(in gen.ModelGatewayPolicyActions) domain.ModelGatewayPolicy
 	if in.PreferProviderIds != nil {
 		out.PreferProviderIDs = append([]string(nil), (*in.PreferProviderIds)...)
 	}
-	return out
+	return out, nil
 }
 
 func policyConditionsDTO(c domain.ModelGatewayPolicyConditions) gen.ModelGatewayPolicyConditions {

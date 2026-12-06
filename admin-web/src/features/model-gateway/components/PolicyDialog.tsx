@@ -3,7 +3,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -59,6 +61,28 @@ function fromTri(v: TriBool): boolean | undefined {
   if (v === "yes") return true;
   if (v === "no") return false;
   return undefined;
+}
+
+const MAX_LIST_ITEMS = 32;
+const MAX_MESSAGE_CHARS = 10_000_000;
+
+function validModelSlugPattern(p: string): boolean {
+  if (p.length === 0 || p.length > 128 || p === "*") return false;
+  const prefix = p.endsWith("*") ? p.slice(0, -1) : p;
+  if (prefix.length === 0 || prefix.includes("*")) return false;
+  for (let i = 0; i < prefix.length; i++) {
+    const code = prefix.charCodeAt(i);
+    if (code < 0x21 || code > 0x7e) return false;
+  }
+  return true;
+}
+
+function hasControlChars(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
 }
 
 /** 租户级声明式模型网关策略编辑器对话框（D-127）。 */
@@ -151,6 +175,12 @@ export function PolicyDialog({
     e.preventDefault();
     setClientErr(null);
 
+    const trimmedName = name.trim();
+    if (trimmedName.length === 0 || trimmedName.length > 80 || hasControlChars(trimmedName)) {
+      setClientErr(t("modelGateway:policies.dialog.validationName"));
+      return;
+    }
+
     const trimmedStart = startHour.trim();
     const trimmedEnd = endHour.trim();
     let timeWindow: GatewayPolicyConditions["time_window_utc"] | undefined;
@@ -178,6 +208,35 @@ export function PolicyDialog({
       .split(/[\n,]/)
       .map((s) => s.trim())
       .filter(Boolean);
+    if (
+      modelSlugs.length > MAX_LIST_ITEMS ||
+      modelSlugs.some((slug) => !validModelSlugPattern(slug))
+    ) {
+      setClientErr(t("modelGateway:policies.dialog.validationModelSlugs"));
+      return;
+    }
+
+    if (
+      projectIds.length > MAX_LIST_ITEMS ||
+      routeGroupIds.length > MAX_LIST_ITEMS ||
+      preferProviderIds.length > MAX_LIST_ITEMS
+    ) {
+      setClientErr(t("modelGateway:policies.dialog.validationListLimit"));
+      return;
+    }
+
+    const parsedMin = minChars.trim() !== "" ? Number(minChars) : undefined;
+    const parsedMax = maxChars.trim() !== "" ? Number(maxChars) : undefined;
+    if (
+      (parsedMin !== undefined &&
+        (!Number.isInteger(parsedMin) || parsedMin < 0 || parsedMin > MAX_MESSAGE_CHARS)) ||
+      (parsedMax !== undefined &&
+        (!Number.isInteger(parsedMax) || parsedMax < 0 || parsedMax > MAX_MESSAGE_CHARS)) ||
+      (parsedMin !== undefined && parsedMax !== undefined && parsedMin > parsedMax)
+    ) {
+      setClientErr(t("modelGateway:policies.dialog.validationMessageChars"));
+      return;
+    }
 
     const conditions: GatewayPolicyConditions = {};
     if (callerKinds.length > 0) conditions.caller_kinds = callerKinds;
@@ -193,8 +252,8 @@ export function PolicyDialog({
     if (toolsVal !== undefined) conditions.has_tools = toolsVal;
     const imagesVal = fromTri(hasImages);
     if (imagesVal !== undefined) conditions.has_images = imagesVal;
-    if (minChars.trim() !== "") conditions.min_message_chars = Number(minChars);
-    if (maxChars.trim() !== "") conditions.max_message_chars = Number(maxChars);
+    if (parsedMin !== undefined) conditions.min_message_chars = parsedMin;
+    if (parsedMax !== undefined) conditions.max_message_chars = parsedMax;
 
     const actions: GatewayPolicyActions = {};
     if (actionKind === "deny") {
@@ -217,7 +276,7 @@ export function PolicyDialog({
 
     const prio = Number(priority);
     mutation.mutate({
-      name: name.trim(),
+      name: trimmedName,
       description: description.trim(),
       enabled,
       priority: Number.isFinite(prio) ? prio : 100,
@@ -226,6 +285,13 @@ export function PolicyDialog({
       actions,
     });
   };
+
+  const projectIdSet = new Set(projects.map((p) => p.id));
+  const staleProjectIds = projectIds.filter((id) => !projectIdSet.has(id));
+  const routeGroupIdSet = new Set(routeGroups.map((rg) => rg.id));
+  const staleRouteGroupIds = routeGroupIds.filter((id) => !routeGroupIdSet.has(id));
+  const providerIdSet = new Set(providers.map((p) => p.id));
+  const staleProviderIds = preferProviderIds.filter((id) => !providerIdSet.has(id));
 
   const triOptions: { value: TriBool; label: string }[] = [
     { value: "any", label: t("modelGateway:policies.dialog.triAny") },
@@ -258,6 +324,7 @@ export function PolicyDialog({
               <AlertDescription>{clientErr}</AlertDescription>
             </Alert>
           ) : null}
+          {mutation.isError ? <ErrorAlert error={mutation.error} /> : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5 sm:col-span-2">
@@ -311,7 +378,13 @@ export function PolicyDialog({
 
             <div className="flex items-center gap-2 sm:col-span-2">
               <Switch id="policy-enabled" checked={enabled} onCheckedChange={setEnabled} />
-              <Label htmlFor="policy-enabled">{t("modelGateway:policies.dialog.enabled")}</Label>
+              <Label htmlFor="policy-enabled">
+                {t(
+                  isEdit
+                    ? "modelGateway:policies.dialog.enabledEdit"
+                    : "modelGateway:policies.dialog.enabled",
+                )}
+              </Label>
             </div>
           </div>
 
@@ -367,7 +440,7 @@ export function PolicyDialog({
               />
             </div>
 
-            {projects.length > 0 ? (
+            {projects.length > 0 || staleProjectIds.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 <Label>{t("modelGateway:policies.dialog.projects")}</Label>
                 <div className="flex flex-wrap gap-1.5">
@@ -382,11 +455,22 @@ export function PolicyDialog({
                       {p.name}
                     </Button>
                   ))}
+                  {staleProjectIds.map((id) => (
+                    <Button
+                      key={id}
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => toggleIn(projectIds, id, setProjectIds)}
+                    >
+                      {t("modelGateway:policies.dialog.unavailableRef", { id })}
+                    </Button>
+                  ))}
                 </div>
               </div>
             ) : null}
 
-            {routeGroups.length > 0 ? (
+            {routeGroups.length > 0 || staleRouteGroupIds.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 <Label>{t("modelGateway:policies.dialog.routeGroups")}</Label>
                 <div className="flex flex-wrap gap-1.5">
@@ -399,6 +483,17 @@ export function PolicyDialog({
                       onClick={() => toggleIn(routeGroupIds, rg.id, setRouteGroupIds)}
                     >
                       {rg.name}
+                    </Button>
+                  ))}
+                  {staleRouteGroupIds.map((id) => (
+                    <Button
+                      key={id}
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => toggleIn(routeGroupIds, id, setRouteGroupIds)}
+                    >
+                      {t("modelGateway:policies.dialog.unavailableRef", { id })}
                     </Button>
                   ))}
                 </div>
@@ -569,21 +664,54 @@ export function PolicyDialog({
                   </div>
                 </div>
 
-                {providers.length > 0 ? (
+                {providers.length > 0 || staleProviderIds.length > 0 ? (
                   <div className="flex flex-col gap-1.5">
                     <Label>{t("modelGateway:policies.dialog.preferProviders")}</Label>
                     <div className="flex flex-wrap gap-1.5">
-                      {providers.map((p) => (
-                        <Button
-                          key={p.id}
-                          type="button"
-                          size="sm"
-                          variant={preferProviderIds.includes(p.id) ? "default" : "outline"}
-                          onClick={() => toggleIn(preferProviderIds, p.id, setPreferProviderIds)}
-                        >
-                          {p.name}
-                        </Button>
-                      ))}
+                      {providers.map((p) => {
+                        const rank = preferProviderIds.indexOf(p.id);
+                        return (
+                          <Button
+                            key={p.id}
+                            type="button"
+                            size="sm"
+                            variant={rank >= 0 ? "default" : "outline"}
+                            onClick={() => toggleIn(preferProviderIds, p.id, setPreferProviderIds)}
+                          >
+                            {rank >= 0 ? (
+                              <Badge
+                                variant="secondary"
+                                className="mr-1.5 px-1 font-mono text-[10px]"
+                              >
+                                #{rank + 1}
+                              </Badge>
+                            ) : null}
+                            {p.name}
+                          </Button>
+                        );
+                      })}
+                      {staleProviderIds.map((id) => {
+                        const rank = preferProviderIds.indexOf(id);
+                        return (
+                          <Button
+                            key={id}
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            onClick={() => toggleIn(preferProviderIds, id, setPreferProviderIds)}
+                          >
+                            {rank >= 0 ? (
+                              <Badge
+                                variant="outline"
+                                className="mr-1.5 px-1 font-mono text-[10px]"
+                              >
+                                #{rank + 1}
+                              </Badge>
+                            ) : null}
+                            {t("modelGateway:policies.dialog.unavailableRef", { id })}
+                          </Button>
+                        );
+                      })}
                     </div>
                   </div>
                 ) : null}

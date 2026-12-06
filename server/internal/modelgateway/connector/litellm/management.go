@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,15 @@ const (
 	ModelInfoPath = "/model/info"
 	// VersionHeader 是 LiteLLM Proxy 可选上报后端版本的响应头。
 	VersionHeader = "X-LiteLLM-Version"
+
+	// 限制解析的科学计数法指数范围与最大合理金额/倍率，防止恶意后端通过 1e999 / 1e-999 在 big.Rat 中触发 CPU/内存放大 DoS。
+	maxDecimalExponent = 18
+)
+
+var (
+	oneMillion          = big.NewRat(1_000_000, 1)
+	maxDecimalMagnitude = big.NewRat(1_000_000_000_000, 1) // 1e12 USD
+	maxPricingRatio     = big.NewRat(1_000_000_000, 1)     // 1e9 max multiplier
 )
 
 // ManagementEndpoints 是 LiteLLM Proxy 管理客户端的严格方法+路径白名单。
@@ -75,11 +85,11 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 		return modelgateway.BackendQuota{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
 	}
 	info := body.Info
-	spendRat, spendOK := parseNonNegativeRat(info.Spend)
-	if info.Spend != nil && !spendOK {
+	spendRat, spendPresent, spendValid := parseOptionalNonNegativeRat(info.Spend)
+	if !spendValid {
 		return modelgateway.BackendQuota{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
 	}
-	if !spendOK {
+	if !spendPresent {
 		spendRat = new(big.Rat)
 	}
 
@@ -91,13 +101,13 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	}
 
 	var exhausted bool
-	if info.MaxBudget == nil {
+	limitRat, limitPresent, limitValid := parseOptionalNonNegativeRat(info.MaxBudget)
+	if !limitValid {
+		return modelgateway.BackendQuota{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+	}
+	if !limitPresent {
 		q.Unlimited = true
 	} else {
-		limitRat, ok := parseNonNegativeRat(info.MaxBudget)
-		if !ok {
-			return modelgateway.BackendQuota{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
-		}
 		q.Unlimited = false
 		q.Limit = formatRatDecimal(limitRat, 10)
 		rem := new(big.Rat).Sub(limitRat, spendRat)
@@ -108,7 +118,15 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 		q.Remaining = formatRatDecimal(rem, 10)
 	}
 
-	q.ExpiresAt = parseTimestampUTC(info.Expires)
+	if strings.TrimSpace(info.Expires) != "" {
+		exp := parseTimestampUTC(info.Expires)
+		if exp == nil {
+			// 非空但无法解析的过期时间按异常响应拒绝，防止已过期 Key 静默落为 active。
+			return modelgateway.BackendQuota{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+		}
+		q.ExpiresAt = exp
+	}
+
 	switch {
 	case info.Blocked:
 		q.KeyStatus = modelgateway.KeyStatusDisabled
@@ -131,8 +149,6 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	}
 	return q, nil
 }
-
-var oneMillion = big.NewRat(1_000_000, 1)
 
 // readPricing 读取当前推理 Key 可见模型的 Token 单价（GET /model/info）。
 // 仅解码 model_name 与 model_info 中的 4 个 Token 费率字段；绝不解码 litellm_params（可能含上游地址或凭据引用）。
@@ -169,7 +185,7 @@ func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgate
 		Multipliers:  []modelgateway.RateMultiplier{},
 		Models:       []modelgateway.ModelPricing{},
 	}
-	byModel := make(map[string]modelgateway.ModelPricing, len(body.Data))
+	byModel := make(map[string]modelgateway.ModelPricing, min(len(body.Data), modelgateway.MaxPricedModels))
 	for _, entry := range body.Data {
 		name := modelgateway.CleanLabel(entry.ModelName, 256)
 		if name == "" || entry.ModelInfo == nil {
@@ -178,31 +194,55 @@ func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgate
 		if _, dup := byModel[name]; dup {
 			continue
 		}
-		inRat, hasIn := parseNonNegativeRat(entry.ModelInfo.InputCostPerToken)
-		outRat, hasOut := parseNonNegativeRat(entry.ModelInfo.OutputCostPerToken)
+		inRat, hasIn, inValid := parseOptionalNonNegativeRat(entry.ModelInfo.InputCostPerToken)
+		outRat, hasOut, outValid := parseOptionalNonNegativeRat(entry.ModelInfo.OutputCostPerToken)
+		crRat, hasCR, crValid := parseOptionalNonNegativeRat(entry.ModelInfo.CacheReadInputTokenCost)
+		cwRat, hasCW, cwValid := parseOptionalNonNegativeRat(entry.ModelInfo.CacheCreationInputTokCost)
+		if !inValid || !outValid || !crValid || !cwValid {
+			return modelgateway.BackendPricing{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+		}
 		if !hasIn && !hasOut {
 			continue
+		}
+		// 仅有正向输出费用而无正向输入费用时无法在 ratio 口径准确表达，跳过而非误报为 $0 免费模型。
+		if (!hasIn || inRat.Sign() == 0) && hasOut && outRat.Sign() > 0 {
+			continue
+		}
+		if len(byModel) == modelgateway.MaxPricedModels {
+			out.ModelsTruncated = true
+			break
 		}
 		p := modelgateway.ModelPricing{
 			Model:       name,
 			BillingMode: modelgateway.BillingModeRatio,
 		}
-		if hasIn {
-			perM := new(big.Rat).Mul(inRat, oneMillion)
-			p.ModelRatio = formatRatDecimal(perM, 6)
-			if inRat.Sign() > 0 {
-				if hasOut {
-					p.CompletionRatio = formatRatDecimal(new(big.Rat).Quo(outRat, inRat), 6)
+		perM := new(big.Rat).Mul(inRat, oneMillion)
+		if perM.Cmp(maxDecimalMagnitude) > 0 {
+			return modelgateway.BackendPricing{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+		}
+		p.ModelRatio = formatRatDecimal(perM, 6)
+		if inRat.Sign() > 0 {
+			if hasOut {
+				ratio, ok := boundedRatio(outRat, inRat)
+				if !ok {
+					return modelgateway.BackendPricing{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
 				}
-				if cr, ok := parseNonNegativeRat(entry.ModelInfo.CacheReadInputTokenCost); ok {
-					p.CacheRatio = formatRatDecimal(new(big.Rat).Quo(cr, inRat), 6)
-				}
-				if cw, ok := parseNonNegativeRat(entry.ModelInfo.CacheCreationInputTokCost); ok {
-					p.CacheWriteRatio = formatRatDecimal(new(big.Rat).Quo(cw, inRat), 6)
-				}
+				p.CompletionRatio = ratio
 			}
-		} else {
-			p.ModelRatio = "0"
+			if hasCR {
+				ratio, ok := boundedRatio(crRat, inRat)
+				if !ok {
+					return modelgateway.BackendPricing{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+				}
+				p.CacheRatio = ratio
+			}
+			if hasCW {
+				ratio, ok := boundedRatio(cwRat, inRat)
+				if !ok {
+					return modelgateway.BackendPricing{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+				}
+				p.CacheWriteRatio = ratio
+			}
 		}
 		byModel[name] = p
 	}
@@ -212,29 +252,48 @@ func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgate
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	if len(names) > modelgateway.MaxPricedModels {
-		names = names[:modelgateway.MaxPricedModels]
-		out.ModelsTruncated = true
-	}
 	for _, name := range names {
 		out.Models = append(out.Models, byModel[name])
 	}
 	return out, nil
 }
 
-func parseNonNegativeRat(n *json.Number) (*big.Rat, bool) {
-	if n == nil {
-		return nil, false
+func boundedRatio(num, den *big.Rat) (string, bool) {
+	if den == nil || den.Sign() <= 0 {
+		return "", false
 	}
-	raw := modelgateway.Decimal(n.String())
-	if raw == "" {
-		return nil, false
+	q := new(big.Rat).Quo(num, den)
+	if q.Cmp(maxPricingRatio) > 0 {
+		return "", false
+	}
+	return formatRatDecimal(q, 6), true
+}
+
+// parseOptionalNonNegativeRat 解析可选的非负有界十进制数（限制指数范围与量级，防止 big.Rat 内存/CPU 放大）。
+// 返回 (value, present, valid)：未提供时 (nil, false, true)；提供但非法/负数/超界时 (nil, true, false)。
+func parseOptionalNonNegativeRat(n *json.Number) (*big.Rat, bool, bool) {
+	if n == nil {
+		return nil, false, true
+	}
+	s := strings.TrimSpace(n.String())
+	if s == "" {
+		return nil, false, true
+	}
+	raw := modelgateway.Decimal(s)
+	if raw == "" || strings.HasPrefix(raw, "-") {
+		return nil, true, false
+	}
+	if idx := strings.IndexAny(raw, "eE"); idx >= 0 {
+		exp, err := strconv.Atoi(raw[idx+1:])
+		if err != nil || exp < -maxDecimalExponent || exp > maxDecimalExponent {
+			return nil, true, false
+		}
 	}
 	r, ok := new(big.Rat).SetString(raw)
-	if !ok || r.Sign() < 0 {
-		return nil, false
+	if !ok || r.Sign() < 0 || r.Cmp(maxDecimalMagnitude) > 0 {
+		return nil, true, false
 	}
-	return r, true
+	return r, true, true
 }
 
 func formatRatDecimal(r *big.Rat, precision int) string {
@@ -262,6 +321,11 @@ func parseTimestampUTC(raw string) *time.Time {
 		time.RFC3339,
 		"2006-01-02T15:04:05.999999999",
 		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05Z07:00",
+		"2006-01-02 15:04:05.999999999-0700",
+		"2006-01-02 15:04:05-0700",
+		"2006-01-02 15:04:05.999999999",
 		"2006-01-02 15:04:05",
 	}
 	for _, layout := range layouts {

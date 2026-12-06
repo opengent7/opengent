@@ -7,8 +7,8 @@
   "locked_versions": [
     {
       "version": "v1.72.2",
-      "commit": "v1.72.2",
-      "image": "ghcr.io/berriai/litellm:main-v1.72.2-stable"
+      "commit": "3a8c4dabd91a",
+      "image": "ghcr.io/berriai/litellm:main-v1.72.2-stable@sha256:992dbd54da68cf911a3eb57dc7d6567dc2a0972f41712aeb08b27bdd89b63f26"
     }
   ],
   "verified_capabilities": [

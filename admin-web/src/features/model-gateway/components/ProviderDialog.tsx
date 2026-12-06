@@ -317,8 +317,10 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
             : {
                 inference_base_url: v.inference_base_url,
                 inference_api_key: v.inference_api_key,
-                management_base_url: v.management_base_url || undefined,
-                management_api_key: v.management_api_key || undefined,
+                management_base_url:
+                  selfTier || dedicatedTier ? v.management_base_url || undefined : undefined,
+                management_api_key:
+                  selfTier || dedicatedTier ? v.management_api_key || undefined : undefined,
                 backend_version: v.backend_version || undefined,
                 external_scope_ref: v.external_scope_ref || undefined,
                 management_scope: scopeOf(v) === "none" ? undefined : scopeOf(v),
@@ -505,125 +507,131 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                     <FieldError errors={[errors.inference_api_key]} />
                   </Field>
                   <FieldSeparator />
-                  <FieldSet>
-                    <FieldLegend variant="label">
-                      {t("modelGateway:providers.managementLegend")}
-                    </FieldLegend>
-                    <FieldDescription>
-                      {t("modelGateway:providers.managementHelp")}
-                    </FieldDescription>
-                    <Field data-invalid={Boolean(errors.management_base_url)}>
-                      <FieldLabel htmlFor="mgw-management-url">
-                        {t("modelGateway:providers.fields.managementUrl")}
-                      </FieldLabel>
-                      <Input
-                        id="mgw-management-url"
-                        className="font-mono"
-                        placeholder="https://"
-                        aria-invalid={Boolean(errors.management_base_url)}
-                        {...form.register("management_base_url")}
-                      />
-                      <FieldError errors={[errors.management_base_url]} />
-                    </Field>
-                    <Field data-invalid={Boolean(errors.management_api_key)}>
-                      <FieldLabel htmlFor="mgw-management-key">
-                        {t("modelGateway:providers.fields.managementKey")}
-                      </FieldLabel>
-                      <Input
-                        id="mgw-management-key"
-                        type="password"
-                        autoComplete="off"
-                        placeholder={
-                          initial && hadManagement
-                            ? keepHint(initial.management_key_last4)
-                            : undefined
-                        }
-                        aria-invalid={Boolean(errors.management_api_key)}
-                        {...form.register("management_api_key")}
-                      />
-                      <FieldError errors={[errors.management_api_key]} />
-                    </Field>
-                    {selfTier || dedicatedTier ? (
-                      <Field>
-                        <div className="flex items-center gap-1.5">
-                          <FieldLabel>
-                            {t("modelGateway:providers.fields.managementScope")}
-                          </FieldLabel>
-                          <HelpTip
-                            content={
-                              managementScope === "self"
-                                ? t("modelGateway:managementScope.selfHelp")
-                                : managementScope === "dedicated"
-                                  ? t("modelGateway:managementScope.dedicatedHelp")
-                                  : t("modelGateway:managementScope.help")
-                            }
-                          />
-                        </div>
-                        <Controller
-                          control={form.control}
-                          name="management_scope"
-                          render={({ field }) => (
-                            <OptionSelect
-                              label={t("modelGateway:providers.fields.managementScope")}
-                              value={field.value}
-                              options={MANAGEMENT_SCOPES.filter(
-                                (k) =>
-                                  k === "none" ||
-                                  (k === "self" && selfTier) ||
-                                  (k === "dedicated" && dedicatedTier),
-                              ).map((k) => ({
-                                value: k,
-                                label: t(`modelGateway:managementScope.scopes.${k}`),
-                                // 平台未允许时不能新选 dedicated（已是 dedicated 的连接保留显示）。
-                                disabled: k === "dedicated" && !canDedicate,
-                              }))}
-                              onChange={(k) => field.onChange(k)}
-                            />
-                          )}
-                        />
-                        {dedicatedTier && !canDedicate ? (
-                          <FieldDescription data-testid="dedicated-not-allowed">
-                            {t("modelGateway:managementScope.dedicatedNotAllowed")}
-                          </FieldDescription>
-                        ) : null}
-                      </Field>
-                    ) : (
+                  {selfTier || dedicatedTier || hadManagement ? (
+                    <FieldSet>
+                      <FieldLegend variant="label">
+                        {t("modelGateway:providers.managementLegend")}
+                      </FieldLegend>
                       <FieldDescription>
-                        {t("modelGateway:managementScope.notOffered")}
+                        {t("modelGateway:providers.managementHelp")}
                       </FieldDescription>
-                    )}
-                    {dedicated ? (
-                      <Alert variant="destructive" data-testid="dedicated-warning">
-                        <TriangleAlertIcon />
-                        <AlertTitle>
-                          {t("modelGateway:managementScope.dedicatedWarningTitle")}
-                        </AlertTitle>
-                        <AlertDescription>
-                          {t("modelGateway:managementScope.dedicatedWarning")}
-                        </AlertDescription>
-                      </Alert>
-                    ) : null}
-                    {mustAttest ? (
-                      <Field data-invalid={Boolean(errors.dedicated_attestation)}>
-                        <FieldLabel htmlFor="mgw-attestation">
-                          {t("modelGateway:managementScope.attestationLabel")}
+                      <Field data-invalid={Boolean(errors.management_base_url)}>
+                        <FieldLabel htmlFor="mgw-management-url">
+                          {t("modelGateway:providers.fields.managementUrl")}
                         </FieldLabel>
                         <Input
-                          id="mgw-attestation"
-                          autoComplete="off"
-                          placeholder={watchedName}
-                          aria-invalid={Boolean(errors.dedicated_attestation)}
-                          {...form.register("dedicated_attestation")}
+                          id="mgw-management-url"
+                          className="font-mono"
+                          placeholder="https://"
+                          aria-invalid={Boolean(errors.management_base_url)}
+                          {...form.register("management_base_url")}
                         />
-                        <FieldDescription>
-                          {t("modelGateway:managementScope.attestationHelp", {
-                            name: watchedName,
-                          })}
-                        </FieldDescription>
-                        <FieldError errors={[errors.dedicated_attestation]} />
+                        <FieldError errors={[errors.management_base_url]} />
                       </Field>
-                    ) : null}
-                  </FieldSet>
+                      <Field data-invalid={Boolean(errors.management_api_key)}>
+                        <FieldLabel htmlFor="mgw-management-key">
+                          {t("modelGateway:providers.fields.managementKey")}
+                        </FieldLabel>
+                        <Input
+                          id="mgw-management-key"
+                          type="password"
+                          autoComplete="off"
+                          placeholder={
+                            initial && hadManagement
+                              ? keepHint(initial.management_key_last4)
+                              : undefined
+                          }
+                          aria-invalid={Boolean(errors.management_api_key)}
+                          {...form.register("management_api_key")}
+                        />
+                        <FieldError errors={[errors.management_api_key]} />
+                      </Field>
+                      {selfTier || dedicatedTier ? (
+                        <Field>
+                          <div className="flex items-center gap-1.5">
+                            <FieldLabel>
+                              {t("modelGateway:providers.fields.managementScope")}
+                            </FieldLabel>
+                            <HelpTip
+                              content={
+                                managementScope === "self"
+                                  ? t("modelGateway:managementScope.selfHelp")
+                                  : managementScope === "dedicated"
+                                    ? t("modelGateway:managementScope.dedicatedHelp")
+                                    : t("modelGateway:managementScope.help")
+                              }
+                            />
+                          </div>
+                          <Controller
+                            control={form.control}
+                            name="management_scope"
+                            render={({ field }) => (
+                              <OptionSelect
+                                label={t("modelGateway:providers.fields.managementScope")}
+                                value={field.value}
+                                options={MANAGEMENT_SCOPES.filter(
+                                  (k) =>
+                                    k === "none" ||
+                                    (k === "self" && selfTier) ||
+                                    (k === "dedicated" && dedicatedTier),
+                                ).map((k) => ({
+                                  value: k,
+                                  label: t(`modelGateway:managementScope.scopes.${k}`),
+                                  // 平台未允许时不能新选 dedicated（已是 dedicated 的连接保留显示）。
+                                  disabled: k === "dedicated" && !canDedicate,
+                                }))}
+                                onChange={(k) => field.onChange(k)}
+                              />
+                            )}
+                          />
+                          {dedicatedTier && !canDedicate ? (
+                            <FieldDescription data-testid="dedicated-not-allowed">
+                              {t("modelGateway:managementScope.dedicatedNotAllowed")}
+                            </FieldDescription>
+                          ) : null}
+                        </Field>
+                      ) : (
+                        <FieldDescription>
+                          {t("modelGateway:managementScope.notOffered")}
+                        </FieldDescription>
+                      )}
+                      {dedicated ? (
+                        <Alert variant="destructive" data-testid="dedicated-warning">
+                          <TriangleAlertIcon />
+                          <AlertTitle>
+                            {t("modelGateway:managementScope.dedicatedWarningTitle")}
+                          </AlertTitle>
+                          <AlertDescription>
+                            {t("modelGateway:managementScope.dedicatedWarning")}
+                          </AlertDescription>
+                        </Alert>
+                      ) : null}
+                      {mustAttest ? (
+                        <Field data-invalid={Boolean(errors.dedicated_attestation)}>
+                          <FieldLabel htmlFor="mgw-attestation">
+                            {t("modelGateway:managementScope.attestationLabel")}
+                          </FieldLabel>
+                          <Input
+                            id="mgw-attestation"
+                            autoComplete="off"
+                            placeholder={watchedName}
+                            aria-invalid={Boolean(errors.dedicated_attestation)}
+                            {...form.register("dedicated_attestation")}
+                          />
+                          <FieldDescription>
+                            {t("modelGateway:managementScope.attestationHelp", {
+                              name: watchedName,
+                            })}
+                          </FieldDescription>
+                          <FieldError errors={[errors.dedicated_attestation]} />
+                        </Field>
+                      ) : null}
+                    </FieldSet>
+                  ) : (
+                    <FieldDescription data-testid="management-not-offered">
+                      {t("modelGateway:managementScope.notOffered")}
+                    </FieldDescription>
+                  )}
                   <Field data-invalid={Boolean(errors.external_scope_ref)}>
                     <div className="flex items-center gap-1.5">
                       <FieldLabel htmlFor="mgw-scope">

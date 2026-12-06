@@ -167,9 +167,6 @@ func (s ModelGatewayPolicySpec) NormalizeAndValidate() (ModelGatewayPolicySpec, 
 	if out.Priority < 0 || out.Priority > MaxModelGatewayPolicyPriority {
 		return ModelGatewayPolicySpec{}, policyErr("priority", fmt.Sprintf("must be between 0 and %d", MaxModelGatewayPolicyPriority))
 	}
-	if out.Mode == "" {
-		out.Mode = PolicyModeEnforce
-	}
 	if out.Mode != PolicyModeEnforce && out.Mode != PolicyModeAuditOnly {
 		return ModelGatewayPolicySpec{}, policyErr("mode", "must be enforce or audit_only")
 	}

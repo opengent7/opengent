@@ -39,14 +39,13 @@ CREATE POLICY model_gateway_policies_scope ON model_gateway_policies
     USING (app_platform_scope() OR tenant_id = app_tenant_id());
 
 -- +goose Down
-DROP TABLE model_gateway_policies;
-
+-- 按与 buildModelRoute / Up 一致的锁序（model_gateway_providers → model_gateway_plugins → model_gateway_policies）加锁，杜绝滚动降级期间 AB/BA 死锁。
 -- +goose StatementBegin
 DO $$
 DECLARE
     litellm_count bigint;
 BEGIN
-    LOCK TABLE model_gateway_providers IN SHARE MODE;
+    LOCK TABLE model_gateway_providers IN ACCESS EXCLUSIVE MODE;
     PERFORM set_config('app.platform_scope', 'on', true);
     SELECT count(*) INTO litellm_count FROM model_gateway_providers WHERE plugin_key = 'litellm';
     PERFORM set_config('app.platform_scope', '', true);
@@ -55,6 +54,8 @@ BEGIN
     END IF;
 END $$;
 -- +goose StatementEnd
+
+LOCK TABLE model_gateway_plugins IN ACCESS EXCLUSIVE MODE;
 
 SELECT set_config('app.platform_scope', 'on', true);
 DELETE FROM tenant_model_gateway_plugins WHERE plugin_id = 'mgp_00000000000000000000000005';
@@ -69,3 +70,5 @@ ALTER TABLE model_gateway_plugins ADD CONSTRAINT model_gateway_plugins_plugin_ke
 ALTER TABLE model_gateway_providers DROP CONSTRAINT model_gateway_providers_plugin_key_check;
 ALTER TABLE model_gateway_providers ADD CONSTRAINT model_gateway_providers_plugin_key_check
     CHECK (plugin_key IN ('opengent', 'cliproxyapi', 'new-api', 'sub2api'));
+
+DROP TABLE model_gateway_policies;

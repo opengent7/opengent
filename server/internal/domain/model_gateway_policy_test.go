@@ -67,6 +67,7 @@ func TestModelGatewayPolicySpecValidation(t *testing.T) {
 		{"control char in name", func(s *ModelGatewayPolicySpec) { s.Name = "bad\nname" }},
 		{"negative priority", func(s *ModelGatewayPolicySpec) { s.Priority = -1 }},
 		{"priority above max", func(s *ModelGatewayPolicySpec) { s.Priority = MaxModelGatewayPolicyPriority + 1 }},
+		{"empty mode", func(s *ModelGatewayPolicySpec) { s.Mode = "" }},
 		{"invalid mode", func(s *ModelGatewayPolicySpec) { s.Mode = "log" }},
 		{"invalid caller kind", func(s *ModelGatewayPolicySpec) { s.Conditions.CallerKinds = []string{"other"} }},
 		{"invalid project id", func(s *ModelGatewayPolicySpec) { s.Conditions.ProjectIDs = []string{"bad_id"} }},

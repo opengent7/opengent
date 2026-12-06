@@ -14,7 +14,7 @@
 - **正文边界（D-076、D-078）。** 只在 `/m/` 路径、只在本请求的内存中读取与改写正文：`modelgateway/meter` 提取白名单元数据（请求的 `model`、`stream`，Responses 请求另读 `previous_response_id`、`store` 与 `conversation` 是否存在（D-085）；响应的 `id`、`model`、`usage`、终止原因），`modelgateway/translate` 做跨协议转换，会话粘连只保存会话前缀的 SHA-256 摘要。正文与由正文派生的内容不进入日志、事件、错误、审计与账本。
 
 - **调用方身份。** 实例流量的身份是实例证书（D-077），实例内只有占位凭据，不签发虚拟 Key；实例外调用方（本地客户端、脚本、服务账号）用虚拟 Key 经独立的推理入口调用（P1，见“虚拟 Key”）。
-- **插件。** `modelgateway.Plugin` 由插件目录（`modelgateway/catalog`）按 `plugin_key` 注册：自有内核 `opengent`（`modelgateway/native`，基于 Magpie fork，来源与同步记录见 `server/internal/modelgateway/UPSTREAM.md`）与三个外部 connector `cliproxyapi`、`new-api`、`sub2api`（`modelgateway/connector/*`，进程内实现，不另起 worker）。manifest 摘要、平台允许 / 禁止与租户启用见“插件目录”；签名尚未实现。
+- **插件。** `modelgateway.Plugin` 由插件目录（`modelgateway/catalog`）按 `plugin_key` 注册：自有内核 `opengent`（`modelgateway/native`，基于 Magpie fork，来源与同步记录见 `server/internal/modelgateway/UPSTREAM.md`）与四个外部 connector `cliproxyapi`、`litellm`、`new-api`、`sub2api`（`modelgateway/connector/*`，进程内实现，不另起 worker）。manifest 摘要、平台允许 / 禁止与租户启用见“插件目录”；签名尚未实现。
 
 ```mermaid
 flowchart LR
@@ -22,18 +22,18 @@ flowchart LR
   RA -->|mTLS 实例证书 /m/{protocol}| GW[Gateway 代换监听]
   GW --> R[鉴权 → 路由组发布版本 → 候选]
   R --> N[自有内核 opengent] --> U[上游供应商]
-  R --> C[外部 connector] --> X[CLIProxyAPI / New API / Sub2API]
+  R --> C[外部 connector] --> X[CLIProxyAPI / LiteLLM Proxy / New API / Sub2API]
   GW --> L[(llm_attempts / llm_usage_events)]
 ```
 
 ## 插件目录
 
-插件只能是编译进 Gateway 的四个插件（D-082），不加载外部代码；目录描述它们并决定每个租户能用哪些。
+插件只能是编译进 Gateway 的五个插件（D-082 / D-127），不加载外部代码；目录描述它们并决定每个租户能用哪些。
 
 - **manifest 与兼容性记录。** 每个插件的 manifest（`plugin_key`、版本、`plugin_kind`、契约 `og-model-gateway-plugin-v1`、`connection_mode`、能力与可选能力、凭据用途、协议、`backend_compatibility_ref`、锁定的后端版本）由插件代码给出；它引用的兼容性记录 `server/internal/modelgateway/catalog/compatibility/<plugin_key>.json` 记录来源与许可证（自有内核为 Magpie 上游、fork 与提交）、锁定的后端版本（tag、提交、带摘要的镜像）、已验证能力、已知情况（稳定的 `code` + 英文摘要，界面按 `code` 本地化）与验收日期。
 - **摘要。** `sha256` 是 manifest（该字段置空）与兼容性记录组成的规范 JSON（对象键排序、无多余空白）的 SHA-256。构建期由 `go run ./internal/tools/mgdigest`（`make gen` 的一步）写入 `catalog/digests_gen.go` 并提交；控制面（`catalog.LoadWithPolicy`）与 Gateway（`catalog.New`）启动时重新计算并比对，任一插件不一致、缺少摘要、多出摘要、兼容性记录缺失或与 manifest 矛盾（插件不同、锁定版本与 manifest 的 `backend_versions` 不一致、验证了未声明的能力、契约版本不同）时拒绝启动（fail closed）。改动 manifest 或兼容性记录而没有 `make gen` 时，CI 的生成代码一致性检查与单元测试都会失败。
 - **摘要不一致时的处理（D-084 第 92 项）。** 部署配置 `model_gateway.plugin_digest_mismatch`（控制面与 Gateway 读同一个变量，Helm `modelGateway.pluginDigestMismatch`）：`fail`（默认）即上面的拒绝启动；`disable_plugin` 时摘要不一致或缺少摘要的插件不拒绝启动，而是对**所有租户**停用——控制面目录中该插件 `integrity = digest_mismatch`（平台视图另带 `built_digest`），租户视图 `available = false`、`unavailable_reason = digest_mismatch`，不能启用、不能新建或修改它的连接（`409 MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接测试按停用处理；Gateway 不注册该插件，路由时把它的成员按插件不可用跳过（原因 `digest_mismatch`，都被跳过时 `403 MODEL_GATEWAY_PLUGIN_DISABLED`）。两个进程各写一条 Error 日志 `model gateway plugin disabled: manifest digest mismatch`（插件、本进程摘要、构建期摘要），Gateway 另有指标 `opengent_model_gateway_plugin_digest_mismatch{plugin_key} = 1`（`model_gateway.metrics_listen_addr`）。兼容性记录缺失或与 manifest 矛盾、多出未注册插件的摘要以外的结构性错误仍拒绝启动；状态只在进程内存中，重新构建发布后自动恢复。
-- **平台登记与允许 / 禁止。** `model_gateway_plugins`（平台表，不属于租户、不启用 RLS，应用账号不能删除）为四个插件各一行，资源 ID 固定（`mgp_00000000000000000000000001` 起，依次为 `opengent`、`cliproxyapi`、`new-api`、`sub2api`），`platform_status` 默认 `allowed`。超级管理员经 `POST /platform/model-gateway/plugins/{id}:allow|:deny` 修改（`PlatformManageCatalog`，跨租户审计 `allowModelGatewayPlugin` / `denyModelGatewayPlugin`，参数带 `changed`）。
+- **平台登记与允许 / 禁止。** `model_gateway_plugins`（平台表，不属于租户、不启用 RLS，应用账号不能删除）为五个插件各一行，资源 ID 固定（`mgp_00000000000000000000000001` 起，依次为 `opengent`、`cliproxyapi`、`new-api`、`sub2api`、`litellm`），`platform_status` 默认 `allowed`。超级管理员经 `POST /platform/model-gateway/plugins/{id}:allow|:deny` 修改（`PlatformManageCatalog`，跨租户审计 `allowModelGatewayPlugin` / `denyModelGatewayPlugin`，参数带 `changed`）。
 - **租户启用。** `tenant_model_gateway_plugins`（`tenant_id` + `plugin_id`，FORCE RLS）保存租户的设置；没有记录时取平台的**租户默认值** `model_gateway_plugins.tenant_default_status`（出厂与迁移回填为 `opengent` 启用、外部 connector 停用，即 `domain.GatewayPluginDefaultStatus`）。超级管理员经 `POST /platform/model-gateway/plugins/{id}:set-tenant-default`（`{"tenant_default_status": "enabled|disabled"}`，D-084 第 91 项）修改：没有为该插件写过设置的租户（平台视图 `tenants_using_default`）从下一个请求起按新默认值启用或停用，写过设置的租户不受影响，平台禁止仍优先；幂等，跨租户审计 `setModelGatewayPluginTenantDefault`（参数带 `previous`、`changed` 与受影响的租户数）。租户视图另带 `default_status`。迁移为已有某插件连接的租户写入该插件 `enabled`，升级后原有连接照常工作。租户管理员经 `POST /model-gateway/plugins/{id}:enable|:disable` 修改（同步 200，幂等，审计 `enableModelGatewayPlugin` / `disableModelGatewayPlugin`，参数带 `previous_status` 与 `changed`）；启用与平台的允许 / 禁止在同一插件行上串行（`FOR SHARE`），平台禁止时启用返回 `409 MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`，停用总是允许。
 - **可用与有效能力。** 插件对租户可用 = 平台允许且租户启用（平台禁止优先作为原因）。`GET /model-gateway/plugins`（租户管理员）返回每个插件的 manifest、兼容性记录、平台状态、租户状态与来源（`default` / `tenant`）、是否可用及原因（`tenant_disabled` / `platform_denied`）、本租户该插件的连接数与有效能力：有效能力 = manifest 声明（`capabilities` ∪ `optional_capabilities`）∩ 兼容性记录的已验证能力 ∩ 租户可用，逐项给出 `supported` 或 `unsupported` 与原因（`not_verified` / `tenant_disabled` / `platform_denied`），不以空列表表示不支持（`domain.EffectiveGatewayCapabilities`）。超级管理员的 `GET /platform/model-gateway/plugins` 另带有该插件连接的租户数。
 - **不可用的效果。** 不能新建或修改该插件的连接（`409 MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），删除不受限制；连接测试、模型发现与模型同步按连接停用处理（`disabled`）；`/m/` 解析路由时跳过该插件连接的成员（每个被跳过的成员记一条 Info 日志 `model gateway route member skipped`，带连接、插件与原因），还有其他候选时照常路由，没有时请求以 `403 MODEL_GATEWAY_PLUGIN_DISABLED` 结束，账本记 `denied` / `plugin_disabled`，不调用上游、没有尝试记录。每次请求查库，启停在提交后的下一个请求生效，已开始的流不切断；连接、账户、目录、路由组、发布版本与账本都保留，重新启用即恢复。
@@ -61,9 +61,9 @@ flowchart LR
 | `conversion` | 适用连接 | 行为 |
 | --- | --- | --- |
 | `opengent`（默认） | 自有内核（固定）与外部连接 | 按成员协议调用上游，`modelgateway/translate` 在本次请求的内存中转换请求与回复（D-078），转换时总是向上游请求流式 |
-| `backend` | 只限外部连接（`cliproxyapi` / `new-api` / `sub2api`） | connector manifest 的 `supported_protocols` 含客户端协议时，把客户端协议的请求原样（只改写 `model` 为后端模型）发到后端对应的推理路径，由后端转换；不经 `translate`，流式与否按客户端请求 |
+| `backend` | 只限外部连接（`cliproxyapi` / `litellm` / `new-api` / `sub2api`） | connector manifest 的 `supported_protocols` 含客户端协议时，把客户端协议的请求原样（只改写 `model` 为后端模型）发到后端对应的推理路径，由后端转换；不经 `translate`，流式与否按客户端请求 |
 
-- 三个 connector 当前都声明 Chat Completions、Responses 与 Anthropic Messages，因此 `backend` 时三种客户端协议都直通。manifest 不含客户端协议时不跳过该候选：回退为 `opengent`（按成员协议转换），并记一条 Debug 日志（连接、插件、客户端协议与成员协议，不含正文）。
+- 四个外部 connector 当前都声明 Chat Completions、Responses 与 Anthropic Messages，因此 `backend` 时三种客户端协议都直通。manifest 不含客户端协议时不跳过该候选：回退为 `opengent`（按成员协议转换），并记一条 Debug 日志（连接、插件、客户端协议与成员协议，不含正文）。
 - 用量按实际上游协议读取：`meter` 以发给后端的协议（直通时即客户端协议）解析回复，只取 D-076 白名单字段；账本、尝试、失败切换与粘连规则不变。
 - 自有内核不能设为 `backend`（API 返回 `400 INVALID_ARGUMENT`，数据库 CHECK 约束兜底）。修改 `conversion` 写审计，下一次请求即生效（每次请求查库），不需要重新发布路由组。
 - 实例可用的模型列表仍按"成员协议与客户端协议相同或可转换"计算；三种协议两两可转换，两种设置下结果相同。
@@ -112,7 +112,7 @@ flowchart LR
 
 1. 控制面确认连接属于当前租户（否则 `404`），以控制面的平台组件证书（URI SAN `opengent://platform/control-plane`）经 mTLS 调用 Gateway 代换监听上的内部端点 `POST /internal/model-gateway/test`（请求体只有 `tenant_id` 与 `provider_id`）。控制面访问地址为 `tunnel.credential_addr`（Compose `gateway:8446`；Helm 为集群内的 `{release}-gateway-control:8446`，只在 `tunnel.credentialPublicAddr` 非空时提供）。
 2. Gateway 只接受控制面证书（实例证书、Gateway 自己的平台组件证书都是 `403`）；`model_gateway.enabled` 关闭时该路径与未知路径相同为 `404`。在请求的租户作用域内用与 `/m/` 相同的查询读取连接与凭据（`ListModelRouteProviders` / `ListModelRouteAccounts`，凭据经 `ModelCredential` 按密钥用途解密，只在内存中）：自有供应商用第一个启用且有凭据的账户（Anthropic 上游以 Anthropic 协议、其他以 OpenAI 兼容协议探测），外部连接用推理凭据（管理凭据从不使用）。
-3. 在 10 秒内先调用插件的 `ValidateConnection`，通过后再调用 `Health`（四个插件都是读 `GET /v1/models`）。停用的连接、未注册的插件、没有地址或没有可用账户时不发请求。
+3. 在 10 秒内先调用插件的 `ValidateConnection`，通过后再调用 `Health`（五个插件都是读 `GET /v1/models`）。停用的连接、未注册的插件、没有地址或没有可用账户时不发请求。
 4. 结果只有 `ok`、`error_class`、`latency_ms`、`checked_at`：`error_class` 为 `auth`、`rate_limited`、`upstream_http`、`upstream_unreachable`、`timeout`、`bad_request`、`unsupported`、`unhealthy`、`disabled`、`no_credential`、`no_address`、`plugin_unavailable`、`internal`。上游正文、地址与凭据不回显，也不进入日志与审计；测试失败仍是 `200`。控制面写审计 `testModelGatewayProvider`（参数只有结果分类与耗时）。
 
 部署未开启模型网关、没有配置 `tunnel.credential_addr` 或 Gateway 不可达时返回 `UNAVAILABLE`。测试不经路由、不写账本与尝试记录，也不改变路由状态（冷却、粘连）。
@@ -121,7 +121,7 @@ flowchart LR
 
 `GET /model-gateway/providers/{id}/upstream-models`（`listModelGatewayProviderUpstreamModels`，租户管理员）读取一个连接的上游模型目录，供新增模型目录条目时选择后端模型。它与连接测试走同一条路径：控制面确认连接属于当前租户后，经 Gateway 代换监听的内部端点 `POST /internal/model-gateway/models`（同样只接受控制面证书，请求体只有 `tenant_id` 与 `provider_id`）执行，Gateway 以同样的查询与用途校验取得连接、账户与凭据。
 
-- 插件：声明了 `models` 能力（manifest 中为 supported）并实现 `modelgateway.ModelsPlugin` 的插件才会被调用，否则为 `unsupported`。四个插件都已支持：自有内核读供应商的模型列表——Anthropic 上游为 Anthropic Models API（`GET /v1/models?limit=1000`，`x-api-key`），其他为 OpenAI 兼容的 `GET /v1/models`（Bearer）；CLIProxyAPI、New API、Sub2API 以推理凭据读后端的 `GET /v1/models`（返回该 Key / 令牌可用的模型），管理凭据与管理接口不使用。
+- 插件：声明了 `models` 能力（manifest 中为 supported）并实现 `modelgateway.ModelsPlugin` 的插件才会被调用，否则为 `unsupported`。五个插件都已支持：自有内核读供应商的模型列表——Anthropic 上游为 Anthropic Models API（`GET /v1/models?limit=1000`，`x-api-key`），其他为 OpenAI 兼容的 `GET /v1/models`（Bearer）；CLIProxyAPI、LiteLLM Proxy、New API、Sub2API 以推理凭据读后端的 `GET /v1/models`（返回该 Key / 令牌可用的模型），管理凭据与管理接口不使用。
 - 结果：每项只有 `id`、可选的 `display_name`（上游的 `display_name` 或 `name`，与 ID 相同时省略）与 `context_tokens`（上游的 `context_length` 或 `context_window`）；上游响应的其余字段（owner、价格、描述等）丢弃。按上游顺序去重，丢弃空、含控制字符或超过 256 字节的 ID，最多 500 条（更多时 `truncated: true`）；上游正文最多读 8 MiB，不是模型列表时为 `upstream_http`。
 - 失败：10 秒上限，停用、未注册插件、没有地址或账户时不发请求；读取失败仍是 `200`，`items` 为空并带 `error_class`（取值与连接测试相同）。上游正文、地址与凭据不回显，不进入日志与审计。
 - 审计 `listModelGatewayProviderUpstreamModels`，参数只有数量、是否截断与分类（不含模型 ID）。结果不写入模型目录，也不缓存；每次读取都重新访问上游。
@@ -177,6 +177,7 @@ flowchart LR
   | connector | inference 级别（已实现） | 其他 |
   | --- | --- | --- |
   | `cliproxyapi` | 无 | `quota.read`、`usage.read`、`accounts.read`、`tokens.issue`（已实现）、`oauth` 都是 dedicated（全局管理密钥）；价格、对账、路由不提供 |
+  | `litellm` | `quota.read`：推理虚拟 Key 读 `GET /key/info`（`spend`、`max_budget`、`expires`，不存储或不接受 master key）；`pricing.read`：推理虚拟 Key 读 `GET /model/info`（每百万输入 Token 美元单价与补全 / 缓存倍率，最多 500 个模型） | 无 self / dedicated 级别；不持有 LiteLLM master key，不提供账户、路由、对账、令牌签发或 OAuth |
   | `new-api` | `quota.read`：推理令牌读 `GET /api/usage/token/`（额度点数、是否无限、过期时间；令牌名称与模型限制丢弃），版本取自回复头 `X-New-Api-Version` | self（已实现，普通用户 PAT，个人 scope，handler 按 PAT 所属用户过滤）：钱包额度 `GET /api/user/self`（`quota` / `used_quota`，作为 `quota.read` 的 `user_quota`）；`usage.read`：`GET /api/data/self` 的按小时、按模型聚合折成范围合计、UTC 日与模型（只有 Token 总数，`total_tokens_only`；`username` 丢弃；后端每 5 分钟写入一次聚合）；`usage.reconcile`：`GET /api/log/self`（`type=2` 消费日志，最近 100 条，按 `request_id` / `token_name` 筛选），只保留请求 ID、时间、模型、分组、令牌 ID、输入 / 输出 Token、额度、耗时与是否流式，`content`、`other`、`ip`、`username`、`token_name`、渠道与上游请求 ID 丢弃，日志 `id` 对普通用户只是本页序号也丢弃；`pricing.read`：`GET /api/pricing`（模型的按 Token 倍率 / 补全 / 缓存倍率或按次价格、可用分组与分组倍率；描述、图标、标签、供应商、计费表达式丢弃；定价页对普通用户关闭时 403 → `unsupported`）；`routes.read`：`GET /api/user/self/groups`（分组与倍率，`auto` 没有固定倍率，描述丢弃）与 `GET /api/user/models`（这些分组中启用的模型，最多 500 个）。令牌签发 `tokens.issue` 为 self（已实现，PAT 另需 `api_key:reveal`，见下文“托管轮换推理 Key”）；渠道读取为 dedicated（已实现，见上）；路由写入为 dedicated（暂缓） |
   | `sub2api` | `quota.read` / `usage.read`：推理 Key 读 `GET /v1/usage`（Key 额度与 5h / 1d / 7d 窗口、分组订阅限额或钱包余额；今天与全部合计、每日用量、按模型统计，`cost` 标准费用与 `actual_cost` 倍率后扣除分列，账号成本与分组名丢弃）；`pricing.read`：`GET /v1/sub2api/billing`（分组 / 用户 / 生效倍率与高峰时段）；版本取自无需认证的 `GET /api/v1/settings/public`（不带凭据） | 对账、账户、分组读取为 dedicated（已实现，见上）；路由写入为 dedicated（暂缓）；推理 Key 签发（0.2.16 不可行）与 OAuth 不提供 |
 
@@ -239,11 +240,12 @@ OpenAI Responses 的回复默认被上游保存（`store` 缺省或为 `true`）
 
 ## 外部 connector 与发布状态
 
-三个 connector 的数据通道只调用后端的推理 API 与 `GET /v1/models`（`ValidateConnection` / `Health`），manifest 中 `models`（经推理凭据读 `GET /v1/models`，见“模型发现”）为 supported；管理能力只经管理通道、按级别执行（见“外部连接的管理通道”）：inference 级别的读取（New API 令牌额度，Sub2API 额度、用量与倍率）与 New API 的 self 级别读取（钱包、用量与请求明细、价格、分组与模型）。外部后端自己的账户池与内部重试不受 OpenGent 控制，外层预算仍是 `max_attempts` 与请求期限。
+四个外部 connector 的数据通道只调用后端的推理 API 与 `GET /v1/models`（`ValidateConnection` / `Health`），manifest 中 `models`（经推理凭据读 `GET /v1/models`，见“模型发现”）为 supported；管理能力只经管理通道、按级别执行（见“外部连接的管理通道”）：inference 级别的读取（LiteLLM Proxy 虚拟 Key 预算与模型单价，New API 令牌额度，Sub2API 额度、用量与倍率）与 New API 的 self 级别读取（钱包、用量与请求明细、价格、分组与模型）。外部后端自己的账户池与内部重试不受 OpenGent 控制，外层预算仍是 `max_attempts` 与请求期限。
 
 | connector（锁定版本） | 错误分类（只看状态码与错误对象的 `type` / `code`） | 部署条件 | 状态 |
 | --- | --- | --- | --- |
 | `cliproxyapi`（v8.0.36） | 推理 Key 无效或后端账户需重新授权 401 → 凭据被拒；429 → 限流；没有可用账户 5xx → 可切换；未知模型 400 / 404 `model_not_found` → 请求不合法 | `commercial-mode: true`、`request-log: false`、`logging-to-file: false`；内层重试 `routing.retry.request-retry: 0`、`max-retry-credentials: 1` | 已放行；假上游冒烟与真实上游推理（2026-10-25）通过。已知：上游 4xx/5xx 时以 warn 级别把上游错误文本写到它自己的标准输出，无配置可关；未配置的模型为 400（不是 404 / 503），按请求不合法处理、不切换（兼容性记录 `unknown_model_bad_request`）；不提供有状态 continuation（`responses_continuation_unsupported`，见“有状态 continuation”） |
+| `litellm`（v1.72.2） | 虚拟 Key 无效 / 超预算 401 / 403 → 凭据被拒；429 → 限流；5xx → 可切换；未知模型或参数错误 400 / 404 → 请求不合法 | 关闭请求体/提示词日志（`set_verbose: false`、`turn_off_message_logging: true`）；每个租户分配独立只读虚拟推理 Key，不向 OpenGent 提供 master key；锁定镜像 `ghcr.io/berriai/litellm:main-v1.72.2-stable@sha256:992dbd54da68cf911a3eb57dc7d6567dc2a0972f41712aeb08b27bdd89b63f26` | 进程内构建期摘要校验与假上游全协议/管理读取测试通过（D-127，2026-12-07）；仅支持 `inference` 级别只读 `quota.read`（`/key/info`）与 `pricing.read`（`/model/info`），不提供有状态 continuation（`responses_continuation_unsupported`） |
 | `new-api`（v1.0.0-rc.44） | 令牌无效 / 禁用 / 过期 / 用尽 401、无权访问模型或额度不足 403 → 凭据被拒；没有可用渠道（含未知模型）503 → 可切换；渠道上游状态码透传（429 → 限流，不转发 `Retry-After`）。令牌原样发送，不要保存带渠道后缀的令牌 | `DEBUG=false`、`ERROR_LOG_ENABLED=false`、`--log-dir=`、`RetryTimes=0` | 已放行；假渠道冒烟与真实上游推理（2026-10-25）通过。已知：上游错误消息与非 JSON 错误体写到它自己的标准输出，无配置可关；OpenAI 渠道的上游在 `finish_reason` 之后用 `choices` 不为空的分块报告用量时，New API 把 Chat 流转成 Messages 流不写 `message_stop`——`conversion=backend` 下 Messages 客户端的流式回复记为流中断（`upstream_stream`，用量 `partial`），这类渠道上 Messages 客户端用 `conversion=opengent`（兼容性记录 `messages_stream_missing_stop`）；不提供有状态 continuation（渠道选择不保证粘滞，`responses_continuation_unsupported`） |
 | `sub2api`（0.2.16） | `INVALID_API_KEY` / `API_KEY_DISABLED` 401 与过期、余额不足、无订阅 403 → 凭据被拒；Key 额度用完与订阅窗口 / RPM 超限 429 → 限流；没有可用账户 503 与上游切换耗尽 502 → 可切换；group 不允许的模型 404 → 请求不合法。等待账户槽位时先回 200 与 ping，之后的失败只能以流内错误结束，不再切换 | Prompt Audit 关闭、`gateway.log_upstream_error_body: false`、`ops.enabled: false`、`log.output.to_file: false`、`gateway.max_account_switches: 1`；槽位等待短于 OpenGent 请求期限；`conversion=backend` 且有 Messages 客户端时，openai 平台分组打开 `allow_messages_dispatch`（默认关闭，关闭时 403 `permission_error` 按凭据被拒处理，只冷却该成员上的 Messages 30 分钟，Chat / Responses 不受影响，见“路由、失败切换与粘连”；兼容性记录 `messages_dispatch_disabled`） | 运维方选择启用后放行（Compose profile `sub2api` / Helm `sub2api.enabled`，见下文）；fixture、真实镜像冒烟（假上游，2026-10-22）与真实上游推理（2026-10-25）通过。已知：上游错误文本写到它自己的标准输出并落入其 `ops_system_logs` 表；不提供有状态 continuation（账户粘滞只有 1 小时且账户不可用时改发，`responses_continuation_unsupported`） |
 
