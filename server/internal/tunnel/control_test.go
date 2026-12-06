@@ -220,3 +220,86 @@ func TestControlServiceRejectsNodeCertificates(t *testing.T) {
 		t.Fatal("a client without a certificate must be rejected")
 	}
 }
+
+type dropAfterSendNodes struct {
+	delivered chan struct{}
+	drop      func()
+}
+
+func (d *dropAfterSendNodes) Send(_ context.Context, _ string, _ *tunnelv1.ControlMessage) error {
+	close(d.delivered)
+	d.drop()
+	return nil
+}
+
+func (*dropAfterSendNodes) OpenStream(context.Context, string, string, uint32) (net.Conn, error) {
+	return nil, errors.New("unused")
+}
+
+// TestControlClientSendExplicitRejectionVsTransportDrop 验证 ControlClient.Send 严格区分：
+//  1. Gateway 经 mTLS trailer 明确拒绝（节点离线）：同时满足 ErrNodeOffline 与 ErrExplicitRejection；
+//  2. Gateway 已将消息投递给节点、在返回 RPC 回执前连接断开（普通 gRPC Unavailable）：仍满足 ErrNodeOffline，但绝不携带 ErrExplicitRejection（D-126）。
+func TestControlClientSendExplicitRejectionVsTransportDrop(t *testing.T) {
+	p := startPlatform(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// 1) 明确离线拒绝（Gateway 通过 mTLS trailer 确认未投递）。
+	addrOffline := p.serveControl()
+	cert, err := p.ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offlineClient, err := NewControlClient(addrOffline, "localhost", cert, p.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = offlineClient.Close() }()
+	errOffline := offlineClient.Send(ctx, "nod_missing", &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_1.1", InstanceId: "ins_1"}},
+	})
+	if !errors.Is(errOffline, ErrNodeOffline) || !errors.Is(errOffline, ErrExplicitRejection) {
+		t.Fatalf("explicit gateway offline rejection must wrap both ErrNodeOffline and ErrExplicitRejection, got %v", errOffline)
+	}
+
+	// 2) 投递完成后 Gateway 在发送回执前直接强制断开连接 -> 绝不可标记为 ErrExplicitRejection。
+	srvCert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := grpc.NewServer(ServerOptions(ServerTLSConfig(srvCert, p.ca))...)
+	delivered := make(chan struct{})
+	(&ControlServer{
+		Nodes: &dropAfterSendNodes{
+			delivered: delivered,
+			drop:      gs.Stop,
+		},
+		Logger: quiet,
+	}).Register(gs)
+	go func() { _ = gs.Serve(lis) }()
+	t.Cleanup(gs.Stop)
+
+	dropClient, err := NewControlClient(lis.Addr().String(), "localhost", cert, p.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dropClient.Close() }()
+	errDrop := dropClient.Send(ctx, "nod_delivered", &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_1.1", InstanceId: "ins_1"}},
+	})
+	select {
+	case <-delivered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected server to deliver Stop before dropping connection")
+	}
+	if errDrop == nil {
+		t.Fatal("expected transport error when gateway drops connection before reply")
+	}
+	if errors.Is(errDrop, ErrExplicitRejection) {
+		t.Fatalf("transport drop after delivery MUST NOT be classified as ErrExplicitRejection: %v", errDrop)
+	}
+}

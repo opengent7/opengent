@@ -98,19 +98,22 @@ type Driver struct {
 	// 沙箱，控制器在此之前做计划内重启。0 表示没有上限。自托管目标（E2B Embed、CubeSandbox）默认没有上限，不受它影响
 	// （用户待确认第 136 项）；目标的 session_cap 选项覆盖两者（MaxRunFor）。
 	SessionCap time.Duration
+
+	stopGate sandbox.AttemptGate
 }
 
 // OptionSessionCap 是目标的单次运行上限选项（domain.SandboxOptionSessionCap，已按 domain.ParseSandboxSessionCap 校验）。
 const OptionSessionCap = domain.SandboxOptionSessionCap
 
 var (
-	_ sandbox.Driver           = (*Driver)(nil)
-	_ sandbox.RunLimiter       = (*Driver)(nil)
-	_ sandbox.Renewer          = (*Driver)(nil)
-	_ sandbox.TemplatePreparer = (*Driver)(nil)
-	_ sandbox.EgressApplier    = (*Driver)(nil)
-	_ sandbox.SessionLimiter   = (*Driver)(nil)
-	_ sandbox.TemplateRemover  = (*Driver)(nil)
+	_ sandbox.Driver             = (*Driver)(nil)
+	_ sandbox.RunLimiter         = (*Driver)(nil)
+	_ sandbox.Renewer            = (*Driver)(nil)
+	_ sandbox.TemplatePreparer   = (*Driver)(nil)
+	_ sandbox.EgressApplier      = (*Driver)(nil)
+	_ sandbox.SessionLimiter     = (*Driver)(nil)
+	_ sandbox.TemplateRemover    = (*Driver)(nil)
+	_ sandbox.StopStateInspector = (*Driver)(nil)
 )
 
 // PlatformEgressEnabled 实现 sandbox.EgressApplier：按部署开关。
@@ -478,20 +481,29 @@ func (d *Driver) createRequest(tpl string, r provider.EnsureRequest, allow []str
 	}
 }
 
-// confirmAbsentPolls 是 Stop 首次未在 running,paused 列表看到沙箱时的复查次数，
-// 防止 Perplexity SPACE 等暂停过渡期瞬态空列表被误判为已停止（D-126）。
-const confirmAbsentPolls = 3
-
-// Stop 实现 sandbox.Driver：暂停沙箱（进程、内存与文件系统保留）。已暂停或连续复查确认不存在时视为已停止。
-// 仅在尚未发送 /pause 或平台以确定性 4xx 拒绝受理时标记 ErrStopNotDispatched；
-// 已发 /pause 后在 waitState 遇到的轮询/网络错误保持不确定错误语义（D-126）。
+// Stop 实现 sandbox.Driver：暂停沙箱（进程、内存与文件系统保留）。
+//  1. 非空 AttemptID 经 stopGate 在执行边界抑制重复下发，防止同一 AttemptID 的迟到重复调用暂停随后已恢复的沙箱；
+//  2. 首次列表为空时按 missingPolls 持续复查：若沙箱重新出现则暂停并等待 paused；连续复查仍不存在时，
+//     仅当 r.AllowAbsent 为真（停止/休眠/撤回）才按已停止返回 nil，重启与默认调用返回 ErrSandboxMissing，绝不产出虚假停止成功；
+//  3. 仅在尚未发送 /pause 或平台以确定性 4xx 拒绝受理时标记 ErrStopNotDispatched；
+//     已发 /pause 后在 waitState 遇到的轮询/网络错误保持不确定错误语义（D-126）。
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	key := ""
+	if r.AttemptID != "" {
+		key = t.ID + "\x00" + r.Instance.ID + "\x00" + r.AttemptID
+	}
+	return d.stopGate.Do(ctx, key, func() error {
+		return d.stopOnce(ctx, t, r)
+	})
+}
+
+func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {
 		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
 	}
 	if s == nil {
-		for range confirmAbsentPolls {
+		for range missingPolls {
 			select {
 			case <-ctx.Done():
 				return fmt.Errorf("e2b: confirm sandbox %s absent before stop: %w", r.Instance.ID, ctx.Err())
@@ -506,7 +518,10 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 			}
 		}
 		if s == nil {
-			return nil
+			if r.AllowAbsent {
+				return nil
+			}
+			return fmt.Errorf("%w (%s)", ErrSandboxMissing, r.Instance.ID)
 		}
 	}
 	if s.State == "paused" {

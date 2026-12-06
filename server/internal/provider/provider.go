@@ -245,6 +245,9 @@ type StopRequest struct {
 	Instance  Instance
 	// Grace 是优雅停止的等待时间（按秒下发）。
 	Grace time.Duration
+	// AllowAbsent 允许在连续复查确认外部平台确实没有该实例的沙箱后按已停止处理（仅用于停止/休眠/撤回；
+	// 重启与默认零值路径为 false，防止暂态空列表产生虚假的 Stop 成功回报，D-126）。
+	AllowAbsent bool
 }
 
 // DeleteRequest 删除实例的计算资源与持久数据。

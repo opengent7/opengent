@@ -2135,6 +2135,189 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if crashPhaseAfter != phaseEnsure {
 		t.Fatalf("crash-before-dispatch recovery must converge to %s, got %q", phaseEnsure, crashPhaseAfter)
 	}
+
+	// 2r) v28 P1-2 回归（未决 Stop 在最后一次重试遇到不确定异步错误且 Provider 状态未知时，绝不可因重试耗尽转入 failed 并重开排空门闸）：
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opCrashID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	stopErr = nil
+	lastStopAttemptID = ""
+	mu.Unlock()
+	inspectKnown.Store(false)
+	inspectStopped.Store(false)
+	restartedExhaustAmb, appliedExhaustAmb, errExhaustAmb := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 165, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errExhaustAmb != nil || !restartedExhaustAmb || !appliedExhaustAmb {
+		t.Fatalf("exhaust-ambiguous auto-restart submit failed: restarted=%v applied=%v err=%v", restartedExhaustAmb, appliedExhaustAmb, errExhaustAmb)
+	}
+	var opExhaustAmbID, exhaustAmbHolder string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opExhaustAmbID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opExhaustAmbID).Scan(&exhaustAmbHolder)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opExhaustAmbID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("dispatch Stop for exhaust-ambiguous test: %v", err)
+	}
+	mu.Lock()
+	exhaustAmbAttemptID := lastStopAttemptID
+	mu.Unlock()
+	// 设为最后一次重试（phase_attempts = MaxAttempts），回报不确定异步错误，Provider 状态未知。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operations SET phase_attempts = $3 WHERE tenant_id = $1 AND id = $2`, tntID, opExhaustAmbID, ctrl.o.MaxAttempts)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.RecordProviderResult(ctx, exhaustAmbAttemptID, errors.New("e2b: poll error after pause")); err != nil {
+		t.Fatalf("RecordProviderResult ambiguous error on final attempt: %v", err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opExhaustAmbID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("ambiguous error on final attempt must keep retrying (snooze) instead of failing, got err=%v", err)
+	}
+	var exhaustHolderRestartOp string
+	var exhaustHolderUnacked int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT restart_op_id, unacked_stop_attempt FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, exhaustAmbHolder).Scan(&exhaustHolderRestartOp, &exhaustHolderUnacked)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	drainingAfterExhaustAmb := t3Draining
+	mu.Unlock()
+	if loadInst().State != string(domain.StateRestarting) || !drainingAfterExhaustAmb || exhaustHolderRestartOp != opExhaustAmbID || exhaustHolderUnacked <= 0 {
+		t.Fatalf("unresolved Stop at MaxAttempts MUST stay restarting with bound holder and closed gate: state=%s draining=%v op=%q unacked=%d",
+			loadInst().State, drainingAfterExhaustAmb, exhaustHolderRestartOp, exhaustHolderUnacked)
+	}
+
+	// 2s) v28 P1-3 回归（第 1 次 Stop 不确定失败后，第 2 次重试被明确拒绝 ErrStopNotDispatched，绝不可抹去第 1 次的不确定性）：
+	// 当前 opExhaustAmbID 已处于 phaseStop 且 unacked_stop_attempt = 1；让第 2 次派发返回 ErrStopNotDispatched，
+	// 再在排空接口返回 HTTP 502 时推进：必须保持 restarting 且 gate 关闭（绝不可回写 running 或打开门闸）。
+	mu.Lock()
+	activeRuns = 0
+	stopErr = fmt.Errorf("%w: gateway explicitly offline on retry 2", provider.ErrStopNotDispatched)
+	mu.Unlock()
+	if err := ctrl.Advance(ctx, tntID, opExhaustAmbID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("rejected retry 2 after unresolved attempt 1 must snooze, got err=%v", err)
+	}
+	var unackedAfterRejectedRetry int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT unacked_stop_attempt FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, exhaustAmbHolder).Scan(&unackedAfterRejectedRetry)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if unackedAfterRejectedRetry != 1 {
+		t.Fatalf("rejected retry 2 MUST NOT erase earlier unresolved attempt 1: unacked_stop_attempt=%d, want 1", unackedAfterRejectedRetry)
+	}
+	mu.Lock()
+	stopErr = nil
+	drainFail502 = true
+	activeRuns = 1
+	mu.Unlock()
+	if err := ctrl.Advance(ctx, tntID, opExhaustAmbID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("HTTP 502 after rejected retry 2 (with unresolved attempt 1) must stay pending, got err=%v", err)
+	}
+	mu.Lock()
+	drainingAfterRejectedRetry := t3Draining
+	drainFail502 = false
+	mu.Unlock()
+	if loadInst().State != string(domain.StateRestarting) || !drainingAfterRejectedRetry {
+		t.Fatalf("HTTP 502 with earlier unresolved attempt 1 MUST NOT reopen gate or mark running: state=%s draining=%v",
+			loadInst().State, drainingAfterRejectedRetry)
+	}
+
+	// 2t) v28 P1-4a 回归（超时恢复的活体空闲探测期间并发到达成功回报 ok：TouchOperationPhaseStartedAt 返回 0 行，绝不补发第二次 Stop）：
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, exhaustAmbHolder); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opExhaustAmbID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	stopErr = nil
+	lastStopAttemptID = ""
+	mu.Unlock()
+	restartedRaceAck, appliedRaceAck, errRaceAck := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 166, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errRaceAck != nil || !restartedRaceAck || !appliedRaceAck {
+		t.Fatalf("race-ack auto-restart submit failed: restarted=%v applied=%v err=%v", restartedRaceAck, appliedRaceAck, errRaceAck)
+	}
+	var opRaceAckID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opRaceAckID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opRaceAckID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("dispatch Stop for race-ack test: %v", err)
+	}
+	mu.Lock()
+	raceAckAttemptID := lastStopAttemptID
+	mu.Unlock()
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operations SET phase_started_at = now() - interval '10 minutes' WHERE tenant_id = $1 AND id = $2`, tntID, opRaceAckID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopsBeforeRaceAck := stopCalls.Load()
+	var injectedAckOnce sync.Once
+	mu.Lock()
+	onBeforeDrain = func(string) {
+		injectedAckOnce.Do(func() {
+			// 在 timeout 空闲探测期间并发写入迟到的 Stop 成功回报。
+			_ = ctrl.RecordProviderResult(ctx, raceAckAttemptID, nil)
+		})
+	}
+	mu.Unlock()
+	t.Cleanup(func() {
+		mu.Lock()
+		onBeforeDrain = nil
+		mu.Unlock()
+	})
+	// Advance 先执行 awaitNode（TouchOperationPhaseStartedAt 返回 0 行 -> proceed，绝不补发 Stop），
+	// 随后紧接的下一次 step 读到 node_result='ok' 进入 stopped() -> phaseEnsure。
+	if _, err := ctrl.step(ctx, tntID, opRaceAckID); err != nil {
+		t.Fatalf("step timeout probe with concurrent ok ack: %v", err)
+	}
+	mu.Lock()
+	onBeforeDrain = nil
+	mu.Unlock()
+	if stopCalls.Load() != stopsBeforeRaceAck {
+		t.Fatalf("concurrent ok ack during timeout probe MUST NOT dispatch a second Stop: stops=%d->%d", stopsBeforeRaceAck, stopCalls.Load())
+	}
+	if _, err := ctrl.step(ctx, tntID, opRaceAckID); err != nil {
+		t.Fatalf("step stopped() after concurrent ok ack: %v", err)
+	}
+	var raceAckPhase string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT phase FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opRaceAckID).Scan(&raceAckPhase)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if raceAckPhase != phaseEnsure {
+		t.Fatalf("after concurrent ok ack must transition to %s, got %q", phaseEnsure, raceAckPhase)
+	}
 }
 
 type legacyOpProbeWorker struct {

@@ -118,7 +118,8 @@ type Driver struct {
 	// Now 为空时使用系统时钟（测试替换）。
 	Now func() time.Time
 
-	syncs singleflight.Group
+	syncs    singleflight.Group
+	stopGate sandbox.AttemptGate
 }
 
 var (
@@ -456,8 +457,18 @@ func (d *Driver) ShapeMismatch(t sandbox.Target, res provider.Resources) (string
 }
 
 // Stop 实现 sandbox.Driver：停止当前会话（持久沙箱自动快照文件系统）并等待沙箱进入 stopped。没有沙箱或已停止时视为
-// 已停止。只用不恢复的读取。
+// 已停止。只用不恢复的读取。非空 AttemptID 经 stopGate 在执行边界抑制重复下发（D-126）。
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	key := ""
+	if r.AttemptID != "" {
+		key = t.ID + "\x00" + r.Instance.ID + "\x00" + r.AttemptID
+	}
+	return d.stopGate.Do(ctx, key, func() error {
+		return d.stopOnce(ctx, t, r)
+	})
+}
+
+func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	name := SandboxName(r.Instance.ID)
 	for {
 		s, err := d.get(ctx, t, name)

@@ -343,6 +343,8 @@ type Router struct {
 	Egress func(ctx context.Context, inst provider.Instance, t Target, spec provider.EgressSpec, platformAddrs []string) (*provider.NativeEgress, error)
 	// EgressApplied 记录随 Ensure 成功下发的策略（M7-6；同步任务据此判断是否需要更新）。
 	EgressApplied func(ctx context.Context, inst provider.Instance, t Target, policy provider.NativeEgress) error
+
+	stopGate AttemptGate
 }
 
 // Capabilities 是沙箱目标家族的共同能力：没有节点、经实例主动隧道访问与出站、隔离由平台提供。控制器只用其中的 Access 与
@@ -643,7 +645,13 @@ func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID
 	go func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
-		err := RedactError(call(cctx, d, t), append(secrets, t.APIKey)...)
+		key := ""
+		if action == "stop" && attemptID != "" {
+			key = t.ID + "\x00" + inst.ID + "\x00" + attemptID
+		}
+		err := r.stopGate.Do(cctx, key, func() error {
+			return RedactError(call(cctx, d, t), append(secrets, t.APIKey)...)
+		})
 		if err != nil {
 			r.Logger.WarnContext(cctx, "sandbox platform call failed", "action", action, "instance_id", inst.ID, "target_id", t.ID, "driver", t.Driver, "error", err)
 		}

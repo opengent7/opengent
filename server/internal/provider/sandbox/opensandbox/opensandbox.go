@@ -54,6 +54,8 @@ type Driver struct {
 	Entrypoint []string
 	// ExecdPort 是沙箱内 execd 的端口，默认 44772（恢复后经服务端代理写入引导令牌）。
 	ExecdPort int
+
+	stopGate sandbox.AttemptGate
 }
 
 var (
@@ -399,8 +401,18 @@ func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[s
 	return req
 }
 
-// Stop 实现 sandbox.Driver：暂停沙箱（进程与数据保留）。没有沙箱时视为已停止。
+// Stop 实现 sandbox.Driver：暂停沙箱（进程与数据保留）。没有沙箱时视为已停止。非空 AttemptID 经 stopGate 抑制重复下发（D-126）。
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	key := ""
+	if r.AttemptID != "" {
+		key = t.ID + "\x00" + r.Instance.ID + "\x00" + r.AttemptID
+	}
+	return d.stopGate.Do(ctx, key, func() error {
+		return d.stopOnce(ctx, t, r)
+	})
+}
+
+func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil || s == nil {
 		return err

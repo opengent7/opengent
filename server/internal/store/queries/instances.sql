@@ -411,14 +411,16 @@ SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2,
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
--- name: TouchOperationPhaseStartedAt :exec
--- 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，供自动能力重启按原 AttemptID 幂等补发 Stop 后继续等待（D-126）。
+-- name: TouchOperationPhaseStartedAt :execrows
+-- 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，返回受影响行数：
+-- 若探测期间并发到达 node_result 或阶段/序号已推进，返回 0 行，调用方绝不补发重复 Stop（D-126）。
 UPDATE operations
 SET phase_started_at = now(), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND id = sqlc.arg('id')
   AND status = 'running'
   AND phase = sqlc.arg('phase')
+  AND attempts = sqlc.arg('attempts')
   AND node_result = '';
 
 -- name: WithdrawOperation :one

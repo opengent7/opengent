@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -597,5 +598,75 @@ func TestRouterIsStopped(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), secretKey) || !strings.Contains(err.Error(), "[redacted]") {
 		t.Fatalf("expected api key redacted in IsStopped error: %v", err)
+	}
+}
+
+type countingStopDriver struct {
+	plainDriver
+	mu    sync.Mutex
+	calls int
+}
+
+func (d *countingStopDriver) Stop(context.Context, Target, provider.StopRequest) error {
+	d.mu.Lock()
+	d.calls++
+	d.mu.Unlock()
+	return nil
+}
+
+func (d *countingStopDriver) count() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.calls
+}
+
+func TestRouterStopDeduplicatesAttemptID(t *testing.T) {
+	drv := &countingStopDriver{}
+	results := make(chan error, 4)
+	r := &Router{
+		Drivers: map[string]Driver{"cnt": drv},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", Driver: "cnt"}, nil
+		},
+		Report: func(_ context.Context, _ string, err error) error {
+			results <- err
+			return nil
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	req := provider.StopRequest{
+		AttemptID: "op_1.1",
+		Instance:  provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"},
+	}
+	for range 2 {
+		if err := r.Stop(context.Background(), req); err != nil {
+			t.Fatalf("Router.Stop: %v", err)
+		}
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("Stop reported error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for Stop report")
+		}
+	}
+	if got := drv.count(); got != 1 {
+		t.Fatalf("driver Stop called %d times for identical AttemptID, want 1", got)
+	}
+	req.AttemptID = "op_1.2"
+	if err := r.Stop(context.Background(), req); err != nil {
+		t.Fatalf("Router.Stop new attempt: %v", err)
+	}
+	select {
+	case err := <-results:
+		if err != nil {
+			t.Fatalf("Stop new attempt reported error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Stop new attempt report")
+	}
+	if got := drv.count(); got != 2 {
+		t.Fatalf("driver Stop called %d times after distinct AttemptID, want 2", got)
 	}
 }

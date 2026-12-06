@@ -995,4 +995,41 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	// 列表恢复后再次 Ensure 正常恢复原沙箱，全程保持唯一沙箱。
 	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
 	assert.Len(t, f.sandboxes, 1)
+
+	// v28 P1-4 回归：同一 AttemptID 的重复 Stop 在执行边界必须被 stopGate 抑制，
+	// 即使中间 Ensure 已恢复运行，迟到的同 AttemptID Stop 绝不再次暂停沙箱。
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_dedup.1", Instance: inst}))
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "paused", s.state)
+	}
+	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state)
+	}
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_dedup.1", Instance: inst}))
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state, "delayed duplicate Stop with same AttemptID must NOT pause resumed sandbox")
+	}
+
+	// v28 P1-5 回归：运行中沙箱连续隐藏 4 次时，Stop（AllowAbsent=false）必须持续复查直至可见并真正暂停它；
+	// 若连续隐藏超过 missingPolls 次，则必须返回 ErrSandboxMissing 而绝不返回虚假的 nil 成功。
+	f.mu.Lock()
+	f.hiddenLists = 4
+	f.mu.Unlock()
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_hidden4.1", Instance: inst}))
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "paused", s.state, "Stop must wait out 4 empty listings and actually pause the running sandbox")
+	}
+	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
+	f.mu.Lock()
+	f.hiddenLists = missingPolls + 5
+	f.mu.Unlock()
+	err = d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_hidden_many.1", Instance: inst})
+	require.ErrorIs(t, err, ErrSandboxMissing, "persistent empty listing with AllowAbsent=false must NOT return false nil success")
+	f.mu.Lock()
+	f.hiddenLists = 0
+	f.mu.Unlock()
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state)
+	}
 }

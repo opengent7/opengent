@@ -4694,13 +4694,14 @@ func (q *Queries) TouchInstanceActivity(ctx context.Context, arg TouchInstanceAc
 	return err
 }
 
-const touchOperationPhaseStartedAt = `-- name: TouchOperationPhaseStartedAt :exec
+const touchOperationPhaseStartedAt = `-- name: TouchOperationPhaseStartedAt :execrows
 UPDATE operations
 SET phase_started_at = now(), updated_at = now()
 WHERE tenant_id = $1
   AND id = $2
   AND status = 'running'
   AND phase = $3
+  AND attempts = $4
   AND node_result = ''
 `
 
@@ -4708,12 +4709,22 @@ type TouchOperationPhaseStartedAtParams struct {
 	TenantID string
 	ID       string
 	Phase    string
+	Attempts int32
 }
 
-// 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，供自动能力重启按原 AttemptID 幂等补发 Stop 后继续等待（D-126）。
-func (q *Queries) TouchOperationPhaseStartedAt(ctx context.Context, arg TouchOperationPhaseStartedAtParams) error {
-	_, err := q.db.Exec(ctx, touchOperationPhaseStartedAt, arg.TenantID, arg.ID, arg.Phase)
-	return err
+// 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，返回受影响行数：
+// 若探测期间并发到达 node_result 或阶段/序号已推进，返回 0 行，调用方绝不补发重复 Stop（D-126）。
+func (q *Queries) TouchOperationPhaseStartedAt(ctx context.Context, arg TouchOperationPhaseStartedAtParams) (int64, error) {
+	result, err := q.db.Exec(ctx, touchOperationPhaseStartedAt,
+		arg.TenantID,
+		arg.ID,
+		arg.Phase,
+		arg.Attempts,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const transferInstance = `-- name: TransferInstance :one

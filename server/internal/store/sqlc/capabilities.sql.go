@@ -120,7 +120,7 @@ UPDATE capability_drain_holders
 SET unacked_stop_attempt = 0
 WHERE tenant_id = $1
   AND restart_op_id = $2
-  AND ($3::integer = 0 OR unacked_stop_attempt = $3::integer)
+  AND unacked_stop_attempt = $3::integer
 `
 
 type ClearCapabilityDrainHolderUnackedStopAttemptParams struct {
@@ -129,7 +129,8 @@ type ClearCapabilityDrainHolderUnackedStopAttemptParams struct {
 	Attempt     int32
 }
 
-// 当 Stop 同步派发失败或异步明确回报 error 后清除未确认的 Stop 序号，表明无在途 Stop 可继续安全延期或重试（D-126）。
+// 仅当未决记录恰好对应本次明确证明未受理的尝试序号（unacked_stop_attempt = attempt）时清零，
+// 绝不因后续尝试被拒而抹去更早未决尝试的不确定性（D-126）。
 func (q *Queries) ClearCapabilityDrainHolderUnackedStopAttempt(ctx context.Context, arg ClearCapabilityDrainHolderUnackedStopAttemptParams) error {
 	_, err := q.db.Exec(ctx, clearCapabilityDrainHolderUnackedStopAttempt, arg.TenantID, arg.RestartOpID, arg.Attempt)
 	return err
@@ -500,10 +501,10 @@ const deferCapabilityRestartDrainHoldersByRestartOp = `-- name: DeferCapabilityR
 UPDATE capability_drain_holders
 SET restart_op_id = '',
     release_token = '',
-    unacked_stop_attempt = 0,
     release_requested_at = COALESCE(release_requested_at, now())
 WHERE tenant_id = $1
   AND restart_op_id = $2
+  AND unacked_stop_attempt = 0
 RETURNING holder, run_op_id
 `
 
@@ -517,8 +518,8 @@ type DeferCapabilityRestartDrainHoldersByRestartOpRow struct {
 	RunOpID string
 }
 
-// 当自动能力重启在确认停止前失败时，解除 holder 与该重启操作的绑定并标记待释放，
-// 保留记录供补偿任务按原 run_op_id 解除 Runtime 排空门闸，直至确认释放、停止或启动轮次变化（D-126）。
+// 当自动能力重启在确认停止前失败且不存在未决 Stop（unacked_stop_attempt = 0）时，解除 holder 绑定并标记待释放；
+// 若仍存在结果未决的 Stop（unacked_stop_attempt > 0），保持原记录绑定绝不提前重开排空门闸（D-126）。
 func (q *Queries) DeferCapabilityRestartDrainHoldersByRestartOp(ctx context.Context, arg DeferCapabilityRestartDrainHoldersByRestartOpParams) ([]DeferCapabilityRestartDrainHoldersByRestartOpRow, error) {
 	rows, err := q.db.Query(ctx, deferCapabilityRestartDrainHoldersByRestartOp, arg.TenantID, arg.RestartOpID)
 	if err != nil {
@@ -2129,6 +2130,7 @@ SET unacked_stop_attempt = $1
 WHERE tenant_id = $2
   AND restart_op_id = $3
   AND release_requested_at IS NULL
+  AND unacked_stop_attempt = 0
 `
 
 type SetCapabilityDrainHolderUnackedStopAttemptParams struct {
@@ -2137,7 +2139,8 @@ type SetCapabilityDrainHolderUnackedStopAttemptParams struct {
 	RestartOpID        string
 }
 
-// 记录自动能力重启已派发且尚未收到终态回报的异步 Stop 尝试序号，防止超时后提前重开排空门闸导致迟到 Stop 暂停运行中实例（D-126）。
+// 仅当尚无更早的未决 Stop 尝试（unacked_stop_attempt = 0）时记录本次派发序号；
+// 若更早一次尝试仍处于结果不确定状态，绝不覆写为新序号，防止后续重试被拒绝时抹去更早未决尝试的不确定性（D-126）。
 func (q *Queries) SetCapabilityDrainHolderUnackedStopAttempt(ctx context.Context, arg SetCapabilityDrainHolderUnackedStopAttemptParams) error {
 	_, err := q.db.Exec(ctx, setCapabilityDrainHolderUnackedStopAttempt, arg.UnackedStopAttempt, arg.TenantID, arg.RestartOpID)
 	return err

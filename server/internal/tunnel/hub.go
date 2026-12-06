@@ -185,10 +185,10 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	s, ok := h.sessions[nodeID]
 	h.mu.Unlock()
 	if !ok {
-		return ErrNodeOffline
+		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	}
 	if s.instance && !instanceControl(msg) {
-		return fmt.Errorf("%w: %T", ErrNotPermitted, msg.GetPayload())
+		return fmt.Errorf("%w: %w: %T", ErrExplicitRejection, ErrNotPermitted, msg.GetPayload())
 	}
 	if s.instance && msg.GetEgressPolicy() != nil && h.cfg.Egress != nil {
 		// 规则在 Gateway 上执行，实例不需要也不应看到规则（D-061）。
@@ -197,14 +197,14 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	// select 在多个分支同时就绪时随机选择：会话已结束而发送队列仍有空位时，不先检查 done 就可能把消息写进无人读取的队列并返回 nil。
 	select {
 	case <-s.done:
-		return ErrNodeOffline
+		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	default:
 	}
 	select {
 	case s.send <- msg:
 		return nil
 	case <-s.done:
-		return ErrNodeOffline
+		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	case <-ctx.Done():
 		return ctx.Err()
 	}

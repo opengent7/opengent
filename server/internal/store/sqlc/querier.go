@@ -58,7 +58,8 @@ type Querier interface {
 	ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error)
 	// 对象重新被引用：清除回收标记。
 	ClearAgentArtifactObjectMark(ctx context.Context, sha256 string) error
-	// 当 Stop 同步派发失败或异步明确回报 error 后清除未确认的 Stop 序号，表明无在途 Stop 可继续安全延期或重试（D-126）。
+	// 仅当未决记录恰好对应本次明确证明未受理的尝试序号（unacked_stop_attempt = attempt）时清零，
+	// 绝不因后续尝试被拒而抹去更早未决尝试的不确定性（D-126）。
 	ClearCapabilityDrainHolderUnackedStopAttempt(ctx context.Context, arg ClearCapabilityDrainHolderUnackedStopAttemptParams) error
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
@@ -245,8 +246,8 @@ type Querier interface {
 	DecideRelayCertRenewal(ctx context.Context, arg DecideRelayCertRenewalParams) (RelayCertRenewal, error)
 	// 自动能力重启在停机前检测到活跃回合、租约失效或排空未收敛而延期时，解除 restart_op_id 绑定并标记持有者待释放（D-126）。
 	DeferCapabilityRestartDrainHolder(ctx context.Context, arg DeferCapabilityRestartDrainHolderParams) error
-	// 当自动能力重启在确认停止前失败时，解除 holder 与该重启操作的绑定并标记待释放，
-	// 保留记录供补偿任务按原 run_op_id 解除 Runtime 排空门闸，直至确认释放、停止或启动轮次变化（D-126）。
+	// 当自动能力重启在确认停止前失败且不存在未决 Stop（unacked_stop_attempt = 0）时，解除 holder 绑定并标记待释放；
+	// 若仍存在结果未决的 Stop（unacked_stop_attempt > 0），保持原记录绑定绝不提前重开排空门闸（D-126）。
 	DeferCapabilityRestartDrainHoldersByRestartOp(ctx context.Context, arg DeferCapabilityRestartDrainHoldersByRestartOpParams) ([]DeferCapabilityRestartDrainHoldersByRestartOpRow, error)
 	DeleteAgentArtifactHold(ctx context.Context, sha256 string) error
 	DeleteAgentPlugin(ctx context.Context, arg DeleteAgentPluginParams) (int64, error)
@@ -1353,7 +1354,8 @@ type Querier interface {
 	// 服务账号的 scope 修改后同步到它的 Key。
 	SetApiTokenScopes(ctx context.Context, arg SetApiTokenScopesParams) error
 	SetArchiveExpiry(ctx context.Context, arg SetArchiveExpiryParams) error
-	// 记录自动能力重启已派发且尚未收到终态回报的异步 Stop 尝试序号，防止超时后提前重开排空门闸导致迟到 Stop 暂停运行中实例（D-126）。
+	// 仅当尚无更早的未决 Stop 尝试（unacked_stop_attempt = 0）时记录本次派发序号；
+	// 若更早一次尝试仍处于结果不确定状态，绝不覆写为新序号，防止后续重试被拒绝时抹去更早未决尝试的不确定性（D-126）。
 	SetCapabilityDrainHolderUnackedStopAttempt(ctx context.Context, arg SetCapabilityDrainHolderUnackedStopAttemptParams) error
 	SetDefaultInstanceClass(ctx context.Context, arg SetDefaultInstanceClassParams) (int64, error)
 	SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
@@ -1538,8 +1540,9 @@ type Querier interface {
 	TouchModelGatewayBackendCostsSynced(ctx context.Context, arg TouchModelGatewayBackendCostsSyncedParams) error
 	// 最近使用时间（异步、节流）：只在比已记录的值晚至少 interval 秒时写入。
 	TouchModelVirtualKey(ctx context.Context, arg TouchModelVirtualKeyParams) error
-	// 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，供自动能力重启按原 AttemptID 幂等补发 Stop 后继续等待（D-126）。
-	TouchOperationPhaseStartedAt(ctx context.Context, arg TouchOperationPhaseStartedAtParams) error
+	// 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，返回受影响行数：
+	// 若探测期间并发到达 node_result 或阶段/序号已推进，返回 0 行，调用方绝不补发重复 Stop（D-126）。
+	TouchOperationPhaseStartedAt(ctx context.Context, arg TouchOperationPhaseStartedAtParams) (int64, error)
 	TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRuntimeRolloutInstanceParams) error
 	// 自定义镜像在目标 Runtime 上还没有可用构建：记为 waiting_image（不设置待生效版本，不计入失败率）。
 	TrackWaitingRuntimeRolloutInstance(ctx context.Context, arg TrackWaitingRuntimeRolloutInstanceParams) error

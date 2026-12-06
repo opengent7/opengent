@@ -1597,7 +1597,10 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 	}
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		return p.Stop(ctx, provider.StopRequest{
-			AttemptID: attemptID, Instance: instanceRef(inst), Grace: time.Duration(seconds.Int32) * time.Second,
+			AttemptID:   attemptID,
+			Instance:    instanceRef(inst),
+			Grace:       time.Duration(seconds.Int32) * time.Second,
+			AllowAbsent: op.Type != OpRestart,
 		})
 	})
 }
@@ -1664,7 +1667,9 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		}
 		if op.Type == OpRestart && op.ActorType == "system" && (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) {
 			if nodeErrorCode(op.NodeError) == provider.CodeStopNotDispatched {
-				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, 0); cerr != nil {
+				// 仅按当前 op.Attempts 精确清除未决标记：若更早一次尝试已处于未决态（unacked_stop_attempt < op.Attempts），
+				// 绝不因本次重试被拒绝而抹去更早尝试的不确定性（D-126）。
+				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, op.Attempts); cerr != nil {
 					return next{}, cerr
 				}
 			} else if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
@@ -1780,12 +1785,19 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							grace = time.Duration(op.StopGraceSeconds.Int32) * time.Second
 						}
 						attemptID := nodeOpID(op, op.Attempts)
+						var touched int64
 						if terr := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-							return q.TouchOperationPhaseStartedAt(ctx, sqlc.TouchOperationPhaseStartedAtParams{
-								TenantID: op.TenantID, ID: op.ID, Phase: op.Phase,
+							var err error
+							touched, err = q.TouchOperationPhaseStartedAt(ctx, sqlc.TouchOperationPhaseStartedAtParams{
+								TenantID: op.TenantID, ID: op.ID, Phase: op.Phase, Attempts: op.Attempts,
 							})
+							return err
 						}); terr != nil {
 							return next{}, fmt.Errorf("touch await phase for %s: %w", op.ID, terr)
+						}
+						if touched == 0 {
+							// 探测期间已并发抵达 node_result 或阶段/序号已推进：绝不补发重复 Stop，立即重新读取最新状态推进（D-126）。
+							return proceed, nil
 						}
 						sctx, scancel := context.WithTimeout(ctx, 10*time.Second)
 						rerr := c.providerFor(ctx, inst).Stop(sctx, provider.StopRequest{
@@ -1793,7 +1805,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 						})
 						scancel()
 						if rerr != nil {
-							c.o.Logger.WarnContext(ctx, "redispach unacknowledged stop attempt failed; keeping await phase",
+							c.o.Logger.WarnContext(ctx, "redispatch unacknowledged stop attempt failed; keeping await phase",
 								"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID, "error", rerr)
 						} else {
 							c.o.Logger.InfoContext(ctx, "redispatched unacknowledged stop attempt on verified idle runtime",
@@ -1819,9 +1831,17 @@ func nodeErrorCode(detail string) string {
 }
 
 // retryOrFail 在本阶段尝试次数未用完时退避后重新发送，否则使操作失败。
-// 清除（purge）与正在撤回已下发启动的停止阶段不会因暂时不可达而放弃：节点或集群恢复后继续确认释放，避免留下孤立的期望运行资源。
+// 清除（purge）、正在撤回已下发启动的停止阶段，以及仍存在未决 Stop（unacked_stop_attempt > 0）的自动能力重启不会因重试耗尽而放弃：
+// 保持重启态与排空门闸绑定直至节点/平台确认停止结果，绝不提前转 failed 并重开排空门闸（D-126）。
 func (c *Controller) retryOrFail(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, retryPhase, code, msg string) (next, error) {
 	mustConfirmStop := (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) && effectiveWithdrawReason(op, inst) != ""
+	if !mustConfirmStop && (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) {
+		unacked, err := c.hasUnackedAutoStop(ctx, op, inst)
+		if err != nil {
+			return next{}, err
+		}
+		mustConfirmStop = unacked
+	}
 	if int(op.PhaseAttempts) >= c.o.MaxAttempts && op.Type != OpPurge && !mustConfirmStop {
 		return c.fail(ctx, op, inst, code, msg)
 	}
@@ -1830,6 +1850,31 @@ func (c *Controller) retryOrFail(ctx context.Context, op sqlc.Operation, inst sq
 	}
 	backoff := min(time.Duration(1<<min(op.PhaseAttempts, 6))*time.Second, time.Minute)
 	return waitFor(backoff), nil
+}
+
+func (c *Controller) hasUnackedAutoStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, error) {
+	if op.Type != OpRestart || op.ActorType != "system" || inst.DesiredState != "running" || c.o.Store == nil {
+		return false, nil
+	}
+	var unacked bool
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: op.TenantID}, func(q *sqlc.Queries) error {
+		row, qerr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
+			TenantID:    op.TenantID,
+			RestartOpID: op.ID,
+		})
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return nil
+		}
+		if qerr != nil {
+			return qerr
+		}
+		unacked = row.UnackedStopAttempt > 0
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("check unacked auto stop for %s: %w", op.ID, err)
+	}
+	return unacked, nil
 }
 
 // ensured 在容器已启动后进入配置阶段。
@@ -3350,6 +3395,10 @@ func (c *Controller) reconcileCapabilityDrainRelease(ctx context.Context, args C
 		if (state != domain.StateRunning && state != domain.StateRestarting && state != domain.StateFailed) ||
 			(!strings.HasPrefix(runOpID, oginit.BootRunPrefix) && runtimeRunOpID(cur) != runOpID) {
 			return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
+		}
+		if h.UnackedStopAttempt > 0 {
+			// 仍存在结果未决的已派发 Stop：在实例离开原启动轮次或确认停机之前，绝不解除排空门闸或释放该持有者（D-126）。
+			return nil
 		}
 		// 在实例行锁下原子声明释放所有权并写入本次释放唯一 release_token：
 		// 一旦提交，迟到的 applyCapabilitySyncResult 无法认领该 holder，且本轮迟到的 204 也绝不会误删后续新一轮补偿写入的记录。

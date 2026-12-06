@@ -123,6 +123,7 @@ type Driver struct {
 	Clock clock.Clock
 
 	registries singleflight.Group
+	stopGate   sandbox.AttemptGate
 }
 
 var (
@@ -674,8 +675,18 @@ func cmpOr(a, b string) string {
 }
 
 // Stop 实现 sandbox.Driver：停止沙箱（文件系统保留，进程结束）。没有沙箱、已停止 / 归档、正在删除或处于错误状态（不在
-// 运行）时视为已停止；过渡状态时先等待。
+// 运行）时视为已停止；过渡状态时先等待。非空 AttemptID 经 stopGate 在执行边界抑制重复下发（D-126）。
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	key := ""
+	if r.AttemptID != "" {
+		key = t.ID + "\x00" + r.Instance.ID + "\x00" + r.AttemptID
+	}
+	return d.stopGate.Do(ctx, key, func() error {
+		return d.stopOnce(ctx, t, r)
+	})
+}
+
+func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	s, err := d.get(ctx, t, r.Instance.ID)
 	if err != nil || s == nil {
 		return err
