@@ -432,6 +432,11 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		fail(code, domain.LLMStatusFailed, domain.LLMErrorBadRequest, e, msg)
 		return
 	}
+	if err := wire.RejectAmbiguousRequestKeys(proto, body); err != nil {
+		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
+			"the request must not contain duplicate or non-canonical JSON fields")
+		return
+	}
 	meta, err := meter.ReadRequestMeta(body)
 	if err != nil || meta.Model == "" {
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,

@@ -253,12 +253,26 @@ func TestLiteLLMQuotaEdgeStates(t *testing.T) {
 					},
 				},
 				{
-					"model_name": "paid-cache-free-input",
+					"model_name": "free-output-only-null-input",
 					"model_info": map[string]any{
-						"input_cost_per_token":          0,
-						"output_cost_per_token":         0,
-						"cache_read_input_token_cost":   0.000001,
-						"cache_creation_input_tok_cost": 0.000005,
+						"input_cost_per_token":  nil,
+						"output_cost_per_token": 0,
+					},
+				},
+				{
+					"model_name": "paid-cache-read-free-input",
+					"model_info": map[string]any{
+						"input_cost_per_token":        0,
+						"output_cost_per_token":       0,
+						"cache_read_input_token_cost": 0.000001,
+					},
+				},
+				{
+					"model_name": "paid-cache-write-free-input",
+					"model_info": map[string]any{
+						"input_cost_per_token":            0,
+						"output_cost_per_token":           0,
+						"cache_creation_input_token_cost": 0.000005,
 					},
 				},
 				{

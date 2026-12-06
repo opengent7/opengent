@@ -556,3 +556,80 @@ func TestModelGatewayPolicyMetricsNoDoubleCountAndCooldownRespected(t *testing.T
 		t.Fatalf("cleared enforce cap_max_tokens metric=%v want 0", v)
 	}
 }
+
+func TestModelGatewayRejectsAmbiguousKeysAndResponsesToolSearchOutput(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"resp_ok","status":"completed","model":"gpt-5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":5,"output_tokens":2}}`)
+	}))
+	defer up.Close()
+	base, _ := url.Parse(up.URL)
+
+	hasTools := true
+	rt := ModelRoute{
+		RouteGroupID: "mrg_1", ModelSlug: "gpt-5-prod", RevisionID: "mrr_1", Strategy: route.StrategyOrder,
+		Members: []route.Member{{
+			ProviderID: "mgw_1", PluginKey: native.PluginKey, Protocol: wire.Responses,
+			BackendModel: "gpt-5", Weight: 1, Accounts: []string{"mga_a"},
+		}},
+		BaseURLs:              map[string]*url.URL{"mgw_1": base},
+		ContentRoutingEnabled: true,
+		Policies: []domain.ModelGatewayPolicy{{
+			ID: "mgpol_tools", Name: "deny-tools", Enabled: true, Priority: 10, Mode: domain.PolicyModeEnforce,
+			Conditions: domain.ModelGatewayPolicyConditions{HasTools: &hasTools},
+			Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+		}},
+	}
+	e := newCredEnv(t, up, false)
+	e.proxy.ModelGateway = &ModelGateway{
+		Routes:        &phase3Routes{route: rt, keys: map[string]string{"mga_a": mgKeyA}},
+		Continuations: &fakePolicyContinuations{route: rt},
+		Plugins:       map[string]modelgateway.Plugin{native.PluginKey: native.New(native.Options{Logger: e.proxy.Logger})},
+		Registry:      route.NewRegistry(route.Options{}),
+	}
+	e.proxy.Clock = clock.Real{}
+
+	// 1. Duplicate / folded JSON keys must fail closed with 400 INVALID_ARGUMENT before reaching policy or upstream.
+	for _, tc := range []struct {
+		name string
+		path string
+		body string
+	}{
+		{
+			name: "duplicate stream with case fold",
+			path: "/m/responses/v1/responses",
+			body: `{"model":"gpt-5-prod","stream":true,"STREAM":false,"input":"hi"}`,
+		},
+		{
+			name: "duplicate previous_response_id with case fold",
+			path: "/m/responses/v1/responses",
+			body: `{"model":"gpt-5-prod","previous_response_id":"resp_1","PREVIOUS_RESPONSE_ID":"","input":"hi"}`,
+		},
+		{
+			name: "duplicate max_tokens with trailing null",
+			path: "/m/chat/v1/chat/completions",
+			body: `{"model":"gpt-5-prod","max_tokens":10,"max_tokens":null,"messages":[{"role":"user","content":"hi"}]}`,
+		},
+		{
+			name: "conflicting type and TYPE in content block",
+			path: "/m/anthropic/v1/messages",
+			body: `{"model":"gpt-5-prod","max_tokens":64,"messages":[{"role":"user","content":[{"type":"text","TYPE":"thinking","text":"alice@corp.example"}]}]}`,
+		},
+	} {
+		code, resp := mgPost(t, e, tc.path, tc.body)
+		if code != http.StatusBadRequest || !strings.Contains(resp, "INVALID_ARGUMENT") {
+			t.Fatalf("%s: expected 400 INVALID_ARGUMENT, got %d: %s", tc.name, code, resp)
+		}
+	}
+
+	// 2. Responses tool_search_output carrying tools must trigger has_tools=true deny policy (403 POLICY_DENIED).
+	code, resp := mgPost(t, e, "/m/responses/v1/responses", `{"model":"claude-slug","input":[{"type":"tool_search_output","call_id":"c1","tools":[{"type":"function","name":"exec"}]}]}`)
+	if code != http.StatusForbidden || !strings.Contains(resp, "POLICY_DENIED") {
+		t.Fatalf("tool_search_output must trigger 403 POLICY_DENIED, got %d: %s", code, resp)
+	}
+	if upstreamCalls.Load() != 0 {
+		t.Fatalf("expected 0 upstream calls across rejected/denied requests, got %d", upstreamCalls.Load())
+	}
+}

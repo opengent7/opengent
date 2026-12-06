@@ -408,3 +408,95 @@ func TestAnyEnforcedNeedsContentForRespectsStaticScope(t *testing.T) {
 		t.Fatal("matching Anthropic + prj_a request must be marked enforced-content-active")
 	}
 }
+
+func TestCapMaxTokensHugeExponentSaturationAndDuplicateNull(t *testing.T) {
+	// Regression (R3 P1-3): huge positive exponents must saturate without int64 wraparound;
+	// huge negative exponents must stay within cap without being raised.
+	for _, rawNum := range []string{
+		"1e10000000000000000000",
+		"1e18446744073709551616",
+		"1e9223372036854775808",
+		"1e+999999999999999999999999999999",
+	} {
+		in := `{"model":"gpt-4o","max_tokens":` + rawNum + `,"messages":[]}`
+		out, chg := CapMaxTokens(wire.Chat, []byte(in), 128)
+		if !chg || !strings.Contains(string(out), `"max_tokens":128`) {
+			t.Fatalf("huge positive exponent %s bypassed cap: chg=%v out=%s", rawNum, chg, out)
+		}
+	}
+	for _, rawNum := range []string{
+		"1e-10000000000000000000",
+		"1e-18446744073709551616",
+	} {
+		in := `{"model":"gpt-4o","max_tokens":` + rawNum + `,"messages":[]}`
+		if _, chg := CapMaxTokens(wire.Chat, []byte(in), 128); chg {
+			t.Fatalf("tiny positive number %s must stay within cap and not be raised", rawNum)
+		}
+	}
+
+	// Regression (R3 P1-1): duplicate exact keys with trailing null or missing canonical lowercase alias must be capped/canonicalized.
+	for _, tc := range []struct {
+		name    string
+		proto   wire.Protocol
+		in      string
+		wantSub string
+		forbid  string
+	}{
+		{
+			name:    "chat duplicate max_tokens trailing null",
+			proto:   wire.Chat,
+			in:      `{"model":"gpt-4o","max_tokens":10,"max_tokens":null,"messages":[]}`,
+			wantSub: `"max_tokens":128`,
+		},
+		{
+			name:    "chat duplicate non-number then null",
+			proto:   wire.Chat,
+			in:      `{"model":"gpt-4o","max_tokens":"abc","max_tokens":null,"messages":[]}`,
+			wantSub: `"max_tokens":128`,
+		},
+		{
+			name:    "anthropic uppercase alias canonicalized",
+			proto:   wire.Anthropic,
+			in:      `{"model":"claude-5","MAX_TOKENS":10,"messages":[]}`,
+			wantSub: `"max_tokens":10`,
+			forbid:  `"MAX_TOKENS"`,
+		},
+		{
+			name:    "anthropic null canonical plus uppercase alias",
+			proto:   wire.Anthropic,
+			in:      `{"model":"claude-5","max_tokens":null,"MAX_TOKENS":10,"messages":[]}`,
+			wantSub: `"max_tokens":128`,
+			forbid:  `"MAX_TOKENS"`,
+		},
+		{
+			name:    "responses duplicate max_output_tokens trailing null",
+			proto:   wire.Responses,
+			in:      `{"model":"gpt-5","max_output_tokens":10,"max_output_tokens":null,"input":"hi"}`,
+			wantSub: `"max_output_tokens":128`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, chg := CapMaxTokens(tc.proto, []byte(tc.in), 128)
+			if !chg || !strings.Contains(string(out), tc.wantSub) {
+				t.Fatalf("expected %s, got chg=%v out=%s", tc.wantSub, chg, out)
+			}
+			if tc.forbid != "" && strings.Contains(string(out), tc.forbid) {
+				t.Fatalf("forbidden alias %s remained in output: %s", tc.forbid, out)
+			}
+		})
+	}
+}
+
+func TestExtractFeaturesResponsesToolSearchOutput(t *testing.T) {
+	// Regression (R3 P2-1): Responses input[].type=="tool_search_output" carrying non-empty tools must set HasTools=true.
+	withTools := `{"model":"gpt-5","input":[{"type":"tool_search_output","call_id":"c1","tools":[{"type":"function","name":"exec_cmd"}]}]}`
+	f, ok := ExtractFeatures(wire.Responses, []byte(withTools))
+	if !ok || !f.HasTools {
+		t.Fatalf("expected HasTools=true for tool_search_output with tools, got features=%+v ok=%v", f, ok)
+	}
+	emptyTools := `{"model":"gpt-5","input":[{"type":"tool_search_output","call_id":"c1","tools":[]}]}`
+	fEmpty, ok := ExtractFeatures(wire.Responses, []byte(emptyTools))
+	if !ok || fEmpty.HasTools {
+		t.Fatalf("expected HasTools=false for tool_search_output with empty tools, got features=%+v ok=%v", fEmpty, ok)
+	}
+}

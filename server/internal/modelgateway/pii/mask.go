@@ -275,15 +275,31 @@ func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, b
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
 }
 
-func foldStringField(m map[string]any, name string) string {
+// isExclusivelyFoldedType 仅当块中至少存在一个 EqualFold("type") 键、且全部匹配键的字符串值都属于 skipTypes 时返回 true。
+// 这样即使攻击者同时混入 "type":"text" 与 "TYPE":"thinking"，也绝不会因 Go map 随机迭代顺序而跳过脱敏。
+func isExclusivelyFoldedType(m map[string]any, skipTypes ...string) bool {
+	found := false
 	for k, v := range m {
-		if strings.EqualFold(k, name) {
-			if s, ok := v.(string); ok {
-				return s
+		if !strings.EqualFold(k, "type") {
+			continue
+		}
+		found = true
+		s, ok := v.(string)
+		if !ok {
+			return false
+		}
+		matched := false
+		for _, want := range skipTypes {
+			if strings.EqualFold(s, want) {
+				matched = true
+				break
 			}
 		}
+		if !matched {
+			return false
+		}
 	}
-	return ""
+	return found
 }
 
 func maskAnthropicContent(v any, sess *Session) (any, bool) {
@@ -297,41 +313,31 @@ func maskAnthropicContent(v any, sess *Session) (any, bool) {
 			if !ok {
 				continue
 			}
-			typ := strings.ToLower(foldStringField(blk, "type"))
-			switch typ {
-			case "thinking", "redacted_thinking":
-				// D-122 §3②: never mask historical thinking blocks (preserves signatures).
+			// D-122 §3②: 仅当块明确且唯一为 thinking / redacted_thinking 时跳过（保护签名），任何混入冲突别名的块一律照常脱敏。
+			if isExclusivelyFoldedType(blk, "thinking", "redacted_thinking") {
 				continue
-			case "text":
-				for bk, bv := range blk {
-					if strings.EqualFold(bk, "text") {
-						if txt, ok := bv.(string); ok {
-							if nt, c := MaskText(txt, sess); c {
-								blk[bk] = nt
-								x[i] = blk
-								changed = true
-							}
-						}
-					}
-				}
-			case "tool_result":
-				for bk, bv := range blk {
-					if strings.EqualFold(bk, "content") {
-						if ni, c := maskAnthropicContent(bv, sess); c {
-							blk[bk] = ni
+			}
+			for bk, bv := range blk {
+				switch {
+				case strings.EqualFold(bk, "text"):
+					if txt, ok := bv.(string); ok {
+						if nt, c := MaskText(txt, sess); c {
+							blk[bk] = nt
 							x[i] = blk
 							changed = true
 						}
 					}
-				}
-			case "tool_use":
-				for bk, bv := range blk {
-					if strings.EqualFold(bk, "input") {
-						if ni, c := maskJSONStrings(bv, sess); c {
-							blk[bk] = ni
-							x[i] = blk
-							changed = true
-						}
+				case strings.EqualFold(bk, "content"):
+					if ni, c := maskAnthropicContent(bv, sess); c {
+						blk[bk] = ni
+						x[i] = blk
+						changed = true
+					}
+				case strings.EqualFold(bk, "input"):
+					if ni, c := maskJSONStrings(bv, sess); c {
+						blk[bk] = ni
+						x[i] = blk
+						changed = true
 					}
 				}
 			}
@@ -352,8 +358,7 @@ func maskGenericContent(v any, sess *Session) (any, bool) {
 			if !ok {
 				continue
 			}
-			typ := strings.ToLower(foldStringField(blk, "type"))
-			if typ == "thinking" || typ == "reasoning" {
+			if isExclusivelyFoldedType(blk, "thinking", "reasoning") {
 				continue
 			}
 			for bk, bv := range blk {
@@ -384,43 +389,31 @@ func maskResponsesInput(v any, sess *Session) (any, bool) {
 			if !ok {
 				continue
 			}
-			typ := strings.ToLower(foldStringField(m, "type"))
-			switch typ {
-			case "reasoning":
-				// D-122 §3②: skip historical reasoning items.
+			// D-122 §3②: 仅明确且唯一为 reasoning 的历史推理项跳过，其余一律对 arguments / output / content 确定性脱敏。
+			if isExclusivelyFoldedType(m, "reasoning") {
 				continue
-			case "function_call":
-				for mk, mv := range m {
-					if strings.EqualFold(mk, "arguments") {
-						if args, ok := mv.(string); ok {
-							if na, c := MaskText(args, sess); c {
-								m[mk] = na
-								x[i] = m
-								changed = true
-							}
-						}
-					}
-				}
-			case "function_call_output":
-				for mk, mv := range m {
-					if strings.EqualFold(mk, "output") {
-						if out, ok := mv.(string); ok {
-							if no, c := MaskText(out, sess); c {
-								m[mk] = no
-								x[i] = m
-								changed = true
-							}
-						}
-					}
-				}
-			default:
-				for mk, mv := range m {
-					if strings.EqualFold(mk, "content") {
-						if nc, c := maskGenericContent(mv, sess); c {
-							m[mk] = nc
+			}
+			for mk, mv := range m {
+				switch {
+				case strings.EqualFold(mk, "arguments"):
+					if args, ok := mv.(string); ok {
+						if na, c := MaskText(args, sess); c {
+							m[mk] = na
 							x[i] = m
 							changed = true
 						}
+					}
+				case strings.EqualFold(mk, "output"):
+					if no, c := maskGenericContent(mv, sess); c {
+						m[mk] = no
+						x[i] = m
+						changed = true
+					}
+				case strings.EqualFold(mk, "content"):
+					if nc, c := maskGenericContent(mv, sess); c {
+						m[mk] = nc
+						x[i] = m
+						changed = true
 					}
 				}
 			}

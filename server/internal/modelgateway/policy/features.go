@@ -115,10 +115,36 @@ func walkResponsesInput(v any, f *Features, depth int) {
 		f.MessageChars += len(x)
 	case []any:
 		for _, item := range x {
+			checkResponsesInputToolSearch(item, f)
 			walkContentValue(item, f, depth+1)
 		}
 	case map[string]any:
+		checkResponsesInputToolSearch(x, f)
 		walkContentValue(x, f, depth+1)
+	}
+}
+
+// checkResponsesInputToolSearch 检测 OpenAI Responses input 中 type=="tool_search_output" 携带的 tools（translate/responses.go 会将其展开为可用工具）。
+func checkResponsesInputToolSearch(item any, f *Features) {
+	m, ok := item.(map[string]any)
+	if !ok {
+		return
+	}
+	isToolSearch := false
+	hasNonEmptyTools := false
+	for k, val := range m {
+		if strings.EqualFold(k, "type") {
+			if s, ok := val.(string); ok && strings.EqualFold(s, "tool_search_output") {
+				isToolSearch = true
+			}
+		} else if strings.EqualFold(k, "tools") {
+			if arr, ok := val.([]any); ok && len(arr) > 0 {
+				hasNonEmptyTools = true
+			}
+		}
+	}
+	if isToolSearch && hasNonEmptyTools {
+		f.HasTools = true
 	}
 }
 

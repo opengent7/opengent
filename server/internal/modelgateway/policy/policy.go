@@ -371,10 +371,14 @@ func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 			i++
 		}
 		expStart := i
-		const maxAbsExp int64 = math.MaxInt64 / 4
+		// 1e12 远超请求体最大字节数（128 MiB），且乘 10 远小于 math.MaxInt64，彻底杜绝有符号 int64 溢出回绕。
+		const maxAbsExp int64 = 1_000_000_000_000
 		for i < n && trimmed[i] >= '0' && trimmed[i] <= '9' {
-			if exp < maxAbsExp {
-				exp = exp*10 + int64(trimmed[i]-'0')
+			d := int64(trimmed[i] - '0')
+			if exp <= (maxAbsExp-d)/10 {
+				exp = exp*10 + d
+			} else {
+				exp = maxAbsExp
 			}
 			i++
 		}
@@ -526,39 +530,89 @@ func decodeTopLevelEntries(body []byte) (map[string]json.RawMessage, []rawKeyVal
 	return obj, entries, true
 }
 
-func stateForFoldedField(entries []rawKeyVal, target string, capTokens int) (state tokenFieldState, hasAlias bool) {
-	state = fieldAbsent
+type foldedFieldInfo struct {
+	count           int
+	hasExact        bool
+	hasAlias        bool
+	exactLastState  tokenFieldState
+	exactLastRaw    json.RawMessage
+	anyExceeds      bool
+	anyNonPositive  bool
+	anyNull         bool
+	anyNonNumber    bool
+	anyWithinCap    bool
+	lastWithinRaw   json.RawMessage
+	effectiveState  tokenFieldState
+	needsRewriteCap bool
+	needsCanonRaw   json.RawMessage
+}
+
+// analyzeFoldedField 汇总同一目标字段（含全部 strings.EqualFold 别名与精确重复键）的完整状态，
+// 防止后置 null 覆盖、重复键解析差异或折叠别名在区分大小写的上游绕过封顶。
+func analyzeFoldedField(entries []rawKeyVal, target string, capTokens int) foldedFieldInfo {
+	var info foldedFieldInfo
+	info.exactLastState = fieldAbsent
 	for _, e := range entries {
 		if !strings.EqualFold(e.key, target) {
 			continue
 		}
-		if e.key != target {
-			hasAlias = true
-		}
+		info.count++
 		st := classifyTokenField(e.val, capTokens)
-		// Escalate priority: ExceedsCap > NonPositive > NonNumber > WithinCap > Null > Absent.
-		if tokenStateRank(st) > tokenStateRank(state) {
-			state = st
+		if e.key == target {
+			info.hasExact = true
+			info.exactLastState = st
+			info.exactLastRaw = e.val
+		} else {
+			info.hasAlias = true
+		}
+		switch st {
+		case fieldExceedsCap:
+			info.anyExceeds = true
+		case fieldNonPositive:
+			info.anyNonPositive = true
+		case fieldNull:
+			info.anyNull = true
+		case fieldNonNumber:
+			info.anyNonNumber = true
+		case fieldWithinCap:
+			info.anyWithinCap = true
+			info.lastWithinRaw = e.val
 		}
 	}
-	return state, hasAlias
-}
-
-func tokenStateRank(s tokenFieldState) int {
-	switch s {
-	case fieldExceedsCap:
-		return 5
-	case fieldNonPositive:
-		return 4
-	case fieldNonNumber:
-		return 3
-	case fieldWithinCap:
-		return 2
-	case fieldNull:
-		return 1
+	switch {
+	case info.count == 0:
+		info.effectiveState = fieldAbsent
+	case info.anyExceeds:
+		info.effectiveState = fieldExceedsCap
+		info.needsRewriteCap = true
+	case info.anyNonPositive:
+		info.effectiveState = fieldNonPositive
+		info.needsRewriteCap = true
+	case info.hasExact && info.exactLastState == fieldNull:
+		// 含 {"max_tokens":10,"max_tokens":null} / {"max_tokens":"abc","max_tokens":null} / {"max_tokens":null,"MAX_TOKENS":10}
+		info.effectiveState = fieldNull
+	case !info.hasExact && info.hasAlias:
+		// 缺少规范小写键但存在折叠别名（如 {"MAX_TOKENS":10}）：规范化为小写键，避免大小写敏感上游忽略别名而不封顶。
+		if info.anyWithinCap && !info.anyNull && !info.anyNonNumber {
+			info.effectiveState = fieldWithinCap
+			info.needsCanonRaw = info.lastWithinRaw
+		} else {
+			info.effectiveState = fieldNull
+			info.needsRewriteCap = true
+		}
+	case info.count > 1:
+		// 存在精确重复键或额外折叠别名，全部合并为单一规范键消除解析器差异。
+		if info.exactLastState == fieldWithinCap && !info.anyNull && !info.anyNonNumber {
+			info.effectiveState = fieldWithinCap
+			info.needsCanonRaw = info.exactLastRaw
+		} else {
+			info.effectiveState = fieldNull
+			info.needsRewriteCap = true
+		}
 	default:
-		return 0
+		info.effectiveState = info.exactLastState
 	}
+	return info
 }
 
 func deleteFoldedKeys(obj map[string]json.RawMessage, target string) {
@@ -570,9 +624,9 @@ func deleteFoldedKeys(obj map[string]json.RawMessage, target string) {
 }
 
 // CapMaxTokens 在纯内存中将请求体的输出 Token 上限封顶为 capTokens（不读取或修改消息正文，且不转义 HTML 字符）。
-//   - 若请求已设置合法数值且不超过上限（含 100.0 / 1e2 等形式），原样返回 (body, false)，绝不抬高客户端上限；
-//   - 识别全部 strings.EqualFold 大小写/Unicode 折叠别名与重复键，改写时删除别名并写入规范小写键，防止跨协议解析绕过；
-//   - 若为非数字非法类型，原样返回以避免静默掩盖畸形输入；
+//   - 若请求已设置单一规范合法数值且不超过上限（含 100.0 / 1e2 等形式），原样返回 (body, false)，绝不抬高客户端上限；
+//   - 识别全部 strings.EqualFold 大小写/Unicode 折叠别名与重复键（含后置 null 覆盖），改写时删除别名/重复并写入规范小写键；
+//   - 若为单一规范非数字非法类型，原样返回以避免静默掩盖畸形输入；
 //   - wire.Chat 保留显式 null 的兄弟字段，绝不把 max_tokens:null 与 max_completion_tokens 同时置为非空；
 //   - wire.Anthropic 在封顶 max_tokens 时联动校验 thinking.budget_tokens（确保 budget_tokens < max_tokens 且 >= 1024，否则移除 thinking）。
 func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool) {
@@ -586,50 +640,79 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 	capRaw := json.RawMessage(strconv.Itoa(capTokens))
 	changed := false
 
-	setCanonical := func(target string) {
+	setCanonical := func(target string, val json.RawMessage) {
 		deleteFoldedKeys(obj, target)
-		obj[target] = capRaw
+		obj[target] = val
 		changed = true
 	}
 
 	switch proto {
 	case wire.Responses:
-		st, _ := stateForFoldedField(entries, "max_output_tokens", capTokens)
-		switch st {
-		case fieldAbsent, fieldNull, fieldNonPositive, fieldExceedsCap:
-			setCanonical("max_output_tokens")
+		info := analyzeFoldedField(entries, "max_output_tokens", capTokens)
+		switch {
+		case info.needsRewriteCap || info.effectiveState == fieldAbsent || info.effectiveState == fieldNull:
+			setCanonical("max_output_tokens", capRaw)
+		case len(info.needsCanonRaw) > 0:
+			setCanonical("max_output_tokens", info.needsCanonRaw)
 		}
 	case wire.Anthropic:
-		st, _ := stateForFoldedField(entries, "max_tokens", capTokens)
-		switch st {
-		case fieldAbsent, fieldNull, fieldNonPositive, fieldExceedsCap:
-			setCanonical("max_tokens")
+		info := analyzeFoldedField(entries, "max_tokens", capTokens)
+		switch {
+		case info.needsRewriteCap || info.effectiveState == fieldAbsent || info.effectiveState == fieldNull:
+			setCanonical("max_tokens", capRaw)
+		case len(info.needsCanonRaw) > 0:
+			setCanonical("max_tokens", info.needsCanonRaw)
 		}
 		if changed {
 			adjustAnthropicThinking(obj, capTokens)
 		}
 	default: // wire.Chat
-		compState, _ := stateForFoldedField(entries, "max_completion_tokens", capTokens)
-		legState, _ := stateForFoldedField(entries, "max_tokens", capTokens)
-		compPresent := compState != fieldAbsent && compState != fieldNull
-		legPresent := legState != fieldAbsent && legState != fieldNull
+		comp := analyzeFoldedField(entries, "max_completion_tokens", capTokens)
+		leg := analyzeFoldedField(entries, "max_tokens", capTokens)
+		compPresent := comp.effectiveState != fieldAbsent && comp.effectiveState != fieldNull
+		legPresent := leg.effectiveState != fieldAbsent && leg.effectiveState != fieldNull
 		switch {
 		case compPresent:
-			if compState == fieldNonPositive || compState == fieldExceedsCap {
-				setCanonical("max_completion_tokens")
+			if comp.needsRewriteCap {
+				setCanonical("max_completion_tokens", capRaw)
+			} else if len(comp.needsCanonRaw) > 0 {
+				setCanonical("max_completion_tokens", comp.needsCanonRaw)
 			}
-			if legPresent && (legState == fieldNonPositive || legState == fieldExceedsCap) {
-				setCanonical("max_tokens")
+			if legPresent {
+				if leg.needsRewriteCap {
+					setCanonical("max_tokens", capRaw)
+				} else if len(leg.needsCanonRaw) > 0 {
+					setCanonical("max_tokens", leg.needsCanonRaw)
+				}
+			} else if leg.hasAlias || leg.count > 1 {
+				// 清除失效的折叠别名或重复键，保留显式单个 null 兄弟不变。
+				deleteFoldedKeys(obj, "max_tokens")
+				if leg.hasExact && leg.exactLastState == fieldNull {
+					obj["max_tokens"] = json.RawMessage("null")
+				}
+				changed = true
 			}
 		case legPresent:
-			if legState == fieldNonPositive || legState == fieldExceedsCap {
-				setCanonical("max_tokens")
+			if leg.needsRewriteCap {
+				setCanonical("max_tokens", capRaw)
+			} else if len(leg.needsCanonRaw) > 0 {
+				setCanonical("max_tokens", leg.needsCanonRaw)
+			}
+			if comp.hasAlias || comp.count > 1 {
+				deleteFoldedKeys(obj, "max_completion_tokens")
+				if comp.hasExact && comp.exactLastState == fieldNull {
+					obj["max_completion_tokens"] = json.RawMessage("null")
+				}
+				changed = true
 			}
 		default:
-			if compState == fieldNull && legState == fieldAbsent {
-				setCanonical("max_completion_tokens")
+			if comp.effectiveState == fieldNull && leg.effectiveState == fieldAbsent {
+				setCanonical("max_completion_tokens", capRaw)
 			} else {
-				setCanonical("max_tokens")
+				if comp.hasAlias || comp.count > 1 {
+					deleteFoldedKeys(obj, "max_completion_tokens")
+				}
+				setCanonical("max_tokens", capRaw)
 			}
 		}
 	}
@@ -672,8 +755,8 @@ func adjustAnthropicThinking(obj map[string]json.RawMessage, capTokens int) {
 				}
 			}
 		}
-		btState, _ := stateForFoldedField(tEntries, "budget_tokens", capTokens-1)
-		hasBudget := btState != fieldAbsent && btState != fieldNull
+		btInfo := analyzeFoldedField(tEntries, "budget_tokens", capTokens-1)
+		hasBudget := btInfo.effectiveState != fieldAbsent && btInfo.effectiveState != fieldNull
 		if !hasBudget && !strings.EqualFold(typ, "enabled") {
 			continue
 		}
@@ -684,7 +767,7 @@ func adjustAnthropicThinking(obj map[string]json.RawMessage, capTokens int) {
 		if !hasBudget {
 			continue
 		}
-		if btState == fieldExceedsCap {
+		if btInfo.anyExceeds {
 			deleteFoldedKeys(thinking, "budget_tokens")
 			thinking["budget_tokens"] = json.RawMessage(strconv.Itoa(capTokens - 1))
 			if encoded := marshalNoEscape(thinking); encoded != nil {
