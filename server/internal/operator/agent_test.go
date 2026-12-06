@@ -976,11 +976,14 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 		realAgent.opTimeout = 60 * time.Millisecond
 		realRec := &recorder{}
 		realAgent.SetSender(realRec)
-		realStopRes, _ := run(t, realAgent, realRec, &tunnelv1.ControlMessage{
+		realAgent.HandleControl(context.Background(), &tunnelv1.ControlMessage{
 			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_real_stop.1", InstanceId: instID}},
 		})
-		if realStopRes.GetOk() {
-			t.Fatalf("real Cluster Stop with empty cache reported Ok=true before CR settled Stopped: %+v", realStopRes)
+		realAgent.Wait()
+		for _, m := range realRec.take() {
+			if r := m.GetResult(); r != nil && r.GetOk() {
+				t.Fatalf("real Cluster Stop with empty cache reported Ok=true before CR settled Stopped: %+v", r)
+			}
 		}
 		liveAfterStop, err := k8s.NewCluster(liveK8s).FindDirect(context.Background(), instID)
 		if err != nil {
@@ -2461,6 +2464,56 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	aR10.mu.Unlock()
 	if lr10 == nil || !lr10.durableRequired || !lr10.res.GetOk() {
 		t.Fatalf("R10-2: duplicate Stop downgraded durableRequired on persisted Ok=true entry: %+v", lr10)
+	}
+
+	// 11) 第十一轮 R11-P2-1 / R11-P2-2 / R11-P2-3 回归：
+	//   a) R11-P2-2: 同尝试编号的含糊 TIMEOUT 不得覆盖已确认的 STOP_NOT_DISPATCHED 或继承 durableRequired=true 写入 ConfigMap。
+	opR11SND := ids.New(ids.Operation) + ".1"
+	_, _, _ = aR10.recordResultForReplayOpts(ctx, "ins_r11_snd", 50, &tunnelv1.OperationResult{
+		OperationId: opR11SND, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
+	}, true, false, false, true)
+	_, _, _ = aR10.recordResultForReplayOpts(ctx, "ins_r11_snd", 50, &tunnelv1.OperationResult{
+		OperationId: opR11SND, Ok: false, ErrorCode: "TIMEOUT",
+	}, false, false, true, true)
+	aR10.mu.Lock()
+	sndLast := aR10.lastResults["ins_r11_snd"]
+	aR10.mu.Unlock()
+	if sndLast == nil || sndLast.res.GetErrorCode() != provider.CodeStopNotDispatched || sndLast.ambiguousStopErr {
+		t.Fatalf("R11-P2-2: ambiguous TIMEOUT clobbered durable STOP_NOT_DISPATCHED: %+v", sndLast)
+	}
+
+	//   b) R11-P2-3: 从已持久化的 durableRequired=true Ok=true 升级的重复 Stop 遇 ConfigMap 写盘失败时，
+	//      绝不得降级回报 STATE_PERSIST_ERROR 毒化 PG 一次性 node_result。
+	aR11FailCM := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aR11FailCM.SetResultStore(ctx, &failingResultStore{failErr: errors.New("transient apiserver 503")}); err != nil {
+		t.Fatal(err)
+	}
+	sR11 := &failingOnceSender{fail: false}
+	aR11FailCM.SetSender(sR11)
+	opR11Dup := ids.New(ids.Operation) + ".1"
+	aR11FailCM.mu.Lock()
+	aR11FailCM.lastResults["ins_r11_dup_ok"] = &trackedOperatorResult{
+		res: &tunnelv1.OperationResult{OperationId: opR11Dup, Ok: true}, fenceSeq: 60, persisted: true, durableRequired: true,
+	}
+	aR11FailCM.resultOrder = append(aR11FailCM.resultOrder, "ins_r11_dup_ok")
+	aR11FailCM.mu.Unlock()
+	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, &tunnelv1.OperationResult{
+		OperationId: opR11Dup, Ok: false, ErrorCode: "TIMEOUT",
+	}, true, false, false, true)
+	var gotDupOk bool
+	sR11.mu.Lock()
+	for _, m := range sR11.sent {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opR11Dup {
+			if !r.GetOk() {
+				sR11.mu.Unlock()
+				t.Fatalf("R11-P2-3: upgraded persisted durable Ok=true downgraded to %+v on transient ConfigMap Save error", r)
+			}
+			gotDupOk = true
+		}
+	}
+	sR11.mu.Unlock()
+	if !gotDupOk {
+		t.Fatal("R11-P2-3: expected Ok=true emitted for upgraded persisted durable Stop")
 	}
 }
 

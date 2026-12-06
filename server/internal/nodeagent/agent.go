@@ -101,8 +101,9 @@ type Agent struct {
 
 	// ops 维护实例级操作围栏、停止确认标签与断线重连待重放结果（D-126）。
 	ops *opTracker
-	// pendingStopCursor 记录上次 Reconcile 补查缺失待确认 Stop 停下的实例 ID，下一轮从其后轮转继续，防止前方超时实例永久饿死后续实例（D-126）。
-	pendingStopCursor string
+	// pendingStopCursor / confirmedStopCursor 记录上次 Reconcile 补查缺失容器停下的实例 ID，下一轮从其后轮转继续，防止前方超时实例永久饿死后续实例（D-126）。
+	pendingStopCursor   string
+	confirmedStopCursor string
 }
 
 // SetStateDir 启用节点操作围栏与待重放结果的本地持久化（跨 Node Agent 重启保留，D-126）。
@@ -771,52 +772,13 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 		r.Instances = append(r.Instances, statusMsg(s))
 	}
 	if a.ops != nil {
-		// 对 WAL 中存在未决 Stop（PendingStopOpID）但未出现在 List 中的实例在共享对账预算 recCtx 内按轮转游标逐一 Inspect：
-		// 仅当明确确认容器已不存在（missing）或已进入停机终态（exited/dead/inactive 且实体 ID 一致）时，将其持久化为对应尝试的成功回执并纳入重放；
-		// 共享预算耗尽时立即停止扫描，下一轮从上次游标之后继续轮转，既不持锁串行拖住其他实例回执，也不被前方超时实例永久饿死（D-126）。
-		pending := a.ops.pendingStopInstanceIDs()
-		if len(pending) > 0 {
-			a.mu.Lock()
-			cursor := a.pendingStopCursor
-			a.mu.Unlock()
-			startIdx := 0
-			if cursor != "" {
-				for i, id := range pending {
-					if id > cursor {
-						startIdx = i
-						break
-					}
-				}
-			}
-			lastCursor := cursor
-			for i := 0; i < len(pending); i++ {
-				instID := pending[(startIdx+i)%len(pending)]
-				if _, ok := seen[instID]; ok {
-					continue
-				}
-				if recCtx.Err() != nil {
-					break
-				}
-				lastCursor = instID
-				stCtx, stCancel := context.WithTimeout(recCtx, statusTimeout)
-				st, serr := a.prov.Status(stCtx, instID)
-				stCancel()
-				if serr != nil {
-					continue
-				}
-				if st.State == docker.StateMissing || isConfirmedStoppedStatus(st.State, st.Detail) {
-					tagOpID, promoted := a.ops.reconcileStopped(instID, st.State, st.Detail, st.RuntimeToken)
-					if promoted != nil {
-						replayByInst[instID] = promoted
-					}
-					st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
-					r.Instances = append(r.Instances, statusMsg(st))
-				}
-			}
-			a.mu.Lock()
-			a.pendingStopCursor = lastCursor
-			a.mu.Unlock()
-		}
+		// 对 WAL 中存在未决 Stop（PendingStopOpID）及已完成停机（LastStoppedOpID，非 Deleted）但未出现在 List 中的实例，
+		// 按优先级在共享对账预算 recCtx 内按轮转游标逐一 Inspect：
+		//  1. 优先扫描 PendingStopOpID，明确确认缺失或停机终态后升级为成功回执并附带 [stopped_attempt=...]；
+		//  2. 再扫描已确认停机但容器已缺失（StateMissing）的非删除实例，持续补发 [stopped_attempt=<LastStoppedOpID>]，
+		//     防止首次状态/对账包丢失且控制面 attempts 已推进后永久卡死受保护重启（D-126）。
+		a.probeMissingStops(recCtx, seen, a.ops.pendingStopInstanceIDs(), &a.pendingStopCursor, r, replayByInst)
+		a.probeMissingStops(recCtx, seen, a.ops.confirmedStoppedInstanceIDs(), &a.confirmedStopCursor, r, replayByInst)
 	}
 	// 重放待送达 OperationResult（仅限 List 前已存在的待重放项 + 本轮对账新升级项）使用由父会话 ctx 派生的独立有界预算，
 	// 避免前方挂起的缺失实例 Status 耗尽 recCtx 时连带饿死本轮已确认或其他实例的结果重放（D-126）。
@@ -835,6 +797,53 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 		replayCancel()
 	}
 	return r
+}
+
+func (a *Agent) probeMissingStops(recCtx context.Context, seen map[string]struct{}, ids []string, cursorField *string, r *tunnelv1.ReconcileReport, replayByInst map[string]*tunnelv1.OperationResult) {
+	if len(ids) == 0 || recCtx.Err() != nil {
+		return
+	}
+	a.mu.Lock()
+	cursor := *cursorField
+	a.mu.Unlock()
+	startIdx := 0
+	if cursor != "" {
+		for i, id := range ids {
+			if id > cursor {
+				startIdx = i
+				break
+			}
+		}
+	}
+	lastCursor := cursor
+	for i := 0; i < len(ids); i++ {
+		instID := ids[(startIdx+i)%len(ids)]
+		if _, ok := seen[instID]; ok {
+			continue
+		}
+		if recCtx.Err() != nil {
+			break
+		}
+		lastCursor = instID
+		seen[instID] = struct{}{}
+		stCtx, stCancel := context.WithTimeout(recCtx, statusTimeout)
+		st, serr := a.prov.Status(stCtx, instID)
+		stCancel()
+		if serr != nil {
+			continue
+		}
+		if st.State == docker.StateMissing || isConfirmedStoppedStatus(st.State, st.Detail) {
+			tagOpID, promoted := a.ops.reconcileStopped(instID, st.State, st.Detail, st.RuntimeToken)
+			if promoted != nil {
+				replayByInst[instID] = promoted
+			}
+			st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
+			r.Instances = append(r.Instances, statusMsg(st))
+		}
+	}
+	a.mu.Lock()
+	*cursorField = lastCursor
+	a.mu.Unlock()
 }
 
 // Heartbeat 返回心跳内容：运行中实例的已分配资源与数量。

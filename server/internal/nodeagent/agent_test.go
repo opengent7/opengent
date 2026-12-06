@@ -3684,6 +3684,66 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if rec := aR6.ops.instances[instR10B]; rec == nil || rec.Deleted {
 		t.Fatalf("R10-P2-2: STOP_NOT_DISPATCHED on upgraded live instance must NOT set Deleted=true, got rec=%+v", rec)
 	}
+
+	// 47) 第十一轮 R11-P1 / R11-P2 回归：
+	//   a) R11-P1: Stop 完成后 PendingStopOpID 清空并转入 LastStoppedOpID，若容器已从 prov.List() 消失（StateMissing），
+	//      后续每轮 Reconcile 仍须通过 confirmedStoppedInstanceIDs 持续补发 [stopped_attempt=<LastStoppedOpID>]。
+	instR11A := "ins_r11_missing_reemit"
+	opR11AE := makeULIDOpAt(nowMS+160, 0xB7)
+	opR11AS := makeULIDOpAt(nowMS+165, 0xB8)
+	fR6.tokens[instR11A] = "ctr-r11a-1"
+	aR6.SetSender(sink{ch: chR6})
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR11AE + ".1", InstanceId: instR11A, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR11AS + ".1", InstanceId: instR11A, GraceSeconds: 5,
+		ExpectedRunOpId: opR11AE, RequireDurableStopAck: true, FenceSeq: 11,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	// 模拟容器已从 Docker List 消失（StateMissing），连续两次 Reconcile 均须持续上报 missing + [stopped_attempt=opR11AS.1]。
+	fR6.mu.Lock()
+	delete(fR6.instances, instR11A)
+	fR6.mu.Unlock()
+	for round := 1; round <= 2; round++ {
+		rep := aR6.Reconcile(ctx)
+		if rep == nil {
+			t.Fatalf("R11-P1 round %d: Reconcile returned nil", round)
+		}
+		foundTag := false
+		for _, st := range rep.GetInstances() {
+			if st.GetInstanceId() == instR11A {
+				if att, ok := provider.StopAttemptConfirmed(st.GetDetail()); ok && att == opR11AS+".1" && st.GetState() == docker.StateMissing {
+					foundTag = true
+				}
+			}
+		}
+		if !foundTag {
+			t.Fatalf("R11-P1 round %d: Reconcile omitted StateMissing [stopped_attempt=%s.1] for confirmed stopped instance", round, opR11AS)
+		}
+	}
+
+	//   b) R11-P2: 已有 rec.Deleted=true（例如先 Delete 后经 N-1 Rebuild Ensure 重建）收到 STOP_NOT_DISPATCHED 或 Stop 时，
+	//      必须清除 Deleted=false，防止 4096 淘汰无墓碑擦除 CompletedStops 与 LastResult。
+	instR11B := "ins_r11_preexisting_deleted"
+	opR11BD := makeULIDOpAt(nowMS+170, 0xB9) + ".1"
+	opR11BS := makeULIDOpAt(nowMS+175, 0xBA) + ".1"
+	if err := aR6.ops.record(instR11B, "delete", opR11BD, 10, &tunnelv1.OperationResult{OperationId: opR11BD, Ok: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !aR6.ops.instances[instR11B].Deleted {
+		t.Fatal("precondition: expected Deleted=true after Delete")
+	}
+	if err := aR6.ops.recordPreDispatchStopRejection(instR11B, opR11BS, 12, &tunnelv1.OperationResult{
+		OperationId: opR11BS, Ok: false, ErrorCode: provider.CodeStopNotDispatched, Message: "missing container token",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if aR6.ops.instances[instR11B].Deleted {
+		t.Fatal("R11-P2: STOP_NOT_DISPATCHED on pre-existing Deleted=true record must clear Deleted=false")
+	}
 }
 
 type blockingListProvider struct {

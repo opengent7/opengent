@@ -1383,6 +1383,7 @@ func (t *opTracker) recordCompletedSameStop(instanceID, opID string, fenceSeq ui
 	recordMaxAttemptLocked(rec, opID)
 	advanceLastOpBaseLocked(rec, opID, authoritativeNewer)
 	sr := toStoredResult(res, fenceSeq)
+	rec.Deleted = false
 	recordCompletedStopLocked(rec, opID, sr)
 	if rec.LastEnsureOpBase != "" {
 		if opBaseOf(opID) != rec.LastEnsureOpBase {
@@ -1543,9 +1544,12 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 	if err != nil {
 		return err
 	}
-	if mut.created && res.GetErrorCode() != provider.CodeStopNotDispatched {
-		// 非 STOP_NOT_DISPATCHED 的未知/墓碑实例保持 Deleted=true 避免永久占用 4096 槽位；
-		// STOP_NOT_DISPATCHED 须保留 CompletedStops 去重与 LastResult 重放（直到实际 Delete 标记 Deleted=true），绝不得被无墓碑淘汰擦除（D-126）。
+	if res.GetErrorCode() == provider.CodeStopNotDispatched {
+		// 无论是新建记录还是此前被 Delete 标记过的记录（例如 N-1 Rebuild 后尚未在 vN 跑过 Ensure）：
+		// STOP_NOT_DISPATCHED 须保留 CompletedStops 去重与 LastResult 重放（直到后续 Delete 标记 Deleted=true），绝不得被 4096 淘汰无墓碑擦除（D-126）。
+		rec.Deleted = false
+	} else if mut.created {
+		// 非 STOP_NOT_DISPATCHED 的未知/墓碑实例保持 Deleted=true 避免永久占用 4096 槽位。
 		rec.Deleted = true
 	}
 	putCompletedStopLocked(rec, opID, sr)
@@ -1755,6 +1759,28 @@ func (t *opTracker) pendingStopInstanceIDs() []string {
 	return out
 }
 
+// confirmedStoppedInstanceIDs 返回 WAL 中已完成停机（LastStoppedOpID 非空、无未决 PendingStopOpID 且非已删除）的实例 ID（排序稳定），
+// 供全量对账对已从 List 消失（StateMissing）的容器持续补发 [stopped_attempt=...] 标签，防止首次回执丢失后永久卡死受保护重启（D-126）。
+func (t *opTracker) confirmedStoppedInstanceIDs() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return nil
+	}
+	var out []string
+	for id, rec := range t.instances {
+		if rec == nil || rec.Deleted || rec.PendingStopOpID != "" || rec.LastStoppedOpID == "" {
+			continue
+		}
+		if t.inFlightStops[id] != "" {
+			continue
+		}
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // recordRuntimeToken 在 Ensure 成功完成后保存与该 Ensure 绑定的容器 ID 实体令牌，
 // 供节点回滚再升级后核对容器是否已被旧版 Agent 重建（D-126）。
 func (t *opTracker) recordRuntimeToken(instanceID, opID, token string) {
@@ -1923,6 +1949,8 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 	advanceLastOpBaseLocked(rec, opID, authoritativeNewer)
 	switch kind {
 	case "stop":
+		// 合法 Stop 执行时（例如 N-1 Rebuild/Undelete 后）清除陈旧 Deleted 标志，防止后续 4096 淘汰抹除 LastStoppedOpID/CompletedStops/LastResult（D-126）。
+		rec.Deleted = false
 		// 若 Stop 瞄准新的运行代次（包括首次升级 WAL 为空、reconcileRuntimeToken 清空后或 N-1 复用同容器 ID 执行 Ensure B）：
 		// 同步淘汰陈旧的 LastEnsureOpBase 并推进至 expectedRunOpID（B），确保停机完成后 B 被记入 RetiredEnsureOps，
 		// 既防后续同操作重试被误拒，又防迟到的混合版本 N-1 Ensure B 重启已停容器（D-126）。
@@ -2042,6 +2070,7 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 	if res.GetOk() {
 		switch kind {
 		case "stop":
+			rec.Deleted = false
 			recordCompletedStopLocked(rec, opID, sr)
 			if rec.LastEnsureOpBase != "" {
 				if opBaseOf(opID) != rec.LastEnsureOpBase {
@@ -2173,6 +2202,7 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 			recFence = rec.MaxFenceSeq
 		}
 		sr := storedResult{OperationID: opID, Ok: true, FenceSeq: recFence}
+		rec.Deleted = false
 		recordCompletedStopLocked(rec, opID, sr)
 		if rec.LastEnsureOpBase != "" {
 			if opBaseOf(opID) != rec.LastEnsureOpBase {
