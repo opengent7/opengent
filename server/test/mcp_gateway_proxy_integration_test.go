@@ -2343,4 +2343,114 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if !backfilledRunOp.Valid || backfilledRunOp.String != "op_pre_mig_owner_1" {
 		t.Fatalf("NOSUPERUSER NOBYPASSRLS migration backfill under FORCE RLS failed: got %+v, want op_pre_mig_owner_1", backfilledRunOp)
 	}
+
+	// 5) v26 P2 回归（双连接回滚冻结 + SHARE 表锁排空在途 Gateway MCP 写入）：
+	// 连接 1 先开启一个尚未提交的 gateway_v1 写入事务；连接 2 执行回滚手册 Step 1（置 mcp_gateway_writes_frozen=true 并
+	// 获取 LOCK TABLE mcp_servers IN SHARE MODE 后计数），必须等待连接 1 提交并准确观测到 count=1（绝不误报 0）；
+	// 随后冻结生效期间拒绝新的 gateway_v1 INSERT/UPDATE，同时放行显式 delivery_mode=direct 降级，归零后保持冻结至切流。
+	inflightID := ids.New(ids.MCPServer)
+	inflightTx, err := sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inflightTx.ExecContext(ctx, `
+		INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, kind, config)
+		VALUES ($1, $2, 'tenant', '', 'inflight-gw-mcp', 'remote', '{"remote":"gateway_v1","remote_gateway":{"url":"https://inflight.example.com/mcp","transport":"streamable_http","delivery_mode":"gateway"}}'::jsonb)
+	`, inflightID, tntID); err != nil {
+		_ = inflightTx.Rollback()
+		t.Fatal(err)
+	}
+
+	type freezeResult struct {
+		count int
+		err   error
+	}
+	freezeCh := make(chan freezeResult, 1)
+	go func() {
+		fTx, ferr := sqlDB.BeginTx(ctx, nil)
+		if ferr != nil {
+			freezeCh <- freezeResult{err: ferr}
+			return
+		}
+		defer func() { _ = fTx.Rollback() }()
+		if _, ferr = fTx.ExecContext(ctx, `SET LOCAL app.platform_scope = 'on'`); ferr != nil {
+			freezeCh <- freezeResult{err: ferr}
+			return
+		}
+		if _, ferr = fTx.ExecContext(ctx, `UPDATE platform_settings SET mcp_gateway_writes_frozen = true WHERE id = 'default'`); ferr != nil {
+			freezeCh <- freezeResult{err: ferr}
+			return
+		}
+		if _, ferr = fTx.ExecContext(ctx, `LOCK TABLE mcp_servers IN SHARE MODE`); ferr != nil {
+			freezeCh <- freezeResult{err: ferr}
+			return
+		}
+		var cnt int
+		if ferr = fTx.QueryRowContext(ctx, `
+			SELECT count(*) FROM mcp_servers
+			WHERE config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text)
+			   OR config ? 'remote_gateway'
+		`).Scan(&cnt); ferr != nil {
+			freezeCh <- freezeResult{err: ferr}
+			return
+		}
+		if ferr = fTx.Commit(); ferr != nil {
+			freezeCh <- freezeResult{err: ferr}
+			return
+		}
+		freezeCh <- freezeResult{count: cnt}
+	}()
+
+	// 确认连接 2 正在 SHARE 表锁上等待连接 1，不会在连接 1 提交前误返回 0。
+	select {
+	case res := <-freezeCh:
+		_ = inflightTx.Rollback()
+		t.Fatalf("freeze+SHARE count returned before in-flight writer committed: count=%d err=%v", res.count, res.err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if err := inflightTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-freezeCh:
+		if res.err != nil || res.count != 1 {
+			t.Fatalf("freeze+SHARE count after in-flight commit = (%d, %v), want (1, nil)", res.count, res.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for freeze+SHARE count after in-flight commit")
+	}
+
+	// 冻结期间任何新的 gateway_v1 INSERT 或 direct->gateway UPDATE 必须被触发器拒绝。
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, kind, config)
+		VALUES ($1, $2, 'tenant', '', 'blocked-gw-mcp', 'remote', '{"remote":"gateway_v1","remote_gateway":{"url":"https://blocked.example.com/mcp","transport":"streamable_http","delivery_mode":"gateway"}}'::jsonb)
+	`, ids.New(ids.MCPServer), tntID); err == nil || !strings.Contains(err.Error(), "frozen for rollback") {
+		t.Fatalf("frozen rollback gate must reject new gateway_v1 INSERT, got err=%v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		UPDATE mcp_servers
+		SET config = '{"remote":"gateway_v1","remote_gateway":{"url":"https://converted.example.com/mcp","transport":"streamable_http","delivery_mode":"gateway"}}'::jsonb
+		WHERE id = $1
+	`, dirID); err == nil || !strings.Contains(err.Error(), "frozen for rollback") {
+		t.Fatalf("frozen rollback gate must reject direct->gateway UPDATE, got err=%v", err)
+	}
+
+	// 冻结期间允许显式降级回 direct 或删除；清理后再次计数归零。
+	downgradeTx, err := sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := downgradeTx.ExecContext(ctx, `SELECT set_config('app.allow_mcp_gateway_downgrade', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := downgradeTx.ExecContext(ctx, `UPDATE mcp_servers SET config = '{"remote":{"url":"https://inflight.example.com/mcp","transport":"streamable_http"}}'::jsonb WHERE id = $1`, inflightID); err != nil {
+		t.Fatalf("explicit downgrade to direct must remain allowed during rollback freeze: %v", err)
+	}
+	if err := downgradeTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var finalGatewayCount int
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM mcp_servers WHERE config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text) OR config ? 'remote_gateway'`).Scan(&finalGatewayCount); err != nil || finalGatewayCount != 0 {
+		t.Fatalf("expected 0 gateway_v1 rows after downgrade under freeze: count=%d err=%v", finalGatewayCount, err)
+	}
 }

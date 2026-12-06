@@ -491,13 +491,25 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	return d.waitState(ctx, t, r.Instance.ID, "paused", missing)
 }
 
-// IsStopped 实现 sandbox.StopStateInspector：只读确认沙箱是否已暂停或不存在（D-126）。
-func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (bool, error) {
+// IsStopped 实现 sandbox.StopStateInspector：只读确认原沙箱是否明确进入 paused 终态（D-126）。
+// 暂停过渡期沙箱可能短暂移出 running,paused 列表（s == nil），此时必须返回 known=false 而非已停止，
+// 防止控制面提前确认 Stop 并在随后 Ensure 时为同一实例重复创建第二个沙箱。
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
 	s, err := d.find(ctx, t, inst.ID)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return s == nil || s.State == "paused", nil
+	if s == nil {
+		return false, false, nil
+	}
+	switch s.State {
+	case "paused":
+		return true, true, nil
+	case "running":
+		return false, true, nil
+	default:
+		return false, false, nil
+	}
 }
 
 // waitState 轮询实例的沙箱直到进入 want。

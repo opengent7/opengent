@@ -928,3 +928,43 @@ func TestAccountScript(t *testing.T) {
 	assert.NotContains(t, p, "agent:")
 	assert.Contains(t, p, "og-runtime:x:10002:")
 }
+
+// TestIsStoppedTransientEmptyListingIsUnknown 验证 E2B / SPACE 暂停过渡期间沙箱短暂从 running,paused 列表消失时，
+// IsStopped 必须返回 known=false（未知）而非 stopped=true，防止误判已停止后触发 Ensure 重复创建第二个沙箱（D-126）。
+func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+
+	d := &Driver{HTTP: srv.Client(), PollInterval: time.Millisecond, Allow: []string{"198.51.100.1:8444"}}
+	tgt := sandbox.Target{ID: "tgt_1", Driver: "e2b", Endpoint: srv.URL, SandboxURL: srv.URL, APIKey: "key"}
+	inst := provider.Instance{ID: "ins_transient", TenantID: "tnt_1", TargetID: "tgt_1"}
+
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq(inst.ID)))
+	require.Len(t, f.sandboxes, 1)
+
+	stopped, known, err := d.IsStopped(ctx, tgt, inst)
+	require.NoError(t, err)
+	assert.False(t, stopped)
+	assert.True(t, known)
+
+	// 模拟暂停过渡期连续三次从 running,paused 列表暂时消失：每次都必须返回 known=false，绝不能当作已停止确认。
+	f.mu.Lock()
+	f.hiddenLists = 3
+	f.mu.Unlock()
+	for i := range 3 {
+		stopped, known, err = d.IsStopped(ctx, tgt, inst)
+		require.NoError(t, err)
+		assert.False(t, stopped, "empty listing %d must not confirm stopped", i+1)
+		assert.False(t, known, "empty listing %d must report unknown", i+1)
+	}
+
+	// 列表恢复并明确呈现 paused 终态后，IsStopped 才返回 stopped=true, known=true。
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
+	stopped, known, err = d.IsStopped(ctx, tgt, inst)
+	require.NoError(t, err)
+	assert.True(t, stopped)
+	assert.True(t, known)
+	assert.Len(t, f.sandboxes, 1, "must not duplicate sandbox")
+}

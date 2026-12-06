@@ -115,6 +115,26 @@ func (q *Queries) ClaimCapabilityDrainHolderForRestart(ctx context.Context, arg 
 	return result.RowsAffected(), nil
 }
 
+const clearCapabilityDrainHolderUnackedStopAttempt = `-- name: ClearCapabilityDrainHolderUnackedStopAttempt :exec
+UPDATE capability_drain_holders
+SET unacked_stop_attempt = 0
+WHERE tenant_id = $1
+  AND restart_op_id = $2
+  AND ($3::integer = 0 OR unacked_stop_attempt = $3::integer)
+`
+
+type ClearCapabilityDrainHolderUnackedStopAttemptParams struct {
+	TenantID    string
+	RestartOpID string
+	Attempt     int32
+}
+
+// 当 Stop 同步派发失败或异步明确回报 error 后清除未确认的 Stop 序号，表明无在途 Stop 可继续安全延期或重试（D-126）。
+func (q *Queries) ClearCapabilityDrainHolderUnackedStopAttempt(ctx context.Context, arg ClearCapabilityDrainHolderUnackedStopAttemptParams) error {
+	_, err := q.db.Exec(ctx, clearCapabilityDrainHolderUnackedStopAttempt, arg.TenantID, arg.RestartOpID, arg.Attempt)
+	return err
+}
+
 const clearInstanceCapabilityPlatformRestarted = `-- name: ClearInstanceCapabilityPlatformRestarted :exec
 UPDATE agent_instances SET capability_platform_restarted_at = NULL
 WHERE tenant_id = $1 AND id = $2
@@ -460,6 +480,7 @@ const deferCapabilityRestartDrainHolder = `-- name: DeferCapabilityRestartDrainH
 UPDATE capability_drain_holders
 SET restart_op_id = '',
     release_token = '',
+    unacked_stop_attempt = 0,
     release_requested_at = now()
 WHERE tenant_id = $1 AND holder = $2
 `
@@ -479,6 +500,7 @@ const deferCapabilityRestartDrainHoldersByRestartOp = `-- name: DeferCapabilityR
 UPDATE capability_drain_holders
 SET restart_op_id = '',
     release_token = '',
+    unacked_stop_attempt = 0,
     release_requested_at = COALESCE(release_requested_at, now())
 WHERE tenant_id = $1
   AND restart_op_id = $2
@@ -790,7 +812,7 @@ func (q *Queries) GetAgentPluginVersion(ctx context.Context, arg GetAgentPluginV
 }
 
 const getCapabilityDrainHolderByRestartOp = `-- name: GetCapabilityDrainHolderByRestartOp :one
-SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, release_requested_at, created_at
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, unacked_stop_attempt, release_requested_at, created_at
 FROM capability_drain_holders
 WHERE tenant_id = $1
   AND restart_op_id = $2
@@ -814,6 +836,7 @@ func (q *Queries) GetCapabilityDrainHolderByRestartOp(ctx context.Context, arg G
 		&i.RunOpID,
 		&i.RestartOpID,
 		&i.ReleaseToken,
+		&i.UnackedStopAttempt,
 		&i.ReleaseRequestedAt,
 		&i.CreatedAt,
 	)
@@ -821,7 +844,7 @@ func (q *Queries) GetCapabilityDrainHolderByRestartOp(ctx context.Context, arg G
 }
 
 const getCapabilityDrainHolderForUpdate = `-- name: GetCapabilityDrainHolderForUpdate :one
-SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, release_requested_at, created_at
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, unacked_stop_attempt, release_requested_at, created_at
 FROM capability_drain_holders
 WHERE tenant_id = $1 AND holder = $2
 FOR UPDATE
@@ -843,6 +866,7 @@ func (q *Queries) GetCapabilityDrainHolderForUpdate(ctx context.Context, arg Get
 		&i.RunOpID,
 		&i.RestartOpID,
 		&i.ReleaseToken,
+		&i.UnackedStopAttempt,
 		&i.ReleaseRequestedAt,
 		&i.CreatedAt,
 	)
@@ -1222,6 +1246,7 @@ SELECT
     h.run_op_id,
     h.restart_op_id,
     h.release_token,
+    h.unacked_stop_attempt,
     h.release_requested_at,
     h.created_at,
     (
@@ -1244,6 +1269,7 @@ type ListAllCapabilityDrainHoldersScopeRow struct {
 	RunOpID            string
 	RestartOpID        string
 	ReleaseToken       string
+	UnackedStopAttempt int32
 	ReleaseRequestedAt pgtype.Timestamptz
 	CreatedAt          pgtype.Timestamptz
 	RestartOpActive    bool
@@ -1266,6 +1292,7 @@ func (q *Queries) ListAllCapabilityDrainHoldersScope(ctx context.Context) ([]Lis
 			&i.RunOpID,
 			&i.RestartOpID,
 			&i.ReleaseToken,
+			&i.UnackedStopAttempt,
 			&i.ReleaseRequestedAt,
 			&i.CreatedAt,
 			&i.RestartOpActive,
@@ -1539,7 +1566,7 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 }
 
 const listPendingCapabilityDrainHolders = `-- name: ListPendingCapabilityDrainHolders :many
-SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.release_requested_at, h.created_at
+SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.unacked_stop_attempt, h.release_requested_at, h.created_at
 FROM capability_drain_holders h
 WHERE h.tenant_id = $1
   AND h.instance_id = $2
@@ -1582,6 +1609,7 @@ func (q *Queries) ListPendingCapabilityDrainHolders(ctx context.Context, arg Lis
 			&i.RunOpID,
 			&i.RestartOpID,
 			&i.ReleaseToken,
+			&i.UnackedStopAttempt,
 			&i.ReleaseRequestedAt,
 			&i.CreatedAt,
 		); err != nil {
@@ -1596,7 +1624,7 @@ func (q *Queries) ListPendingCapabilityDrainHolders(ctx context.Context, arg Lis
 }
 
 const listPendingCapabilityDrainHoldersScope = `-- name: ListPendingCapabilityDrainHoldersScope :many
-SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.release_requested_at, h.created_at
+SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.unacked_stop_attempt, h.release_requested_at, h.created_at
 FROM capability_drain_holders h
 WHERE ($1::text IS NULL OR h.tenant_id = $1::text)
   AND (
@@ -1637,6 +1665,7 @@ func (q *Queries) ListPendingCapabilityDrainHoldersScope(ctx context.Context, ar
 			&i.RunOpID,
 			&i.RestartOpID,
 			&i.ReleaseToken,
+			&i.UnackedStopAttempt,
 			&i.ReleaseRequestedAt,
 			&i.CreatedAt,
 		); err != nil {
@@ -2091,6 +2120,26 @@ type RecordInstanceModelPlatformRestartParams struct {
 // 平台为模型变更重启实例（idle_restart）时记下时间，用于重启上限（第 327 项）。
 func (q *Queries) RecordInstanceModelPlatformRestart(ctx context.Context, arg RecordInstanceModelPlatformRestartParams) error {
 	_, err := q.db.Exec(ctx, recordInstanceModelPlatformRestart, arg.TenantID, arg.ID)
+	return err
+}
+
+const setCapabilityDrainHolderUnackedStopAttempt = `-- name: SetCapabilityDrainHolderUnackedStopAttempt :exec
+UPDATE capability_drain_holders
+SET unacked_stop_attempt = $1
+WHERE tenant_id = $2
+  AND restart_op_id = $3
+  AND release_requested_at IS NULL
+`
+
+type SetCapabilityDrainHolderUnackedStopAttemptParams struct {
+	UnackedStopAttempt int32
+	TenantID           string
+	RestartOpID        string
+}
+
+// 记录自动能力重启已派发且尚未收到终态回报的异步 Stop 尝试序号，防止超时后提前重开排空门闸导致迟到 Stop 暂停运行中实例（D-126）。
+func (q *Queries) SetCapabilityDrainHolderUnackedStopAttempt(ctx context.Context, arg SetCapabilityDrainHolderUnackedStopAttemptParams) error {
+	_, err := q.db.Exec(ctx, setCapabilityDrainHolderUnackedStopAttempt, arg.UnackedStopAttempt, arg.TenantID, arg.RestartOpID)
 	return err
 }
 

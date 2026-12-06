@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -167,6 +169,9 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "an MCP server with this name already exists").WithDetails(map[string]any{"field": "name"})
+		}
+		if isMCPGatewayWriteFrozen(err) {
+			return errs.New(errs.CodeUnavailable, "gateway-proxied MCP server writes are frozen for rollback")
 		}
 		if err != nil {
 			return err
@@ -390,6 +395,9 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			}
 		}
 		r, err := q.UpdateMcpServer(ctx, arg)
+		if isMCPGatewayWriteFrozen(err) {
+			return errs.New(errs.CodeUnavailable, "gateway-proxied MCP server writes are frozen for rollback")
+		}
 		if err != nil {
 			return err
 		}
@@ -429,4 +437,9 @@ func (s *CapabilityService) DeleteMcpServer(ctx context.Context, id string) erro
 		return fmt.Errorf("delete mcp server: %w", err)
 	}
 	return nil
+}
+
+func isMCPGatewayWriteFrozen(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23514" && strings.Contains(pgErr.Message, "gateway-proxied mcp_server writes are frozen")
 }

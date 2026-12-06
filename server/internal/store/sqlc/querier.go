@@ -58,6 +58,8 @@ type Querier interface {
 	ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error)
 	// 对象重新被引用：清除回收标记。
 	ClearAgentArtifactObjectMark(ctx context.Context, sha256 string) error
+	// 当 Stop 同步派发失败或异步明确回报 error 后清除未确认的 Stop 序号，表明无在途 Stop 可继续安全延期或重试（D-126）。
+	ClearCapabilityDrainHolderUnackedStopAttempt(ctx context.Context, arg ClearCapabilityDrainHolderUnackedStopAttemptParams) error
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
 	ClearDuplicateImageBuildTagsForWinner(ctx context.Context, arg ClearDuplicateImageBuildTagsForWinnerParams) error
@@ -1351,6 +1353,8 @@ type Querier interface {
 	// 服务账号的 scope 修改后同步到它的 Key。
 	SetApiTokenScopes(ctx context.Context, arg SetApiTokenScopesParams) error
 	SetArchiveExpiry(ctx context.Context, arg SetArchiveExpiryParams) error
+	// 记录自动能力重启已派发且尚未收到终态回报的异步 Stop 尝试序号，防止超时后提前重开排空门闸导致迟到 Stop 暂停运行中实例（D-126）。
+	SetCapabilityDrainHolderUnackedStopAttempt(ctx context.Context, arg SetCapabilityDrainHolderUnackedStopAttemptParams) error
 	SetDefaultInstanceClass(ctx context.Context, arg SetDefaultInstanceClassParams) (int64, error)
 	SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
 	SetEgressPresetSetting(ctx context.Context, arg SetEgressPresetSettingParams) error

@@ -314,19 +314,35 @@ SELECT EXISTS(
 
 -- name: GetCapabilityDrainHolderForUpdate :one
 -- 锁定单条排空持有者记录供释放任务与重启事务在实例行锁下严格互斥决策（D-126）。
-SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, release_requested_at, created_at
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, unacked_stop_attempt, release_requested_at, created_at
 FROM capability_drain_holders
 WHERE tenant_id = sqlc.arg('tenant_id') AND holder = sqlc.arg('holder')
 FOR UPDATE;
 
 -- name: GetCapabilityDrainHolderByRestartOp :one
 -- 查询归指定自动能力重启操作所有的排空持有者，供 drainBeforeStop 停机前复核排空门闸与活跃回合（D-126）。
-SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, release_requested_at, created_at
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, unacked_stop_attempt, release_requested_at, created_at
 FROM capability_drain_holders
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND restart_op_id = sqlc.arg('restart_op_id')
   AND release_requested_at IS NULL
 LIMIT 1;
+
+-- name: SetCapabilityDrainHolderUnackedStopAttempt :exec
+-- 记录自动能力重启已派发且尚未收到终态回报的异步 Stop 尝试序号，防止超时后提前重开排空门闸导致迟到 Stop 暂停运行中实例（D-126）。
+UPDATE capability_drain_holders
+SET unacked_stop_attempt = sqlc.arg('unacked_stop_attempt')
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND restart_op_id = sqlc.arg('restart_op_id')
+  AND release_requested_at IS NULL;
+
+-- name: ClearCapabilityDrainHolderUnackedStopAttempt :exec
+-- 当 Stop 同步派发失败或异步明确回报 error 后清除未确认的 Stop 序号，表明无在途 Stop 可继续安全延期或重试（D-126）。
+UPDATE capability_drain_holders
+SET unacked_stop_attempt = 0
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND restart_op_id = sqlc.arg('restart_op_id')
+  AND (sqlc.arg('attempt')::integer = 0 OR unacked_stop_attempt = sqlc.arg('attempt')::integer);
 
 -- name: ClaimCapabilityDrainHolderForRestart :execrows
 -- 在实例行锁事务内原子将排空持有者所有权移交给自动能力重启操作，与 ClaimCapabilityDrainHolderForRelease 互斥（D-126）。
@@ -352,6 +368,7 @@ WHERE tenant_id = sqlc.arg('tenant_id')
 UPDATE capability_drain_holders
 SET restart_op_id = '',
     release_token = '',
+    unacked_stop_attempt = 0,
     release_requested_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND holder = sqlc.arg('holder');
 
@@ -401,6 +418,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND restart_op_id = sqlc.arg('restart_op
 UPDATE capability_drain_holders
 SET restart_op_id = '',
     release_token = '',
+    unacked_stop_attempt = 0,
     release_requested_at = COALESCE(release_requested_at, now())
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND restart_op_id = sqlc.arg('restart_op_id')
@@ -408,7 +426,7 @@ RETURNING holder, run_op_id;
 
 -- name: ListPendingCapabilityDrainHolders :many
 -- 列出实例待释放、疑似因进程异常滞留或对应重启操作已结束的条件排空持有者记录（不会干扰正在执行的其他并发条件排空或排队中的自动重启，D-126）。
-SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.release_requested_at, h.created_at
+SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.unacked_stop_attempt, h.release_requested_at, h.created_at
 FROM capability_drain_holders h
 WHERE h.tenant_id = sqlc.arg('tenant_id')
   AND h.instance_id = sqlc.arg('instance_id')
@@ -429,7 +447,7 @@ ORDER BY h.created_at ASC;
 
 -- name: ListPendingCapabilityDrainHoldersScope :many
 -- scope: platform 周期与租户级能力对账时扫出待释放、滞留或对应重启操作已结束的条件排空持有者（含已停止或已重启实例的孤立记录，D-126）。
-SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.release_requested_at, h.created_at
+SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.unacked_stop_attempt, h.release_requested_at, h.created_at
 FROM capability_drain_holders h
 WHERE (sqlc.narg('tenant_id')::text IS NULL OR h.tenant_id = sqlc.narg('tenant_id')::text)
   AND (
@@ -456,6 +474,7 @@ SELECT
     h.run_op_id,
     h.restart_op_id,
     h.release_token,
+    h.unacked_stop_attempt,
     h.release_requested_at,
     h.created_at,
     (

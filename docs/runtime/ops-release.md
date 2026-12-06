@@ -73,18 +73,22 @@ opengent-server rollout environment-id pending  [--config FILE]   # 仅用于在
 - `Instance` 新增的 `environment_id`、`environment_id_status`、`environment_id_pending` 在 OpenAPI 与三种 SDK（Go / Python / TypeScript）中均为**可选字段**，新版 SDK 连接尚未升级的旧版平台（省略这三个字段）时均可正常反序列化，不会报错（Go 得到 `nil` 指针、Python 得到 `UNSET`、TypeScript 得到 `undefined`）。调用方判断能否按环境 ID 自动连接时一律使用 SDK 的辅助函数（Go `opengent.EnvironmentIDApplied`、Python `environment_id_applied`、TypeScript `environmentIdApplied`）：必须**同时满足** `environment_id` 非空、`environment_id_status == "applied"` 且显式收到 `environment_id_pending == false`（缺省或 `true` 一律按未采用处理）。
 - 滚动升级顺序：先升级控制面（`server`）与 `gateway`，再升级 `operator` 与 `node` Agent，最后在旧副本与在途请求排空后执行 `opengent-server rollout environment-id complete`。即使混部期间新 `operator` 先与旧 `server` 通信，内联撤回失败的未调度 Pod 也会由集群调和器锁存失败终态、并由 `operator` 在重连对账与心跳轮询中按期望尝试与资源版本前置条件自愈收敛为 `Running=false`。
 - **完整回滚排空要求（`gateway_v1` MCP 配置、`instance_operation_v2`、`instance_capability_restart_v1` 与 `capability_drain_holders`）**：无论 `environment_id_rollout` 是否仍为 `pending`，新版 `server` 创建或从 `default` 队列原子交接的实例操作都会在专用队列 `instance_operation_v2` 上推进，携带条件排空的自动能力重启及其释放补偿任务在专用队列 `instance_capability_restart_v1` 上推进（`lifecycle.workers >= 3` 时总上限在 `default`、`instance_operation_v2` 与 `instance_capability_restart_v1` 之间切分，三队列之和严格等于 `workers`；`lifecycle.workers <= 2` 时各队列保留 1 个最小槽位），而上一版本（N−1）只消费 `default`（或 `default` + `instance_operation_v2`）队列，且无法解码 `gateway_v1` 格式的远程 MCP 配置。若需要把全部 `server` 副本完整回滚到 N−1，按以下四步执行：
-  1. **切流前跨租户核验并清零 Gateway MCP 配置**：在把流量切回 N−1 之前，先在同一事务内显式开启 `app.platform_scope = 'on'`，按迁移回滚保护的同一条件跨全部租户检查 `mcp_servers`：
-     ```sql
-     BEGIN;
-     SET LOCAL app.platform_scope = 'on';
-     SELECT count(*) AS gateway_mcp_servers
-     FROM mcp_servers
-     WHERE config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text)
-        OR config ? 'remote_gateway';
-     COMMIT;
-     ```
-     若 `gateway_mcp_servers > 0`，**不得切流回 N−1**（N−1 读取含 `gateway_v1` 的 MCP 列表会解码失败返回 500，且 `goose Down` 会按该条件拒绝回滚）：必须保持新版控制面继续对外服务，直到租户管理员删除这些 Gateway MCP 条目或在新版控制面显式切换为 `delivery_mode=direct` 并再次确认 `gateway_mcp_servers = 0` 后，再继续下一步。
-  2. **切断新增与交接，仅排空新版专用队列**：确认 `gateway_mcp_servers = 0` 后，将外部与内部 API 流量切回 N−1 `server` 副本，仅保留至少 1 个开启 `OPENGENT_LIFECYCLE__DRAIN_V2_ONLY=true`（`lifecycle.drain_v2_only: true`）的新版 `server` 副本——该模式下新版副本不注册普通周期清扫任务，也不消费 `default` 队列，专门推进存量 `instance_operation_v2` 与 `instance_capability_restart_v1`（含 `capability_drain_release` 释放补偿，并持续监控 `capability_drain_holders` 在启动后到期的滞留预写记录上准时补调度释放）直至终态。
+  1. **冻结 Gateway MCP 新写入、排空在途写事务并跨租户核验清零**：在把流量切回 N−1 之前，必须先阻断所有新的 Gateway MCP 创建与直连→Gateway 转换（同时保留删除与切回 `delivery_mode=direct` 能力），再在排空在途写事务后核验归零，消除"计数为 0 后在途写入才提交"的竞态：
+     - 先在入口网关 / 负载均衡屏蔽 `POST /api/v1/mcp-proxy/servers` 与 `PATCH /api/v1/mcp-proxy/servers/*`（返回 `503`），并保持该屏蔽直至完整切流到 N−1 完成；
+     - 在同一 PostgreSQL 事务中开启数据库级写入冻结（`platform_settings.mcp_gateway_writes_frozen = true`，触发器 `og_mcp_servers_guard_gateway_downgrade_trg` 会拒绝所有写入 `gateway_v1` 的 `INSERT`/`UPDATE`，控制面返回 `503 UNAVAILABLE`，但不阻止 `DELETE` 或显式 `delivery_mode=direct` 降级），随后获取 `LOCK TABLE mcp_servers IN SHARE MODE` 等待所有冻结前已开始的在途写事务提交或回滚后再统计：
+       ```sql
+       BEGIN;
+       SET LOCAL app.platform_scope = 'on';
+       UPDATE platform_settings SET mcp_gateway_writes_frozen = true WHERE id = 'default';
+       LOCK TABLE mcp_servers IN SHARE MODE;
+       SELECT count(*) AS gateway_mcp_servers
+       FROM mcp_servers
+       WHERE config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text)
+          OR config ? 'remote_gateway';
+       COMMIT;
+       ```
+     - 若 `gateway_mcp_servers > 0`，**不得切流回 N−1**（N−1 读取含 `gateway_v1` 的 MCP 列表会解码失败返回 500，且 `goose Down` 会按该条件拒绝回滚）：必须保持写入冻结并保留新版控制面继续对外服务，直到租户管理员删除这些 Gateway MCP 条目或在新版控制面显式切换为 `delivery_mode=direct`，再重新执行上述带 `LOCK TABLE mcp_servers IN SHARE MODE` 的事务确认 `gateway_mcp_servers = 0`；整个切流至 N−1 期间必须保持 `mcp_gateway_writes_frozen = true` 与入口屏蔽不解除（若中途取消回滚并留在新版，再执行 `UPDATE platform_settings SET mcp_gateway_writes_frozen = false WHERE id = 'default';` 并恢复入口路由）。
+  2. **切断新增与交接，仅排空新版专用队列**：在确认冻结生效且 `gateway_mcp_servers = 0` 后，将外部与内部 API 流量切回 N−1 `server` 副本，仅保留至少 1 个开启 `OPENGENT_LIFECYCLE__DRAIN_V2_ONLY=true`（`lifecycle.drain_v2_only: true`）的新版 `server` 副本——该模式下新版副本不注册普通周期清扫任务，也不消费 `default` 队列，专门推进存量 `instance_operation_v2` 与 `instance_capability_restart_v1`（含 `capability_drain_release` 释放补偿，并持续监控 `capability_drain_holders` 在启动后到期的滞留预写记录上准时补调度释放）直至终态。
   3. **在显式平台作用域内核验跨租户归零**：`operations`、`capability_drain_holders` 与 `mcp_servers` 表均启用了 `FORCE ROW LEVEL SECURITY`（策略按 `app.platform_scope = 'on'` 或当前事务的 `app.tenant_id` 过滤），非超级用户角色（含表所有者与 `opengent_app`）未设置作用域时返回 `0` 行，仅设置 `app.tenant_id` 时也只能看到该租户的行；完整回滚排空必须在同一事务内显式开启 `app.platform_scope = 'on'` 跨全部租户复核四项计数同时归零：
      ```sql
      BEGIN;

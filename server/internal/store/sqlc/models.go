@@ -320,6 +320,7 @@ type CapabilityDrainHolder struct {
 	RunOpID            string
 	RestartOpID        string
 	ReleaseToken       string
+	UnackedStopAttempt int32
 	ReleaseRequestedAt pgtype.Timestamptz
 	CreatedAt          pgtype.Timestamptz
 }
@@ -1275,6 +1276,7 @@ type PlatformSetting struct {
 	InstanceLogs           []byte
 	EnvironmentIDRollout   string
 	EnvironmentIDResyncSeq int64
+	McpGatewayWritesFrozen bool
 }
 
 type Project struct {

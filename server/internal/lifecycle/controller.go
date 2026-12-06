@@ -1351,13 +1351,25 @@ func nodeOpID(op sqlc.Operation, attempt int32) string { return fmt.Sprintf("%s.
 func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string,
 	dispatch func(ctx context.Context, p Provider, attemptID string) error,
 ) (next, error) {
+	trackAutoStop := op.Type == OpRestart && op.ActorType == "system" &&
+		(sendPhase == phaseStop || sendPhase == phaseStopWithPendingRevoke)
 	var updated sqlc.Operation
 	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		var err error
 		updated, err = q.BeginOperationCommand(ctx, sqlc.BeginOperationCommandParams{
 			TenantID: op.TenantID, ID: op.ID, Phase: awaitPhase,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		if trackAutoStop {
+			return q.SetCapabilityDrainHolderUnackedStopAttempt(ctx, sqlc.SetCapabilityDrainHolderUnackedStopAttemptParams{
+				UnackedStopAttempt: updated.Attempts,
+				TenantID:           op.TenantID,
+				RestartOpID:        op.ID,
+			})
+		}
+		return nil
 	}); err != nil {
 		return next{}, fmt.Errorf("begin command %s of %s: %w", awaitPhase, op.ID, err)
 	}
@@ -1371,9 +1383,24 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 	if err := dispatch(sctx, c.providerFor(ctx, inst), nodeOpID(updated, updated.Attempts)); err != nil {
 		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
 			"node_id", inst.NodeID.String, "error", err)
+		if trackAutoStop {
+			if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, updated.Attempts); cerr != nil {
+				return next{}, cerr
+			}
+		}
 		return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 	}
 	return waitFor(c.o.PollInterval), nil
+}
+
+func (c *Controller) clearUnackedAutoStopAttempt(ctx context.Context, tenantID, opID string, attempt int32) error {
+	return c.tx(ctx, tenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		return q.ClearCapabilityDrainHolderUnackedStopAttempt(ctx, sqlc.ClearCapabilityDrainHolderUnackedStopAttemptParams{
+			TenantID:    tenantID,
+			RestartOpID: opID,
+			Attempt:     attempt,
+		})
+	})
 }
 
 func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -1628,6 +1655,11 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				return c.withdrawUnschedulable(ctx, op, retryPhase, op.NodeError)
 			}
 		}
+		if op.Type == OpRestart && op.ActorType == "system" && (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) {
+			if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, 0); cerr != nil {
+				return next{}, cerr
+			}
+		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, op.NodeError)
 	}
 	if retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure {
@@ -1684,6 +1716,45 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 					detail = "the instance pod was not scheduled in time"
 				}
 				return c.withdrawUnschedulable(ctx, op, retryPhase, detail)
+			}
+		}
+		if op.Type == OpRestart && op.ActorType == "system" &&
+			(retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) && inst.DesiredState == "running" {
+			var (
+				holderRow sqlc.CapabilityDrainHolder
+				hasHolder bool
+			)
+			if err := c.o.Store.WithScope(ctx, store.Scope{TenantID: op.TenantID}, func(q *sqlc.Queries) error {
+				row, qerr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
+					TenantID:    op.TenantID,
+					RestartOpID: op.ID,
+				})
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return nil
+				}
+				if qerr != nil {
+					return qerr
+				}
+				holderRow = row
+				hasHolder = true
+				return nil
+			}); err != nil {
+				return next{}, fmt.Errorf("load capability drain holder on stop timeout %s: %w", op.ID, err)
+			}
+			if hasHolder && holderRow.UnackedStopAttempt > 0 {
+				// 已受理的异步 Stop 尚未回报终态结果：绝不离开 await_stop 阶段，更不可提前回写 running 或打开排空门闸，
+				// 避免迟到的 Stop 回报被 RecordOperationProviderResult/RecordOperationNodeResult 丢弃并在门闸打开后暂停运行中实例；
+				// 若当前 Provider 经只读接口明确确认原沙箱已进入暂停/停止终态，则直接收敛至 stopped() → phaseEnsure（D-126）。
+				stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
+				if inspErr == nil && known && stopped {
+					c.o.Logger.WarnContext(ctx, "unacknowledged stop reconciled via provider inspection: instance confirmed stopped",
+						"instance_id", inst.ID, "operation_id", op.ID, "attempts", op.Attempts)
+					return c.stopped(ctx, op, inst)
+				}
+				c.o.Logger.WarnContext(ctx, "keeping unacknowledged auto-restart stop pending in await phase until reconciled",
+					"instance_id", inst.ID, "operation_id", op.ID, "attempts", op.Attempts,
+					"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr)
+				return waitFor(c.o.PollInterval), nil
 			}
 		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeTimeout, "the node did not report a result in time")
@@ -1824,6 +1895,20 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 	// 防止节点心跳滞后时直接下发 Stop 中断已恢复并正在执行活跃回合的 T3（D-126）。
 	if inst.DesiredState != "running" {
 		return autoRestartVerifyNone, next{}, nil
+	}
+	if holderRow.UnackedStopAttempt > 0 {
+		// 仍有已受理但尚未收到终态回报的异步 Stop（防御兜底）：仅在 Provider 明确确认原沙箱已暂停/停止时重发幂等 Stop 收敛，
+		// 其余情况绝不提前回写 running 或打开排空门闸，保持 restarting 等待对账（D-126）。
+		stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
+		if inspErr == nil && known && stopped {
+			c.o.Logger.WarnContext(ctx, "proceeding with idempotent stop retry: provider confirmed instance stopped after unacked stop attempt",
+				"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt)
+			return autoRestartVerifyReady, next{}, nil
+		}
+		c.o.Logger.WarnContext(ctx, "keeping auto capability restart pending: unacknowledged stop attempt has not reconciled",
+			"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt,
+			"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr)
+		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
 	}
 
 	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)

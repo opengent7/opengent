@@ -51,13 +51,27 @@ CREATE TRIGGER og_secrets_bump_value_version_trg
 BEFORE UPDATE ON secrets
 FOR EACH ROW EXECUTE FUNCTION og_secrets_bump_value_version();
 
--- 防止滚动升级期间旧版控制面副本把已保存的 Gateway 代理配置（remote="gateway_v1"）静默覆盖回直连格式；
+-- 回滚冻结开关（D-126）：回滚至 N-1 前在 PostgreSQL 中置为 true，
+-- 与 LOCK TABLE mcp_servers IN SHARE MODE 配合原子排空并阻断新的 Gateway MCP 创建与直连→Gateway 转换，
+-- 同时允许管理员删除存量 Gateway MCP 或将其切回 delivery_mode=direct，彻底消除清零计数与切流之间的 TOCTOU 窗口。
+ALTER TABLE platform_settings
+    ADD COLUMN mcp_gateway_writes_frozen boolean NOT NULL DEFAULT false;
+
+-- 防止滚动升级期间旧版控制面副本把已保存的 Gateway 代理配置（remote="gateway_v1"）静默覆盖回直连格式，
+-- 并在回滚冻结窗口内（platform_settings.mcp_gateway_writes_frozen = true）拒绝新的 Gateway MCP 写入与转换；
 -- 仅当新版控制面在事务内显式启用 app.allow_mcp_gateway_downgrade='on'（调用方显式提交 delivery_mode=direct）时放行切回直连（D-126）。
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION og_mcp_servers_guard_gateway_downgrade() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF OLD.config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text)
+    IF (NEW.config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text) OR NEW.config ? 'remote_gateway')
+       AND coalesce((SELECT mcp_gateway_writes_frozen FROM platform_settings WHERE id = 'default'), false)
+    THEN
+        RAISE EXCEPTION 'gateway-proxied mcp_server writes are frozen for rollback'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF TG_OP = 'UPDATE'
+       AND OLD.config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text)
        AND NEW.config->'remote' IS DISTINCT FROM to_jsonb('gateway_v1'::text)
        AND coalesce(current_setting('app.allow_mcp_gateway_downgrade', true), '') <> 'on'
     THEN
@@ -70,7 +84,7 @@ $$;
 -- +goose StatementEnd
 
 CREATE TRIGGER og_mcp_servers_guard_gateway_downgrade_trg
-BEFORE UPDATE OF config ON mcp_servers
+BEFORE INSERT OR UPDATE OF config ON mcp_servers
 FOR EACH ROW EXECUTE FUNCTION og_mcp_servers_guard_gateway_downgrade();
 
 -- 运行中实例的能力凭据变更（如从直连 MCP 切换为 Gateway 代理后需清理进程环境中的旧明文凭据）需要重启时记下时间，
@@ -145,6 +159,7 @@ CREATE TABLE capability_drain_holders (
     run_op_id text NOT NULL,
     restart_op_id text NOT NULL DEFAULT '',
     release_token text NOT NULL DEFAULT '',
+    unacked_stop_attempt integer NOT NULL DEFAULT 0,
     release_requested_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -195,6 +210,7 @@ ALTER TABLE agent_instances DROP COLUMN capability_platform_restarted_at;
 ALTER TABLE agent_instances DROP COLUMN capability_restart_required_at;
 DROP TRIGGER IF EXISTS og_mcp_servers_guard_gateway_downgrade_trg ON mcp_servers;
 DROP FUNCTION IF EXISTS og_mcp_servers_guard_gateway_downgrade();
+ALTER TABLE platform_settings DROP COLUMN IF EXISTS mcp_gateway_writes_frozen;
 DROP TRIGGER IF EXISTS og_secrets_bump_value_version_trg ON secrets;
 DROP FUNCTION IF EXISTS og_secrets_bump_value_version();
 ALTER TABLE secrets DROP COLUMN value_version;

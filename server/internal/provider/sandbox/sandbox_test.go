@@ -541,11 +541,12 @@ func TestRouterRedactsRequestSecrets(t *testing.T) {
 type inspectableDriver struct {
 	plainDriver
 	stopped bool
+	known   bool
 	err     error
 }
 
-func (d *inspectableDriver) IsStopped(context.Context, Target, provider.Instance) (bool, error) {
-	return d.stopped, d.err
+func (d *inspectableDriver) IsStopped(context.Context, Target, provider.Instance) (bool, bool, error) {
+	return d.stopped, d.known, d.err
 }
 
 func TestRouterIsStopped(t *testing.T) {
@@ -563,7 +564,7 @@ func TestRouterIsStopped(t *testing.T) {
 		t.Fatalf("plain driver IsStopped = (%v, %v, %v), want (false, false, nil)", stopped, known, err)
 	}
 
-	pausedDriver := &inspectableDriver{stopped: true}
+	pausedDriver := &inspectableDriver{stopped: true, known: true}
 	inspRouter := &Router{
 		Drivers: map[string]Driver{"insp": pausedDriver},
 		Lookup: func(context.Context, string, string) (Target, error) {
@@ -576,9 +577,17 @@ func TestRouterIsStopped(t *testing.T) {
 	}
 
 	pausedDriver.stopped = false
+	pausedDriver.known = true
 	stopped, known, err = inspRouter.IsStopped(context.Background(), inst)
 	if err != nil || !known || stopped {
 		t.Fatalf("running driver IsStopped = (%v, %v, %v), want (false, true, nil)", stopped, known, err)
+	}
+
+	pausedDriver.stopped = false
+	pausedDriver.known = false
+	stopped, known, err = inspRouter.IsStopped(context.Background(), inst)
+	if err != nil || known || stopped {
+		t.Fatalf("transient unknown driver IsStopped = (%v, %v, %v), want (false, false, nil)", stopped, known, err)
 	}
 
 	pausedDriver.err = errors.New("upstream failed with key " + secretKey)

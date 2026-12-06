@@ -476,13 +476,24 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	}
 }
 
-// IsStopped 实现 sandbox.StopStateInspector：只读确认沙箱是否已停止或不存在（不触发恢复，D-126）。
-func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (bool, error) {
+// IsStopped 实现 sandbox.StopStateInspector：仅当只读查到原沙箱处于 stopped 终态时返回 stopped=true, known=true（不触发恢复）；
+// 未查到（s == nil）或处于过渡态时返回 known=false（D-126）。
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
 	s, err := d.get(ctx, t, SandboxName(inst.ID))
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return s == nil || s.Sandbox.Status == "stopped", nil
+	if s == nil {
+		return false, false, nil
+	}
+	switch s.Sandbox.Status {
+	case "stopped":
+		return true, true, nil
+	case "running":
+		return false, true, nil
+	default:
+		return false, false, nil
+	}
 }
 
 // Delete 实现 sandbox.Driver：删除沙箱（deleteOrphanSnapshots=true），再按沙箱名列出快照逐个删除，直到确认沙箱与快照
