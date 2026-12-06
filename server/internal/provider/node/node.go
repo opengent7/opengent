@@ -38,6 +38,7 @@ func (p *Provider) Ensure(ctx context.Context, r provider.EnsureRequest) error {
 		AgentPackageWait:        r.AgentPackageOptions.Wait,
 		AgentPackageWaitSeconds: r.AgentPackageOptions.WaitSeconds,
 		AgentPackageStrictImage: r.AgentPackageOptions.StrictImage,
+		FenceSeq:                r.FenceSeq,
 	}}})
 }
 
@@ -72,6 +73,7 @@ func (p *Provider) Stop(ctx context.Context, r provider.StopRequest) error {
 		GraceSeconds:          int32(r.Grace / time.Second), //nolint:gosec // 宽限时间由配置与策略限定上限
 		ExpectedRunOpId:       r.ExpectedRunID,
 		RequireDurableStopAck: r.RequireDurableStopAck,
+		FenceSeq:              r.FenceSeq,
 	}}})
 	if errors.Is(err, tunnel.ErrExplicitRejection) {
 		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
@@ -86,7 +88,7 @@ func (p *Provider) Delete(ctx context.Context, r provider.DeleteRequest) error {
 		return provider.ErrDataNotProtected
 	}
 	return p.send(ctx, r.Instance, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
-		OperationId: r.AttemptID, InstanceId: r.Instance.ID,
+		OperationId: r.AttemptID, InstanceId: r.Instance.ID, FenceSeq: r.FenceSeq,
 	}}})
 }
 

@@ -43,6 +43,22 @@ var ErrNodeRemoved = errors.New("node has been removed")
 // ErrDurableStopAckRequired 表示目标节点在线会话未声明支持 durable_stop_ack，Gateway 在投递前拒绝转发自动重启 Stop（D-126）。
 var ErrDurableStopAckRequired = errors.New("node session does not advertise durable_stop_ack")
 
+type sessionConnectedAtKey struct{}
+
+// WithSessionConnectedAt 将当前节点隧道会话的连接时间戳绑定到上下文，供 NodeService 在处理 NodeInfo 时校验连接代次（D-126）。
+func WithSessionConnectedAt(ctx context.Context, connectedAt time.Time) context.Context {
+	if connectedAt.IsZero() {
+		return ctx
+	}
+	return context.WithValue(ctx, sessionConnectedAtKey{}, connectedAt)
+}
+
+// SessionConnectedAt 读取上下文中绑定的当前节点隧道会话连接时间。
+func SessionConnectedAt(ctx context.Context) (time.Time, bool) {
+	t, ok := ctx.Value(sessionConnectedAtKey{}).(time.Time)
+	return t, ok && !t.IsZero()
+}
+
 const (
 	helloTimeout      = 10 * time.Second
 	sendQueueDepth    = 64
@@ -363,6 +379,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		return err
 	}
 
+	msgCtx := WithSessionConnectedAt(ctx, connectedAt)
 	recvErr := make(chan error, 1)
 	go func() {
 		for {
@@ -381,7 +398,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			if ni := msg.GetNodeInfo(); ni != nil {
 				s.durableStopAck.Store(ni.GetDurableStopAck())
 			}
-			if err := ev.message(ctx, nodeID, msg); errors.Is(err, ErrNodeRemoved) {
+			if err := ev.message(msgCtx, nodeID, msg); errors.Is(err, ErrNodeRemoved) {
 				recvErr <- status.Error(codes.PermissionDenied, "node has been removed")
 				return
 			} else if err != nil {

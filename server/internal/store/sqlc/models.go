@@ -171,6 +171,7 @@ type AgentInstance struct {
 	CapabilitySyncRevision        int64
 	RuntimeRunOpID                pgtype.Text
 	LastEnsureOpID                pgtype.Text
+	NodeFenceSeq                  int64
 }
 
 type AgentPlugin struct {

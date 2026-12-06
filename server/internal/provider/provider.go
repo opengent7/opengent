@@ -214,6 +214,8 @@ type EnsureRequest struct {
 	AgentPackages []AgentPackage
 	// AgentPackageOptions 是节点准备制品的方式（平台设置，待确认第 248、262 项）；零值为默认行为。
 	AgentPackageOptions AgentPackageOptions
+	// FenceSeq 是按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+	FenceSeq uint64
 }
 
 // AgentPackageOptions 是节点准备与挂载制品的方式。
@@ -293,6 +295,8 @@ type StopRequest struct {
 	Timeout time.Duration
 	// RequireDurableStopAck 要求 Gateway / Hub 仅向声明 durable_stop_ack=true 的在线节点会话投递 Stop（D-126）。
 	RequireDurableStopAck bool
+	// FenceSeq 是按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+	FenceSeq uint64
 }
 
 // DeleteRequest 删除实例的计算资源与持久数据。
@@ -305,6 +309,8 @@ type DeleteRequest struct {
 	// KeepData means the current persistent data has not been captured: the provider may delete compute only while
 	// the volumes survive untouched, and must otherwise return ErrDataNotProtected without changing anything.
 	KeepData bool
+	// FenceSeq 是按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+	FenceSeq uint64
 }
 
 // 能力声明的取值（plan-execution-runtime.md 第 1 节的 Capabilities 表）。

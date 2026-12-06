@@ -138,14 +138,25 @@ WHERE id = $1;
 -- name: UpdateNodeInfo :execrows
 -- scope: identity 节点隧道按节点证书中的节点 ID 定位。
 -- 节点在连接期间重新上报的能力（与 UpdateNodeOnConnect 相同的列，不改连接时间与防火墙状态）。
+-- 仅当携带的 session_connected_at 匹配当前在线连接的 connected_at 时才更新 durable_stop_ack，
+-- 防止旧连接迟到的 NodeInfo 覆写新连接（例如 N-1 旧节点重连）已清除的能力位（D-126）。
 UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, cluster = sqlc.arg('cluster'),
     external = sqlc.arg('external'),
-    durable_stop_ack = sqlc.arg('durable_stop_ack'),
-    durable_stop_ack_connected_at = connected_at,
+    durable_stop_ack = CASE
+        WHEN sqlc.narg('session_connected_at')::timestamptz IS NOT NULL AND connected_at = sqlc.narg('session_connected_at')::timestamptz
+            THEN sqlc.arg('durable_stop_ack')
+        ELSE durable_stop_ack
+    END,
+    durable_stop_ack_connected_at = CASE
+        WHEN sqlc.narg('session_connected_at')::timestamptz IS NOT NULL AND connected_at = sqlc.narg('session_connected_at')::timestamptz
+            THEN connected_at
+        ELSE durable_stop_ack_connected_at
+    END,
     updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+  AND (sqlc.narg('session_connected_at')::timestamptz IS NULL OR connected_at = sqlc.narg('session_connected_at')::timestamptz);
 
 -- name: UpdateNodeHeartbeat :execrows
 -- scope: identity 节点隧道按节点证书中的节点 ID 定位。

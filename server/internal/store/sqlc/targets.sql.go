@@ -1367,7 +1367,7 @@ func (q *Queries) ListSchedulableSandboxTargets(ctx context.Context, arg ListSch
 }
 
 const listSessionCappedInstances = `-- name: ListSessionCappedInstances :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.node_fence_seq
 FROM agent_instances i
 JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
 WHERE i.state = 'running' AND c.driver = ANY($1::text[])
@@ -1455,6 +1455,7 @@ func (q *Queries) ListSessionCappedInstances(ctx context.Context, drivers []stri
 			&i.CapabilitySyncRevision,
 			&i.RuntimeRunOpID,
 			&i.LastEnsureOpID,
+			&i.NodeFenceSeq,
 		); err != nil {
 			return nil, err
 		}
@@ -2277,31 +2278,43 @@ UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, cluster = $12,
     external = $13,
-    durable_stop_ack = $14,
-    durable_stop_ack_connected_at = connected_at,
+    durable_stop_ack = CASE
+        WHEN $14::timestamptz IS NOT NULL AND connected_at = $14::timestamptz
+            THEN $15
+        ELSE durable_stop_ack
+    END,
+    durable_stop_ack_connected_at = CASE
+        WHEN $14::timestamptz IS NOT NULL AND connected_at = $14::timestamptz
+            THEN connected_at
+        ELSE durable_stop_ack_connected_at
+    END,
     updated_at = now()
 WHERE id = $1
+  AND ($14::timestamptz IS NULL OR connected_at = $14::timestamptz)
 `
 
 type UpdateNodeInfoParams struct {
-	ID              string
-	Hostname        string
-	AgentVersion    string
-	Os              string
-	Arch            string
-	Kernel          string
-	FormFactor      string
-	Kvm             bool
-	SandboxRuntimes []string
-	CgroupVersion   string
-	Capacity        []byte
-	Cluster         []byte
-	External        []byte
-	DurableStopAck  bool
+	ID                 string
+	Hostname           string
+	AgentVersion       string
+	Os                 string
+	Arch               string
+	Kernel             string
+	FormFactor         string
+	Kvm                bool
+	SandboxRuntimes    []string
+	CgroupVersion      string
+	Capacity           []byte
+	Cluster            []byte
+	External           []byte
+	SessionConnectedAt pgtype.Timestamptz
+	DurableStopAck     bool
 }
 
 // scope: identity 节点隧道按节点证书中的节点 ID 定位。
 // 节点在连接期间重新上报的能力（与 UpdateNodeOnConnect 相同的列，不改连接时间与防火墙状态）。
+// 仅当携带的 session_connected_at 匹配当前在线连接的 connected_at 时才更新 durable_stop_ack，
+// 防止旧连接迟到的 NodeInfo 覆写新连接（例如 N-1 旧节点重连）已清除的能力位（D-126）。
 func (q *Queries) UpdateNodeInfo(ctx context.Context, arg UpdateNodeInfoParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateNodeInfo,
 		arg.ID,
@@ -2317,6 +2330,7 @@ func (q *Queries) UpdateNodeInfo(ctx context.Context, arg UpdateNodeInfoParams) 
 		arg.Capacity,
 		arg.Cluster,
 		arg.External,
+		arg.SessionConnectedAt,
 		arg.DurableStopAck,
 	)
 	if err != nil {

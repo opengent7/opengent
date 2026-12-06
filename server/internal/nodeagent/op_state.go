@@ -22,10 +22,11 @@ import (
 var errOpTrackerCapacityExceeded = errors.New("node op state tracker reached maxTrackedInstances with no deleted instance eligible for eviction")
 
 const (
-	maxTrackedInstances = 4096
-	maxStopsPerInstance = 64
-	maxOpsPerInstance   = 64
-	opStateFileName     = "node-op-state.json"
+	maxTrackedInstances  = 4096
+	maxDeletedTombstones = 65536
+	maxStopsPerInstance  = 64
+	maxOpsPerInstance    = 64
+	opStateFileName      = "node-op-state.json"
 )
 
 type storedResult struct {
@@ -57,20 +58,22 @@ func (r storedResult) toProto() *tunnelv1.OperationResult {
 }
 
 type instanceOpRecord struct {
-	CompletedStops     map[string]storedResult `json:"completed_stops,omitempty"`
-	StopOrder          []string                `json:"stop_order,omitempty"`
-	MaxAttemptByOp     map[string]int64        `json:"max_attempt_by_op,omitempty"`
-	OpOrder            []string                `json:"op_order,omitempty"`
-	RetiredEnsureOps   map[string]bool         `json:"retired_ensure_ops,omitempty"`
-	RetiredOrder       []string                `json:"retired_order,omitempty"`
-	LastEnsureOpBase   string                  `json:"last_ensure_op_base,omitempty"`
-	LastContainerToken string                  `json:"last_container_token,omitempty"`
-	LastOpBase         string                  `json:"last_op_base,omitempty"`
-	PendingStopOpID    string                  `json:"pending_stop_op_id,omitempty"`
-	LastStoppedOpID    string                  `json:"last_stopped_op_id,omitempty"`
-	Deleted            bool                    `json:"deleted,omitempty"`
-	PendingResult      *storedResult           `json:"pending_result,omitempty"`
-	LastResult         *storedResult           `json:"last_result,omitempty"`
+	CompletedStops       map[string]storedResult `json:"completed_stops,omitempty"`
+	StopOrder            []string                `json:"stop_order,omitempty"`
+	MaxAttemptByOp       map[string]int64        `json:"max_attempt_by_op,omitempty"`
+	OpOrder              []string                `json:"op_order,omitempty"`
+	RetiredEnsureOps     map[string]bool         `json:"retired_ensure_ops,omitempty"`
+	RetiredOrder         []string                `json:"retired_order,omitempty"`
+	MaxFenceSeq          uint64                  `json:"max_fence_seq,omitempty"`
+	LastEnsureOpBase     string                  `json:"last_ensure_op_base,omitempty"`
+	LastContainerToken   string                  `json:"last_container_token,omitempty"`
+	LastContainerTokenOp string                  `json:"last_container_token_op,omitempty"`
+	LastOpBase           string                  `json:"last_op_base,omitempty"`
+	PendingStopOpID      string                  `json:"pending_stop_op_id,omitempty"`
+	LastStoppedOpID      string                  `json:"last_stopped_op_id,omitempty"`
+	Deleted              bool                    `json:"deleted,omitempty"`
+	PendingResult        *storedResult           `json:"pending_result,omitempty"`
+	LastResult           *storedResult           `json:"last_result,omitempty"`
 }
 
 func (r *instanceOpRecord) clone() *instanceOpRecord {
@@ -116,30 +119,41 @@ func (r *instanceOpRecord) clone() *instanceOpRecord {
 	return &cp
 }
 
+type deletedTombstone struct {
+	MaxFenceSeq uint64 `json:"max_fence_seq,omitempty"`
+	LastOpBase  string `json:"last_op_base,omitempty"`
+	LastAttempt int64  `json:"last_attempt,omitempty"`
+}
+
 type persistedOpState struct {
-	Instances        map[string]*instanceOpRecord `json:"instances,omitempty"`
-	Order            []string                     `json:"order,omitempty"`
-	EvictedMaxOpBase string                       `json:"evicted_max_op_base,omitempty"`
+	Instances         map[string]*instanceOpRecord `json:"instances,omitempty"`
+	Order             []string                     `json:"order,omitempty"`
+	DeletedTombstones map[string]deletedTombstone  `json:"deleted_tombstones,omitempty"`
 }
 
 // opTracker 按实例维护节点侧操作围栏、变更前操作意图日志与未送达操作结果的持久/内存缓存（D-126）：
-//  1. 拒绝同编号重复 Stop、同一操作的旧尝试乱序 Stop（Ensure(.2) 后才抵达 Stop(.1)）以及跨 operation 的过期 Stop / Ensure
-//     （按 expected_run_op_id、容器实体令牌、单调 ULID 全值与已淘汰实例水位线多层校验）；
+//  1. 拒绝同编号重复 Stop、同一操作的旧尝试乱序 Ensure/Stop/Delete，以及跨 operation 的过期 Ensure/Stop/Delete
+//     （优先按 PostgreSQL 事务单调递增的 per-instance fence_seq 严格定序，兼容回退到毫秒级 ULID、expected_run_op_id、
+//     按 Ensure 绑定的容器 ID 实体令牌及按实例隔离的已淘汰删除墓碑）；
 //  2. 在执行 Provider.Stop 之前持久化 PendingStopOpID 意图（写入失败则 fail-closed 拒绝执行 Stop，不留无证据停机窗口）；
+//     且仅在确认容器停机后才淘汰 LastEnsureOpBase，使超时后容器仍在运行时可按原运行代次重试 Stop；
 //  3. Provider 返回含糊错误（如 TIMEOUT）但实际容器已停机时，操作收尾与重启后的 Reconcile 均可按 PendingStopOpID 与真实状态对账，
 //     升级为成功回执并在对账状态中写入 [stopped_attempt=<op>.<n>] 标签。
 type opTracker struct {
-	mu               sync.Mutex
-	statePath        string
-	corrupted        bool
-	corruptErr       error
-	instances        map[string]*instanceOpRecord
-	order            []string
-	evictedMaxOpBase string
+	mu                sync.Mutex
+	statePath         string
+	corrupted         bool
+	corruptErr        error
+	instances         map[string]*instanceOpRecord
+	order             []string
+	deletedTombstones map[string]deletedTombstone
 }
 
 func newOpTracker() *opTracker {
-	return &opTracker{instances: map[string]*instanceOpRecord{}}
+	return &opTracker{
+		instances:         map[string]*instanceOpRecord{},
+		deletedTombstones: map[string]deletedTombstone{},
+	}
 }
 
 func parseOpAttempt(opID string) (opBase string, attempt int64, ok bool) {
@@ -225,9 +239,12 @@ func (t *opTracker) loadFromDir(dir string) error {
 	if st.Instances == nil {
 		st.Instances = map[string]*instanceOpRecord{}
 	}
+	if st.DeletedTombstones == nil {
+		st.DeletedTombstones = map[string]deletedTombstone{}
+	}
 	t.instances = st.Instances
 	t.order = st.Order
-	t.evictedMaxOpBase = st.EvictedMaxOpBase
+	t.deletedTombstones = st.DeletedTombstones
 	return nil
 }
 
@@ -235,9 +252,21 @@ func validatePersistedOpState(st *persistedOpState) error {
 	if st == nil {
 		return errors.New("nil persisted op state")
 	}
-	if st.EvictedMaxOpBase != "" {
-		if _, ok := parseOpULID(st.EvictedMaxOpBase); !ok {
-			return fmt.Errorf("evicted_max_op_base %q is not a valid operation ULID", st.EvictedMaxOpBase)
+	if len(st.DeletedTombstones) > maxDeletedTombstones {
+		return fmt.Errorf("deleted tombstones count %d exceeds limit %d", len(st.DeletedTombstones), maxDeletedTombstones)
+	}
+	for id, tomb := range st.DeletedTombstones {
+		if id == "" {
+			return errors.New("deleted_tombstones contains empty instance id")
+		}
+		if _, dup := st.Instances[id]; dup {
+			return fmt.Errorf("instance %q appears in both instances and deleted_tombstones", id)
+		}
+		if tomb.LastAttempt < 0 {
+			return fmt.Errorf("deleted tombstone %q has negative last_attempt %d", id, tomb.LastAttempt)
+		}
+		if tomb.MaxFenceSeq == 0 && tomb.LastOpBase == "" {
+			return fmt.Errorf("deleted tombstone %q has neither max_fence_seq nor last_op_base", id)
 		}
 	}
 	if len(st.Instances) > maxTrackedInstances {
@@ -340,9 +369,9 @@ func (t *opTracker) persistLocked() error {
 		return nil
 	}
 	raw, err := json.Marshal(persistedOpState{
-		Instances:        t.instances,
-		Order:            t.order,
-		EvictedMaxOpBase: t.evictedMaxOpBase,
+		Instances:         t.instances,
+		Order:             t.order,
+		DeletedTombstones: t.deletedTombstones,
 	})
 	if err != nil {
 		return fmt.Errorf("encode node op state: %w", err)
@@ -370,7 +399,7 @@ func maxULIDOpBase(cur string, candidates ...string) string {
 		if !ok {
 			continue
 		}
-		if !hasBest || u.Compare(bestU) > 0 {
+		if !hasBest || u.Time() > bestU.Time() || (u.Time() == bestU.Time() && u.Compare(bestU) > 0) {
 			best = base
 			bestU = u
 			hasBest = true
@@ -379,9 +408,9 @@ func maxULIDOpBase(cur string, candidates ...string) string {
 	return best
 }
 
-func recordEvictionWatermark(rec *instanceOpRecord) (string, bool) {
+func buildDeletedTombstone(rec *instanceOpRecord) (deletedTombstone, bool) {
 	if rec == nil {
-		return "", true
+		return deletedTombstone{}, false
 	}
 	wm := maxULIDOpBase("", rec.LastOpBase, rec.LastEnsureOpBase, rec.LastStoppedOpID, rec.PendingStopOpID)
 	for op := range rec.MaxAttemptByOp {
@@ -390,72 +419,117 @@ func recordEvictionWatermark(rec *instanceOpRecord) (string, bool) {
 	for op := range rec.RetiredEnsureOps {
 		wm = maxULIDOpBase(wm, op)
 	}
-	hasAnyOp := rec.LastOpBase != "" || rec.LastEnsureOpBase != "" || rec.LastStoppedOpID != "" || len(rec.MaxAttemptByOp) > 0
-	if hasAnyOp && wm == "" {
-		// 非 ULID 历史操作记录无法并入 ULID 水位线：不淘汰，避免丢失围栏。
-		return "", false
+	if wm == "" {
+		wm = opBaseOf(rec.LastOpBase)
 	}
-	return wm, true
+	var lastAttempt int64
+	if wm != "" && rec.MaxAttemptByOp != nil {
+		lastAttempt = rec.MaxAttemptByOp[wm]
+	}
+	if rec.MaxFenceSeq == 0 && wm == "" {
+		return deletedTombstone{}, false
+	}
+	return deletedTombstone{
+		MaxFenceSeq: rec.MaxFenceSeq,
+		LastOpBase:  wm,
+		LastAttempt: lastAttempt,
+	}, true
 }
 
-func (t *opTracker) ensureRecordLocked(instanceID string) (rec *instanceOpRecord, created bool, evictedID string, evictedRec *instanceOpRecord, err error) {
+type recordMutation struct {
+	created           bool
+	evictedID         string
+	evictedRec        *instanceOpRecord
+	hadEvictedTomb    bool
+	prevEvictedTomb   deletedTombstone
+	hadInstTomb       bool
+	prevInstTomb      deletedTombstone
+	insertedEvictTomb bool
+}
+
+func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, recordMutation, error) {
 	if t.instances == nil {
 		t.instances = map[string]*instanceOpRecord{}
 	}
-	if cur, ok := t.instances[instanceID]; ok && cur != nil {
-		return cur, false, "", nil, nil
+	if t.deletedTombstones == nil {
+		t.deletedTombstones = map[string]deletedTombstone{}
 	}
+	if cur, ok := t.instances[instanceID]; ok && cur != nil {
+		return cur, recordMutation{}, nil
+	}
+	var mut recordMutation
 	if len(t.order) >= maxTrackedInstances {
-		// 仅允许淘汰已删除、无待重放/未决停机记录且可并入 ULID 淘汰水位线的实例，绝不淘汰存活实例或制造旧 Ensure 重建缺口（D-126）。
+		// 仅允许淘汰已删除且无待重放/未决停机记录的实例，并将其围栏摘要迁入按实例隔离的 deletedTombstones，
+		// 绝不淘汰存活实例，也不以节点级全局水位误伤从未见过的新实例（D-126）。
 		evictIdx := -1
-		evictWM := ""
+		var (
+			evictTomb    deletedTombstone
+			hasEvictTomb bool
+		)
 		for i, id := range t.order {
 			r := t.instances[id]
 			if r == nil {
 				evictIdx = i
-				evictedID = id
-				evictedRec = nil
+				mut.evictedID = id
+				mut.evictedRec = nil
 				break
 			}
 			if r.Deleted && r.PendingStopOpID == "" && r.PendingResult == nil {
-				wm, ok := recordEvictionWatermark(r)
-				if !ok {
-					continue
+				tomb, ok := buildDeletedTombstone(r)
+				if ok {
+					if _, exists := t.deletedTombstones[id]; !exists && len(t.deletedTombstones) >= maxDeletedTombstones {
+						continue
+					}
 				}
 				evictIdx = i
-				evictedID = id
-				evictedRec = r
-				evictWM = wm
+				mut.evictedID = id
+				mut.evictedRec = r
+				evictTomb = tomb
+				hasEvictTomb = ok
 				break
 			}
 		}
 		if evictIdx < 0 {
-			return nil, false, "", nil, errOpTrackerCapacityExceeded
+			return nil, recordMutation{}, errOpTrackerCapacityExceeded
 		}
 		t.order = append(t.order[:evictIdx], t.order[evictIdx+1:]...)
-		delete(t.instances, evictedID)
-		if evictWM != "" {
-			t.evictedMaxOpBase = maxULIDOpBase(t.evictedMaxOpBase, evictWM)
+		delete(t.instances, mut.evictedID)
+		if hasEvictTomb {
+			mut.prevEvictedTomb, mut.hadEvictedTomb = t.deletedTombstones[mut.evictedID]
+			t.deletedTombstones[mut.evictedID] = evictTomb
+			mut.insertedEvictTomb = true
 		}
 	}
-	rec = &instanceOpRecord{}
+	rec := &instanceOpRecord{}
+	if tomb, ok := t.deletedTombstones[instanceID]; ok {
+		mut.prevInstTomb = tomb
+		mut.hadInstTomb = true
+		rec.MaxFenceSeq = tomb.MaxFenceSeq
+		rec.LastOpBase = tomb.LastOpBase
+		if tomb.LastOpBase != "" && tomb.LastAttempt > 0 {
+			rec.MaxAttemptByOp = map[string]int64{tomb.LastOpBase: tomb.LastAttempt}
+			rec.OpOrder = []string{tomb.LastOpBase}
+		}
+		delete(t.deletedTombstones, instanceID)
+	}
 	t.instances[instanceID] = rec
 	t.order = append(t.order, instanceID)
-	return rec, true, evictedID, evictedRec, nil
+	mut.created = true
+	return rec, mut, nil
 }
 
-func advanceLastOpBaseLocked(rec *instanceOpRecord, opID string) {
+func advanceLastOpBaseLocked(rec *instanceOpRecord, opID string, authoritativeNewer bool) {
 	base := opBaseOf(opID)
 	if base == "" {
 		return
 	}
-	if rec.LastOpBase == "" || rec.LastOpBase == base {
+	if authoritativeNewer || rec.LastOpBase == "" || rec.LastOpBase == base {
 		rec.LastOpBase = base
 		return
 	}
 	if newU, ok1 := parseOpULID(base); ok1 {
 		if curU, ok2 := parseOpULID(rec.LastOpBase); ok2 {
-			if newU.Compare(curU) >= 0 {
+			if newU.Time() >= curU.Time() {
 				rec.LastOpBase = base
 			}
 			return
@@ -464,6 +538,8 @@ func advanceLastOpBaseLocked(rec *instanceOpRecord, opID string) {
 	rec.LastOpBase = base
 }
 
+// predatesReferenceOp 仅在缺少跨副本权威 fence_seq 时作为回退排序，按 ULID 毫秒时间戳严格比较，
+// 绝不拿不同控制面副本独立随机生成的低 80 位熵段做因果先后判定（D-126）。
 func predatesReferenceOp(incomingBase string, refs ...string) (string, bool) {
 	if incomingBase == "" {
 		return "", false
@@ -477,23 +553,64 @@ func predatesReferenceOp(incomingBase string, refs ...string) (string, bool) {
 		if refBase == "" || refBase == incomingBase {
 			continue
 		}
-		if refU, ok2 := parseOpULID(refBase); ok2 && incomingU.Compare(refU) < 0 {
+		if refU, ok2 := parseOpULID(refBase); ok2 && incomingU.Time() < refU.Time() {
 			return refBase, true
 		}
 	}
 	return "", false
 }
 
-func (t *opTracker) predatesEvictedWatermarkLocked(opBase string) (string, bool) {
-	if t.evictedMaxOpBase == "" || opBase == "" {
-		return "", false
+func (t *opTracker) checkTombstoneLocked(instanceID, kind, opID string, fenceSeq uint64) (bool, string) {
+	tomb, ok := t.deletedTombstones[instanceID]
+	if !ok {
+		return false, ""
 	}
-	inU, ok1 := parseOpULID(opBase)
-	wmU, ok2 := parseOpULID(t.evictedMaxOpBase)
-	if ok1 && ok2 && inU.Compare(wmU) <= 0 {
-		return t.evictedMaxOpBase, true
+	if fenceSeq > 0 && tomb.MaxFenceSeq > 0 {
+		if kind == "delete" {
+			if fenceSeq < tomb.MaxFenceSeq {
+				return true, fmt.Sprintf("%s %s fence_seq %d superseded by deleted tombstone %d", kind, opID, fenceSeq, tomb.MaxFenceSeq)
+			}
+			return false, ""
+		}
+		if fenceSeq <= tomb.MaxFenceSeq {
+			return true, fmt.Sprintf("%s %s fence_seq %d superseded by deleted tombstone %d", kind, opID, fenceSeq, tomb.MaxFenceSeq)
+		}
+		return false, ""
 	}
-	return "", false
+	opBase := opBaseOf(opID)
+	if opBase != "" && opBase == tomb.LastOpBase {
+		_, attempt, parsed := parseOpAttempt(opID)
+		if parsed && tomb.LastAttempt > 0 {
+			if kind == "delete" {
+				if attempt < tomb.LastAttempt {
+					return true, fmt.Sprintf("%s %s superseded by deleted tombstone attempt %s.%d", kind, opID, tomb.LastOpBase, tomb.LastAttempt)
+				}
+				return false, ""
+			}
+			if attempt <= tomb.LastAttempt {
+				return true, fmt.Sprintf("%s %s superseded by deleted tombstone attempt %s.%d", kind, opID, tomb.LastOpBase, tomb.LastAttempt)
+			}
+			return false, ""
+		}
+		if kind != "delete" {
+			return true, fmt.Sprintf("%s %s superseded by deleted tombstone %s", kind, opID, tomb.LastOpBase)
+		}
+		return false, ""
+	}
+	if inU, ok1 := parseOpULID(opBase); ok1 {
+		if tombU, ok2 := parseOpULID(tomb.LastOpBase); ok2 {
+			if kind == "delete" {
+				if inU.Time() < tombU.Time() {
+					return true, fmt.Sprintf("%s %s predates deleted tombstone %s", kind, opID, tomb.LastOpBase)
+				}
+				return false, ""
+			}
+			if inU.Time() <= tombU.Time() {
+				return true, fmt.Sprintf("%s %s predates or equals deleted tombstone %s", kind, opID, tomb.LastOpBase)
+			}
+		}
+	}
+	return false, ""
 }
 
 func recordMaxAttemptLocked(rec *instanceOpRecord, opID string) {
@@ -555,8 +672,25 @@ func recordCompletedStopLocked(rec *instanceOpRecord, opID string, sr storedResu
 	rec.PendingStopOpID = ""
 }
 
-// checkStop 在执行 Stop 前校验该 opID 是否已执行完成、已被同一操作的更新尝试覆盖，或已被跨 operation 的更新 Ensure 覆盖。
-func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string) (prev *tunnelv1.OperationResult, stale bool, reason string) {
+// completedStop 查询该 Stop 尝试是否已执行完成并返回缓存结果，用于重放时跳过不必要的容器 Inspect。
+func (t *opTracker) completedStop(instanceID, opID string) *tunnelv1.OperationResult {
+	if instanceID == "" || opID == "" {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rec := t.instances[instanceID]
+	if rec == nil {
+		return nil
+	}
+	if sr, ok := rec.CompletedStops[opID]; ok {
+		return sr.toProto()
+	}
+	return nil
+}
+
+// checkStop 在执行 Stop 前校验该 opID 是否已执行完成、已被更高 fence_seq 或同一操作的更新尝试覆盖，或已被跨 operation 的更新 Ensure 覆盖。
+func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string, fenceSeq uint64) (prev *tunnelv1.OperationResult, stale bool, reason string) {
 	if instanceID == "" || opID == "" {
 		return nil, false, ""
 	}
@@ -565,13 +699,16 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string) (prev *t
 	rec := t.instances[instanceID]
 	stopBase := opBaseOf(opID)
 	if rec == nil {
-		if wm, predates := t.predatesEvictedWatermarkLocked(stopBase); predates {
-			return nil, true, fmt.Sprintf("stop %s predates or equals evicted deleted-instance watermark %s", opID, wm)
+		if stale, reason := t.checkTombstoneLocked(instanceID, "stop", opID, fenceSeq); stale {
+			return nil, true, reason
 		}
 		return nil, false, ""
 	}
 	if sr, ok := rec.CompletedStops[opID]; ok {
 		return sr.toProto(), false, ""
+	}
+	if fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq < rec.MaxFenceSeq {
+		return nil, true, fmt.Sprintf("stop %s fence_seq %d superseded by %d", opID, fenceSeq, rec.MaxFenceSeq)
 	}
 	base, attempt, parsed := parseOpAttempt(opID)
 	if parsed && rec.MaxAttemptByOp != nil {
@@ -579,8 +716,11 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string) (prev *t
 			return nil, true, fmt.Sprintf("stop attempt %s superseded by attempt %s.%d", opID, base, maxAttempt)
 		}
 	}
-	if ref, stale := predatesReferenceOp(stopBase, rec.LastEnsureOpBase, rec.LastStoppedOpID, rec.PendingStopOpID, rec.LastOpBase); stale {
-		return nil, true, fmt.Sprintf("stop %s predates newer operation %s", opID, ref)
+	authoritativeNewer := fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq > rec.MaxFenceSeq
+	if !authoritativeNewer {
+		if ref, stale := predatesReferenceOp(stopBase, rec.LastEnsureOpBase, rec.LastStoppedOpID, rec.PendingStopOpID, rec.LastOpBase); stale {
+			return nil, true, fmt.Sprintf("stop %s predates newer operation %s", opID, ref)
+		}
 	}
 	if expectedRunOpID != "" && rec.RetiredEnsureOps[expectedRunOpID] {
 		return nil, true, fmt.Sprintf("stop %s expected retired run %s", opID, expectedRunOpID)
@@ -589,12 +729,12 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string) (prev *t
 		if expectedRunOpID != "" && rec.LastEnsureOpBase != expectedRunOpID {
 			// 允许以下两类合法情形：
 			//  1) 节点回滚 N-1 后旧版 Agent 执行了更新的 Ensure B（未写 WAL），升级回新版后用户对 B 发起合法 Stop：
-			//     expectedRunOpID（B）是有效 ULID 且严格晚于陈旧的 LastEnsureOpBase（A），同时未早于 LastOpBase；
+			//     expectedRunOpID（B）的毫秒时间戳严格晚于陈旧的 LastEnsureOpBase（A），同时未早于 LastOpBase；
 			//  2) 同一操作的撤回/回滚停止（Ensure 未送达节点、容器此前已停且当前 op 未被更新 Ensure 淘汰）。
 			// 其余跨操作不匹配（例如期望旧代次 A 但节点已运行新代次 B）一律按 STALE_STOP 拒绝（D-126）。
 			newerExpectedRun := false
 			if expU, ok1 := parseOpULID(expectedRunOpID); ok1 {
-				if lastU, ok2 := parseOpULID(rec.LastEnsureOpBase); ok2 && expU.Compare(lastU) > 0 {
+				if lastU, ok2 := parseOpULID(rec.LastEnsureOpBase); ok2 && expU.Time() > lastU.Time() {
 					if _, pred := predatesReferenceOp(expectedRunOpID, rec.LastOpBase); !pred {
 						newerExpectedRun = true
 					}
@@ -611,7 +751,7 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string) (prev *t
 	return nil, false, ""
 }
 
-// hasRuntimeToken 报告本实例是否在 WAL 中记录了上次 Ensure 启动的容器实体令牌。
+// hasRuntimeToken 报告本实例是否在 WAL 中记录了与当前 LastEnsureOpBase 绑定的容器 ID 实体令牌（D-126）。
 func (t *opTracker) hasRuntimeToken(instanceID string) bool {
 	if instanceID == "" {
 		return false
@@ -619,13 +759,17 @@ func (t *opTracker) hasRuntimeToken(instanceID string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	rec := t.instances[instanceID]
-	return rec != nil && rec.LastContainerToken != ""
+	return rec != nil && rec.LastContainerToken != "" && rec.LastContainerTokenOp != "" && rec.LastContainerTokenOp == rec.LastEnsureOpBase
 }
 
-// recordRuntimeToken 在 Ensure 成功完成后保存容器实体令牌（containerID@startedAt），
-// 供节点回滚再升级后核对容器是否已被旧版 Agent 重建/重启（D-126）。
+// recordRuntimeToken 在 Ensure 成功完成后保存与该 Ensure 绑定的容器 ID 实体令牌，
+// 供节点回滚再升级后核对容器是否已被旧版 Agent 重建（D-126）。
 func (t *opTracker) recordRuntimeToken(instanceID, opID, token string) {
 	if instanceID == "" || token == "" {
+		return
+	}
+	base := opBaseOf(opID)
+	if base == "" {
 		return
 	}
 	t.mu.Lock()
@@ -637,18 +781,19 @@ func (t *opTracker) recordRuntimeToken(instanceID, opID, token string) {
 	if rec == nil {
 		return
 	}
-	if base := opBaseOf(opID); base != "" && rec.LastEnsureOpBase != "" && rec.LastEnsureOpBase != base {
+	if rec.LastEnsureOpBase != "" && rec.LastEnsureOpBase != base {
 		return
 	}
-	if rec.LastContainerToken == token {
+	if rec.LastContainerToken == token && rec.LastContainerTokenOp == base {
 		return
 	}
 	rec.LastContainerToken = token
+	rec.LastContainerTokenOp = base
 	_ = t.persistLocked()
 }
 
-// reconcileRuntimeToken 在执行 Stop 前核对真实容器实体令牌：若容器已被旧版 Agent 或外部重建/重启（令牌变化），
-// 淘汰陈旧的 LastEnsureOpBase（阻止携带旧代次的过期 Stop），并清空 LastEnsureOpBase 使控制面发来的新代次合法 Stop 通过（D-126）。
+// reconcileRuntimeToken 在执行 Stop 前核对真实容器 ID 实体令牌：仅当令牌明确绑定于当前 LastEnsureOpBase 且真实容器 ID 已更换
+// （说明容器已被旧版 Agent 或外部重建而非 Docker unless-stopped 自重启），才淘汰陈旧的 LastEnsureOpBase 并清空旧令牌（D-126）。
 func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) {
 	if instanceID == "" || liveToken == "" {
 		return
@@ -659,20 +804,22 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) {
 		return
 	}
 	rec := t.instances[instanceID]
-	if rec == nil || rec.LastContainerToken == "" || rec.LastContainerToken == liveToken {
+	if rec == nil || rec.LastContainerToken == "" || rec.LastContainerTokenOp == "" ||
+		rec.LastContainerTokenOp != rec.LastEnsureOpBase || rec.LastContainerToken == liveToken {
 		return
 	}
 	if rec.LastEnsureOpBase != "" {
 		retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
 		rec.LastEnsureOpBase = ""
 	}
-	rec.LastContainerToken = liveToken
+	rec.LastContainerToken = ""
+	rec.LastContainerTokenOp = ""
 	_ = t.persistLocked()
 }
 
-// checkEnsure 在执行 Ensure 前校验该 opID 是否已被同操作的更高序号、已淘汰运行、已淘汰删除实例水位线，
+// checkEnsure 在执行 Ensure 前校验该 opID 是否已被更高 fence_seq、同操作的更高序号、已淘汰运行、该实例的已删除墓碑，
 // 或早于节点已接受的更新操作（Ensure/Stop/Delete），防止迟到的旧 Ensure 覆写 LastEnsureOpBase、重启已停容器或重建已删除实例（D-126）。
-func (t *opTracker) checkEnsure(instanceID, opID string) (stale bool, reason string) {
+func (t *opTracker) checkEnsure(instanceID, opID string, fenceSeq uint64) (stale bool, reason string) {
 	if instanceID == "" || opID == "" {
 		return false, ""
 	}
@@ -681,10 +828,10 @@ func (t *opTracker) checkEnsure(instanceID, opID string) (stale bool, reason str
 	rec := t.instances[instanceID]
 	ensureBase := opBaseOf(opID)
 	if rec == nil {
-		if wm, predates := t.predatesEvictedWatermarkLocked(ensureBase); predates {
-			return true, fmt.Sprintf("ensure %s predates or equals evicted deleted-instance watermark %s", opID, wm)
-		}
-		return false, ""
+		return t.checkTombstoneLocked(instanceID, "ensure", opID, fenceSeq)
+	}
+	if fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq < rec.MaxFenceSeq {
+		return true, fmt.Sprintf("ensure %s fence_seq %d superseded by %d", opID, fenceSeq, rec.MaxFenceSeq)
 	}
 	base, attempt, parsed := parseOpAttempt(opID)
 	if parsed && rec.MaxAttemptByOp != nil {
@@ -695,15 +842,49 @@ func (t *opTracker) checkEnsure(instanceID, opID string) (stale bool, reason str
 	if ensureBase != "" && rec.RetiredEnsureOps[ensureBase] {
 		return true, fmt.Sprintf("ensure %s superseded by newer run state %s", opID, rec.LastEnsureOpBase)
 	}
-	if ref, predates := predatesReferenceOp(ensureBase, rec.LastEnsureOpBase, rec.LastStoppedOpID, rec.PendingStopOpID, rec.LastOpBase); predates {
-		return true, fmt.Sprintf("ensure %s predates newer operation %s", opID, ref)
+	authoritativeNewer := fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq > rec.MaxFenceSeq
+	if !authoritativeNewer {
+		if ref, predates := predatesReferenceOp(ensureBase, rec.LastEnsureOpBase, rec.LastStoppedOpID, rec.PendingStopOpID, rec.LastOpBase); predates {
+			return true, fmt.Sprintf("ensure %s predates newer operation %s", opID, ref)
+		}
+	}
+	return false, ""
+}
+
+// checkDelete 在执行 Delete 前校验该 opID 是否已被更高 fence_seq、同操作的更高序号（例如 Rebuild 的 Ensure.1 -> Delete.2 -> Ensure.3 之后迟到的 Delete.2）
+// 或跨操作更新指令覆盖，防止迟到的旧 Delete 删除已替换的新容器及其数据卷（D-126）。
+func (t *opTracker) checkDelete(instanceID, opID string, fenceSeq uint64) (stale bool, reason string) {
+	if instanceID == "" || opID == "" {
+		return false, ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rec := t.instances[instanceID]
+	delBase := opBaseOf(opID)
+	if rec == nil {
+		return t.checkTombstoneLocked(instanceID, "delete", opID, fenceSeq)
+	}
+	if fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq < rec.MaxFenceSeq {
+		return true, fmt.Sprintf("delete %s fence_seq %d superseded by %d", opID, fenceSeq, rec.MaxFenceSeq)
+	}
+	base, attempt, parsed := parseOpAttempt(opID)
+	if parsed && rec.MaxAttemptByOp != nil {
+		if maxAttempt, exists := rec.MaxAttemptByOp[base]; exists && attempt < maxAttempt {
+			return true, fmt.Sprintf("delete attempt %s superseded by attempt %s.%d", opID, base, maxAttempt)
+		}
+	}
+	authoritativeNewer := fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq > rec.MaxFenceSeq
+	if !authoritativeNewer {
+		if ref, predates := predatesReferenceOp(delBase, rec.LastEnsureOpBase, rec.LastStoppedOpID, rec.PendingStopOpID, rec.LastOpBase); predates {
+			return true, fmt.Sprintf("delete %s predates newer operation %s", opID, ref)
+		}
 	}
 	return false, ""
 }
 
 // begin 在真正调用 Provider 变更容器之前写入并持久化操作意图（WAL）；
-// 若状态文件已损坏、达容量上限且无已删除可淘汰记录、或持久化失败则完整回滚内存（包括被淘汰的实例记录与水位线）并返回错误，绝不留下无证据窗口（D-126）。
-func (t *opTracker) begin(instanceID, kind, opID string) error {
+// 若状态文件已损坏、达容量上限且无已删除可淘汰记录、或持久化失败则完整回滚内存（包括被淘汰的实例记录与墓碑）并返回错误，绝不留下无证据窗口（D-126）。
+func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error {
 	if instanceID == "" {
 		return nil
 	}
@@ -714,25 +895,30 @@ func (t *opTracker) begin(instanceID, kind, opID string) error {
 	}
 	prevRec := t.instances[instanceID].clone()
 	prevOrder := append([]string(nil), t.order...)
-	prevEvictedWM := t.evictedMaxOpBase
-	rec, created, evictedID, evictedRec, err := t.ensureRecordLocked(instanceID)
+	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
 		return err
 	}
+	authoritativeNewer := fenceSeq > 0 && fenceSeq > rec.MaxFenceSeq
+	if authoritativeNewer {
+		rec.MaxFenceSeq = fenceSeq
+	}
 	recordMaxAttemptLocked(rec, opID)
-	advanceLastOpBaseLocked(rec, opID)
+	advanceLastOpBaseLocked(rec, opID, authoritativeNewer)
 	switch kind {
 	case "stop":
+		// 仅登记待确认停止意图，绝不在 Provider.Stop 确认停机前淘汰 LastEnsureOpBase：
+		// 若首次 Stop 超时且容器仍在运行，控制器后续可按原运行代次重试 Stop（D-126）。
 		if opID != "" {
 			rec.PendingStopOpID = opID
-			if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
-				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
-			}
 		}
 	case "ensure":
 		rec.Deleted = false
 		rec.LastStoppedOpID = ""
 		rec.PendingStopOpID = ""
+		// 新 Ensure 开始前清除上一次运行采集的容器令牌，避免新 Ensure 成功后单次 Inspect 失败残留旧代次令牌误判（D-126）。
+		rec.LastContainerToken = ""
+		rec.LastContainerTokenOp = ""
 		if base := opBaseOf(opID); base != "" {
 			if rec.LastEnsureOpBase != "" && rec.LastEnsureOpBase != base {
 				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
@@ -742,30 +928,36 @@ func (t *opTracker) begin(instanceID, kind, opID string) error {
 	case "delete":
 		rec.LastStoppedOpID = ""
 		rec.PendingStopOpID = ""
-		// 仅跨操作删除时淘汰先前运行代次；同一 Rebuild 操作的 Ensure(.1)->Delete(.2)->Ensure(.3)
-		// 共享同一 opBase，由 MaxAttemptByOp 拦住 .1 并放行替换容器 .3（D-126）。
-		if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
-			retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
-		}
 	}
 	if err := t.persistLocked(); err != nil {
-		if created {
+		if mut.created {
 			delete(t.instances, instanceID)
 		} else {
 			t.instances[instanceID] = prevRec
 		}
-		if evictedID != "" && evictedRec != nil {
-			t.instances[evictedID] = evictedRec
+		if mut.hadInstTomb {
+			t.deletedTombstones[instanceID] = mut.prevInstTomb
+		}
+		if mut.evictedID != "" {
+			if mut.evictedRec != nil {
+				t.instances[mut.evictedID] = mut.evictedRec
+			}
+			if mut.insertedEvictTomb {
+				if mut.hadEvictedTomb {
+					t.deletedTombstones[mut.evictedID] = mut.prevEvictedTomb
+				} else {
+					delete(t.deletedTombstones, mut.evictedID)
+				}
+			}
 		}
 		t.order = prevOrder
-		t.evictedMaxOpBase = prevEvictedWM
 		return err
 	}
 	return nil
 }
 
 // record 在操作执行完成后更新本实例的围栏状态与待回报结果并持久化。
-func (t *opTracker) record(instanceID, kind, opID string, res *tunnelv1.OperationResult) error {
+func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *tunnelv1.OperationResult) error {
 	if instanceID == "" {
 		return nil
 	}
@@ -774,12 +966,16 @@ func (t *opTracker) record(instanceID, kind, opID string, res *tunnelv1.Operatio
 	if t.corrupted {
 		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
 	}
-	rec, _, _, _, err := t.ensureRecordLocked(instanceID)
+	rec, _, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
 		return err
 	}
+	authoritativeNewer := fenceSeq > 0 && fenceSeq > rec.MaxFenceSeq
+	if authoritativeNewer {
+		rec.MaxFenceSeq = fenceSeq
+	}
 	recordMaxAttemptLocked(rec, opID)
-	advanceLastOpBaseLocked(rec, opID)
+	advanceLastOpBaseLocked(rec, opID, authoritativeNewer)
 	sr := toStoredResult(res)
 	if opID != "" {
 		lastCopy := sr
@@ -791,6 +987,11 @@ func (t *opTracker) record(instanceID, kind, opID string, res *tunnelv1.Operatio
 		switch kind {
 		case "stop":
 			recordCompletedStopLocked(rec, opID, sr)
+			if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
+				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+			}
+			rec.LastContainerToken = ""
+			rec.LastContainerTokenOp = ""
 		case "ensure":
 			rec.Deleted = false
 			rec.LastStoppedOpID = ""
@@ -802,6 +1003,14 @@ func (t *opTracker) record(instanceID, kind, opID string, res *tunnelv1.Operatio
 			rec.Deleted = true
 			rec.LastStoppedOpID = ""
 			rec.PendingStopOpID = ""
+			rec.LastContainerToken = ""
+			rec.LastContainerTokenOp = ""
+			// 仅跨操作删除成功时淘汰先前运行代次；同一 Rebuild 操作的 Ensure(.1)->Delete(.2)->Ensure(.3)
+			// 共享同一 opBase，由 MaxFenceSeq 与 MaxAttemptByOp 拦住 .1/.2 并放行替换容器 .3（D-126）。
+			if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
+				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+				rec.LastEnsureOpBase = ""
+			}
 		}
 	}
 	return t.persistLocked()
@@ -828,6 +1037,11 @@ func (t *opTracker) reconcileStopped(instanceID, state string) (tagOpID string, 
 		opID := rec.PendingStopOpID
 		sr := storedResult{OperationID: opID, Ok: true}
 		recordCompletedStopLocked(rec, opID, sr)
+		if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
+			retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+		}
+		rec.LastContainerToken = ""
+		rec.LastContainerTokenOp = ""
 		lastCopy := sr
 		pendCopy := sr
 		rec.LastResult = &lastCopy

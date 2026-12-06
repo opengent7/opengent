@@ -518,12 +518,12 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			INSERT INTO agent_instances (
 				id, tenant_id, project_id, owner_id, name, state, desired_state,
 				target_id, node_id, runtime_version_id, instance_class, cpu_millis, memory_bytes, disk_bytes, image,
-				environment_id_run_op_id, runtime_run_op_id
+				environment_id_run_op_id, runtime_run_op_id, last_ensure_op_id
 			) VALUES (
 				$1, $2, $3, $4, 'inst-race-test', 'running', 'running',
 				$5, $6, $7, 'standard-2c4g', 2000, 4294967296, 10737418240,
 				'img@sha256:0000000000000000000000000000000000000000000000000000000000000001',
-				$8, $8
+				$8, $8, $8
 			)
 		`, instID, tntID, prjID, usrID, tgtID, nodID, rtvID, runOpID)
 		return err
@@ -3194,6 +3194,207 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if got := loadInst(); got.State == "failed" {
 		t.Fatalf("ordinary platform RestartIfIdle on legacy node must NOT mark instance failed, got state=%q", got.State)
 	}
+
+	// 2ai) v34 P1-3 (PG18) + P2-7 (PG18) + P2-9 (PG18) 回归：
+	//   a) 升级前已运行的存量实例（last_ensure_op_id IS NULL，但 runtime_run_op_id 非空且节点已声明 durable_stop_ack=true）：
+	//      providerStopGenerationFenced 必须返回 false，applyCapabilitySyncResult 保留手动重启提示且绝不派发 ExpectedRunID="" 的自动 Stop；
+	//      即使已存在排队中的自动能力重启，进入 phaseStop 也必须安全延期且 0 次 Stop 派发；
+	//   b) 旧连接 t1 迟到的 UpdateNodeInfo(session_connected_at=t1, durable_stop_ack=true) 以及无会话上下文的 UpdateNodeInfo
+	//      均不可把新连接 t2 已清除的 durable_stop_ack 覆写回 true；
+	//   c) PostgreSQL 触发器按实例单调递增 node_fence_seq，Ensure -> Stop -> Delete 派发的 FenceSeq 严格递增。
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET durable_stop_ack = true, durable_stop_ack_connected_at = connected_at, firewall_healthy = true, firewall_status = 'healthy' WHERE id = $1`, nodID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET state = 'running', desired_state = 'running', node_id = $3,
+			    last_ensure_op_id = NULL, runtime_run_op_id = $4,
+			    capability_restart_required_at = NULL, capability_sync_revision = 900
+			WHERE tenant_id = $1 AND id = $2
+		`, tntID, instID, nodID, runOpID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	preUpgradeInst := loadInst()
+	if preUpgradeInst.LastEnsureOpID.Valid {
+		t.Fatalf("expected NULL last_ensure_op_id for pre-upgrade running instance, got %+v", preUpgradeInst.LastEnsureOpID)
+	}
+	if ctrl.providerStopGenerationFenced(ctx, preUpgradeInst) {
+		t.Fatal("pre-upgrade running instance with NULL last_ensure_op_id must NOT be considered stop-generation-fenced")
+	}
+	stopsBeforePreUpgrade := stopCalls.Load()
+	mu.Lock()
+	t3Draining = false
+	drainFail502 = false
+	stopErr = nil
+	mu.Unlock()
+	restartedPre, appliedPre, errPre := ctrl.applyCapabilitySyncResult(ctx, preUpgradeInst, 901, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errPre != nil || restartedPre || !appliedPre {
+		t.Fatalf("applyCapabilitySyncResult on pre-upgrade instance: restarted=%v applied=%v err=%v", restartedPre, appliedPre, errPre)
+	}
+	if got := loadInst(); got.State != "running" || !got.CapabilityRestartRequiredAt.Valid {
+		t.Fatalf("pre-upgrade running instance must defer to manual restart notice: state=%q restart_required=%v",
+			got.State, got.CapabilityRestartRequiredAt.Valid)
+	}
+	if stopCalls.Load() != stopsBeforePreUpgrade {
+		t.Fatalf("pre-upgrade running instance must NOT dispatch unfenced protected Stop: stop_calls=%d want %d",
+			stopCalls.Load(), stopsBeforePreUpgrade)
+	}
+	// 同时直接验证若已有排队中的自动能力重启（holder 存在），在 last_ensure_op_id IS NULL 时进入 phaseStop 也必须安全延期、0 次 Stop 派发。
+	opQueuedPre := ids.New(ids.Operation)
+	holderQueuedPre := "cap-pre-" + ids.New(ids.Operation)
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type)
+			VALUES ($1, $2, $3, $4, 'restart', 'running', 'stop', 'system')
+		`, opQueuedPre, tntID, prjID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id, restart_op_id)
+			VALUES ($1, $2, $3, $4, $5)
+		`, holderQueuedPre, tntID, instID, runOpID, opQueuedPre); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'restarting', desired_state = 'running', capability_restart_required_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opQueuedPre); err != nil {
+		t.Fatalf("step queued auto-restart on pre-upgrade instance: %v", err)
+	}
+	if stopCalls.Load() != stopsBeforePreUpgrade {
+		t.Fatalf("queued auto-restart on pre-upgrade instance MUST NOT dispatch unfenced Stop: stop_calls=%d want %d",
+			stopCalls.Load(), stopsBeforePreUpgrade)
+	}
+	if got := loadInst(); got.State != "running" || !got.CapabilityRestartRequiredAt.Valid {
+		t.Fatalf("queued auto-restart on pre-upgrade instance must defer to running + manual notice: state=%q restart_required=%v",
+			got.State, got.CapabilityRestartRequiredAt.Valid)
+	}
+
+	// b) PG18 UpdateNodeInfo 连接代次围栏（旧会话 t1 迟到的 NodeInfo 绝不恢复新会话 t2 的 durable_stop_ack=true）。
+	var durableAfterStaleNodeInfo, durableAfterContextlessNodeInfo bool
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
+			ID: nodID, Hostname: "nod-1", AgentVersion: "0.2.0", Os: "linux", Arch: "amd64",
+			Kernel: "6.8", FormFactor: "vm", Kvm: false, SandboxRuntimes: []string{"runc"},
+			CgroupVersion: "2", Capacity: []byte(`{}`), ConnectedAt: pgtype.Timestamptz{Time: t1, Valid: true},
+			Cluster: []byte(`{}`), External: []byte(`{}`), DurableStopAck: true,
+		}); err != nil {
+			return err
+		}
+		// 模拟 N-1 旧节点于 t2 重连（触发器将 durable_stop_ack 置为 false）。
+		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET connected_at = $2, updated_at = now() WHERE id = $1`, nodID, t2); err != nil {
+			return err
+		}
+		// 旧会话 t1 迟到的 NodeInfo：必须更新 0 行，durable_stop_ack 保持 false。
+		rows, err := q.UpdateNodeInfo(ctx, sqlc.UpdateNodeInfoParams{
+			ID: nodID, Hostname: "nod-1", AgentVersion: "0.2.0", Os: "linux", Arch: "amd64",
+			Kernel: "6.8", FormFactor: "vm", Kvm: false, SandboxRuntimes: []string{"runc"},
+			CgroupVersion: "2", Capacity: []byte(`{}`), Cluster: []byte(`{}`), External: []byte(`{}`),
+			DurableStopAck:     true,
+			SessionConnectedAt: pgtype.Timestamptz{Time: t1, Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		if rows != 0 {
+			return fmt.Errorf("stale session UpdateNodeInfo updated %d rows, want 0", rows)
+		}
+		if err := tx.QueryRow(ctx, `SELECT durable_stop_ack FROM target_nodes WHERE id = $1`, nodID).Scan(&durableAfterStaleNodeInfo); err != nil {
+			return err
+		}
+		// 无会话上下文的 UpdateNodeInfo：可以更新非能力字段，但绝不把 durable_stop_ack 翻回 true。
+		if _, err := q.UpdateNodeInfo(ctx, sqlc.UpdateNodeInfoParams{
+			ID: nodID, Hostname: "nod-1", AgentVersion: "0.1.0", Os: "linux", Arch: "amd64",
+			Kernel: "6.8", FormFactor: "vm", Kvm: false, SandboxRuntimes: []string{"runc"},
+			CgroupVersion: "2", Capacity: []byte(`{}`), Cluster: []byte(`{}`), External: []byte(`{}`),
+			DurableStopAck: true,
+		}); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT durable_stop_ack FROM target_nodes WHERE id = $1`, nodID).Scan(&durableAfterContextlessNodeInfo)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if durableAfterStaleNodeInfo || durableAfterContextlessNodeInfo {
+		t.Fatalf("stale/contextless UpdateNodeInfo restored durable_stop_ack=true: stale=%v contextless=%v",
+			durableAfterStaleNodeInfo, durableAfterContextlessNodeInfo)
+	}
+	// 同时确认控制器读取到的 providerStopGenerationFenced 仍为 false（即使 last_ensure_op_id 非空）。
+	instWithEnsure := loadInst()
+	instWithEnsure.LastEnsureOpID = pgtype.Text{String: runOpID, Valid: true}
+	if ctrl.providerStopGenerationFenced(ctx, instWithEnsure) {
+		t.Fatal("controller providerStopGenerationFenced must remain false after stale NodeInfo on N-1 reconnected node")
+	}
+
+	// c) PG18 per-instance node_fence_seq 触发器：Ensure -> Stop -> Delete 派发序号严格递增。
+	opSeqEnsure := ids.New(ids.Operation)
+	opSeqStop := ids.New(ids.Operation)
+	opSeqDel := ids.New(ids.Operation)
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type)
+			VALUES ($1, $2, $3, $4, 'start', 'running', 'ensure', 'user')
+		`, opSeqEnsure, tntID, prjID, instID); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opSeqEnsure); err != nil {
+		t.Fatalf("step Ensure for fence_seq: %v", err)
+	}
+	seqEnsure := prov.getLastEnsureReq().FenceSeq
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND id = $2`, tntID, opSeqEnsure); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type)
+			VALUES ($1, $2, $3, $4, 'stop', 'running', 'stop', 'user')
+		`, opSeqStop, tntID, prjID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opSeqStop); err != nil {
+		t.Fatalf("step Stop for fence_seq: %v", err)
+	}
+	seqStop := prov.getLastStopReq().FenceSeq
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND id = $2`, tntID, opSeqStop); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type)
+			VALUES ($1, $2, $3, $4, 'delete', 'running', 'delete', 'user')
+		`, opSeqDel, tntID, prjID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opSeqDel); err != nil {
+		t.Fatalf("step Delete for fence_seq: %v", err)
+	}
+	seqDel := prov.getLastDeleteReq().FenceSeq
+	if seqEnsure == 0 || seqStop <= seqEnsure || seqDel <= seqStop {
+		t.Fatalf("PG node_fence_seq must strictly increase across Ensure -> Stop -> Delete: ensure=%d stop=%d delete=%d",
+			seqEnsure, seqStop, seqDel)
+	}
 }
 
 type legacyOpProbeWorker struct {
@@ -3213,7 +3414,9 @@ type drainStopRecordingProvider struct {
 	stopGenerationFenced atomic.Bool
 	mu                   sync.Mutex
 	runInspector         func() (string, bool, bool, error)
+	lastEnsureReq        provider.EnsureRequest
 	lastStopReq          provider.StopRequest
+	lastDeleteReq        provider.DeleteRequest
 }
 
 func (p *drainStopRecordingProvider) setRunInspector(fn func() (string, bool, bool, error)) {
@@ -3222,10 +3425,22 @@ func (p *drainStopRecordingProvider) setRunInspector(fn func() (string, bool, bo
 	p.mu.Unlock()
 }
 
+func (p *drainStopRecordingProvider) getLastEnsureReq() provider.EnsureRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastEnsureReq
+}
+
 func (p *drainStopRecordingProvider) getLastStopReq() provider.StopRequest {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.lastStopReq
+}
+
+func (p *drainStopRecordingProvider) getLastDeleteReq() provider.DeleteRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastDeleteReq
 }
 
 func (p *drainStopRecordingProvider) CurrentRunID(context.Context, provider.Instance) (string, bool, bool, error) {
@@ -3242,7 +3457,12 @@ func (p *drainStopRecordingProvider) StopGenerationFenced(context.Context, provi
 	return p.stopGenerationFenced.Load()
 }
 
-func (*drainStopRecordingProvider) Ensure(context.Context, provider.EnsureRequest) error { return nil }
+func (p *drainStopRecordingProvider) Ensure(_ context.Context, req provider.EnsureRequest) error {
+	p.mu.Lock()
+	p.lastEnsureReq = req
+	p.mu.Unlock()
+	return nil
+}
 
 func (p *drainStopRecordingProvider) Stop(_ context.Context, req provider.StopRequest) error {
 	p.mu.Lock()
@@ -3254,7 +3474,12 @@ func (p *drainStopRecordingProvider) Stop(_ context.Context, req provider.StopRe
 	return nil
 }
 
-func (*drainStopRecordingProvider) Delete(context.Context, provider.DeleteRequest) error { return nil }
+func (p *drainStopRecordingProvider) Delete(_ context.Context, req provider.DeleteRequest) error {
+	p.mu.Lock()
+	p.lastDeleteReq = req
+	p.mu.Unlock()
+	return nil
+}
 
 func (p *drainStopRecordingProvider) Dial(ctx context.Context, _ provider.Instance, _ uint32) (net.Conn, error) {
 	return p.dial(ctx)

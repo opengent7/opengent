@@ -9,11 +9,14 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -1186,5 +1189,127 @@ func TestOperatorReconcileTagsConfirmedStopAttempt(t *testing.T) {
 	resErr := rErr.msgs[0].GetResult()
 	if resErr.GetOk() || resErr.GetErrorCode() != provider.CodeStopNotDispatched {
 		t.Fatalf("Stop when FindDirect fails with ExpectedRunOpId = %+v, want %s", resErr, provider.CodeStopNotDispatched)
+	}
+}
+
+type conflictAdvancingClient struct {
+	client.Client
+	backing    client.Client
+	patchCalls atomic.Int32
+	newGenOp   string
+}
+
+func (c *conflictAdvancingClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	call := c.patchCalls.Add(1)
+	if call == 1 {
+		if ai, ok := obj.(*v1alpha1.AgentInstance); ok {
+			// 在第一次 Patch 真正提交前推进后端 CR 到新一代运行（模拟并发 Ensure 已抢先更新 ResourceVersion），返回真实 409 Conflict。
+			var cur v1alpha1.AgentInstance
+			if err := c.backing.Get(ctx, client.ObjectKeyFromObject(ai), &cur); err != nil {
+				return err
+			}
+			base := cur.DeepCopy()
+			cur.Spec.Running = true
+			cur.Spec.AttemptID = c.newGenOp
+			if err := c.backing.Patch(ctx, &cur, client.MergeFrom(base)); err != nil {
+				return err
+			}
+			return apierrors.NewConflict(schema.GroupResource{Group: "opengent.io", Resource: "agentinstances"}, ai.Name, errors.New("object has been modified"))
+		}
+	}
+	return c.Client.Patch(ctx, obj, patch, opts...)
+}
+
+// TestOperatorStopOptimisticLockConflictRechecksExpectedRunOpID 覆盖 v34 P1-2（以及 P1-3 防御）：
+//  1. 真实 operator.Agent + 真实 k8s.Cluster + 内存 K8s client：第一次 Patch 遇到 409 冲突期间 CR 推进到新一代 op_new.1，
+//     重试循环重新读取 CR 时必须再次校验 expectedRunOpID，立刻返回 STALE_STOP，绝不发起第二次 Patch 停掉新一代 CR；
+//  2. 受保护的 Stop（RequireDurableStopAck=true）缺失 expected_run_op_id 时，Operator 在触碰集群前 fail-closed 返回 STOP_NOT_DISPATCHED。
+func TestOperatorStopOptimisticLockConflictRechecksExpectedRunOpID(t *testing.T) {
+	sch := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(sch); err != nil {
+		t.Fatal(err)
+	}
+	if err := v1alpha1.AddToScheme(sch); err != nil {
+		t.Fatal(err)
+	}
+	const ns = "default"
+	const targetInst = "ins_k8s_conflict_fence"
+	initial := &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      targetInst,
+			Namespace: ns,
+			Labels:    map[string]string{k8s.LabelInstance: targetInst},
+		},
+		Spec: v1alpha1.AgentInstanceSpec{
+			InstanceID: targetInst,
+			Running:    true,
+			AttemptID:  "op_old_gen.1",
+		},
+		Status: v1alpha1.AgentInstanceStatus{
+			Phase:             v1alpha1.PhaseRunning,
+			ObservedAttemptID: "op_old_gen.1",
+		},
+	}
+	backing := fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(initial).WithObjects(initial).Build()
+	wrapped := &conflictAdvancingClient{
+		Client:   backing,
+		backing:  backing,
+		newGenOp: "op_new_gen.1",
+	}
+	cluster := k8s.NewCluster(wrapped).WithAPIReader(backing)
+	a := New(cluster, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{DurableStopAck: true} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r := &recorder{}
+	a.SetSender(r)
+
+	// 1) 第一次 Patch 冲突且 CR 已推进到 op_new_gen.1：必须返回 STALE_STOP，仅 1 次冲突 Patch，新代次仍 Running=true。
+	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId:           "op_stale_stop.1",
+			InstanceId:            targetInst,
+			GraceSeconds:          5,
+			ExpectedRunOpId:       "op_old_gen",
+			RequireDurableStopAck: true,
+		}},
+	})
+	a.Wait()
+	msgs := r.take()
+	if len(msgs) < 1 || msgs[0].GetResult() == nil {
+		t.Fatalf("expected OperationResult message, got %+v", msgs)
+	}
+	res := msgs[0].GetResult()
+	if res.GetOk() || res.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("Stop after conflict + generation advance = %+v, want %s", res, provider.CodeStaleStop)
+	}
+	if gotPatches := wrapped.patchCalls.Load(); gotPatches != 1 {
+		t.Fatalf("patch_calls = %d, want 1 (must NOT issue second patch after conflict revealed newer generation)", gotPatches)
+	}
+	var live v1alpha1.AgentInstance
+	if err := backing.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: targetInst}, &live); err != nil {
+		t.Fatalf("get live CR: %v", err)
+	}
+	if !live.Spec.Running || live.Spec.AttemptID != "op_new_gen.1" {
+		t.Fatalf("newer generation CR was mutated by stale Stop: running=%v attempt=%q", live.Spec.Running, live.Spec.AttemptID)
+	}
+
+	// 2) RequireDurableStopAck=true 但 ExpectedRunOpId 为空：fail-closed 返回 STOP_NOT_DISPATCHED 且 0 次新 Patch。
+	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId:           "op_missing_expected.1",
+			InstanceId:            targetInst,
+			GraceSeconds:          5,
+			ExpectedRunOpId:       "",
+			RequireDurableStopAck: true,
+		}},
+	})
+	a.Wait()
+	msgs2 := r.take()
+	if len(msgs2) < 1 || msgs2[0].GetResult() == nil {
+		t.Fatalf("expected OperationResult for empty expected_run_op_id, got %+v", msgs2)
+	}
+	if r2 := msgs2[0].GetResult(); r2.GetOk() || r2.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("protected Stop without expected_run_op_id = %+v, want %s", r2, provider.CodeStopNotDispatched)
+	}
+	if gotPatches := wrapped.patchCalls.Load(); gotPatches != 1 {
+		t.Fatalf("protected Stop without expected_run_op_id must NOT patch CR, patch_calls=%d", gotPatches)
 	}
 }

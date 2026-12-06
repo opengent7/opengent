@@ -3237,8 +3237,10 @@ type EnsureInstance struct {
 	// 为 true 时镜像结构不合规（SSH 节点上制品挂载点越出镜像 rootfs）让 Ensure 失败（平台设置 fail_on_noncompliant_image，
 	// 第 262 项）；默认跳过该制品，实例使用镜像中的 CLI。
 	AgentPackageStrictImage bool `protobuf:"varint,14,opt,name=agent_package_strict_image,json=agentPackageStrictImage,proto3" json:"agent_package_strict_image,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）：用于跨副本同毫秒精确排序 Ensure/Stop/Delete，0 表示旧控制面未发送。
+	FenceSeq      uint64 `protobuf:"varint,15,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EnsureInstance) Reset() {
@@ -3367,6 +3369,13 @@ func (x *EnsureInstance) GetAgentPackageStrictImage() bool {
 		return x.AgentPackageStrictImage
 	}
 	return false
+}
+
+func (x *EnsureInstance) GetFenceSeq() uint64 {
+	if x != nil {
+		return x.FenceSeq
+	}
+	return 0
 }
 
 // AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。
@@ -3583,8 +3592,10 @@ type StopInstance struct {
 	// 为真时，Gateway / Hub 在向当前在线会话投递 Stop 前必须校验该会话声明 durable_stop_ack=true；
 	// 若目标会话未声明（例如滚动降级到旧版 Node Agent），Gateway 必须在投递前明确拒绝（FailedPrecondition），绝不发往旧节点（D-126）。
 	RequireDurableStopAck bool `protobuf:"varint,5,opt,name=require_durable_stop_ack,json=requireDurableStopAck,proto3" json:"require_durable_stop_ack,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+	FenceSeq      uint64 `protobuf:"varint,6,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StopInstance) Reset() {
@@ -3652,11 +3663,20 @@ func (x *StopInstance) GetRequireDurableStopAck() bool {
 	return false
 }
 
+func (x *StopInstance) GetFenceSeq() uint64 {
+	if x != nil {
+		return x.FenceSeq
+	}
+	return 0
+}
+
 type DeleteInstance struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
-	InstanceId    string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
-	KeepVolume    bool                   `protobuf:"varint,3,opt,name=keep_volume,json=keepVolume,proto3" json:"keep_volume,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	InstanceId  string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	KeepVolume  bool                   `protobuf:"varint,3,opt,name=keep_volume,json=keepVolume,proto3" json:"keep_volume,omitempty"`
+	// 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+	FenceSeq      uint64 `protobuf:"varint,4,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3710,6 +3730,13 @@ func (x *DeleteInstance) GetKeepVolume() bool {
 		return x.KeepVolume
 	}
 	return false
+}
+
+func (x *DeleteInstance) GetFenceSeq() uint64 {
+	if x != nil {
+		return x.FenceSeq
+	}
+	return 0
 }
 
 // OpenStream 让节点打开到实例端口的数据流，并以 OpenData 回连。
@@ -4203,7 +4230,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\bplatform\x18\x06 \x01(\bR\bplatform\"a\n" +
 	"\bHelloAck\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12<\n" +
-	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xa5\x05\n" +
+	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xc2\x05\n" +
 	"\x0eEnsureInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -4221,7 +4248,8 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x0eagent_packages\x18\v \x03(\v2\x17.tunnel.v1.AgentPackageR\ragentPackages\x12,\n" +
 	"\x12agent_package_wait\x18\f \x01(\tR\x10agentPackageWait\x12;\n" +
 	"\x1aagent_package_wait_seconds\x18\r \x01(\x05R\x17agentPackageWaitSeconds\x12;\n" +
-	"\x1aagent_package_strict_image\x18\x0e \x01(\bR\x17agentPackageStrictImage\x1a6\n" +
+	"\x1aagent_package_strict_image\x18\x0e \x01(\bR\x17agentPackageStrictImage\x12\x1b\n" +
+	"\tfence_seq\x18\x0f \x01(\x04R\bfenceSeq\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"q\n" +
@@ -4239,20 +4267,22 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x1a\n" +
 	"\busername\x18\x03 \x01(\tR\busername\x12\x1a\n" +
-	"\bpassword\x18\x04 \x01(\tR\bpassword\"\xdd\x01\n" +
+	"\bpassword\x18\x04 \x01(\tR\bpassword\"\xfa\x01\n" +
 	"\fStopInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12#\n" +
 	"\rgrace_seconds\x18\x03 \x01(\x05R\fgraceSeconds\x12+\n" +
 	"\x12expected_run_op_id\x18\x04 \x01(\tR\x0fexpectedRunOpId\x127\n" +
-	"\x18require_durable_stop_ack\x18\x05 \x01(\bR\x15requireDurableStopAck\"u\n" +
+	"\x18require_durable_stop_ack\x18\x05 \x01(\bR\x15requireDurableStopAck\x12\x1b\n" +
+	"\tfence_seq\x18\x06 \x01(\x04R\bfenceSeq\"\x92\x01\n" +
 	"\x0eDeleteInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12\x1f\n" +
 	"\vkeep_volume\x18\x03 \x01(\bR\n" +
-	"keepVolume\"^\n" +
+	"keepVolume\x12\x1b\n" +
+	"\tfence_seq\x18\x04 \x01(\x04R\bfenceSeq\"^\n" +
 	"\n" +
 	"OpenStream\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\tR\bstreamId\x12\x1f\n" +

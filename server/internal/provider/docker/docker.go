@@ -151,7 +151,8 @@ type Status struct {
 	InstanceID string
 	State      string
 	Detail     string
-	// RuntimeToken 标识当前运行容器的实体代次（containerID@startedAt），用于节点重启/回滚后识别容器是否被外部或旧版 Agent 重建（D-126）。
+	// RuntimeToken 标识当前容器实体（Container.ID，不含易随 unless-stopped 自重启变化的 StartedAt），
+	// 用于节点回滚 N-1 重建容器后再升级时识别容器实体代次变化，且不被 Docker 引擎自重启误判（D-126）。
 	RuntimeToken string
 }
 
@@ -1252,8 +1253,8 @@ func (p *Provider) Status(ctx context.Context, instanceID string) (Status, error
 		return Status{}, fmt.Errorf("inspect %s: %w", instanceID, err)
 	}
 	st := statusOf(instanceID, insp.Container.State)
-	if insp.Container.ID != "" && insp.Container.State != nil && insp.Container.State.StartedAt != "" {
-		st.RuntimeToken = insp.Container.ID + "@" + insp.Container.State.StartedAt
+	if insp.Container.ID != "" {
+		st.RuntimeToken = insp.Container.ID
 	}
 	return st, nil
 }

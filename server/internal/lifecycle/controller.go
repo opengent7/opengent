@@ -1350,11 +1350,14 @@ func nodeOpID(op sqlc.Operation, attempt int32) string { return fmt.Sprintf("%s.
 
 // send 进入等待阶段并经 Provider 下发这一次尝试；下发失败时按重试规则处理。
 func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string,
-	dispatch func(ctx context.Context, p Provider, attemptID string) error,
+	dispatch func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error,
 ) (next, error) {
 	trackAutoStop := op.Type == OpRestart && op.ActorType == "system" &&
 		(sendPhase == phaseStop || sendPhase == phaseStopWithPendingRevoke)
-	var updated sqlc.Operation
+	var (
+		updated  sqlc.Operation
+		fenceSeq uint64
+	)
 	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		var err error
 		updated, err = q.BeginOperationCommand(ctx, sqlc.BeginOperationCommandParams{
@@ -1369,6 +1372,13 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 			}); err != nil {
 				return err
 			}
+		}
+		if seq, serr := q.GetInstanceNodeFenceSeq(ctx, sqlc.GetInstanceNodeFenceSeqParams{
+			TenantID: op.TenantID, ID: inst.ID,
+		}); serr != nil && !errors.Is(serr, pgx.ErrNoRows) {
+			return serr
+		} else if serr == nil && seq > 0 {
+			fenceSeq = uint64(seq)
 		}
 		if trackAutoStop {
 			return q.SetCapabilityDrainHolderUnackedStopAttempt(ctx, sqlc.SetCapabilityDrainHolderUnackedStopAttemptParams{
@@ -1388,7 +1398,7 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 	}
 	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := dispatch(sctx, c.providerFor(ctx, inst), nodeOpID(updated, updated.Attempts)); err != nil {
+	if err := dispatch(sctx, c.providerFor(ctx, inst), nodeOpID(updated, updated.Attempts), fenceSeq); err != nil {
 		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
 			"node_id", inst.NodeID.String, "error", err)
 		if trackAutoStop {
@@ -1519,7 +1529,7 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 		op.PhaseAttempts++
 		return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 	}
-	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
+	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error {
 		return p.Ensure(ctx, provider.EnsureRequest{
 			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image, RegistryAuth: registryAuth, Arch: arch,
 			AgentPackages: agentPackages, AgentPackageOptions: packageOpts,
@@ -1528,6 +1538,7 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			Env:             env,
 			AllowCreateData: allowCreateData,
 			DataGeneration:  inst.DataGeneration,
+			FenceSeq:        fenceSeq,
 		})
 	})
 }
@@ -1660,8 +1671,14 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 		// 节点型目标直接从本地实例行读取最近 Ensure 操作 ID 用于跨操作围栏（D-126）。
 		expectedRunID = expectedNodeRunOpID(op, inst)
 	}
+	if requireDurableStopAck && inst.NodeID.Valid && expectedRunID == "" {
+		c.o.Logger.WarnContext(ctx, "node last_ensure_op_id unavailable before protected stop; refusing unfenced stop",
+			"instance_id", inst.ID, "operation_id", op.ID, "node_id", inst.NodeID.String)
+		return c.handleUnavailableRunIDBeforeStop(ctx, op, inst, sendPhase,
+			"node container run generation is unknown; deferring automatic capability restart")
+	}
 	stopBudget := stopDispatchBudget(c.stopTimeout(op))
-	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
+	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error {
 		return p.Stop(ctx, provider.StopRequest{
 			AttemptID:             attemptID,
 			Instance:              instanceRef(inst),
@@ -1670,6 +1687,7 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 			ExpectedRunID:         expectedRunID,
 			Timeout:               stopBudget,
 			RequireDurableStopAck: requireDurableStopAck,
+			FenceSeq:              fenceSeq,
 		})
 	})
 }
@@ -1689,8 +1707,8 @@ func (c *Controller) SetHibernateGraceSource(source func(context.Context, sqlc.A
 }
 
 func (c *Controller) sendDelete(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	return c.send(ctx, op, inst, phaseDelete, phaseAwaitDelete, func(ctx context.Context, p Provider, attemptID string) error {
-		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst)})
+	return c.send(ctx, op, inst, phaseDelete, phaseAwaitDelete, func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error {
+		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst), FenceSeq: fenceSeq})
 	})
 }
 
@@ -1879,9 +1897,15 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							expectedRunID = runID
 						} else {
 							expectedRunID = expectedNodeRunOpID(op, inst)
+							if inst.NodeID.Valid && expectedRunID == "" {
+								c.o.Logger.WarnContext(ctx, "skipping timeout stop redispatch: node last_ensure_op_id unavailable",
+									"instance_id", inst.ID, "operation_id", op.ID, "node_id", inst.NodeID.String)
+								return waitFor(c.o.PollInterval), nil
+							}
 						}
 						var (
 							newAttempt int32
+							fenceSeq   uint64
 							advanced   bool
 						)
 						if terr := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -1893,6 +1917,13 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							}
 							if err != nil {
 								return err
+							}
+							if seq, serr := q.GetInstanceNodeFenceSeq(ctx, sqlc.GetInstanceNodeFenceSeqParams{
+								TenantID: op.TenantID, ID: inst.ID,
+							}); serr != nil && !errors.Is(serr, pgx.ErrNoRows) {
+								return serr
+							} else if serr == nil && seq > 0 {
+								fenceSeq = uint64(seq)
 							}
 							newAttempt = n
 							advanced = true
@@ -1916,6 +1947,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							ExpectedRunID:         expectedRunID,
 							Timeout:               stopBudget,
 							RequireDurableStopAck: true,
+							FenceSeq:              fenceSeq,
 						})
 						scancel()
 						if rerr != nil {

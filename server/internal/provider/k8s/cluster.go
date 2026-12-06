@@ -20,6 +20,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
@@ -374,13 +375,27 @@ func RuntimeClassFor(ctx context.Context, c client.Reader, handler string) (stri
 
 // Stop 经直连 API 查找实例并将期望状态改为停止（StatefulSet 缩到 0，卷保留），再按 grace 安全删除属于本次停止的旧 Pod。
 func (k *Cluster) Stop(ctx context.Context, instanceID, attemptID string, grace time.Duration) (*v1alpha1.AgentInstance, error) {
+	return k.StopWithExpectedRun(ctx, instanceID, attemptID, "", grace)
+}
+
+// StopWithExpectedRun 与 Stop 相同，但在乐观锁冲突重试循环的每一次读取后都对当前要 Patch 的同一份 CR 复核 expectedRunOpID，
+// 防止第一次 Patch 冲突后新一代 Ensure 已推进 CR 时误把新一代 CR 改为 Running=false（D-126）。
+func (k *Cluster) StopWithExpectedRun(ctx context.Context, instanceID, attemptID, expectedRunOpID string, grace time.Duration) (*v1alpha1.AgentInstance, error) {
 	for {
 		ai, err := k.findDirect(ctx, instanceID)
 		if err != nil {
+			if expectedRunOpID != "" && !errors.Is(err, ErrNotFound) {
+				return nil, fmt.Errorf("%w: inspect instance %s before stop: %w", provider.ErrStopNotDispatched, instanceID, err)
+			}
 			return nil, err
 		}
 		if IsSupersededSameOperation(attemptID, ai.Spec.AttemptID) {
 			return ai, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, ai.Spec.AttemptID)
+		}
+		if expectedRunOpID != "" && ai.Spec.Running && ai.Spec.AttemptID != "" {
+			if liveBase, _, hasSep := strings.Cut(ai.Spec.AttemptID, "."); hasSep && liveBase != "" && liveBase != expectedRunOpID {
+				return ai, fmt.Errorf("%w: instance %s is running %s (expected %s)", provider.ErrStaleStop, instanceID, liveBase, expectedRunOpID)
+			}
 		}
 		patch := client.MergeFromWithOptions(ai.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		ai.Spec.Running, ai.Spec.AttemptID = false, attemptID

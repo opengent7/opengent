@@ -94,6 +94,10 @@ func (c *Controller) providerCurrentRunID(ctx context.Context, inst sqlc.AgentIn
 
 func (c *Controller) providerStopGenerationFenced(ctx context.Context, inst sqlc.AgentInstance) bool {
 	if inst.NodeID.Valid {
+		// 升级前已在运行的存量实例缺少 last_ensure_op_id，无法确认容器代次：绝不派发无代次围栏的自动清理 Stop（D-126）。
+		if !inst.LastEnsureOpID.Valid || inst.LastEnsureOpID.String == "" {
+			return false
+		}
 		return c.nodeSupportsDurableStopAck(ctx, inst)
 	}
 	p := c.providerFor(ctx, inst)

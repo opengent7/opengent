@@ -110,7 +110,9 @@ ALTER TABLE agent_instances ADD COLUMN capability_sync_revision bigint NOT NULL 
 ALTER TABLE agent_instances ADD COLUMN runtime_run_op_id text;
 -- last_ensure_op_id 仅记录最近一次派发 Ensure（创建或拉起容器/CR）的操作 ID（op_*），
 -- 与仅在原容器内重新配置 T3 的快照恢复（OpSnapshot -> phaseConfigure）区分，供 Stop 跨操作围栏精确校验容器代次（D-126）。
+-- node_fence_seq 由 PostgreSQL 事务按实例单调递增，在每次向节点/执行端派发 Ensure/Stop/Delete 尝试时推进，解决多副本同毫秒 ULID 因果排序问题（D-126）。
 ALTER TABLE agent_instances ADD COLUMN last_ensure_op_id text;
+ALTER TABLE agent_instances ADD COLUMN node_fence_seq bigint NOT NULL DEFAULT 0;
 -- durable_stop_ack 标记节点是否已升级支持持久化停止确认回执（重放 OperationResult + [stopped_attempt=<op>.<n>] 标签 + 跨操作 Stop 围栏，D-126）。
 -- durable_stop_ack_connected_at 记录声明该能力的会话连接时间，使 N-1 控制面重连刷新 connected_at 时由触发器自动复位 durable_stop_ack=false。
 ALTER TABLE target_nodes ADD COLUMN durable_stop_ack boolean NOT NULL DEFAULT false;
@@ -160,21 +162,33 @@ CREATE TRIGGER og_agent_instances_sync_runtime_run_op_trg
 BEFORE INSERT OR UPDATE OF environment_id_run_op_id, delivered_direct_mcp_run_op_id ON agent_instances
 FOR EACH ROW EXECUTE FUNCTION og_agent_instances_sync_runtime_run_op();
 
--- 无论由新版还是滚动升级期间的 N-1 旧版控制面执行 BeginOperationCommand 派发 Ensure，
--- 触发器均在同事务内同步推进 agent_instances.last_ensure_op_id，避免旧版启动新容器后遗留过期的容器代次（D-126）。
+-- 无论由新版还是滚动升级期间的 N-1 旧版控制面执行 BeginOperationCommand / AdvanceOperationAwaitAttempt 派发节点指令，
+-- 触发器均在同事务内单调递增 agent_instances.node_fence_seq，并在进入 await_ensure / await_snapshot_ensure 时同步推进 last_ensure_op_id（D-126）。
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION og_operations_sync_last_ensure_op() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.phase IN ('await_ensure', 'await_snapshot_ensure')
+    IF NEW.phase IN (
+           'await_ensure',
+           'await_snapshot_ensure',
+           'await_stop',
+           'await_stop_with_pending_session_revoke',
+           'await_delete',
+           'await_rebuild_delete',
+           'await_rebuild_keep_delete',
+           'await_reclaim_delete'
+       )
        AND (TG_OP = 'INSERT'
             OR OLD.phase IS DISTINCT FROM NEW.phase
             OR OLD.attempts IS DISTINCT FROM NEW.attempts) THEN
         UPDATE agent_instances
-        SET last_ensure_op_id = NEW.id
+        SET node_fence_seq = node_fence_seq + 1,
+            last_ensure_op_id = CASE
+                WHEN NEW.phase IN ('await_ensure', 'await_snapshot_ensure') THEN NEW.id
+                ELSE last_ensure_op_id
+            END
         WHERE tenant_id = NEW.tenant_id
-          AND id = NEW.instance_id
-          AND last_ensure_op_id IS DISTINCT FROM NEW.id;
+          AND id = NEW.instance_id;
     END IF;
     RETURN NEW;
 END;
@@ -270,6 +284,7 @@ DROP TRIGGER IF EXISTS og_operations_sync_last_ensure_op_trg ON operations;
 DROP FUNCTION IF EXISTS og_operations_sync_last_ensure_op();
 DROP TRIGGER IF EXISTS og_agent_instances_sync_runtime_run_op_trg ON agent_instances;
 DROP FUNCTION IF EXISTS og_agent_instances_sync_runtime_run_op();
+ALTER TABLE agent_instances DROP COLUMN node_fence_seq;
 ALTER TABLE agent_instances DROP COLUMN last_ensure_op_id;
 ALTER TABLE agent_instances DROP COLUMN runtime_run_op_id;
 ALTER TABLE agent_instances DROP COLUMN capability_sync_revision;

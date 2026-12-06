@@ -243,13 +243,15 @@ func (a *Agent) lock(instanceID string) *sync.Mutex {
 func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlMessage) {
 	var (
 		opID, instanceID, kind, expectedRunOpID string
+		fenceSeq                                uint64
+		requireDurableStopAck                   bool
 		run                                     func(ctx context.Context) error
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
 		kind = "ensure"
 		e := m.Ensure
-		opID, instanceID = e.GetOperationId(), e.GetInstanceId()
+		opID, instanceID, fenceSeq = e.GetOperationId(), e.GetInstanceId(), e.GetFenceSeq()
 		spec := docker.Spec{
 			InstanceID: instanceID, TenantID: e.GetTenantId(), Image: e.GetImage(),
 			CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(),
@@ -274,11 +276,13 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	case *tunnelv1.ControlMessage_Stop:
 		kind = "stop"
 		opID, instanceID, expectedRunOpID = m.Stop.GetOperationId(), m.Stop.GetInstanceId(), m.Stop.GetExpectedRunOpId()
+		requireDurableStopAck = m.Stop.GetRequireDurableStopAck()
+		fenceSeq = m.Stop.GetFenceSeq()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
 		run = func(ctx context.Context) error { return a.prov.Stop(ctx, instanceID, grace) }
 	case *tunnelv1.ControlMessage_Delete:
 		kind = "delete"
-		opID, instanceID = m.Delete.GetOperationId(), m.Delete.GetInstanceId()
+		opID, instanceID, fenceSeq = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), m.Delete.GetFenceSeq()
 		keep := m.Delete.GetKeepVolume()
 		run = func(ctx context.Context) error { return a.prov.Delete(ctx, instanceID, keep) }
 	case *tunnelv1.ControlMessage_RunImageBuild:
@@ -308,7 +312,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), operationTimeout)
 		defer cancel()
 		if kind == "ensure" && a.ops != nil && opID != "" {
-			if stale, reason := a.ops.checkEnsure(instanceID, opID); stale {
+			if stale, reason := a.ops.checkEnsure(instanceID, opID, fenceSeq); stale {
 				a.logger.Warn("rejecting stale ensure operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
 				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
 					OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: reason,
@@ -316,15 +320,48 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return
 			}
 		}
+		if kind == "delete" && a.ops != nil && opID != "" {
+			if stale, reason := a.ops.checkDelete(instanceID, opID, fenceSeq); stale {
+				a.logger.Warn("rejecting stale delete operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
+				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: reason,
+				})
+				return
+			}
+		}
 		if kind == "stop" && a.ops != nil && opID != "" {
+			if prev := a.ops.completedStop(instanceID, opID); prev != nil {
+				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
+				a.reportOperation(ctx, instanceID, prev)
+				return
+			}
+			if requireDurableStopAck && expectedRunOpID == "" {
+				a.logger.Warn("rejecting protected stop without expected_run_op_id on node", "operation_id", opID, "instance_id", instanceID)
+				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					OperationId: opID, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
+					Message: "protected stop requires expected_run_op_id",
+				})
+				return
+			}
 			if expectedRunOpID != "" && a.ops.hasRuntimeToken(instanceID) {
 				tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
-				if st, serr := a.prov.Status(tokCtx, instanceID); serr == nil && st.RuntimeToken != "" {
+				st, serr := a.prov.Status(tokCtx, instanceID)
+				tokCancel()
+				if serr != nil {
+					if requireDurableStopAck {
+						a.logger.Warn("pre-stop container status inspect failed for protected stop; failing closed without stopping",
+							"operation_id", opID, "instance_id", instanceID, "error", serr)
+						a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+							OperationId: opID, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
+							Message: fmt.Sprintf("inspect container identity before protected stop: %v", serr),
+						})
+						return
+					}
+				} else if st.RuntimeToken != "" {
 					a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken)
 				}
-				tokCancel()
 			}
-			if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID); prev != nil {
+			if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
 				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
 				a.reportOperation(ctx, instanceID, prev)
 				return
@@ -337,7 +374,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 		}
 		if a.ops != nil {
-			if berr := a.ops.begin(instanceID, kind, opID); berr != nil {
+			if berr := a.ops.begin(instanceID, kind, opID, fenceSeq); berr != nil {
 				a.logger.Error("persist node op state before execution failed; refusing to mutate instance",
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", berr)
 				code := "STATE_PERSIST_ERROR"
@@ -378,7 +415,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
 		}
 		if a.ops != nil {
-			if perr := a.ops.record(instanceID, kind, opID, res); perr != nil {
+			if perr := a.ops.record(instanceID, kind, opID, fenceSeq, res); perr != nil {
 				a.logger.Error("persist node op state after operation failed",
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", perr)
 			}

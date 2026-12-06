@@ -34,6 +34,11 @@ type Instances interface {
 	Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error)
 }
 
+// expectedRunStopper 由 *k8s.Cluster 实现，在乐观锁重试循环内对每一次要 Patch 的同一份 CR 校验 expectedRunOpID（D-126）。
+type expectedRunStopper interface {
+	StopWithExpectedRun(ctx context.Context, instanceID, attemptID, expectedRunOpID string, grace time.Duration) (*v1alpha1.AgentInstance, error)
+}
+
 // Sender 经隧道发送消息（*tunnel.Agent 满足该接口）。
 type Sender interface {
 	Send(ctx context.Context, msg *tunnelv1.AgentMessage) error
@@ -171,26 +176,36 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	case *tunnelv1.ControlMessage_Stop:
 		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
 		expectedRunOpID = m.Stop.GetExpectedRunOpId()
+		requireDurableStopAck := m.Stop.GetRequireDurableStopAck()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
 		preempt = true
 		run = func(ctx context.Context) error {
-			if expectedRunOpID != "" {
-				live, findErr := a.inst.FindDirect(ctx, instanceID)
-				if findErr != nil && !errors.Is(findErr, k8s.ErrNotFound) {
-					return fmt.Errorf("%w: inspect instance %s before stop: %w", provider.ErrStopNotDispatched, instanceID, findErr)
-				}
-				if findErr == nil && live != nil && live.Spec.Running && live.Spec.AttemptID != "" {
-					if liveBase, _, hasSep := strings.Cut(live.Spec.AttemptID, "."); hasSep && liveBase != "" && liveBase != expectedRunOpID {
-						return fmt.Errorf("%w: instance %s is running %s (expected %s)", provider.ErrStaleStop, instanceID, liveBase, expectedRunOpID)
+			if requireDurableStopAck && expectedRunOpID == "" {
+				return fmt.Errorf("%w: protected stop for %s requires expected_run_op_id", provider.ErrStopNotDispatched, instanceID)
+			}
+			var stopErr error
+			if es, ok := a.inst.(expectedRunStopper); ok {
+				_, stopErr = es.StopWithExpectedRun(ctx, instanceID, opID, expectedRunOpID, grace)
+			} else {
+				if expectedRunOpID != "" {
+					live, findErr := a.inst.FindDirect(ctx, instanceID)
+					if findErr != nil && !errors.Is(findErr, k8s.ErrNotFound) {
+						return fmt.Errorf("%w: inspect instance %s before stop: %w", provider.ErrStopNotDispatched, instanceID, findErr)
+					}
+					if findErr == nil && live != nil && live.Spec.Running && live.Spec.AttemptID != "" {
+						if liveBase, _, hasSep := strings.Cut(live.Spec.AttemptID, "."); hasSep && liveBase != "" && liveBase != expectedRunOpID {
+							return fmt.Errorf("%w: instance %s is running %s (expected %s)", provider.ErrStaleStop, instanceID, liveBase, expectedRunOpID)
+						}
 					}
 				}
+				_, stopErr = a.inst.Stop(ctx, instanceID, opID, grace)
 			}
-			if _, err := a.inst.Stop(ctx, instanceID, opID, grace); err != nil {
-				if errors.Is(err, k8s.ErrNotFound) {
+			if stopErr != nil {
+				if errors.Is(stopErr, k8s.ErrNotFound) {
 					a.clearPendingWithdrawal(instanceID, "")
 					return nil // 直连 API 已确认实例不存在，视为已停止（与 Docker 目标一致）
 				}
-				return err
+				return stopErr
 			}
 			a.clearPendingWithdrawal(instanceID, "")
 			if err := a.waitStopped(ctx, instanceID, opID); err != nil {

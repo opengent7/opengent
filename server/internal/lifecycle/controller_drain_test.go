@@ -96,6 +96,8 @@ func (s *phaseStore) QueryRow(_ context.Context, query string, args ...any) pgx.
 		s.attempts++
 		s.phaseAttempts++
 		return commandScanRow{id: id, tenantID: tenantID, attempts: s.attempts, phaseAttempts: s.phaseAttempts}
+	case strings.Contains(query, "GetInstanceNodeFenceSeq"):
+		return reliabilityRow{err: pgx.ErrNoRows}
 	case strings.Contains(query, "WithdrawOperation") && len(args) >= 2:
 		s.phases = append(s.phases, phaseStop)
 		s.phaseAttempts = 0

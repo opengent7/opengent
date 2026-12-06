@@ -472,6 +472,8 @@ message EnsureInstance {
   // 为 true 时镜像结构不合规（SSH 节点上制品挂载点越出镜像 rootfs）让 Ensure 失败（平台设置 fail_on_noncompliant_image，
   // 第 262 项）；默认跳过该制品，实例使用镜像中的 CLI。
   bool agent_package_strict_image = 14;
+  // 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）：用于跨副本同毫秒精确排序 Ensure/Stop/Delete，0 表示旧控制面未发送。
+  uint64 fence_seq = 15;
 }
 
 // AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。
@@ -511,12 +513,16 @@ message StopInstance {
   // 为真时，Gateway / Hub 在向当前在线会话投递 Stop 前必须校验该会话声明 durable_stop_ack=true；
   // 若目标会话未声明（例如滚动降级到旧版 Node Agent），Gateway 必须在投递前明确拒绝（FailedPrecondition），绝不发往旧节点（D-126）。
   bool require_durable_stop_ack = 5;
+  // 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+  uint64 fence_seq = 6;
 }
 
 message DeleteInstance {
   string operation_id = 1;
   string instance_id = 2;
   bool keep_volume = 3;
+  // 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+  uint64 fence_seq = 4;
 }
 
 // OpenStream 让节点打开到实例端口的数据流，并以 OpenData 回连。

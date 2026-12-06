@@ -206,7 +206,7 @@ func reliabilityInstanceValues(i sqlc.AgentInstance) []any {
 		i.AgentVersions, i.ModelPlatformRestartedAt, i.EnvironmentIDStatus, i.EnvironmentIDRunOpID, i.Revision,
 		i.CapabilityRestartRequiredAt, i.CapabilityPlatformRestartedAt,
 		i.DeliveredDirectMcpRunOpID, i.DeliveredDirectMcpEnvKeys, i.McpGatewayUnsupportedServers, i.CapabilitySyncRevision,
-		i.RuntimeRunOpID, i.LastEnsureOpID,
+		i.RuntimeRunOpID, i.LastEnsureOpID, i.NodeFenceSeq,
 	}
 }
 

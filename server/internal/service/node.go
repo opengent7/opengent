@@ -126,11 +126,15 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 }
 
 // nodeInfo 记录节点在连接期间重新上报的能力（例如注册了 runsc、增删了 RuntimeClass）：校验与截断同连接时，
-// 只更新能力列，不改连接时间与防火墙状态。
+// 只更新能力列，不改连接时间与防火墙状态；并通过 session_connected_at 校验连接代次，防止旧连接迟到的 NodeInfo
+// 覆写已重连新会话的 durable_stop_ack（D-126）。
 func (s *NodeService) nodeInfo(ctx context.Context, nodeID string, info *tunnelv1.NodeInfo) error {
 	c, err := nodeCapabilitiesOf(nodeID, info)
 	if err != nil {
 		return err
+	}
+	if connectedAt, ok := tunnel.SessionConnectedAt(ctx); ok {
+		c.SessionConnectedAt = ts(connectedAt)
 	}
 	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		n, err := q.UpdateNodeInfo(ctx, c)
@@ -138,6 +142,15 @@ func (s *NodeService) nodeInfo(ctx context.Context, nodeID string, info *tunnelv
 			return err
 		}
 		if n == 0 {
+			if c.SessionConnectedAt.Valid {
+				if _, gerr := q.GetNodeByID(ctx, nodeID); errors.Is(gerr, pgx.ErrNoRows) {
+					return fmt.Errorf("node %s: %w", nodeID, tunnel.ErrNodeRemoved)
+				} else if gerr != nil {
+					return gerr
+				}
+				// 节点仍存在但 connected_at 已切换到更新的连接：静默忽略来自已取代旧连接的迟到 NodeInfo。
+				return nil
+			}
 			return fmt.Errorf("node %s: %w", nodeID, tunnel.ErrNodeRemoved)
 		}
 		return nil

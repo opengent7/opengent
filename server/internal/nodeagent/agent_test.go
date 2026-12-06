@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
+
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
@@ -880,7 +882,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	time.Sleep(2 * time.Millisecond)
 	opNewGen := ids.New(ids.Operation)
 	fCap.instances["ins_cap_0000"] = docker.StateRunning
-	if err := aCap.ops.begin("ins_cap_0000", "ensure", opNewGen+".1"); err != nil {
+	if err := aCap.ops.begin("ins_cap_0000", "ensure", opNewGen+".1", 1); err != nil {
 		t.Fatalf("seed live instance 0: %v", err)
 	}
 	for i := 1; i < maxTrackedInstances; i++ {
@@ -896,7 +898,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if err := aCap.ops.persistLocked(); err != nil {
 		t.Fatalf("persist 4096 live instances: %v", err)
 	}
-	if err := aCap.ops.begin("ins_cap_4096", "ensure", opNewGen+".1"); !errors.Is(err, errOpTrackerCapacityExceeded) {
+	if err := aCap.ops.begin("ins_cap_4096", "ensure", opNewGen+".1", 1); !errors.Is(err, errOpTrackerCapacityExceeded) {
 		t.Fatalf("4097th insert with 4096 live instances must fail closed with capacity error, got %v", err)
 	}
 	// 重载 WAL 后验证第 0 号存活实例未被淘汰，仍拒绝旧代次 Stop。
@@ -928,7 +930,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	origPath := aCapReload.ops.statePath
 	aCapReload.ops.statePath = filepath.Join(blocker, opStateFileName)
-	if err := aCapReload.ops.begin("ins_cap_4096", "stop", opNewGen+".2"); err == nil {
+	if err := aCapReload.ops.begin("ins_cap_4096", "stop", opNewGen+".2", 1); err == nil {
 		t.Fatal("expected persist failure on 4097th instance evicting deleted slot")
 	}
 	if len(aCapReload.ops.instances) != maxTrackedInstances || len(aCapReload.ops.order) != maxTrackedInstances {
@@ -938,11 +940,14 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if aCapReload.ops.instances["ins_cap_0000"] == nil || aCapReload.ops.instances["ins_cap_0000"].LastEnsureOpBase != opNewGen {
 		t.Fatalf("evicted deleted instance ins_cap_0000 was not restored on WAL failure: %+v", aCapReload.ops.instances["ins_cap_0000"])
 	}
+	if _, hasTomb := aCapReload.ops.deletedTombstones["ins_cap_0000"]; hasTomb {
+		t.Fatal("failed eviction rollback must remove inserted tombstone for ins_cap_0000")
+	}
 	if _, exists := aCapReload.ops.instances["ins_cap_4096"]; exists {
 		t.Fatal("failed 4097th instance must not remain in tracker map")
 	}
 	aCapReload.ops.statePath = origPath
-	if err := aCapReload.ops.begin("ins_cap_4096", "ensure", opNewGen+".2"); err != nil {
+	if err := aCapReload.ops.begin("ins_cap_4096", "ensure", opNewGen+".2", 1); err != nil {
 		t.Fatalf("4097th insert with deleted slot available should succeed, got %v", err)
 	}
 	if _, stillPresent := aCapReload.ops.instances["ins_cap_0000"]; stillPresent {
@@ -965,7 +970,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aRec1.Wait()
 	// 写入更新的 .4 到 PendingStopOpID（模拟 .4 在 Provider 返回 TIMEOUT 或节点崩溃前已落盘 WAL）
-	if err := aRec1.ops.begin(instRec, "stop", "op_seq.4"); err != nil {
+	if err := aRec1.ops.begin(instRec, "stop", "op_seq.4", 0); err != nil {
 		t.Fatalf("persist pending op_seq.4: %v", err)
 	}
 	aRec2 := New(fRec, "test", quiet)
@@ -1190,22 +1195,34 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fRoll.mu.Unlock()
 
-	// 11) v33 P2-6: 同一毫秒内（无 Sleep）创建的 A < B < C：Ensure A -> Stop C -> 重载 WAL -> 首次收到迟到 Ensure B 必须被拒绝。
+	// 11) v33 P2-6 + v34 P2-9: 同一毫秒内按 PostgreSQL 事务单调 fence_seq 定序：
+	//   a) Ensure A(seq=1) -> Stop C(seq=3) -> 重载 WAL -> 首次收到迟到 Ensure B(seq=2)（同毫秒）必须被 fence_seq 拒绝；
+	//   b) 跨控制面副本同毫秒构造：后签发的 Stop ULID 字典序小于先签发的 Ensure ULID（later_id_sorts_earlier=true），
+	//      无论携带 fence_seq=2 还是混部降级 fence_seq=0，合法 Stop 均必须成功，绝不被随机熵段误判 STALE_STOP。
 	sameMsDir := t.TempDir()
 	fSameMs := newFake()
 	instSameMs := "ins_same_ms_fence"
-	msA := ids.New(ids.Operation)
-	msB := ids.New(ids.Operation)
-	msC := ids.New(ids.Operation)
+	msTS := uint64(time.Now().UTC().UnixMilli())
+	makeSameMsOp := func(fill byte) string {
+		var u ulid.ULID
+		_ = u.SetTime(msTS)
+		for i := 6; i < len(u); i++ {
+			u[i] = fill
+		}
+		return "op_" + strings.ToLower(u.String())
+	}
+	msA := makeSameMsOp(0x10)
+	msB := makeSameMsOp(0x90) // 字典序甚至晚于 msC，但权威 fence_seq=2 < 3！
+	msC := makeSameMsOp(0x50)
 	aMs1 := New(fSameMs, "test", quiet)
 	aMs1.SetStateDir(sameMsDir)
 	aMs1.SetSender(sink{ch: make(chan *tunnelv1.AgentMessage, 16)})
 	aMs1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
-		OperationId: msA + ".1", InstanceId: instSameMs, TenantId: "tnt_1", Image: "img:1",
+		OperationId: msA + ".1", InstanceId: instSameMs, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
 	}}})
 	aMs1.Wait()
 	aMs1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: msC + ".1", InstanceId: instSameMs, GraceSeconds: 5, ExpectedRunOpId: msA,
+		OperationId: msC + ".1", InstanceId: instSameMs, GraceSeconds: 5, ExpectedRunOpId: msA, FenceSeq: 3,
 	}}})
 	aMs1.Wait()
 	aMs2 := New(fSameMs, "test", quiet)
@@ -1213,11 +1230,11 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	chMs2 := make(chan *tunnelv1.AgentMessage, 16)
 	aMs2.SetSender(sink{ch: chMs2})
 	aMs2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
-		OperationId: msB + ".1", InstanceId: instSameMs, TenantId: "tnt_1", Image: "img:1",
+		OperationId: msB + ".1", InstanceId: instSameMs, TenantId: "tnt_1", Image: "img:1", FenceSeq: 2,
 	}}})
 	aMs2.Wait()
 	if res := next(t, chMs2).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
-		t.Fatalf("same-ms delayed Ensure B after Stop C = %+v, want ATTEMPT_SUPERSEDED", res)
+		t.Fatalf("same-ms delayed Ensure B(seq=2) after Stop C(seq=3) = %+v, want ATTEMPT_SUPERSEDED", res)
 	}
 	fSameMs.mu.Lock()
 	if fSameMs.instances[instSameMs] != docker.StateStopped {
@@ -1226,8 +1243,52 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fSameMs.mu.Unlock()
 
-	// 12) v33 P2-7: 满载 4096 淘汰已删除实例后（EvictedMaxOpBase 持久化），重载 WAL 再重放该已清除实例的原 Ensure，
-	// 必须命中 EvictedMaxOpBase 水位线并拒绝为 ATTEMPT_SUPERSEDED，绝不重建已删除实例！
+	// b) 跨副本同毫秒：Ensure(opHigh) 后由另一副本签发 opLow < opHigh 的合法 Stop（both fenced & legacy fenceSeq=0）。
+	opHigh := makeSameMsOp(0xee)
+	opLow := makeSameMsOp(0x01)
+	if opLow >= opHigh {
+		t.Fatalf("test setup invariant: want %q < %q", opLow, opHigh)
+	}
+	for _, tc := range []struct {
+		name     string
+		seq1     uint64
+		seq2     uint64
+		instance string
+	}{
+		{name: "with_fence_seq", seq1: 1, seq2: 2, instance: "ins_same_ms_xrep_fenced"},
+		{name: "legacy_zero_fence_seq", seq1: 0, seq2: 0, instance: "ins_same_ms_xrep_legacy"},
+	} {
+		fXR := newFake()
+		aXR := New(fXR, "test", quiet)
+		aXR.SetStateDir(t.TempDir())
+		chXR := make(chan *tunnelv1.AgentMessage, 16)
+		aXR.SetSender(sink{ch: chXR})
+		aXR.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+			OperationId: opHigh + ".1", InstanceId: tc.instance, TenantId: "tnt_1", Image: "img:1", FenceSeq: tc.seq1,
+		}}})
+		aXR.Wait()
+		for len(chXR) > 0 {
+			<-chXR
+		}
+		aXR.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId: opLow + ".1", InstanceId: tc.instance, GraceSeconds: 5, ExpectedRunOpId: opHigh, FenceSeq: tc.seq2,
+		}}})
+		aXR.Wait()
+		if res := next(t, chXR).GetResult(); res == nil || !res.GetOk() {
+			t.Fatalf("%s: same-ms cross-replica Stop(%q < %q) = %+v, want Ok=true", tc.name, opLow, opHigh, res)
+		}
+		fXR.mu.Lock()
+		if fXR.instances[tc.instance] != docker.StateStopped {
+			fXR.mu.Unlock()
+			t.Fatalf("%s: container state = %q, want stopped", tc.name, fXR.instances[tc.instance])
+		}
+		fXR.mu.Unlock()
+	}
+
+	// 12) v33 P2-7 + v34 P2-8: 满载 4096 淘汰已删除实例后（按实例隔离的 deletedTombstones 持久化）：
+	//   a) 重载 WAL 再重放已淘汰删除实例 ins_cap_0000 的原 Ensure，必须命中墓碑并拒绝为 ATTEMPT_SUPERSEDED；
+	//   b) 首次投递一个从未在该节点执行过的无关实例 ins_never_seen（即使其 opOldGen ULID 早于 ins_cap_0000 的 opNewGen），
+	//      绝不可被其他已淘汰实例误伤，必须成功启动！
 	aEvictedReload := New(fCap, "test", quiet)
 	aEvictedReload.SetStateDir(capDir)
 	chEvicted := make(chan *tunnelv1.AgentMessage, 16)
@@ -1236,7 +1297,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	delete(fCap.instances, "ins_cap_0000")
 	fCap.mu.Unlock()
 	aEvictedReload.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
-		OperationId: opNewGen + ".1", InstanceId: "ins_cap_0000", TenantId: "tnt_1", Image: "img:1",
+		OperationId: opNewGen + ".1", InstanceId: "ins_cap_0000", TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
 	}}})
 	aEvictedReload.Wait()
 	if res := next(t, chEvicted).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
@@ -1248,6 +1309,267 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("purged instance must NOT be recreated by replayed Ensure, got state=%q", st)
 	}
 	fCap.mu.Unlock()
+	// 腾出 1 个已删除槽位，验证从未见过的无关实例 ins_never_seen 携带更早的 opOldGen ULID 可以正常首次创建！
+	aEvictedReload.ops.instances["ins_cap_0001"].Deleted = true
+	aEvictedReload.ops.instances["ins_cap_0001"].PendingResult = nil
+	aEvictedReload.ops.instances["ins_cap_0001"].PendingStopOpID = ""
+	for len(chEvicted) > 0 {
+		<-chEvicted
+	}
+	aEvictedReload.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opOldGen + ".1", InstanceId: "ins_never_seen_earlier_op", TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aEvictedReload.Wait()
+	if res := next(t, chEvicted).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("first Ensure for never-seen unrelated instance with earlier ULID = %+v, want Ok=true", res)
+	}
+	fCap.mu.Lock()
+	if fCap.instances["ins_never_seen_earlier_op"] != docker.StateRunning {
+		fCap.mu.Unlock()
+		t.Fatalf("never-seen unrelated instance state = %q, want running", fCap.instances["ins_never_seen_earlier_op"])
+	}
+	fCap.mu.Unlock()
+
+	// 13) v34 P1-1: 重建完成后（Ensure .1 -> Delete .2 -> Ensure .3），迟到的 Delete .2 必须被拒绝为 ATTEMPT_SUPERSEDED，
+	// 绝不可调用 Provider.Delete 删除替换容器（同时覆盖带 fence_seq 与混部 fence_seq=0 两条路径）。
+	for _, tc := range []struct {
+		name              string
+		s1, s2, s3, sLate uint64
+		inst              string
+	}{
+		{name: "fenced", s1: 1, s2: 2, s3: 3, sLate: 2, inst: "ins_late_delete_fenced"},
+		{name: "legacy_seq0", s1: 0, s2: 0, s3: 0, sLate: 0, inst: "ins_late_delete_seq0"},
+	} {
+		fLD := newFake()
+		aLD := New(fLD, "test", quiet)
+		aLD.SetStateDir(t.TempDir())
+		chLD := make(chan *tunnelv1.AgentMessage, 32)
+		aLD.SetSender(sink{ch: chLD})
+		opLD := ids.New(ids.Operation)
+		aLD.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+			OperationId: opLD + ".1", InstanceId: tc.inst, TenantId: "tnt_1", Image: "img:1", FenceSeq: tc.s1,
+		}}})
+		aLD.Wait()
+		aLD.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
+			OperationId: opLD + ".2", InstanceId: tc.inst, FenceSeq: tc.s2,
+		}}})
+		aLD.Wait()
+		aLD.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+			OperationId: opLD + ".3", InstanceId: tc.inst, TenantId: "tnt_1", Image: "img:2", FenceSeq: tc.s3,
+		}}})
+		aLD.Wait()
+		for len(chLD) > 0 {
+			<-chLD
+		}
+		fLD.mu.Lock()
+		callsBeforeLateDel := len(fLD.calls)
+		fLD.mu.Unlock()
+		aLD.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
+			OperationId: opLD + ".2", InstanceId: tc.inst, FenceSeq: tc.sLate,
+		}}})
+		aLD.Wait()
+		if res := next(t, chLD).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+			t.Fatalf("%s: late Delete .2 after replacement Ensure .3 = %+v, want ATTEMPT_SUPERSEDED", tc.name, res)
+		}
+		fLD.mu.Lock()
+		if fLD.instances[tc.inst] != docker.StateRunning || len(fLD.calls) != callsBeforeLateDel {
+			fLD.mu.Unlock()
+			t.Fatalf("%s: late Delete .2 mutated replacement container! state=%q calls=%d want %d",
+				tc.name, fLD.instances[tc.inst], len(fLD.calls), callsBeforeLateDel)
+		}
+		fLD.mu.Unlock()
+	}
+
+	// 14) v34 P1-4 + P1-3 防御: 受保护的 Stop（RequireDurableStopAck=true）在 Stop 前读取容器身份失败（Status 返回错误）
+	// 或缺失 expected_run_op_id 时，必须 fail-closed 返回 STOP_NOT_DISPATCHED，0 次 Provider.Stop 调用且容器保持 running。
+	fP4 := &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
+	aP4 := New(fP4, "test", quiet)
+	aP4.SetStateDir(t.TempDir())
+	chP4 := make(chan *tunnelv1.AgentMessage, 32)
+	aP4.SetSender(sink{ch: chP4})
+	instP4 := "ins_protected_inspect_err"
+	opP4Ensure := ids.New(ids.Operation)
+	fP4.tokens[instP4] = "ctr-p4"
+	aP4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opP4Ensure + ".1", InstanceId: instP4, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aP4.Wait()
+	for len(chP4) > 0 {
+		<-chP4
+	}
+	fP4.mu.Lock()
+	fP4.statusErr = context.DeadlineExceeded
+	fP4.mu.Unlock()
+	opP4Stop := ids.New(ids.Operation)
+	aP4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opP4Stop + ".1", InstanceId: instP4, GraceSeconds: 5,
+		ExpectedRunOpId: opP4Ensure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aP4.Wait()
+	if res := next(t, chP4).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("protected Stop when pre-Stop Status fails = %+v, want %s", res, provider.CodeStopNotDispatched)
+	}
+	fP4.mu.Lock()
+	if fP4.stopCalls != 0 || fP4.instances[instP4] != docker.StateRunning {
+		fP4.mu.Unlock()
+		t.Fatalf("protected Stop with Inspect error must NOT stop container: stopCalls=%d state=%q", fP4.stopCalls, fP4.instances[instP4])
+	}
+	fP4.statusErr = nil
+	fP4.mu.Unlock()
+	for len(chP4) > 0 {
+		<-chP4
+	}
+	aP4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: ids.New(ids.Operation) + ".1", InstanceId: instP4, GraceSeconds: 5,
+		ExpectedRunOpId: "", RequireDurableStopAck: true, FenceSeq: 3,
+	}}})
+	aP4.Wait()
+	if res := next(t, chP4).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("protected Stop with empty expected_run_op_id = %+v, want %s", res, provider.CodeStopNotDispatched)
+	}
+	fP4.mu.Lock()
+	if fP4.stopCalls != 0 {
+		fP4.mu.Unlock()
+		t.Fatalf("protected Stop with empty expected_run_op_id called Provider.Stop %d times, want 0", fP4.stopCalls)
+	}
+	fP4.mu.Unlock()
+
+	// 15) v34 P1-5:
+	//   Ensure A 记录容器 ID 令牌 ctr-A；随后 Ensure B 成功但紧随其后的单次 Status Inspect 失败，
+	//   WAL 绝不可残留旧代次令牌 ctr-A；后续针对 B 的合法 Stop 必须成功停掉容器（绝不误报 STALE_STOP）。
+	fP5 := &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
+	aP5 := New(fP5, "test", quiet)
+	aP5.SetStateDir(t.TempDir())
+	chP5 := make(chan *tunnelv1.AgentMessage, 32)
+	aP5.SetSender(sink{ch: chP5})
+	instP5 := "ins_post_ensure_inspect_fail"
+	opP5A := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opP5B := ids.New(ids.Operation)
+	fP5.tokens[instP5] = "ctr-A"
+	aP5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opP5A + ".1", InstanceId: instP5, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aP5.Wait()
+	// Ensure B 期间新容器 ID 变为 ctr-B，但 post-Ensure Status Inspect 临时失败！
+	fP5.mu.Lock()
+	fP5.tokens[instP5] = "ctr-B"
+	fP5.statusErr = errors.New("transient docker inspect timeout")
+	fP5.mu.Unlock()
+	aP5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opP5B + ".1", InstanceId: instP5, TenantId: "tnt_1", Image: "img:2", FenceSeq: 2,
+	}}})
+	aP5.Wait()
+	// Inspect 恢复正常并返回新容器 ctr-B：Stop(expected=B) 必须成功，不能被残留的 ctr-A 误淘汰 B！
+	fP5.mu.Lock()
+	fP5.statusErr = nil
+	fP5.mu.Unlock()
+	for len(chP5) > 0 {
+		<-chP5
+	}
+	aP5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: ids.New(ids.Operation) + ".1", InstanceId: instP5, GraceSeconds: 5,
+		ExpectedRunOpId: opP5B, RequireDurableStopAck: true, FenceSeq: 3,
+	}}})
+	aP5.Wait()
+	if res := next(t, chP5).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("Stop(expected=B) after post-Ensure Inspect failure = %+v, want Ok=true", res)
+	}
+	fP5.mu.Lock()
+	if fP5.stopCalls != 1 || fP5.instances[instP5] != docker.StateStopped {
+		fP5.mu.Unlock()
+		t.Fatalf("Stop(expected=B) after post-Ensure Inspect failure: stopCalls=%d state=%q, want (1, stopped)", fP5.stopCalls, fP5.instances[instP5])
+	}
+	fP5.mu.Unlock()
+
+	// 16) v34 P1-6: 首次 Stop(.1) 返回 TIMEOUT 且容器仍在运行，绝不可提前淘汰 LastEnsureOpBase；
+	// 控制面按原运行代次重试 Stop(.2) 必须成功停机，绝不返回 STALE_STOP。
+	fP6 := &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
+	aP6 := New(fP6, "test", quiet)
+	aP6.SetStateDir(t.TempDir())
+	chP6 := make(chan *tunnelv1.AgentMessage, 32)
+	aP6.SetSender(sink{ch: chP6})
+	instP6 := "ins_stop_timeout_retry"
+	opP6Ensure := ids.New(ids.Operation)
+	opP6Stop := ids.New(ids.Operation)
+	fP6.tokens[instP6] = "ctr-p6"
+	aP6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opP6Ensure + ".1", InstanceId: instP6, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aP6.Wait()
+	for len(chP6) > 0 {
+		<-chP6
+	}
+	fP6.mu.Lock()
+	fP6.stopErr = context.DeadlineExceeded
+	fP6.mu.Unlock()
+	aP6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opP6Stop + ".1", InstanceId: instP6, GraceSeconds: 5,
+		ExpectedRunOpId: opP6Ensure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aP6.Wait()
+	if res := next(t, chP6).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "TIMEOUT" {
+		t.Fatalf("first timed-out Stop = %+v, want TIMEOUT", res)
+	}
+	fP6.mu.Lock()
+	if fP6.instances[instP6] != docker.StateRunning {
+		fP6.mu.Unlock()
+		t.Fatalf("container should still be running after timed-out Stop, got %q", fP6.instances[instP6])
+	}
+	fP6.stopErr = nil
+	fP6.mu.Unlock()
+	for len(chP6) > 0 {
+		<-chP6
+	}
+	aP6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opP6Stop + ".2", InstanceId: instP6, GraceSeconds: 5,
+		ExpectedRunOpId: opP6Ensure, RequireDurableStopAck: true, FenceSeq: 3,
+	}}})
+	aP6.Wait()
+	if res := next(t, chP6).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("retry Stop(.2) after TIMEOUT while container remained running = %+v, want Ok=true", res)
+	}
+	fP6.mu.Lock()
+	if fP6.stopCalls != 2 || fP6.instances[instP6] != docker.StateStopped {
+		fP6.mu.Unlock()
+		t.Fatalf("after Stop(.2) retry: stopCalls=%d state=%q, want (2, stopped)", fP6.stopCalls, fP6.instances[instP6])
+	}
+	fP6.mu.Unlock()
+}
+
+type faultyStatusStopFakeProvider struct {
+	*fakeProvider
+	tokens    map[string]string
+	statusErr error
+	stopErr   error
+	stopCalls int
+}
+
+func (p *faultyStatusStopFakeProvider) Status(ctx context.Context, id string) (docker.Status, error) {
+	p.mu.Lock()
+	serr := p.statusErr
+	tok := p.tokens[id]
+	p.mu.Unlock()
+	if serr != nil {
+		return docker.Status{}, serr
+	}
+	st, err := p.fakeProvider.Status(ctx, id)
+	if err != nil {
+		return st, err
+	}
+	st.RuntimeToken = tok
+	return st, nil
+}
+
+func (p *faultyStatusStopFakeProvider) Stop(ctx context.Context, id string, grace time.Duration) error {
+	p.mu.Lock()
+	p.stopCalls++
+	serr := p.stopErr
+	p.mu.Unlock()
+	if serr != nil {
+		return serr
+	}
+	return p.fakeProvider.Stop(ctx, id, grace)
 }
 
 type tokenFakeProvider struct {

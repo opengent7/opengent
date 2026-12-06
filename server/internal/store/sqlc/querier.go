@@ -425,6 +425,8 @@ type Querier interface {
 	GetInstanceEntryMigration(ctx context.Context, arg GetInstanceEntryMigrationParams) (GetInstanceEntryMigrationRow, error)
 	// 实例所在的节点（节点可能属于平台资源池，M6 R）。
 	GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error)
+	// 读取同事务内由触发器推进后的实例节点围栏序号，随 Ensure/Stop/Delete 传给节点实现跨副本严格因果排序（D-126）。
+	GetInstanceNodeFenceSeq(ctx context.Context, arg GetInstanceNodeFenceSeqParams) (int64, error)
 	GetInstancePlatformEgress(ctx context.Context, arg GetInstancePlatformEgressParams) (InstancePlatformEgress, error)
 	GetInstanceRecovery(ctx context.Context, arg GetInstanceRecoveryParams) (InstanceRecovery, error)
 	// scope: platform Gateway 按实例域名中的全局唯一实例 ID 查找路由与访问条件。
@@ -1582,6 +1584,8 @@ type Querier interface {
 	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error)
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 	// 节点在连接期间重新上报的能力（与 UpdateNodeOnConnect 相同的列，不改连接时间与防火墙状态）。
+	// 仅当携带的 session_connected_at 匹配当前在线连接的 connected_at 时才更新 durable_stop_ack，
+	// 防止旧连接迟到的 NodeInfo 覆写新连接（例如 N-1 旧节点重连）已清除的能力位（D-126）。
 	UpdateNodeInfo(ctx context.Context, arg UpdateNodeInfoParams) (int64, error)
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error)

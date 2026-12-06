@@ -417,6 +417,11 @@ UPDATE agent_instances
 SET last_ensure_op_id = sqlc.arg('last_ensure_op_id'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
+-- name: GetInstanceNodeFenceSeq :one
+-- 读取同事务内由触发器推进后的实例节点围栏序号，随 Ensure/Stop/Delete 传给节点实现跨副本严格因果排序（D-126）。
+SELECT node_fence_seq FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
 -- name: AdvanceOperationAwaitAttempt :one
 -- 超时恢复且确认活体 Runtime 仍运行并已排空空闲时，仅当尚未收到回报（node_result = ''）且阶段与序号未变，
 -- 原子递增 attempts（同步更新 max_dispatched_attempt）并刷新 phase_started_at，分配全新 AttemptID 补发 Stop，
