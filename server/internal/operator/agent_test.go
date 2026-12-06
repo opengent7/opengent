@@ -2068,4 +2068,74 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		}
 	}
 	sHang.mu.Unlock()
+
+	// 5) 第五轮 R5-1 / R5-2 / R5-4 回归：
+	//   a) R5-1: ResultStore 返回 ErrResultStoreFenced 时，reportOperation 必须静默中止，绝不降级发送 STATE_PERSIST_ERROR；
+	//   b) R5-2: sendReliable 在 leaderCtx 取消时立即退出，不阻塞 27s 重试睡眠；
+	//   c) R5-4: 无围栏 N-1 (fence=0) 结果不得覆写带围栏的未送达 durable Stop，而同毫秒带围栏 STALE_STOP 可替换已送达的 N-1 结果。
+	aFenced := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aFenced.SetResultStore(ctx, &failingResultStore{failErr: ErrResultStoreFenced}); err != nil {
+		t.Fatal(err)
+	}
+	sFenced := &failingOnceSender{fail: false}
+	aFenced.SetSender(sFenced)
+	opFenced := ids.New(ids.Operation) + ".1"
+	aFenced.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opFenced, InstanceId: "ins_r5_fenced", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true, FenceSeq: 20,
+	}}})
+	aFenced.Wait()
+	sFenced.mu.Lock()
+	if len(sFenced.sent) != 0 {
+		sFenced.mu.Unlock()
+		t.Fatalf("R5-1: fenced leader must NOT emit STATE_PERSIST_ERROR or status, got %d messages", len(sFenced.sent))
+	}
+	sFenced.mu.Unlock()
+
+	// R5-2: sendReliable 随 leaderCtx 取消立即返回（绝不睡满 retryDelay）。
+	bCtx, bCancel := context.WithCancel(ctx)
+	aRel := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	aRel.buildRetryDelay = 5 * time.Second
+	if err := aRel.SetResultStore(bCtx, nil); err != nil {
+		t.Fatal(err)
+	}
+	aRel.SetSender(&failingOnceSender{fail: true})
+	relDone := make(chan struct{})
+	go func() {
+		aRel.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildStatus{ImageBuildStatus: &tunnelv1.ImageBuildStatus{BuildId: "bld_1"}}})
+		close(relDone)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	bCancel()
+	select {
+	case <-relDone:
+	case <-time.After(1 * time.Second):
+		t.Fatal("R5-2: sendReliable hung after leaderCtx cancellation instead of aborting promptly")
+	}
+
+	// R5-4: 无围栏 N-1 不得覆写带围栏的未送达 durable Stop；同毫秒带围栏 STALE_STOP 可替换已送达的 N-1 结果。
+	nowMS := uint64(time.Now().UTC().UnixMilli()) //nolint:gosec // 正数毫秒时间戳
+	makeOp := func(ms uint64, b byte) string {
+		var u ulid.ULID
+		_ = u.SetTime(ms)
+		for i := 6; i < len(u); i++ {
+			u[i] = b
+		}
+		return "op_" + strings.ToLower(u.String()) + ".1"
+	}
+	opSameA := makeOp(nowMS, 0x31)
+	opSameB := makeOp(nowMS, 0x32)
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_r5_n1_guard", 20, &tunnelv1.OperationResult{OperationId: opSameB, Ok: true}, false, false)
+	recN1, _, _ := aEv.recordResultForReplay(ctx, "ins_r5_n1_guard", 0, &tunnelv1.OperationResult{OperationId: opSameA, Ok: false, ErrorCode: "PROVIDER_ERROR"}, false, false)
+	if recN1 {
+		t.Fatal("R5-4: unfenced N-1 result must NOT overwrite undelivered fenced pendingResults")
+	}
+	resN1Deliv := &tunnelv1.OperationResult{OperationId: opSameA, Ok: true}
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_r5_same_ms_stale", 0, resN1Deliv, false, false)
+	aEv.markResultDelivered("ins_r5_same_ms_stale", resN1Deliv)
+	recFencedStale, _, _ := aEv.recordResultForReplay(ctx, "ins_r5_same_ms_stale", 20, &tunnelv1.OperationResult{
+		OperationId: opSameB, Ok: false, ErrorCode: provider.CodeStaleStop,
+	}, false, false)
+	if !recFencedStale {
+		t.Fatal("R5-4: same-ms fenced STALE_STOP must replace delivered unfenced N-1 LastResult")
+	}
 }

@@ -1146,8 +1146,15 @@ func putCompletedStopLocked(rec *instanceOpRecord, opID string, sr storedResult)
 	}
 	if _, exists := rec.CompletedStops[opID]; !exists {
 		for len(rec.StopOrder) >= maxStopsPerInstance {
-			evict := rec.StopOrder[0]
-			rec.StopOrder = rec.StopOrder[1:]
+			evictIdx := 0
+			for i, id := range rec.StopOrder {
+				if id != rec.LastStoppedOpID {
+					evictIdx = i
+					break
+				}
+			}
+			evict := rec.StopOrder[evictIdx]
+			rec.StopOrder = append(rec.StopOrder[:evictIdx], rec.StopOrder[evictIdx+1:]...)
 			delete(rec.CompletedStops, evict)
 		}
 		rec.StopOrder = append(rec.StopOrder, opID)
@@ -1321,8 +1328,15 @@ func (t *opTracker) alreadyCompletedSameStop(instanceID, opID, expectedRunOpID s
 		if fenceSeq > 0 && rec.LastResult.FenceSeq > 0 && fenceSeq < rec.LastResult.FenceSeq {
 			return "", "", false
 		}
-		if opBaseOf(rec.LastResult.OperationID) != curBase && !authoritativeNewer {
-			return "", "", false
+		if opBaseOf(rec.LastResult.OperationID) != curBase {
+			if !authoritativeNewer {
+				return "", "", false
+			}
+			if rec.LastResult.FenceSeq == 0 {
+				if _, pred := predatesReferenceOp(curBase, rec.LastResult.OperationID); pred {
+					return "", "", false
+				}
+			}
 		}
 	}
 	prevBase, prevAtt, prevOK := parseOpAttempt(rec.LastStoppedOpID)
@@ -1428,12 +1442,10 @@ func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult,
 	curBase, curAtt, curOK := parseOpAttempt(opID)
 	exBase, exAtt, exOK := parseOpAttempt(existing.OperationID)
 	if curOK && exOK && curBase == exBase {
-		// 仅当 existing 是当前停机阶段已成功的 Stop（CompletedStops[existing] 且为 LastStoppedOpID）时，
+		// 仅当 existing 是当前停机阶段已成功的 Stop（LastStoppedOpID == existing）时，
 		// 才禁止同操作失败拒收覆盖之；多阶段操作中更早的 Ensure op.1(Ok=true) 允许被后续阶段 Stop op.2 的拒收替换（D-126）。
-		if existing.Ok && !sr.Ok {
-			if _, isStop := rec.CompletedStops[existing.OperationID]; isStop && rec.LastStoppedOpID == existing.OperationID {
-				return false
-			}
+		if existing.Ok && !sr.Ok && rec.LastStoppedOpID == existing.OperationID {
+			return false
 		}
 		return curAtt >= exAtt
 	}
@@ -1715,20 +1727,20 @@ func (t *opTracker) recordRuntimeToken(instanceID, opID, token string) {
 }
 
 // reconcileRuntimeToken 在执行 Stop 前核对真实容器 ID 实体令牌：仅当令牌明确绑定于当前 LastEnsureOpBase 且真实容器 ID 已更换
-// （说明容器已被旧版 Agent 或外部重建而非 Docker unless-stopped 自重启），才淘汰陈旧的 LastEnsureOpBase 并清空旧令牌（D-126）。
-func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) {
+// （说明容器已被旧版 Agent 或外部重建而非 Docker unless-stopped 自重启），才淘汰陈旧的 LastEnsureOpBase、清空旧令牌并返回 true（D-126）。
+func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 	if instanceID == "" || liveToken == "" {
-		return
+		return false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.corrupted {
-		return
+		return false
 	}
 	rec := t.instances[instanceID]
 	if rec == nil || rec.LastContainerToken == "" || rec.LastContainerTokenOp == "" ||
 		rec.LastContainerTokenOp != rec.LastEnsureOpBase || rec.LastContainerToken == liveToken {
-		return
+		return false
 	}
 	if rec.LastEnsureOpBase != "" {
 		retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
@@ -1737,6 +1749,7 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) {
 	rec.LastContainerToken = ""
 	rec.LastContainerTokenOp = ""
 	_ = t.persistLocked()
+	return true
 }
 
 // checkEnsure 在执行 Ensure 前校验该 opID 是否已被更高 fence_seq、同操作的更高序号、已淘汰运行、该实例的已删除墓碑，

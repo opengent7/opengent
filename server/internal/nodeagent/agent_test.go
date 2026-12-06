@@ -3101,6 +3101,84 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if pr := aR4.ops.instances[instMD].PendingResult; pr != nil {
 		t.Fatalf("matching Ok=true markDelivered should clear PendingResult, got %+v", pr)
 	}
+
+	// 41) 第五轮 T1-P1-1 / T1-P1-2 / T1-P2-4 回归：
+	//   a) alreadyCompletedSameStop 检测到容器已更换（ctr-2 != ctr-1）时，非受保护空 expectedRunOpID 重试绝不停掉替换容器，直接报 STALE_STOP；
+	//   b) WAL 已判定过期的受保护 Stop 遇瞬态 Status 错误先被 checkStop 拦下报 STALE_STOP，且绝不覆写未送达的 Ensure PendingResult；
+	//   c) 连续 65 次拒收写满 maxStopsPerInstance(64) 时，活动 LastStoppedOpID 始终钉牢在 CompletedStops 中不被淘汰。
+	fR5 := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aR5 := New(fR5, "test", quiet)
+	chR5 := make(chan *tunnelv1.AgentMessage, 16)
+	aR5.SetSender(sink{ch: chR5})
+	instR5 := "ins_r5_replaced"
+	opR5Ens := makeULIDOpAt(nowMS, 0xF4)
+	opR5Stop := makeULIDOpAt(nowMS+10, 0xF5)
+	fR5.tokens[instR5] = "ctr-r5-1"
+	aR5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR5Ens + ".1", InstanceId: instR5, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR5.Wait()
+	aR5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR5Stop + ".1", InstanceId: instR5, GraceSeconds: 5,
+		ExpectedRunOpId: "", RequireDurableStopAck: false, FenceSeq: 20,
+	}}})
+	aR5.Wait()
+	for len(chR5) > 0 {
+		<-chR5
+	}
+	// 容器被替换为 ctr-r5-2 并重新运行，迟到同操作重试 opR5Stop.2（ExpectedRunOpId=""）必须报 STALE_STOP 且 0 次新 Stop。
+	fR5.mu.Lock()
+	fR5.instances[instR5] = docker.StateRunning
+	fR5.tokens[instR5] = "ctr-r5-2"
+	stopsBeforeR5 := fR5.stopCalls
+	fR5.mu.Unlock()
+	aR5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR5Stop + ".2", InstanceId: instR5, GraceSeconds: 5,
+		ExpectedRunOpId: "", RequireDurableStopAck: false, FenceSeq: 21,
+	}}})
+	aR5.Wait()
+	if r := next(t, chR5).GetResult(); r == nil || r.GetOk() || r.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("R5-1: replaced-container same-stop retry = %+v, want STALE_STOP", r)
+	}
+	fR5.mu.Lock()
+	if fR5.stopCalls != stopsBeforeR5 || fR5.instances[instR5] != docker.StateRunning {
+		fR5.mu.Unlock()
+		t.Fatalf("R5-1: replaced container was stopped! stopCalls=%d->%d state=%q", stopsBeforeR5, fR5.stopCalls, fR5.instances[instR5])
+	}
+	fR5.mu.Unlock()
+	// R5-2: WAL 已判定过期的受保护 Stop 遇瞬态 Status 错误先报 STALE_STOP，且保留未送达 Ensure PendingResult。
+	instR5B := "ins_r5_checkstop_first"
+	opR5BE1 := makeULIDOpAt(nowMS, 0xF6)
+	opR5BE2 := makeULIDOpAt(nowMS+5, 0xF7)
+	opR5BS := makeULIDOpAt(nowMS+10, 0xF8)
+	fR5.tokens[instR5B] = "ctr-r5b-2"
+	aR5.SetSender(nil)
+	aR5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR5BE2 + ".1", InstanceId: instR5B, TenantId: "tnt_1", Image: "img:1", FenceSeq: 30,
+	}}})
+	aR5.Wait()
+	fR5.mu.Lock()
+	fR5.statusErr = errors.New("transient inspect failure")
+	fR5.mu.Unlock()
+	aR5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR5BS + ".1", InstanceId: instR5B, GraceSeconds: 5,
+		ExpectedRunOpId: opR5BE1, RequireDurableStopAck: true, FenceSeq: 31,
+	}}})
+	aR5.Wait()
+	if pr := aR5.ops.instances[instR5B].PendingResult; pr == nil || pr.OperationID != opR5BE2+".1" || !pr.Ok {
+		t.Fatalf("R5-2: stale protected Stop during transient Status error clobbered undelivered Ensure PendingResult: %+v", pr)
+	}
+	if sr := aR5.ops.completedStop(instR5B, opR5BS+".1"); sr == nil || sr.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("R5-2: WAL-stale protected Stop during Status error = %+v, want STALE_STOP", sr)
+	}
+	// R5-4: 65 次拒收不得淘汰当前活动的 LastStoppedOpID。
+	recR5 := aR5.ops.instances[instR5]
+	for i := 0; i < maxStopsPerInstance+2; i++ {
+		putCompletedStopLocked(recR5, fmt.Sprintf("op_fill_%03d.1", i), storedResult{OperationID: fmt.Sprintf("op_fill_%03d.1", i), Ok: false, ErrorCode: provider.CodeStaleStop})
+	}
+	if sr, ok := recR5.CompletedStops[opR5Stop+".1"]; !ok || !sr.Ok {
+		t.Fatalf("R5-4: putCompletedStopLocked evicted active LastStoppedOpID %s.1", opR5Stop)
+	}
 }
 
 type blockingStopProvider struct {

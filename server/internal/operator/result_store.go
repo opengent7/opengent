@@ -308,6 +308,9 @@ func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) er
 			if apierrors.IsConflict(uerr) {
 				continue
 			}
+			if apierrors.IsNotFound(uerr) {
+				return fmt.Errorf("%w: configmap %s/%s deleted during update", ErrResultStoreFenced, s.namespace, s.name)
+			}
 			return fmt.Errorf("update operator result configmap %s/%s: %w", s.namespace, s.name, uerr)
 		}
 		return nil

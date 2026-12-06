@@ -356,7 +356,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			if err := a.waitStopped(ctx, instanceID, opID); err != nil {
 				return err
 			}
-			fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			fctx, fcancel := context.WithTimeout(a.leaderContext(), 5*time.Second)
 			live, findErr := a.inst.FindDirect(fctx, instanceID)
 			fcancel()
 			if errors.Is(findErr, k8s.ErrNotFound) {
@@ -597,9 +597,9 @@ func (a *Agent) waitStarted(ctx context.Context, instanceID, attemptID string, f
 	return a.finishWithdrawal(ctx, instanceID, attemptID, fenceSeq, diag)
 }
 
-func (a *Agent) finishWithdrawal(ctx context.Context, instanceID, attemptID string, fenceSeq uint64, diag string) error {
+func (a *Agent) finishWithdrawal(_ context.Context, instanceID, attemptID string, fenceSeq uint64, diag string) error {
 	withdrawID := attemptID + withdrawSuffix
-	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	wctx, cancel := context.WithTimeout(a.leaderContext(), 30*time.Second)
 	defer cancel()
 	cur, _, stopErr := a.inst.WithdrawAttempt(wctx, instanceID, attemptID, "", withdrawID)
 	if stopErr != nil {
@@ -618,7 +618,7 @@ func (a *Agent) finishWithdrawal(ctx context.Context, instanceID, attemptID stri
 		return fmt.Errorf("%w: %s%s", errUnschedulable, provider.DetailUnschedulableWithdrawn, diag)
 	}
 	waitErr := a.waitStopped(wctx, instanceID, withdrawID)
-	fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	fctx, fcancel := context.WithTimeout(a.leaderContext(), 5*time.Second)
 	live, findErr := a.inst.FindDirect(fctx, instanceID)
 	fcancel()
 	if errors.Is(findErr, k8s.ErrNotFound) {
@@ -715,8 +715,17 @@ const statusTimeout = 10 * time.Second
 func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, requireDurableStopAck, crBackedStopped, wasPreempted bool) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
+	if ctx.Err() != nil {
+		return
+	}
 	needPreSendPersist := requireDurableStopAck && !crBackedStopped && !wasPreempted && a.hasResultStore()
 	recorded, persisted, perr := a.recordResultForReplay(a.leaderContext(), instanceID, fenceSeq, res, needPreSendPersist, wasPreempted)
+	if ctx.Err() != nil || errors.Is(perr, ErrResultStoreFenced) {
+		// 选主已取消或已被新 Leader 围栏接管：绝不降级发送 STATE_PERSIST_ERROR 或 InstanceStatus，避免写死控制面一次性 node_result 槽位（D-126）。
+		a.logger.Warn("suppressing operation report after leader loss or result store fence",
+			"operation_id", res.GetOperationId(), "instance_id", instanceID, "ctx_err", ctx.Err(), "persist_err", perr)
+		return
+	}
 	if perr != nil && needPreSendPersist {
 		a.logger.Error("persist durable operator stop result failed; downgrading to STATE_PERSIST_ERROR",
 			"operation_id", res.GetOperationId(), "instance_id", instanceID, "error", perr)
@@ -727,12 +736,18 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 			Message:     fmt.Sprintf("failed to persist durable stop result (%s): %v", res.GetErrorCode(), perr),
 		}
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil {
 		if recorded {
 			a.markResultDelivered(instanceID, res)
 		}
 	} else if recorded && !persisted && a.hasResultStore() {
 		a.persistPendingBestEffort(a.leaderContext())
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
@@ -746,7 +761,7 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 	default:
 		st = statusOf(ai)
 	}
-	a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: st}})
+	_ = a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: st}})
 }
 
 func (a *Agent) hasResultStore() bool {
@@ -782,7 +797,7 @@ func isStrictlyNewerOperatorOp(incomingOpID string, incomingFenceSeq uint64, exi
 	return k8s.IsSupersededSameOperation(existingOpID, incomingOpID)
 }
 
-func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID string, incomingFenceSeq uint64, incoming *tunnelv1.OperationResult, wasPreempted bool) bool {
+func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID string, incomingFenceSeq uint64, incoming *tunnelv1.OperationResult, wasPreempted, isUndelivered bool) bool {
 	if existing == nil || existing.res == nil || existing.res.GetOperationId() == "" {
 		return true
 	}
@@ -806,7 +821,18 @@ func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID stri
 	if wasPreempted {
 		return false
 	}
+	// 无围栏 N-1 结果绝不得覆盖带围栏的未送达结果；对已送达带围栏结果须 ULID 严格更新（D-126）。
+	if incomingFenceSeq == 0 && existing.fenceSeq > 0 {
+		if isUndelivered {
+			return false
+		}
+		return k8s.IsSupersededSameOperation(existing.res.GetOperationId(), incomingOpID)
+	}
 	if !incoming.GetOk() && (incoming.GetErrorCode() == provider.CodeStaleStop || incoming.GetErrorCode() == "ATTEMPT_SUPERSEDED") {
+		if incomingFenceSeq > 0 && existing.fenceSeq == 0 && !isUndelivered {
+			// 带围栏的 STALE_STOP 可替换已送达的同毫秒 N-1 结果，但仍拒绝早于其 ULID 的迟到请求（D-126）。
+			return !k8s.IsSupersededSameOperation(incomingOpID, existing.res.GetOperationId())
+		}
 		return isStrictlyNewerOperatorOp(incomingOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq)
 	}
 	return true
@@ -855,9 +881,9 @@ func (a *Agent) recordResultForReplay(ctx context.Context, instanceID string, fe
 		defer a.storeMu.Unlock()
 		if a.resultStore != nil {
 			a.mu.Lock()
-			canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted)
+			canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted, true)
 			if canPend && a.pendingResults[instanceID] == nil {
-				canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted)
+				canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false)
 			}
 			if !canPend {
 				a.mu.Unlock()
@@ -885,11 +911,11 @@ func (a *Agent) recordResultForReplay(ctx context.Context, instanceID string, fe
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted)
+	canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted, true)
 	if canPend && a.pendingResults[instanceID] == nil {
-		canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted)
+		canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false)
 	}
-	canLast := canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted) &&
+	canLast := canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false) &&
 		(a.pendingResults[instanceID] == nil || a.pendingResults[instanceID].res.GetOperationId() == opID || canPend)
 	if !canPend && !canLast {
 		return false, false, nil
@@ -1173,6 +1199,9 @@ func (a *Agent) send(msg *tunnelv1.AgentMessage) {
 }
 
 func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) error {
+	if err := parent.Err(); err != nil {
+		return err
+	}
 	a.mu.Lock()
 	s := a.sender
 	a.mu.Unlock()
@@ -1345,7 +1374,7 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 // 报告为不需要（与 Node Agent 的 internal 网络模式相同）。
 func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
 	hb := &tunnelv1.Heartbeat{HostFirewall: &tunnelv1.HostFirewallStatus{Healthy: true, TransitionSequence: 1}, ActiveBuilds: a.activeBuilds()}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(a.leaderContext(), 5*time.Second)
 	defer cancel()
 	list, err := a.inst.List(ctx)
 	if err != nil {

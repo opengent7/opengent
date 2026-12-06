@@ -420,6 +420,24 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					})
 					return
 				}
+				// 实机容器实体 ID 已更换（prevToken != st.RuntimeToken）：绝不落入后续按名停机或误报 STOP_NOT_DISPATCHED，直接回报 STALE_STOP（D-126）。
+				a.logger.Warn("rejecting retried stop: previously stopped container was replaced",
+					"operation_id", opID, "prior_attempt_id", prevOpID, "instance_id", instanceID,
+					"stopped_token", prevToken, "live_token", st.RuntimeToken)
+				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop,
+					fmt.Sprintf("container %s stopped by %s was replaced by %s", prevToken, prevOpID, st.RuntimeToken),
+					requireDurableStopAck)
+				return
+			}
+			// 先按 WAL 围栏校验过期 Stop，避免已淘汰运行代次或低围栏 Stop 在预检 Status 失败/无令牌时误报 STOP_NOT_DISPATCHED 并覆写未送达 PendingResult（D-126）。
+			if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
+				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
+				a.reportOperation(ctx, instanceID, prev)
+				return
+			} else if stale {
+				a.logger.Warn("rejecting stale stop operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
+				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck)
+				return
 			}
 			_, supportsContainerStop := a.prov.(containerStopper)
 			var preflightHasToken bool
@@ -438,7 +456,17 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				} else if st.RuntimeToken != "" {
 					preflightHasToken = true
 					if a.ops.hasRuntimeToken(instanceID) {
-						a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken)
+						if a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken) {
+							if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
+								a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
+								a.reportOperation(ctx, instanceID, prev)
+								return
+							} else if stale {
+								a.logger.Warn("rejecting stale stop operation after container replacement", "operation_id", opID, "instance_id", instanceID, "reason", reason)
+								a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck)
+								return
+							}
+						}
 					} else if requireDurableStopAck {
 						// Provider 上报了具体容器 ID，但 WAL 中缺失对应当前 Ensure 的已记录容器 ID：
 						// 无法区分实机容器是原代次还是同名替换容器，受保护 Stop 必须 fail-closed 拒收（D-126）。
@@ -455,15 +483,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 						"container identity token unavailable before protected stop", true)
 					return
 				}
-			}
-			if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
-				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
-				a.reportOperation(ctx, instanceID, prev)
-				return
-			} else if stale {
-				a.logger.Warn("rejecting stale stop operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
-				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck)
-				return
 			}
 			verifiedContainerID = a.ops.runtimeTokenFor(instanceID, expectedRunOpID)
 			if cs, ok := a.prov.(containerStopper); ok {
