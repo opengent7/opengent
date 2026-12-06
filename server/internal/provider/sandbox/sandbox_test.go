@@ -719,3 +719,50 @@ func TestRouterVerifyStopAttemptBlocksStaleReplica(t *testing.T) {
 		t.Fatalf("stale replicaB must NOT invoke driver Stop: calls = %d, want 1", got)
 	}
 }
+
+type blockingStopDriver struct {
+	plainDriver
+	errCh chan error
+}
+
+func (d *blockingStopDriver) Stop(ctx context.Context, _ Target, _ provider.StopRequest) error {
+	<-ctx.Done()
+	d.errCh <- ctx.Err()
+	return ctx.Err()
+}
+
+func TestRouterStopHonorsTimeoutBudget(t *testing.T) {
+	drv := &blockingStopDriver{errCh: make(chan error, 1)}
+	results := make(chan error, 1)
+	r := &Router{
+		Drivers: map[string]Driver{"blk": drv},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", Driver: "blk"}, nil
+		},
+		Report: func(_ context.Context, _ string, err error) error {
+			results <- err
+			return nil
+		},
+		Timeout: 10 * time.Minute,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	start := time.Now()
+	if err := r.Stop(context.Background(), provider.StopRequest{
+		AttemptID: "op_budget.1",
+		Instance:  provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"},
+		Timeout:   40 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("Router.Stop: %v", err)
+	}
+	select {
+	case err := <-results:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Stop result = %v, want context.DeadlineExceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("Stop did not honor 40ms timeout budget: took %s", elapsed)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Stop timeout budget enforcement")
+	}
+}

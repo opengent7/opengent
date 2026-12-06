@@ -8,6 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -555,4 +557,163 @@ func TestNodeAgentReplaysLostStopResultAndTagsReconcileOnReconnect(t *testing.T)
 	if res := replayed.GetResult(); res == nil || !res.GetOk() || res.GetOperationId() != "op_lost.1" {
 		t.Fatalf("replayed result on reconnect = %+v, want ok for op_lost.1", res)
 	}
+}
+
+// TestNodeAgentCrossOpStaleStopRejected 覆盖 v30 P1-3：
+// 新 operation 的 Ensure 完成后，前一 operation 的 Stop 首次到达时（无论携带 ExpectedRunOpId 或按 ULID 时间戳），
+// 节点必须拒绝调用 Provider.Stop 并返回 STALE_STOP，实例保持 running。
+func TestNodeAgentCrossOpStaleStopRejected(t *testing.T) {
+	f := newFake()
+	a := New(f, "test", quiet)
+	a.SetStateDir(t.TempDir())
+	ch := make(chan *tunnelv1.AgentMessage, 32)
+	a.SetSender(sink{ch: ch})
+	ctx := context.Background()
+
+	// 1) 通过 ExpectedRunOpId 跨 operation 拒绝旧 Stop。
+	inst1 := "ins_cross_1"
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: "op_new.1", InstanceId: inst1, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	a.Wait()
+	for len(ch) > 0 {
+		<-ch
+	}
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_prev.1", InstanceId: inst1, GraceSeconds: 5, ExpectedRunOpId: "op_old",
+	}}})
+	a.Wait()
+	res1 := next(t, ch).GetResult()
+	if res1 == nil || res1.GetOk() || res1.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("cross-op Stop with stale ExpectedRunOpId = %+v, want %s", res1, provider.CodeStaleStop)
+	}
+	f.mu.Lock()
+	if f.instances[inst1] != docker.StateRunning {
+		f.mu.Unlock()
+		t.Fatalf("inst1 state = %q, want running", f.instances[inst1])
+	}
+	f.mu.Unlock()
+
+	// 2) 未携带 ExpectedRunOpId 时，按 ULID 时间戳同样拒绝早于最新 Ensure 的跨 operation Stop。
+	inst2 := "ins_cross_2"
+	opOlder := ids.New(ids.Operation)
+	time.Sleep(3 * time.Millisecond)
+	opNewer := ids.New(ids.Operation)
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opNewer + ".1", InstanceId: inst2, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	a.Wait()
+	for len(ch) > 0 {
+		<-ch
+	}
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opOlder + ".1", InstanceId: inst2, GraceSeconds: 5,
+	}}})
+	a.Wait()
+	res2 := next(t, ch).GetResult()
+	if res2 == nil || res2.GetOk() || res2.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("cross-op Stop predating ULID Ensure = %+v, want %s", res2, provider.CodeStaleStop)
+	}
+	f.mu.Lock()
+	if f.instances[inst2] != docker.StateRunning {
+		f.mu.Unlock()
+		t.Fatalf("inst2 state = %q, want running", f.instances[inst2])
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "stop:") {
+			f.mu.Unlock()
+			t.Fatalf("Provider.Stop must not be called for cross-op stale stops, got calls=%v", f.calls)
+		}
+	}
+	f.mu.Unlock()
+}
+
+type ambiguousStopProvider struct {
+	*fakeProvider
+	stopErr   error
+	statusErr error
+}
+
+func (p *ambiguousStopProvider) Stop(ctx context.Context, id string, grace time.Duration) error {
+	_ = p.fakeProvider.Stop(ctx, id, grace)
+	return p.stopErr
+}
+
+func (p *ambiguousStopProvider) Status(ctx context.Context, id string) (docker.Status, error) {
+	if p.statusErr != nil {
+		return docker.Status{}, p.statusErr
+	}
+	return p.fakeProvider.Status(ctx, id)
+}
+
+// TestNodeAgentStopAmbiguousTimeoutAndStatePersistFailure 覆盖 v30 P1-6：
+//  1. Provider 实际停机后返回 TIMEOUT（甚至紧随的 Status 也失败）且节点重启，重启后的 Reconcile 必须依据变更前持久化的 PendingStopOpID
+//     将真实停机对账升级为 Ok 回执并输出 [stopped_attempt=<op>.<n>] 标签；
+//  2. 状态文件写入失败时，Stop 在调用 Provider 前 fail-closed 拒绝并返回 STOP_NOT_DISPATCHED，不触碰容器。
+func TestNodeAgentStopAmbiguousTimeoutAndStatePersistFailure(t *testing.T) {
+	ctx := context.Background()
+
+	// 1) Provider 停机后返回 TIMEOUT 且 Status 也报错 -> 重启后 Reconcile 仍恢复 Ok 回执与确认标签。
+	base := newFake()
+	inst1 := "ins_ambig_1"
+	base.instances[inst1] = docker.StateRunning
+	ambProv := &ambiguousStopProvider{
+		fakeProvider: base,
+		stopErr:      context.DeadlineExceeded,
+		statusErr:    errors.New("docker socket temporarily unavailable"),
+	}
+	stateDir := t.TempDir()
+	a := New(ambProv, "test", quiet)
+	a.SetStateDir(stateDir)
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_ambig.1", InstanceId: inst1, GraceSeconds: 5,
+	}}})
+	a.Wait()
+
+	// 节点重启，Docker 恢复可读（容器已 stopped），重连对账升级 PendingStopOpID 为 Ok + 标签。
+	ambProv.statusErr = nil
+	aRestarted := New(ambProv, "test", quiet)
+	aRestarted.SetStateDir(stateDir)
+	ch := make(chan *tunnelv1.AgentMessage, 16)
+	aRestarted.SetSender(sink{ch: ch})
+	rep := aRestarted.Reconcile(ctx)
+	if rep == nil || len(rep.GetInstances()) != 1 {
+		t.Fatalf("restarted Reconcile = %+v, want 1 instance", rep)
+	}
+	got := rep.GetInstances()[0]
+	attemptID, ok := provider.StopAttemptConfirmed(got.GetDetail())
+	if got.GetState() != docker.StateStopped || !ok || attemptID != "op_ambig.1" {
+		t.Fatalf("reconciled stopped instance = %+v, want [stopped_attempt=op_ambig.1]", got)
+	}
+	replayed := next(t, ch).GetResult()
+	if replayed == nil || !replayed.GetOk() || replayed.GetOperationId() != "op_ambig.1" {
+		t.Fatalf("reconciled replayed result = %+v, want Ok=true for op_ambig.1", replayed)
+	}
+
+	// 2) 状态文件写入失败（stateDir 指向一个普通文件路径，无法创建子文件）：Stop 在变更前 fail-closed，绝不调用 Provider.Stop。
+	blockerFile := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blockerFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f2 := newFake()
+	inst2 := "ins_persist_fail"
+	f2.instances[inst2] = docker.StateRunning
+	aFail := New(f2, "test", quiet)
+	aFail.SetStateDir(blockerFile)
+	ch2 := make(chan *tunnelv1.AgentMessage, 16)
+	aFail.SetSender(sink{ch: ch2})
+	aFail.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_pf.1", InstanceId: inst2, GraceSeconds: 5,
+	}}})
+	aFail.Wait()
+	resFail := next(t, ch2).GetResult()
+	if resFail == nil || resFail.GetOk() || resFail.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("Stop under state persist failure = %+v, want %s", resFail, provider.CodeStopNotDispatched)
+	}
+	f2.mu.Lock()
+	if f2.instances[inst2] != docker.StateRunning || len(f2.calls) != 0 {
+		f2.mu.Unlock()
+		t.Fatalf("Provider.Stop must NOT run when state WAL write fails: state=%q calls=%v", f2.instances[inst2], f2.calls)
+	}
+	f2.mu.Unlock()
 }

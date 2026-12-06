@@ -242,8 +242,8 @@ func (a *Agent) lock(instanceID string) *sync.Mutex {
 // 结果在重连后的对账中体现。
 func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlMessage) {
 	var (
-		opID, instanceID, kind string
-		run                    func(ctx context.Context) error
+		opID, instanceID, kind, expectedRunOpID string
+		run                                     func(ctx context.Context) error
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
@@ -273,7 +273,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 	case *tunnelv1.ControlMessage_Stop:
 		kind = "stop"
-		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
+		opID, instanceID, expectedRunOpID = m.Stop.GetOperationId(), m.Stop.GetInstanceId(), m.Stop.GetExpectedRunOpId()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
 		run = func(ctx context.Context) error { return a.prov.Stop(ctx, instanceID, grace) }
 	case *tunnelv1.ControlMessage_Delete:
@@ -308,7 +308,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), operationTimeout)
 		defer cancel()
 		if kind == "stop" && a.ops != nil && opID != "" {
-			if prev, stale, reason := a.ops.checkStop(instanceID, opID); prev != nil {
+			if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID); prev != nil {
 				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
 				a.reportOperation(ctx, instanceID, prev)
 				return
@@ -320,10 +320,32 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return
 			}
 		}
-		if kind == "ensure" && a.ops != nil {
-			a.ops.clearStopped(instanceID)
+		if a.ops != nil {
+			if berr := a.ops.begin(instanceID, kind, opID); berr != nil {
+				a.logger.Error("persist node op state before execution failed; refusing to mutate instance",
+					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", berr)
+				code := "STATE_PERSIST_ERROR"
+				if kind == "stop" {
+					code = provider.CodeStopNotDispatched
+				}
+				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					OperationId: opID, Ok: false, ErrorCode: code, Message: berr.Error(),
+				})
+				return
+			}
 		}
 		err := run(ctx)
+		if err != nil && kind == "stop" {
+			// Provider 返回含糊错误（如 TIMEOUT）时立即以真实容器状态对账：若容器实际已停机，升级为成功并保留证据（D-126）。
+			checkCtx, checkCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
+			st, serr := a.prov.Status(checkCtx, instanceID)
+			checkCancel()
+			if serr == nil && (st.State == docker.StateStopped || st.State == docker.StateMissing) {
+				a.logger.Warn("stop returned error but container is confirmed stopped; reconciling result to ok",
+					"operation_id", opID, "instance_id", instanceID, "error", err, "state", st.State)
+				err = nil
+			}
+		}
 		if err == nil && msg.GetEnsure() != nil {
 			a.applyEgress(ctx, nil) // 容器有了地址，补写它的出站规则
 		}
@@ -333,7 +355,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
 		}
 		if a.ops != nil {
-			a.ops.record(instanceID, kind, opID, res)
+			if perr := a.ops.record(instanceID, kind, opID, res); perr != nil {
+				a.logger.Error("persist node op state after operation failed",
+					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", perr)
+			}
 		}
 		a.reportOperation(ctx, instanceID, res)
 	}()
@@ -353,7 +378,8 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tun
 	defer cancel()
 	if st, err := a.prov.Status(statusCtx, instanceID); err == nil {
 		if a.ops != nil {
-			st.Detail = annotateStoppedDetail(st.State, st.Detail, a.ops.lastStoppedOp(instanceID))
+			tagOpID, _ := a.ops.reconcileStopped(instanceID, st.State)
+			st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
 		}
 		a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusMsg(st)}})
 	}
@@ -381,23 +407,25 @@ func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) 
 }
 
 // Reconcile 返回本节点全部实例的实际状态（以容器标签为准，需求文档 §8.4.3），
-// 同时重放任何此前断线未送达的 OperationResult，并在已停止实例说明中附带本次 Stop 确认标签（D-126）。
+// 先将真实停机状态与持久化的停止意图对账（必要时升级为成功回执），再重放未送达的 OperationResult 并在已停止实例说明中附带确认标签（D-126）。
 func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
-	a.ReplayResults(ctx, false)
 	listCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
 	defer cancel()
 	list, err := a.prov.List(listCtx)
 	if err != nil {
 		a.logger.WarnContext(ctx, "reconcile", "error", err)
+		a.ReplayResults(ctx, false)
 		return nil
 	}
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
 	for _, s := range list {
 		if a.ops != nil {
-			s.Detail = annotateStoppedDetail(s.State, s.Detail, a.ops.lastStoppedOp(s.InstanceID))
+			tagOpID, _ := a.ops.reconcileStopped(s.InstanceID, s.State)
+			s.Detail = annotateStoppedDetail(s.State, s.Detail, tagOpID)
 		}
 		r.Instances = append(r.Instances, statusMsg(s))
 	}
+	a.ReplayResults(ctx, false)
 	return r
 }
 

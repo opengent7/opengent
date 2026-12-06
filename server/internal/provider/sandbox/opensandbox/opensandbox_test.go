@@ -573,3 +573,46 @@ func TestCustomImageUsesImageAuth(t *testing.T) {
 		t.Fatal("opensandbox targets run custom images")
 	}
 }
+
+// TestStopPausingReadOnlyWaitErrorCarriesErrStopNotDispatched 覆盖 v30 P2：
+// 沙箱已处于 Pausing 态时，Stop 发出 0 个 POST，若后续只读 GET 轮询返回 503，
+// 必须携带 provider.ErrStopNotDispatched 且保留底层错误。
+func TestStopPausingReadOnlyWaitErrorCarriesErrStopNotDispatched(t *testing.T) {
+	posts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts++
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/sandboxes") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"items":[{"id":"sb_pausing","metadata":{"opengent.instance":"ins_01ABC"},"status":{"state":"Pausing"}}],"pagination":{"totalPages":1}}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/sandboxes/sb_pausing") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"code":"UNAVAILABLE","message":"backend busy"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	d := &Driver{HTTP: srv.Client(), PollInterval: 2 * time.Millisecond}
+	tgt := sandbox.Target{ID: "tgt_os", Driver: "opensandbox", Endpoint: srv.URL, APIKey: "key"}
+	err := d.Stop(context.Background(), tgt, provider.StopRequest{
+		AttemptID: "op_pausing.1",
+		Instance:  provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1", TargetID: "tgt_os"},
+	})
+	if posts != 0 {
+		t.Fatalf("Pausing stop sent %d POSTs, want 0", posts)
+	}
+	if !errors.Is(err, provider.ErrStopNotDispatched) {
+		t.Fatalf("read-only Pausing wait failure = %v, want ErrStopNotDispatched", err)
+	}
+	var ae *apiError
+	if !errors.As(err, &ae) || ae.Status != http.StatusServiceUnavailable {
+		t.Fatalf("underlying 503 apiError lost: %v", err)
+	}
+}

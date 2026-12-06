@@ -288,6 +288,9 @@ type StopRequest struct {
 	// AllowStop 是跨副本/持久化操作围栏（可选，由 sandbox.Router 经控制面 PostgreSQL 注入）：
 	// 驱动在向外部平台发出变更类 /pause 或 /stop 请求前调用，返回 false 时直接返回 ErrStaleStop 不触碰沙箱（D-126）。
 	AllowStop func(ctx context.Context) (bool, error)
+	// Timeout 限制本次异步 Stop 执行上下文的上限（由控制面按严格小于 stopTimeout(op) 的预算填入）；
+	// 确保旧 Stop 的 HTTP 请求在控制面超时恢复或进入 Ensure 前已经到期取消（D-126）。
+	Timeout time.Duration
 }
 
 // DeleteRequest 删除实例的计算资源与持久数据。

@@ -1385,8 +1385,9 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
 			"node_id", inst.NodeID.String, "error", err)
 		if trackAutoStop {
-			if errors.Is(err, provider.ErrStopNotDispatched) {
-				// 明确证明 Stop 在投递到节点或沙箱平台前被拒绝，无在途副作用：清除标记并允许退回 phaseStop 安全延期/重试（D-126）。
+			if errors.Is(err, provider.ErrStopNotDispatched) || errors.Is(err, provider.ErrStaleStop) {
+				// 明确证明 Stop 在投递到节点或沙箱平台前被拒绝（或因运行轮次已更换在变更前被围栏拦下），无在途副作用：
+				// 仅按当前 updated.Attempts 精确清除标记并允许退回 phaseStop 安全延期/重试（D-126）。
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, updated.Attempts); cerr != nil {
 					return next{}, cerr
 				}
@@ -1597,9 +1598,36 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 		return next{}, fmt.Errorf("pin stop grace: %w", err)
 	}
 	var expectedRunID string
-	if op.Type == OpRestart {
-		expectedRunID, _, _ = c.providerCurrentRunID(ctx, inst)
+	runID, runSupported, runOK, runErr := c.providerCurrentRunID(ctx, inst)
+	if runSupported && op.Type == OpRestart {
+		if runErr != nil {
+			c.o.Logger.WarnContext(ctx, "read current sandbox run id before stop failed; refusing unfenced stop",
+				"instance_id", inst.ID, "operation_id", op.ID, "error", runErr)
+			if op.ActorType == "system" {
+				return waitFor(c.o.PollInterval), nil
+			}
+			op.PhaseAttempts++
+			return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, runErr.Error())
+		}
+		if !runOK {
+			if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
+				c.o.Logger.InfoContext(ctx, "sandbox already stopped when reading current run id before stop",
+					"instance_id", inst.ID, "operation_id", op.ID)
+				return c.stopped(ctx, op, inst)
+			}
+			c.o.Logger.WarnContext(ctx, "current sandbox run id unavailable before stop; refusing unfenced stop",
+				"instance_id", inst.ID, "operation_id", op.ID)
+			if op.ActorType == "system" {
+				return waitFor(c.o.PollInterval), nil
+			}
+			op.PhaseAttempts++
+			return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, "sandbox run identity is temporarily unavailable")
+		}
+		expectedRunID = runID
+	} else if !runSupported {
+		expectedRunID = expectedNodeRunOpID(op, inst)
 	}
+	stopBudget := stopDispatchBudget(c.stopTimeout(op))
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		return p.Stop(ctx, provider.StopRequest{
 			AttemptID:     attemptID,
@@ -1607,6 +1635,7 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 			Grace:         time.Duration(seconds.Int32) * time.Second,
 			AllowAbsent:   op.Type != OpRestart,
 			ExpectedRunID: expectedRunID,
+			Timeout:       stopBudget,
 		})
 	})
 }
@@ -1672,9 +1701,10 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 			}
 		}
 		if op.Type == OpRestart && op.ActorType == "system" && (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) {
-			if nodeErrorCode(op.NodeError) == provider.CodeStopNotDispatched {
-				// 仅按当前 op.Attempts 精确清除未决标记：若更早一次尝试已处于未决态（unacked_stop_attempt < op.Attempts），
-				// 绝不因本次重试被拒绝而抹去更早尝试的不确定性（D-126）。
+			code := nodeErrorCode(op.NodeError)
+			if code == provider.CodeStopNotDispatched || code == provider.CodeStaleStop {
+				// 仅按当前 op.Attempts 精确清除未决标记：STOP_NOT_DISPATCHED 与 STALE_STOP 均在变更前被拒绝；
+				// 若更早一次尝试已处于未决态（unacked_stop_attempt < op.Attempts），绝不因本次被拒绝而抹去更早尝试的不确定性（D-126）。
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, op.Attempts); cerr != nil {
 					return next{}, cerr
 				}
@@ -1778,7 +1808,8 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				// 已持久化但尚未收到终态回报的异步 Stop（含“持久化后、派发前崩溃”及“派发后回执超时”两种场景）：
 				// 1) 若当前 Provider 经只读接口明确确认原沙箱已进入暂停/停止终态，直接收敛至 stopped() → phaseEnsure；
 				// 2) 否则探测活体 Runtime：若 T3 确认仍在运行、已排空且无活跃回合（例如崩溃导致原 Stop 从未发出），
-				//    保持当前 await_stop 阶段与原 op.Attempts 不变，按原 AttemptID 幂等补发 Stop 并刷新计时，避免永久卡在 await_stop；
+				//    保持当前 await_stop 阶段并通过 AdvanceOperationAwaitAttempt 原子分配全新 AttemptID 补发 Stop 并刷新计时
+				//    （unacked_stop_attempt 保持原首次尝试编号，避免后续补发被拒清除首次未决标记），避免永久卡在 await_stop；
 				// 3) 若 Runtime 忙碌、返回 HTTP 错误或不可达且 Provider 未确认停机，则留在 await_stop 等待迟到回报对账，
 				//    绝不补发 Stop（不打断活跃回合）也绝不提前回写 running 或重开排空门闸（D-126）。
 				stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
@@ -1797,7 +1828,18 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 						if op.StopGraceSeconds.Valid {
 							grace = time.Duration(op.StopGraceSeconds.Int32) * time.Second
 						}
-						expectedRunID, _, _ := c.providerCurrentRunID(ctx, inst)
+						var expectedRunID string
+						runID, runSupported, runOK, runErr := c.providerCurrentRunID(ctx, inst)
+						if runSupported {
+							if runErr != nil || !runOK {
+								c.o.Logger.WarnContext(ctx, "skipping timeout stop redispatch: current sandbox run id unavailable",
+									"instance_id", inst.ID, "operation_id", op.ID, "run_ok", runOK, "error", runErr)
+								return waitFor(c.o.PollInterval), nil
+							}
+							expectedRunID = runID
+						} else {
+							expectedRunID = expectedNodeRunOpID(op, inst)
+						}
 						var (
 							newAttempt int32
 							advanced   bool
@@ -1825,12 +1867,14 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 						// 分配全新的 AttemptID（op.<newAttempt>）补发 Stop，而 holder.unacked_stop_attempt 保持原首次尝试编号不变：
 						// 即使本次补发后续返回 STOP_NOT_DISPATCHED，也绝不会清除更早一次未决 Stop 的标记（D-126）。
 						attemptID := nodeOpID(op, newAttempt)
+						stopBudget := stopDispatchBudget(c.stopTimeout(op))
 						sctx, scancel := context.WithTimeout(ctx, 10*time.Second)
 						rerr := c.providerFor(ctx, inst).Stop(sctx, provider.StopRequest{
 							AttemptID:     attemptID,
 							Instance:      instanceRef(inst),
 							Grace:         grace,
 							ExpectedRunID: expectedRunID,
+							Timeout:       stopBudget,
 						})
 						scancel()
 						if rerr != nil {
@@ -1865,7 +1909,38 @@ func stopAttemptMatchesOp(attemptID string, op sqlc.Operation) bool {
 		return false
 	}
 	n, err := strconv.ParseInt(attemptStr, 10, 32)
-	return err == nil && n > 0 && int32(n) <= op.Attempts
+	if err != nil || n <= 0 {
+		return false
+	}
+	if op.EnsureDispatched {
+		// 本次操作已派发过 Ensure（例如重启中途期望状态改为 stopped 形成 Stop .1 → Ensure .2 → Stop .3）：
+		// 绝不接受 Ensure 之前旧 Stop 留下的标签，严格要求精确匹配当前 op.Attempts（D-126）。
+		return int32(n) == op.Attempts
+	}
+	return int32(n) <= op.Attempts
+}
+
+func expectedNodeRunOpID(op sqlc.Operation, inst sqlc.AgentInstance) string {
+	if op.EnsureDispatched {
+		return op.ID
+	}
+	if inst.RuntimeRunOpID.Valid && inst.RuntimeRunOpID.String != "" && !strings.HasPrefix(inst.RuntimeRunOpID.String, oginit.BootRunPrefix) {
+		return inst.RuntimeRunOpID.String
+	}
+	return ""
+}
+
+// stopDispatchBudget 为异步 Stop 分配严格短于 stopTimeout(op) 的上下文预算，
+// 确保旧 Stop 的外部 HTTP 请求在控制面超时恢复或进入 Ensure 之前已被取消，防止迟到 /pause 停掉新运行（D-126）。
+func stopDispatchBudget(stopTimeout time.Duration) time.Duration {
+	if stopTimeout <= 0 {
+		return 0
+	}
+	margin := min(10*time.Second, stopTimeout/4)
+	if margin <= 0 {
+		margin = stopTimeout / 2
+	}
+	return max(stopTimeout-margin, time.Millisecond)
 }
 
 // retryOrFail 在本阶段尝试次数未用完时退避后重新发送，否则使操作失败。

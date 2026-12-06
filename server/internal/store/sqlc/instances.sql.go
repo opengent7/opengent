@@ -1518,7 +1518,7 @@ SELECT EXISTS (
     WHERE tenant_id = $1
       AND id = $2
       AND status = 'running'
-      AND phase IN ('await_stop', 'await_stop_pending_revoke')
+      AND phase IN ('await_stop', 'await_stop_with_pending_session_revoke')
       AND attempts = $3
       AND node_result = ''
 ) AS active

@@ -2,10 +2,12 @@ package daytona_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"sync"
@@ -583,4 +585,51 @@ func TestStrictAccountChecks(t *testing.T) {
 		_, d, tgt, _ := setup(t)
 		assert.True(t, sandbox.StrictCheck(d, strict, d.Check(ctx, tgt)).OK())
 	})
+}
+
+// TestStopPostAcceptedThenGet404RespectsAllowAbsent 覆盖 v30 P1-8：
+// POST /stop 被受理后，确认读取 GET 返回 404 时，AllowAbsent=false 必须返回 ErrSandboxMissing（且不附带 ErrStopNotDispatched），
+// 绝不可把消失误判为已停止成功；AllowAbsent=true 返回 nil。
+func TestStopPostAcceptedThenGet404RespectsAllowAbsent(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		postSeen bool
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/sandbox/"):
+			if postSeen {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":     "sb_d1",
+				"name":   "og-01abc",
+				"state":  "started",
+				"labels": map[string]string{daytona.LabelInstance: "ins_01ABC"},
+			})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
+			postSeen = true
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	d := &daytona.Driver{HTTP: srv.Client(), PollInterval: 2 * time.Millisecond}
+	tgt := sandbox.Target{ID: "tgt_d", Driver: "daytona", Endpoint: srv.URL, APIKey: "tok"}
+	inst := provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1", TargetID: "tgt_d"}
+
+	err := d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_post404.1", Instance: inst})
+	require.ErrorIs(t, err, daytona.ErrSandboxMissing, "post-stop confirmation 404 with AllowAbsent=false must not return nil")
+	require.False(t, errors.Is(err, provider.ErrStopNotDispatched), "post-stop confirmation 404 must retain dispatched ambiguity (no ErrStopNotDispatched): %v", err)
+
+	mu.Lock()
+	postSeen = false
+	mu.Unlock()
+	require.NoError(t, d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_post404_ok.1", Instance: inst, AllowAbsent: true}))
 }

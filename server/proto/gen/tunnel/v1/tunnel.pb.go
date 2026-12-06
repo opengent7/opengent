@@ -3566,9 +3566,12 @@ type StopInstance struct {
 	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
 	InstanceId  string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
 	// 优雅停止的等待秒数，超时后强制停止；0 表示节点默认（30 秒）。
-	GraceSeconds  int32 `protobuf:"varint,3,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	GraceSeconds int32 `protobuf:"varint,3,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`
+	// 期望停止的实例运行轮次操作 ID（即启动当前运行容器的 Ensure 操作 ID，D-126）；
+	// 非空且节点侧最近一次已执行的 Ensure 操作 ID 与其不一致时，节点拒绝执行旧 Stop 并返回 STALE_STOP。
+	ExpectedRunOpId string `protobuf:"bytes,4,opt,name=expected_run_op_id,json=expectedRunOpId,proto3" json:"expected_run_op_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *StopInstance) Reset() {
@@ -3620,6 +3623,13 @@ func (x *StopInstance) GetGraceSeconds() int32 {
 		return x.GraceSeconds
 	}
 	return 0
+}
+
+func (x *StopInstance) GetExpectedRunOpId() string {
+	if x != nil {
+		return x.ExpectedRunOpId
+	}
+	return ""
 }
 
 type DeleteInstance struct {
@@ -4208,12 +4218,13 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x1a\n" +
 	"\busername\x18\x03 \x01(\tR\busername\x12\x1a\n" +
-	"\bpassword\x18\x04 \x01(\tR\bpassword\"w\n" +
+	"\bpassword\x18\x04 \x01(\tR\bpassword\"\xa4\x01\n" +
 	"\fStopInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12#\n" +
-	"\rgrace_seconds\x18\x03 \x01(\x05R\fgraceSeconds\"u\n" +
+	"\rgrace_seconds\x18\x03 \x01(\x05R\fgraceSeconds\x12+\n" +
+	"\x12expected_run_op_id\x18\x04 \x01(\tR\x0fexpectedRunOpId\"u\n" +
 	"\x0eDeleteInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +

@@ -1080,4 +1080,16 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	for _, s := range f.sandboxes {
 		assert.Equal(t, "running", s.state, "AllowStop=false must prevent pausing resumed sandbox")
 	}
+
+	// v30 P1-1 回归：即使旧 /pause 在通过前置检查后被延迟、等新运行恢复后才命中并暂停了新运行，
+	// waitStateSince 读到 s.StartedAt > targetStartedAt 时绝不可返回 nil 成功，必须回报 ErrStaleStop。
+	f.mu.Lock()
+	tOld := now.Add(10 * time.Second)
+	for _, s := range f.sandboxes {
+		s.started = tOld
+		s.state = "paused"
+	}
+	f.mu.Unlock()
+	err = d.waitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
+	require.ErrorIs(t, err, provider.ErrStaleStop, "pausing a newer run generation must never report nil success")
 }

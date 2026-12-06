@@ -727,8 +727,18 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 		}
 		return err
 	}
-	_, err = d.waitStable(ctx, t, r.Instance.ID, stateStopped, stateArchived, stateError, stateBuildFail)
-	return err
+	s, err = d.waitStable(ctx, t, r.Instance.ID, stateStopped, stateArchived, stateError, stateBuildFail)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		if r.AllowAbsent {
+			return nil
+		}
+		// POST /stop 已发出后确认读取返回 404：不可按已停止返回 nil，且不附带 ErrStopNotDispatched（保留已派发不确定语义，D-126）。
+		return fmt.Errorf("%w (%s)", ErrSandboxMissing, r.Instance.ID)
+	}
+	return nil
 }
 
 // IsStopped 实现 sandbox.StopStateInspector：仅当明确读到原沙箱已进入 stopped/archived 终态时返回 stopped=true, known=true；

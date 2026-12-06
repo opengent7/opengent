@@ -430,7 +430,11 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 	case "Paused":
 		return nil
 	case "Pausing":
-		return d.wait(ctx, t, s.ID, "Paused")
+		// 仅执行只读等待、本次未发送 POST /pause；若等待失败则标记 ErrStopNotDispatched 同时保留底层错误（D-126）。
+		if err := d.wait(ctx, t, s.ID, "Paused"); err != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+		}
+		return nil
 	}
 	if r.AllowStop != nil {
 		allow, ferr := r.AllowStop(ctx)

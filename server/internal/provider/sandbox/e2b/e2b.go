@@ -621,10 +621,14 @@ func (d *Driver) waitStateSince(ctx context.Context, t sandbox.Target, instanceI
 		}
 		if s == nil {
 			missing--
+		} else if want == "paused" && !stopStartedAt.IsZero() && s.StartedAt.After(stopStartedAt) {
+			if s.State == "running" {
+				// 目标轮次已完成暂停并由后续 Ensure 恢复进入新轮次（startedAt 推进），直接结束旧 Stop 轮询（D-126）。
+				return nil
+			}
+			// 沙箱虽已 paused，但 startedAt 已晚于本次目标轮次：说明迟到的 /pause 误停了后续已恢复的新运行，绝不伪造成功（D-126）。
+			return fmt.Errorf("%w: e2b sandbox %s paused newer run %s", provider.ErrStaleStop, instanceID, sandboxRunID(s))
 		} else if s.State == want {
-			return nil
-		} else if want == "paused" && s.State == "running" && !stopStartedAt.IsZero() && s.StartedAt.After(stopStartedAt) {
-			// 目标轮次已完成暂停并由后续 Ensure 恢复进入新轮次（startedAt 推进），直接结束旧 Stop 轮询（D-126）。
 			return nil
 		}
 		select {

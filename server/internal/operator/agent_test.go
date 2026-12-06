@@ -1112,3 +1112,53 @@ func (c *laggingReadClient) Get(ctx context.Context, key client.ObjectKey, obj c
 func (c *laggingReadClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
 	return c.reader.List(ctx, list, opts...)
 }
+
+// TestOperatorReconcileTagsConfirmedStopAttempt 覆盖 v30 P1-5：
+// 当 CR 已持久确认 Spec.Running=false、Status.Phase=Stopped 且 Spec.AttemptID == Status.ObservedAttemptID 时，
+// Reconcile 必须在 detail 中写入 [stopped_attempt=<op>.<n>] 标签，确保丢回执重连后控制面能安全收敛。
+func TestOperatorReconcileTagsConfirmedStopAttempt(t *testing.T) {
+	f := newFake()
+	f.mu.Lock()
+	f.items["ins_k8s_stopped"] = &v1alpha1.AgentInstance{
+		Spec: v1alpha1.AgentInstanceSpec{
+			InstanceID: "ins_k8s_stopped",
+			Running:    false,
+			AttemptID:  "op_k8s_1.1",
+		},
+		Status: v1alpha1.AgentInstanceStatus{
+			Phase:             v1alpha1.PhaseStopped,
+			ObservedAttemptID: "op_k8s_1.1",
+		},
+	}
+	f.items["ins_k8s_unconfirmed"] = &v1alpha1.AgentInstance{
+		Spec: v1alpha1.AgentInstanceSpec{
+			InstanceID: "ins_k8s_unconfirmed",
+			Running:    false,
+			AttemptID:  "op_k8s_2.2",
+		},
+		Status: v1alpha1.AgentInstanceStatus{
+			Phase:             v1alpha1.PhaseStopped,
+			ObservedAttemptID: "op_k8s_2.1",
+		},
+	}
+	f.mu.Unlock()
+
+	a, _ := newAgent(f)
+	rep := a.Reconcile(context.Background())
+	if rep == nil || len(rep.GetInstances()) != 2 {
+		t.Fatalf("Reconcile = %+v, want 2 instances", rep)
+	}
+	byID := map[string]*tunnelv1.InstanceStatus{}
+	for _, st := range rep.GetInstances() {
+		byID[st.GetInstanceId()] = st
+	}
+	gotConfirmed := byID["ins_k8s_stopped"]
+	attemptID, ok := provider.StopAttemptConfirmed(gotConfirmed.GetDetail())
+	if gotConfirmed.GetState() != StateStopped || !ok || attemptID != "op_k8s_1.1" {
+		t.Fatalf("confirmed stopped CR = %+v, want [stopped_attempt=op_k8s_1.1]", gotConfirmed)
+	}
+	gotUnconfirmed := byID["ins_k8s_unconfirmed"]
+	if _, ok := provider.StopAttemptConfirmed(gotUnconfirmed.GetDetail()); ok {
+		t.Fatalf("mismatched ObservedAttemptID must NOT emit stopped_attempt tag: %+v", gotUnconfirmed)
+	}
+}

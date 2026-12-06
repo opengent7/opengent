@@ -48,9 +48,9 @@ type StopStateInspector interface {
 }
 
 // RunInspector 可选由 Provider 实现，用于只读读取实例当前运行轮次的平台原生标识（D-126）：
-// 控制面在重启派发 Stop 前获取并随 StopRequest.ExpectedRunID 传入，防止跨副本迟到 Stop 停掉已恢复的新运行。
+// supported 表示当前目标驱动是否支持运行轮次标识；支持时若查询失败或未读到标识，控制器拒绝派发无围栏的重启 Stop。
 type RunInspector interface {
-	CurrentRunID(ctx context.Context, inst provider.Instance) (runID string, ok bool, err error)
+	CurrentRunID(ctx context.Context, inst provider.Instance) (runID string, supported, ok bool, err error)
 }
 
 var (
@@ -74,11 +74,11 @@ func (c *Controller) providerConfirmStopped(ctx context.Context, inst sqlc.Agent
 	return insp.IsStopped(ictx, instanceRef(inst))
 }
 
-func (c *Controller) providerCurrentRunID(ctx context.Context, inst sqlc.AgentInstance) (runID string, ok bool, err error) {
+func (c *Controller) providerCurrentRunID(ctx context.Context, inst sqlc.AgentInstance) (runID string, supported, ok bool, err error) {
 	p := c.providerFor(ctx, inst)
-	insp, supported := p.(RunInspector)
-	if !supported {
-		return "", false, nil
+	insp, has := p.(RunInspector)
+	if !has {
+		return "", false, false, nil
 	}
 	ictx, cancel := context.WithTimeout(ctx, stopStateInspectTimeout)
 	defer cancel()

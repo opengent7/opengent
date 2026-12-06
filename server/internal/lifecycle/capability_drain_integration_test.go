@@ -2493,6 +2493,116 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if nodeTagPhaseAfter != phaseEnsure {
 		t.Fatalf("attempt-tagged stopped reconcile must converge to %s, got %q", phaseEnsure, nodeTagPhaseAfter)
 	}
+
+	// 2w) v30 P1-2 回归（同一 operation 的 Stop .1 → Ensure .2 → Stop .3）：
+	// Ensure 已派发过（ensure_dispatched=true）后，数据库里残留的 .1 标签绝不可确认 .3 并将操作置为 succeeded。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE operations
+			SET phase = $3, status = 'running', attempts = 3, max_dispatched_attempt = 3,
+			    ensure_dispatched = true, node_result = '', phase_started_at = now()
+			WHERE tenant_id = $1 AND id = $2
+		`, tntID, opNodeTagID, phaseAwaitStop); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET desired_state = 'stopped', actual_state = 'stopped', actual_detail = $3
+			WHERE tenant_id = $1 AND id = $2
+		`, tntID, instID, provider.FormatStopAttemptDetail(opNodeTagID+".1", ""))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opNodeTagID); err != nil {
+		t.Fatalf("step Stop .3 with stale .1 tag: %v", err)
+	}
+	var opAfterStaleTagStatus, opAfterStaleTagPhase string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT status, phase FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opNodeTagID).Scan(&opAfterStaleTagStatus, &opAfterStaleTagPhase)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if opAfterStaleTagStatus != OpStatusRunning || opAfterStaleTagPhase != phaseAwaitStop {
+		t.Fatalf("stale .1 tag after Ensure .2 MUST NOT confirm Stop .3: status=%q phase=%q, want running/%s",
+			opAfterStaleTagStatus, opAfterStaleTagPhase, phaseAwaitStop)
+	}
+	// 2x) v30 P1-4 回归（await_stop_with_pending_session_revoke 阶段下 IsStopAttemptActive 必须返回 true）。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operations SET phase = $3 WHERE tenant_id = $1 AND id = $2`, tntID, opNodeTagID, phaseAwaitStopPendingRevoke)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := ctrl.IsStopAttemptActive(ctx, tntID, opNodeTagID+".3"); err != nil || !active {
+		t.Fatalf("IsStopAttemptActive in %s = (%v, %v), want (true, nil)", phaseAwaitStopPendingRevoke, active, err)
+	}
+
+	// 2y) v30 P1-7 回归（首次 Stop 派发前因运行已更换返回 STALE_STOP）：
+	// 必须精确清除当前 attempt 对应的 unacked_stop_attempt（1 -> 0），避免永久卡在 phase=stop, unacked_stop_attempt=1。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opNodeTagID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running', actual_state = 'running', actual_detail = '', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	stopErr = nil
+	lastStopAttemptID = ""
+	mu.Unlock()
+	inspectKnown.Store(false)
+	inspectStopped.Store(false)
+	restartedStaleStop, appliedStaleStop, errStaleStop := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 169, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errStaleStop != nil || !restartedStaleStop || !appliedStaleStop {
+		t.Fatalf("stale-stop auto-restart submit failed: restarted=%v applied=%v err=%v", restartedStaleStop, appliedStaleStop, errStaleStop)
+	}
+	var opStaleStopID, staleStopHolder string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opStaleStopID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opStaleStopID).Scan(&staleStopHolder)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opStaleStopID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("dispatch Stop for STALE_STOP test: %v", err)
+	}
+	if err := ctrl.RecordProviderResult(ctx, opStaleStopID+".1", provider.ErrStaleStop); err != nil {
+		t.Fatalf("RecordProviderResult STALE_STOP: %v", err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opStaleStopID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("advance after STALE_STOP must move back to phaseStop, got err=%v", err)
+	}
+	var unackedAfterStaleStop int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT unacked_stop_attempt FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, staleStopHolder).Scan(&unackedAfterStaleStop)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if unackedAfterStaleStop != 0 {
+		t.Fatalf("pre-mutation STALE_STOP on attempt 1 MUST clear unacked_stop_attempt to 0, got %d", unackedAfterStaleStop)
+	}
+
+	// 2z) v30 P1-1b 回归（支持 RunInspector 的 Provider 在读取 CurrentRunID 超时时，控制器绝不可派发 ExpectedRunID 为空的 Stop）。
+	prov.setRunInspector(func() (string, bool, bool, error) {
+		return "", true, false, context.DeadlineExceeded
+	})
+	t.Cleanup(func() { prov.setRunInspector(nil) })
+	stopsBeforeRunErr := stopCalls.Load()
+	if err := ctrl.Advance(ctx, tntID, opStaleStopID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("Advance while CurrentRunID times out must snooze without dispatching Stop, got err=%v", err)
+	}
+	if stopCalls.Load() != stopsBeforeRunErr {
+		t.Fatalf("CurrentRunID timeout MUST NOT dispatch unfenced Stop: stops=%d->%d", stopsBeforeRunErr, stopCalls.Load())
+	}
+	prov.setRunInspector(nil)
 }
 
 type legacyOpProbeWorker struct {
@@ -2509,6 +2619,24 @@ type drainStopRecordingProvider struct {
 	dial           func(context.Context) (net.Conn, error)
 	onStop         func(attemptID string) error
 	inspectStopped func() (bool, bool, error)
+	mu             sync.Mutex
+	runInspector   func() (string, bool, bool, error)
+}
+
+func (p *drainStopRecordingProvider) setRunInspector(fn func() (string, bool, bool, error)) {
+	p.mu.Lock()
+	p.runInspector = fn
+	p.mu.Unlock()
+}
+
+func (p *drainStopRecordingProvider) CurrentRunID(context.Context, provider.Instance) (string, bool, bool, error) {
+	p.mu.Lock()
+	fn := p.runInspector
+	p.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return "", false, false, nil
 }
 
 func (*drainStopRecordingProvider) Ensure(context.Context, provider.EnsureRequest) error { return nil }

@@ -135,9 +135,9 @@ func (a *Agent) lock(instanceID string) *sync.Mutex {
 // 连接中断不打断进行中的操作；期望状态写在 AgentInstance 中，重复下发同一尝试只会得到同一组资源。
 func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlMessage) {
 	var (
-		opID, instanceID string
-		run              func(ctx context.Context) error
-		ensure, preempt  bool
+		opID, instanceID, expectedRunOpID string
+		run                               func(ctx context.Context) error
+		ensure, preempt                   bool
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
@@ -170,9 +170,18 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 	case *tunnelv1.ControlMessage_Stop:
 		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
+		expectedRunOpID = m.Stop.GetExpectedRunOpId()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
 		preempt = true
 		run = func(ctx context.Context) error {
+			if expectedRunOpID != "" {
+				live, findErr := a.inst.FindDirect(ctx, instanceID)
+				if findErr == nil && live != nil && live.Spec.Running && live.Spec.AttemptID != "" {
+					if liveBase, _, hasSep := strings.Cut(live.Spec.AttemptID, "."); hasSep && liveBase != "" && liveBase != expectedRunOpID {
+						return fmt.Errorf("%w: instance %s is running %s (expected %s)", provider.ErrStaleStop, instanceID, liveBase, expectedRunOpID)
+					}
+				}
+			}
 			if _, err := a.inst.Stop(ctx, instanceID, opID, grace); err != nil {
 				if errors.Is(err, k8s.ErrNotFound) {
 					a.clearPendingWithdrawal(instanceID, "")
@@ -231,9 +240,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		return
 	}
 	if preempt {
-		a.preemptEnsure(instanceID, opID, false)
+		a.preemptEnsure(instanceID, opID, expectedRunOpID, false)
 	} else if ensure {
-		a.preemptEnsure(instanceID, opID, true)
+		a.preemptEnsure(instanceID, opID, "", true)
 	}
 	detachedCtx := context.WithoutCancel(sessionCtx)
 	baseCtx, baseCancel := context.WithCancel(detachedCtx)
@@ -294,7 +303,7 @@ func (a *Agent) trackEnsure(instanceID, attemptID string, cancel context.CancelF
 // preemptEnsure 在同一把锁下按命令序号判断是否有权结束进行中的启动：
 //   - Stop / Delete（sameOpNewerOnly=false）仅在自身不是同一操作中较旧序号时取消当前启动；
 //   - Ensure（sameOpNewerOnly=true）仅在自身是同一操作的更高序号时取消上一轮卡住的启动。
-func (a *Agent) preemptEnsure(instanceID, incomingAttemptID string, sameOpNewerOnly bool) {
+func (a *Agent) preemptEnsure(instanceID, incomingAttemptID, expectedRunOpID string, sameOpNewerOnly bool) {
 	var cancels []context.CancelFunc
 	a.mu.Lock()
 	for _, entry := range a.ensuring[instanceID] {
@@ -303,6 +312,11 @@ func (a *Agent) preemptEnsure(instanceID, incomingAttemptID string, sameOpNewerO
 				cancels = append(cancels, entry.cancel)
 			}
 		} else if !k8s.IsSupersededSameOperation(incomingAttemptID, entry.attemptID) {
+			if expectedRunOpID != "" {
+				if entryBase, _, hasSep := strings.Cut(entry.attemptID, "."); hasSep && entryBase != "" && entryBase != expectedRunOpID {
+					continue
+				}
+			}
 			cancels = append(cancels, entry.cancel)
 		}
 	}
@@ -708,6 +722,13 @@ func statusOf(ai *v1alpha1.AgentInstance) *tunnelv1.InstanceStatus {
 			return st
 		}
 	}
+	if !ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseStopped &&
+		ai.Spec.AttemptID != "" && ai.Status.ObservedAttemptID == ai.Spec.AttemptID {
+		// CR 已持久化确认该次 Stop 尝试到达 Stopped 终态：在重连对账中附带 [stopped_attempt=<op>.<n>] 标签，
+		// 即使此前 OperationResult 因断线丢失，控制面也能安全收敛而不会永久卡在 await_stop（D-126）。
+		st.Detail = provider.FormatStopAttemptDetail(ai.Spec.AttemptID, ai.Status.Message)
+		return st
+	}
 	if ai.Status.Message != "" {
 		if ai.Status.Phase == v1alpha1.PhaseFailed && strings.HasPrefix(ai.Status.Message, k8s.MessageUnschedulable) && ai.Status.ObservedAttemptID != "" {
 			st.Detail += ": [attempt=" + ai.Status.ObservedAttemptID + "] " + ai.Status.Message
@@ -727,6 +748,8 @@ func errorCode(err error) string {
 		return provider.CodeUnschedulableWithdrawFailed
 	case errors.Is(err, errUnschedulable):
 		return provider.CodeUnschedulable
+	case errors.Is(err, provider.ErrStaleStop):
+		return provider.CodeStaleStop
 	case errors.Is(err, k8s.ErrAttemptSuperseded):
 		return "ATTEMPT_SUPERSEDED"
 	case errors.Is(err, k8s.ErrNotFound):

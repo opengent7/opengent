@@ -499,6 +499,9 @@ message StopInstance {
   string instance_id = 2;
   // 优雅停止的等待秒数，超时后强制停止；0 表示节点默认（30 秒）。
   int32 grace_seconds = 3;
+  // 期望停止的实例运行轮次操作 ID（即启动当前运行容器的 Ensure 操作 ID，D-126）；
+  // 非空且节点侧最近一次已执行的 Ensure 操作 ID 与其不一致时，节点拒绝执行旧 Stop 并返回 STALE_STOP。
+  string expected_run_op_id = 4;
 }
 
 message DeleteInstance {

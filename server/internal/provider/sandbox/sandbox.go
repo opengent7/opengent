@@ -498,7 +498,7 @@ func (r *Router) Stop(ctx context.Context, req provider.StopRequest) error {
 			return verify(fctx, inst, attemptID)
 		}
 	}
-	if err := r.dispatch(ctx, req.Instance, req.AttemptID, "stop", func(ctx context.Context, d Driver, t Target) error {
+	if err := r.dispatchWithTimeout(ctx, req.Instance, req.AttemptID, "stop", req.Timeout, func(ctx context.Context, d Driver, t Target) error {
 		if req.AllowStop != nil {
 			allow, ferr := req.AllowStop(ctx)
 			if ferr != nil {
@@ -607,23 +607,24 @@ func (r *Router) IsStopped(ctx context.Context, inst provider.Instance) (stopped
 }
 
 // CurrentRunID 实现 lifecycle.RunInspector：只读查询驱动当前运行轮次的平台原生标识（D-126）。
-func (r *Router) CurrentRunID(ctx context.Context, inst provider.Instance) (runID string, ok bool, err error) {
+// supported 表示该目标的驱动是否支持运行轮次标识（如 E2B、Vercel）；不支持的驱动（Daytona、OpenSandbox）返回 supported=false。
+func (r *Router) CurrentRunID(ctx context.Context, inst provider.Instance) (runID string, supported, ok bool, err error) {
 	if inst.TargetID == "" {
-		return "", false, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
+		return "", false, false, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
 	}
 	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
 	if err != nil {
-		return "", false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
+		return "", false, false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
 	}
-	ri, supported := r.Drivers[t.Driver].(RunInspector)
-	if !supported {
-		return "", false, nil
+	ri, has := r.Drivers[t.Driver].(RunInspector)
+	if !has {
+		return "", false, false, nil
 	}
 	runID, ok, err = ri.CurrentRunID(ctx, t, inst)
 	if err != nil {
-		return "", false, RedactError(err, t.APIKey)
+		return "", true, false, RedactError(err, t.APIKey)
 	}
-	return runID, ok, nil
+	return runID, true, ok, nil
 }
 
 // Redact 把 s 中出现的凭据替换为 [redacted]。沙箱平台可能在错误应答中回显请求里的 API Key、引导令牌或仓库凭据，这些文本
@@ -670,9 +671,17 @@ func requestSecrets(req provider.EnsureRequest) []string {
 	return out
 }
 
+// defaultStopDispatchTimeout 是 Stop 请求未显式指定预算时的上下文上限（严格短于控制面默认的 StopTimeout，
+// 防止迟到的 /pause 或 /stop 存活至控制面超时恢复并执行 Ensure 之后，D-126）。
+const defaultStopDispatchTimeout = 50 * time.Second
+
 // dispatch 读取目标配置后在后台执行驱动调用。读取失败时同步返回错误（控制器按下发失败重试）。secrets 是这次调用带给平台的
 // 其他凭据；它们与目标的 API Key 一起从错误文本中去掉后才记录日志与回报结果。
 func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID, action string, call func(context.Context, Driver, Target) error, secrets ...string) error {
+	return r.dispatchWithTimeout(ctx, inst, attemptID, action, 0, call, secrets...)
+}
+
+func (r *Router) dispatchWithTimeout(ctx context.Context, inst provider.Instance, attemptID, action string, callTimeout time.Duration, call func(context.Context, Driver, Target) error, secrets ...string) error {
 	if inst.TargetID == "" {
 		return fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
 	}
@@ -687,6 +696,13 @@ func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID
 	timeout := r.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
+	}
+	if action == "stop" {
+		if callTimeout > 0 {
+			timeout = min(timeout, callTimeout)
+		} else {
+			timeout = min(timeout, defaultStopDispatchTimeout)
+		}
 	}
 	go func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
