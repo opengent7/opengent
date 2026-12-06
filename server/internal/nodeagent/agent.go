@@ -645,21 +645,32 @@ const statusTimeout = 10 * time.Second
 
 // reportOperation 在 reconcileMu 读锁内读取最新状态并按顺序发送结果与状态。
 // 使用 context.WithoutCancel(ctx) 派生独立发送与状态读取预算，避免 run(ctx) 触发 operationTimeout 导致 ctx 已过期时
-// 丢弃本次 OperationResult 与紧随的 InstanceStatus（D-126）。
+// 丢弃本次 OperationResult 与紧随的 InstanceStatus；
+// 并先执行 Status + reconcileStopped 与 completedStop 复核再发送 OperationResult（保持 Result 先于 Status 的线序），
+// 避免并发 Reconcile 或本轮 Status 已确认停机后仍把过期 TIMEOUT/PROVIDER_ERROR 写死 PG 一次性 node_result 槽位（D-126）。
 func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tunnelv1.OperationResult) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
 	baseCtx := context.WithoutCancel(ctx)
+	statusCtx, cancel := context.WithTimeout(baseCtx, statusTimeout)
+	st, stErr := a.prov.Status(statusCtx, instanceID)
+	cancel()
+	if stErr == nil && a.ops != nil {
+		tagOpID, promoted := a.ops.reconcileStopped(instanceID, st.State, st.Detail, st.RuntimeToken)
+		st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
+		if promoted != nil && promoted.GetOperationId() == res.GetOperationId() {
+			res = promoted
+		}
+	}
+	if a.ops != nil && !res.GetOk() && res.GetOperationId() != "" {
+		if done := a.ops.completedStop(instanceID, res.GetOperationId()); done != nil && done.GetOk() {
+			res = done
+		}
+	}
 	if err := a.sendWithErr(baseCtx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil && a.ops != nil {
 		a.ops.markDelivered(instanceID, res)
 	}
-	statusCtx, cancel := context.WithTimeout(baseCtx, statusTimeout)
-	defer cancel()
-	if st, err := a.prov.Status(statusCtx, instanceID); err == nil {
-		if a.ops != nil {
-			tagOpID, _ := a.ops.reconcileStopped(instanceID, st.State, st.Detail, st.RuntimeToken)
-			st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
-		}
+	if stErr == nil {
 		_ = a.sendWithErr(baseCtx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusMsg(st)}})
 	}
 }

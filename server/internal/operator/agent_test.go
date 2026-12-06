@@ -2248,4 +2248,86 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if !gotEnsureOk || !gotBadStopRejected {
 		t.Fatalf("R7-2: gotEnsureOk=%v gotBadStopRejected=%v, want both true", gotEnsureOk, gotBadStopRejected)
 	}
+
+	// 8) 第八轮 R8-1 回归：含糊的停机后错误（TIMEOUT/PROVIDER_ERROR）既不得写为 durableRequired 占 ConfigMap 预算，
+	//    也不得在 OnConnected / List 失败的 Reconcile 中抢先重放毒化 PG；待 CR 收敛至 PhaseStopped 后须由 Reconcile 升级并重放 Ok=true。
+	fR8 := newFake()
+	opR8Ens := ids.New(ids.Operation) + ".1"
+	opR8Stop := ids.New(ids.Operation) + ".1"
+	fR8.items["ins_r8_ambig"] = &v1alpha1.AgentInstance{
+		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r8_ambig", Running: true, AttemptID: opR8Ens},
+		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR8Ens},
+	}
+	// Stop 成功 patch CR 后，waitStopped 模拟超时返回 TIMEOUT，且此时 FindDirect 仍观察到 CR 尚未收敛（PhaseRunning）。
+	fR8.waitHook = func(_ context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		return k8s.Result{}, context.DeadlineExceeded
+	}
+	fR8.findDirectHook = func(_ context.Context, id string) (*v1alpha1.AgentInstance, error) {
+		return &v1alpha1.AgentInstance{
+			Spec:   v1alpha1.AgentInstanceSpec{InstanceID: id, Running: false, AttemptID: opR8Stop},
+			Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR8Ens},
+		}, nil
+	}
+	cmR8 := &recordingResultStore{}
+	aR8 := New(fR8, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aR8.SetResultStore(ctx, cmR8); err != nil {
+		t.Fatal(err)
+	}
+	aR8.SetSender(&failingOnceSender{fail: true})
+	aR8.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR8Stop, InstanceId: "ins_r8_ambig", ExpectedRunOpId: opBaseFromAttempt(opR8Ens),
+		RequireDurableStopAck: true, FenceSeq: 20,
+	}}})
+	aR8.Wait()
+	// 1) 不得作为 durableRequired 落盘到 ConfigMap，也不得经 snapshotReplay(true) 提前重放 TIMEOUT。
+	if len(cmR8.lastSaved.Pending) != 0 {
+		t.Fatalf("R8-1: ambiguous Stop TIMEOUT must NOT be persisted to ConfigMap Pending: %+v", cmR8.lastSaved.Pending)
+	}
+	if items := aR8.snapshotReplay(true); len(items) != 0 {
+		t.Fatalf("R8-1: snapshotReplay(true) leaked unconfirmed Stop TIMEOUT before CR settled: %+v", items)
+	}
+	// 2) CR 收敛为 PhaseStopped + ObservedAttemptID == opR8Stop 后，Reconcile 须升级并重放 Ok=true。
+	sR8 := &failingOnceSender{fail: false}
+	aR8.SetSender(sR8)
+	fR8.mu.Lock()
+	fR8.findDirectHook = nil
+	fR8.items["ins_r8_ambig"].Spec.Running = false
+	fR8.items["ins_r8_ambig"].Spec.AttemptID = opR8Stop
+	fR8.items["ins_r8_ambig"].Status.Phase = v1alpha1.PhaseStopped
+	fR8.items["ins_r8_ambig"].Status.ObservedAttemptID = opR8Stop
+	fR8.mu.Unlock()
+	if rep := aR8.Reconcile(ctx); rep == nil {
+		t.Fatal("R8-1: Reconcile returned nil")
+	}
+	var gotPromotedOk bool
+	sR8.mu.Lock()
+	for _, m := range sR8.sent {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opR8Stop {
+			if !r.GetOk() {
+				sR8.mu.Unlock()
+				t.Fatalf("R8-1: Reconcile replayed stale error instead of promoted Ok=true: %+v", r)
+			}
+			gotPromotedOk = true
+		}
+	}
+	sR8.mu.Unlock()
+	if !gotPromotedOk {
+		t.Fatal("R8-1: Reconcile did not promote and replay Ok=true for settled stopped CR")
+	}
+}
+
+type recordingResultStore struct {
+	mu        sync.Mutex
+	lastSaved ResultSnapshot
+}
+
+func (s *recordingResultStore) Load(_ context.Context) (ResultSnapshot, error) {
+	return ResultSnapshot{}, nil
+}
+
+func (s *recordingResultStore) Save(_ context.Context, snap ResultSnapshot) error {
+	s.mu.Lock()
+	s.lastSaved = snap
+	s.mu.Unlock()
+	return nil
 }

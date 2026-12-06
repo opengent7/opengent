@@ -1885,11 +1885,13 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 	advanceLastOpBaseLocked(rec, opID, authoritativeNewer)
 	switch kind {
 	case "stop":
-		// 若非受保护 Stop 瞄准更新的运行代次（例如节点回滚 N-1 期间复用了原容器 ID 执行了新 Ensure B）：
-		// 同步淘汰陈旧的 LastEnsureOpBase（A）并推进至 expectedRunOpID（B），同时清空旧容器 ID 绑定，
-		// 避免后续同操作重试或新一轮 Stop 因 LastOpBase 晚于 B 而永久被误拒为 STALE_STOP（D-126）。
-		if expectedRunOpID != "" && rec.LastEnsureOpBase != "" && rec.LastEnsureOpBase != expectedRunOpID && expectedRunOpID != opBaseOf(opID) {
-			retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+		// 若 Stop 瞄准新的运行代次（包括首次升级 WAL 为空、reconcileRuntimeToken 清空后或 N-1 复用同容器 ID 执行 Ensure B）：
+		// 同步淘汰陈旧的 LastEnsureOpBase 并推进至 expectedRunOpID（B），确保停机完成后 B 被记入 RetiredEnsureOps，
+		// 既防后续同操作重试被误拒，又防迟到的混合版本 N-1 Ensure B 重启已停容器（D-126）。
+		if expectedRunOpID != "" && rec.LastEnsureOpBase != expectedRunOpID && expectedRunOpID != opBaseOf(opID) {
+			if rec.LastEnsureOpBase != "" {
+				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+			}
 			rec.LastEnsureOpBase = expectedRunOpID
 		}
 		if targetToken == "" && expectedRunOpID != "" && rec.LastContainerTokenOp != "" && rec.LastContainerTokenOp != expectedRunOpID {

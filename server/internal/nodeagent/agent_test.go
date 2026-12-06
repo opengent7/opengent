@@ -3489,6 +3489,83 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R7-P2-3: reportOperation dropped result on expired op ctx: %+v", r)
 	}
 	drainR6(chR6)
+
+	// 44) 第八轮 R8-1 / R8-2 回归：
+	//   a) R8-1: reportOperation 须先执行 Status+reconcileStopped 及 completedStop 复核再发 OperationResult，
+	//      绝不把已被本次 Status 或并发 Reconcile 升级为 Ok=true 的尝试以过期 TIMEOUT 发往控制面毒化 PG。
+	instR8A := "ins_r8_report_upgrade"
+	opR8AE := makeULIDOpAt(nowMS+80, 0xF1)
+	opR8AS := makeULIDOpAt(nowMS+85, 0xF2)
+	fR6.tokens[instR8A] = "ctr-r8a-1"
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR8AE + ".1", InstanceId: instR8A, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	// 模拟 Stop 超时且操作内 post-stop Status 失败，但进入 reportOperation 时容器已 stopped：
+	// reportOperation 的 Status+reconcileStopped 须在发送 OperationResult 前将其直接升级为 Ok=true。
+	aR6.SetSender(nil)
+	fR6.mu.Lock()
+	fR6.stopErr = context.DeadlineExceeded
+	fR6.onStop = func() {
+		fR6.mu.Lock()
+		fR6.statusErr = errors.New("transient inspect error during post-stop")
+		fR6.mu.Unlock()
+	}
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR8AS + ".1", InstanceId: instR8A, GraceSeconds: 5,
+		ExpectedRunOpId: opR8AE, RequireDurableStopAck: true, FenceSeq: 11,
+	}}})
+	aR6.Wait()
+	fR6.mu.Lock()
+	fR6.stopErr = nil
+	fR6.onStop = nil
+	fR6.statusErr = nil
+	fR6.instances[instR8A] = docker.StateStopped
+	fR6.mu.Unlock()
+	aR6.SetSender(sink{ch: chR6})
+	aR6.reportOperation(ctx, instR8A, &tunnelv1.OperationResult{OperationId: opR8AS + ".1", Ok: false, ErrorCode: "TIMEOUT", Message: "stale"})
+	if r := next(t, chR6).GetResult(); r == nil || !r.GetOk() || r.GetOperationId() != opR8AS+".1" {
+		t.Fatalf("R8-1a: reportOperation sent stale TIMEOUT instead of promoted Ok=true: %+v", r)
+	}
+	drainR6(chR6)
+	// 再测 Trace B：Status 此时也失败，但 completedStop 已有 Ok=true，reportOperation 仍不得重发过期 TIMEOUT。
+	fR6.mu.Lock()
+	fR6.statusErr = errors.New("status down")
+	fR6.mu.Unlock()
+	aR6.reportOperation(ctx, instR8A, &tunnelv1.OperationResult{OperationId: opR8AS + ".1", Ok: false, ErrorCode: "TIMEOUT", Message: "stale"})
+	if r := next(t, chR6).GetResult(); r == nil || !r.GetOk() || r.GetOperationId() != opR8AS+".1" {
+		t.Fatalf("R8-1b: reportOperation sent stale TIMEOUT despite completedStop Ok=true: %+v", r)
+	}
+	fR6.mu.Lock()
+	fR6.statusErr = nil
+	fR6.mu.Unlock()
+	drainR6(chR6)
+
+	//   b) R8-2: 首次升级 WAL 为空（LastEnsureOpBase==""）时执行 Stop(expectedRun=op_B) 成功后，
+	//      op_B 必须写入 RetiredEnsureOps，拦住迟到的无围栏 N-1 Ensure(op_B.1)。
+	instR8B := "ins_r8_retire_n1_run"
+	opR8BEB := makeULIDOpAt(nowMS+95, 0xF3)
+	opR8BS := makeULIDOpAt(nowMS+90, 0xF4) // 同毫秒或时钟偏差使 B >= S
+	fR6.mu.Lock()
+	fR6.instances[instR8B] = docker.StateRunning
+	fR6.tokens[instR8B] = "ctr-r8b-1"
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR8BS + ".1", InstanceId: instR8B, GraceSeconds: 5,
+		ExpectedRunOpId: opR8BEB, RequireDurableStopAck: false, FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR8BEB + ".1", InstanceId: instR8B, TenantId: "tnt_1", Image: "img:1", FenceSeq: 0,
+	}}})
+	aR6.Wait()
+	if r := next(t, chR6).GetResult(); r == nil || r.GetOk() || r.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+		t.Fatalf("R8-2: delayed unfenced N-1 Ensure %s.1 restarted stopped instance: %+v", opR8BEB, r)
+	}
+	drainR6(chR6)
 }
 
 type blockingListProvider struct {
