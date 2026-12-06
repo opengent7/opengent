@@ -31,8 +31,10 @@ type drainInit struct {
 func (d *drainInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
 	switch req.Op {
 	case oginit.OpStartRuntime:
+		if _, err := d.drain.StartRun(req.RunOpID); err != nil {
+			return &oginit.Response{Error: err.Error()}, err
+		}
 		d.running = true
-		d.drain.StartRun(req.RunOpID)
 		return &oginit.Response{OK: true}, nil
 	case oginit.OpDrainState:
 		if d.failDrain {
@@ -604,7 +606,19 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 	if t3Posts.Load() != beforeStalePosts || t3Draining.Load() {
 		t.Fatalf("stale boot:* drain must not touch restarted T3: posts=%d->%d draining=%v", beforeStalePosts, t3Posts.Load(), t3Draining.Load())
 	}
+
+	// 3) 随机源不可用时，buildCapabilityBaseline 必须 fail closed 返回错误，绝不生成全零盐值。
+	origBaseRand := baselineRandReader
+	baselineRandReader = errRandReader{err: errors.New("no entropy")}
+	t.Cleanup(func() { baselineRandReader = origBaseRand })
+	if _, err := buildCapabilityBaseline(map[string]string{"K": "V"}, nil, nil, false, nil, nil, false); err == nil {
+		t.Fatal("buildCapabilityBaseline must fail closed when entropy source fails")
+	}
 }
+
+type errRandReader struct{ err error }
+
+func (e errRandReader) Read([]byte) (int, error) { return 0, e.err }
 
 func TestPutConfigRotatesRunOpIDAndClientMapsStaleDrain(t *testing.T) {
 	var posts, deletes atomic.Int32

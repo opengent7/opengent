@@ -414,7 +414,11 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
 		return
 	}
-	baseline := buildCapabilityBaseline(ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
+	baseline, err := buildCapabilityBaseline(ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
+		return
+	}
 	rawBaseline, err := json.Marshal(baseline)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode capability baseline"})
@@ -527,7 +531,10 @@ func (a *Agent) resolveCapabilityBaseline(ctx context.Context) *capabilityBaseli
 		return a.capBaseline
 	}
 	if a.runEnv != nil {
-		b := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider, a.applied != nil)
+		b, err := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider, a.applied != nil)
+		if err != nil {
+			return nil
+		}
 		return &b
 	}
 	if a.cfg.Init == nil {

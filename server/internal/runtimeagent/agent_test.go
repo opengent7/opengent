@@ -130,8 +130,10 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		if f.staleStart {
 			return &oginit.Response{OK: true, Stale: true}, nil
 		}
+		if _, err := f.drain.StartRun(req.RunOpID); err != nil {
+			return &oginit.Response{Error: err.Error()}, err
+		}
 		f.running = true
-		f.drain.StartRun(req.RunOpID)
 		f.baseline = append(json.RawMessage(nil), req.CapabilityBaseline...)
 		return &oginit.Response{OK: true}, nil
 	case oginit.OpDrainState:

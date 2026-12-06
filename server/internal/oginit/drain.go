@@ -3,11 +3,29 @@ package oginit
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
+	"io"
 	"sync"
 )
 
 // BootRunPrefix 标识由 og-init 为旧控制面（未下发 run_op_id）生成的单次 T3 启动轮次 ID（D-126）。
 const BootRunPrefix = "boot:"
+
+// bootRandReader 是生成 boot:* 围栏 ID 使用的随机源（测试可替换以验证熵源故障时 fail closed）。
+var bootRandReader = rand.Reader
+
+// ResolveRunOpID 解析本次启动应绑定的排空轮次 ID：控制面提供时直接使用，
+// 旧版控制面省略时从加密随机源生成唯一的 boot:<32-hex>；熵源失败时返回错误而非生成全零 ID（D-126）。
+func ResolveRunOpID(runOpID string) (string, error) {
+	if runOpID != "" {
+		return runOpID, nil
+	}
+	var b [16]byte
+	if _, err := io.ReadFull(bootRandReader, b[:]); err != nil {
+		return "", fmt.Errorf("generate boot run_op_id: %w", err)
+	}
+	return BootRunPrefix + hex.EncodeToString(b[:]), nil
+}
 
 // DrainTracker 在 og-init 进程生命周期内保存当前 T3 启动轮次（run_op_id）与条件排空持有者集合（D-126）。
 // 因为 og-init 独立监管 runtime-agent 与 T3，把排空状态保存在 og-init 中可确保 runtime-agent 单独重启时
@@ -29,15 +47,14 @@ func (t *DrainTracker) ResetForRun(runOpID string) {
 }
 
 // StartRun 为本次 T3 启动绑定可核验的轮次 ID：控制面提供 run_op_id（op_*）时直接使用，
-// 旧版控制面省略 run_op_id 时由 og-init 生成唯一的 boot:<hex> 标识，供 GET /v1/status 透出并用于排空围栏（D-126）。
-func (t *DrainTracker) StartRun(runOpID string) string {
-	if runOpID == "" {
-		var b [16]byte
-		_, _ = rand.Read(b[:])
-		runOpID = BootRunPrefix + hex.EncodeToString(b[:])
+// 旧版控制面省略 run_op_id 时由 og-init 生成唯一的 boot:<hex> 标识；熵源失败时返回错误且不破坏既有状态（D-126）。
+func (t *DrainTracker) StartRun(runOpID string) (string, error) {
+	resolved, err := ResolveRunOpID(runOpID)
+	if err != nil {
+		return "", err
 	}
-	t.ResetForRun(runOpID)
-	return runOpID
+	t.ResetForRun(resolved)
+	return resolved, nil
 }
 
 // RunOpID 返回最近一次由 start_runtime 绑定的启动操作 ID。

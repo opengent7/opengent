@@ -107,7 +107,12 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		updated := a.capBaseline.withCodexProvider(ex.Plan.CodexProvider)
 		nextBaseline = &updated
 	} else {
-		updated := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, ex.Plan.CodexProvider, a.applied != nil)
+		updated, berr := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, ex.Plan.CodexProvider, a.applied != nil)
+		if berr != nil {
+			a.cfg.Logger.Warn("build capability baseline after model sync", "error", berr)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
+			return
+		}
 		nextBaseline = &updated
 	}
 	if b, merr := json.Marshal(nextBaseline); merr == nil {

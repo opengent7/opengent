@@ -239,6 +239,12 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateSecrets(req.Secrets); err != nil {
 			return fail(err)
 		}
+		// 在改动任何磁盘文件、修订号、排空状态或重启 T3 之前先解析本次启动轮次 ID；
+		// 旧控制面省略 run_op_id 且熵源不可用时 fail closed，完整保留现有运行与排空状态（D-126）。
+		runOpID, err := ResolveRunOpID(req.RunOpID)
+		if err != nil {
+			return fail(err)
+		}
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
 		if s.acceptCapabilityRevision(req.Capabilities) {
@@ -269,7 +275,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			response.Warnings, response.Removed = report.Warnings, report.Removed
 			return response
 		}
-		s.drain.StartRun(req.RunOpID)
+		s.drain.ResetForRun(runOpID)
 		s.setCapabilityBaseline(req.CapabilityBaseline)
 		// T3 刚（重新）启动，已经加载了这份计划；部分失败的计划在重试成功后仍需通知。
 		s.appliedPlan = ""

@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -27,10 +29,14 @@ type capabilityBaseline struct {
 	ApplyFinalize         bool                   `json:"apply_finalize,omitempty"`
 }
 
-func newBaselineNonce() string {
+var baselineRandReader = rand.Reader
+
+func newBaselineNonce() (string, error) {
 	var b [32]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
+	if _, err := io.ReadFull(baselineRandReader, b[:]); err != nil {
+		return "", fmt.Errorf("generate capability baseline nonce: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 func hashBaselineValue(nonce, key, value string) string {
@@ -49,8 +55,11 @@ func buildCapabilityBaseline(
 	capEnvKeys map[string]struct{},
 	provider *capsync.CodexProvider,
 	applyFinalize bool,
-) capabilityBaseline {
-	nonce := newBaselineNonce()
+) (capabilityBaseline, error) {
+	nonce, err := newBaselineNonce()
+	if err != nil {
+		return capabilityBaseline{}, err
+	}
 	b := capabilityBaseline{
 		Nonce:                 nonce,
 		RunEnvHash:            make(map[string]string, len(runEnv)),
@@ -81,7 +90,7 @@ func buildCapabilityBaseline(
 		cp := *provider
 		b.CodexProvider = &cp
 	}
-	return b
+	return b, nil
 }
 
 func (b capabilityBaseline) withCodexProvider(provider *capsync.CodexProvider) capabilityBaseline {
