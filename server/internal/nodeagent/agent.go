@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,7 @@ type Agent struct {
 	mu     sync.Mutex
 	sender Sender
 	locks  map[string]*sync.Mutex
+	wgMu   sync.Mutex
 	wg     sync.WaitGroup
 	// reconcileMu 保证旧快照不会排在更新的操作结果/状态之后：tunnel 在持写锁时取得并发送快照，
 	// 操作只在读取并发送结果/状态时持读锁。Provider 调用本身不持锁——RWMutex 在写者等待时
@@ -113,11 +115,18 @@ func (a *Agent) SetStateDir(dir string) {
 	}
 }
 
-// OnConnected 在隧道重连成功后异步重放未送达与最近完成的操作结果（D-126）。
+// OnConnected 在隧道重连成功后异步重放未送达与最近完成的操作结果；
+// 持 reconcileMu.RLock 并纳入 wg 跟踪，避免重连重放越过并发 sendReconcile 抢先送达新结果引发假漂移重启（D-126）。
 func (a *Agent) OnConnected() {
+	a.wgMu.Lock()
+	a.wg.Add(1)
+	a.wgMu.Unlock()
 	go func() {
+		defer a.wg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		a.reconcileMu.RLock()
+		defer a.reconcileMu.RUnlock()
 		a.ReplayResults(ctx, true)
 	}()
 }
@@ -127,7 +136,14 @@ func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
 	if a.ops == nil {
 		return
 	}
-	for _, item := range a.ops.snapshotReplay(includeLast) {
+	a.replayItems(ctx, a.ops.snapshotReplay(includeLast))
+}
+
+func (a *Agent) replayItems(ctx context.Context, items []replayItem) {
+	if a.ops == nil {
+		return
+	}
+	for _, item := range items {
 		if ctx.Err() != nil {
 			return
 		}
@@ -236,7 +252,11 @@ func (a *Agent) SetSender(s Sender) {
 }
 
 // Wait 等待进行中的操作结束（退出前调用）。
-func (a *Agent) Wait() { a.wg.Wait() }
+func (a *Agent) Wait() {
+	a.wgMu.Lock()
+	defer a.wgMu.Unlock()
+	a.wg.Wait()
+}
 
 // ReconcileGuard 返回全量对账发送与实例操作共用的顺序锁。
 func (a *Agent) ReconcileGuard() sync.Locker { return &a.reconcileMu }
@@ -328,7 +348,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		a.logger.Warn("ignoring unknown control message", "type", typeName(msg))
 		return
 	}
+	a.wgMu.Lock()
 	a.wg.Add(1)
+	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
 		l := a.lock(instanceID)
@@ -429,19 +451,46 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					requireDurableStopAck)
 				return
 			}
-			// 先按 WAL 围栏校验过期 Stop，避免已淘汰运行代次或低围栏 Stop 在预检 Status 失败/无令牌时误报 STOP_NOT_DISPATCHED 并覆写未送达 PendingResult（D-126）。
-			if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
+			// 先按 WAL 单调围栏校验过期 Stop，避免已淘汰运行代次或低围栏 Stop 在预检 Status 失败/无令牌时误报 STOP_NOT_DISPATCHED 并覆写未送达 PendingResult；
+			// 若单调围栏通过且仅因 LastEnsureOpBase != expectedRunOpID 不匹配，在持有容器实体令牌时先做一次 Status + reconcileRuntimeToken 以兼容 N-1 替换容器与时钟偏差（D-126）。
+			var (
+				preflightDone     bool
+				preflightHasToken bool
+			)
+			if prev, stale, runMismatchOnly, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
 				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
 				a.reportOperation(ctx, instanceID, prev)
 				return
 			} else if stale {
-				a.logger.Warn("rejecting stale stop operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
-				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck)
-				return
+				reconciled := false
+				if runMismatchOnly && a.ops.hasRuntimeToken(instanceID) {
+					tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
+					st, serr := a.prov.Status(tokCtx, instanceID)
+					tokCancel()
+					if serr == nil && st.RuntimeToken != "" && a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken) {
+						preflightDone = true
+						preflightHasToken = true
+						reconciled = true
+					}
+				}
+				if reconciled {
+					if prev2, stale2, _, reason2 := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev2 != nil {
+						a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
+						a.reportOperation(ctx, instanceID, prev2)
+						return
+					} else if stale2 {
+						a.logger.Warn("rejecting stale stop operation after container replacement", "operation_id", opID, "instance_id", instanceID, "reason", reason2)
+						a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason2, requireDurableStopAck)
+						return
+					}
+				} else {
+					a.logger.Warn("rejecting stale stop operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
+					a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck)
+					return
+				}
 			}
 			_, supportsContainerStop := a.prov.(containerStopper)
-			var preflightHasToken bool
-			if (expectedRunOpID != "" && requireDurableStopAck) || a.ops.hasRuntimeToken(instanceID) {
+			if !preflightDone && ((expectedRunOpID != "" && requireDurableStopAck) || a.ops.hasRuntimeToken(instanceID)) {
 				tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 				st, serr := a.prov.Status(tokCtx, instanceID)
 				tokCancel()
@@ -457,7 +506,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					preflightHasToken = true
 					if a.ops.hasRuntimeToken(instanceID) {
 						if a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken) {
-							if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
+							if prev, stale, _, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
 								a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
 								a.reportOperation(ctx, instanceID, prev)
 								return
@@ -635,6 +684,12 @@ func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) 
 // Reconcile 返回本节点全部实例的实际状态（以容器标签为准，需求文档 §8.4.3），
 // 先将真实停机状态与持久化的停止意图对账（必要时升级为成功回执），再重放未送达的 OperationResult 并在已停止实例说明中附带确认标签（D-126）。
 func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
+	// 在调用 prov.List 之前捕获已存在的待重放回执：
+	// 严禁重放 List 期间并发完成的新 HandleControl 结果（它们须等待 reconcileMu.RLock 在 ReconcileReport 之后发送，防止旧快照触发假漂移重启，D-126）。
+	var preListReplay []replayItem
+	if a.ops != nil {
+		preListReplay = a.ops.snapshotReplay(false)
+	}
 	budget := a.reconcileBudget
 	if budget <= 0 {
 		budget = reconcileTimeout
@@ -645,16 +700,23 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 	if err != nil {
 		a.logger.WarnContext(ctx, "reconcile", "error", err)
 		replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
-		a.ReplayResults(replayCtx, false)
+		a.replayItems(replayCtx, preListReplay)
 		replayCancel()
 		return nil
+	}
+	replayByInst := make(map[string]*tunnelv1.OperationResult, len(preListReplay))
+	for _, it := range preListReplay {
+		replayByInst[it.instanceID] = it.res
 	}
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
 	seen := make(map[string]struct{}, len(list))
 	for _, s := range list {
 		seen[s.InstanceID] = struct{}{}
 		if a.ops != nil {
-			tagOpID, _ := a.ops.reconcileStopped(s.InstanceID, s.State, s.Detail, s.RuntimeToken)
+			tagOpID, promoted := a.ops.reconcileStopped(s.InstanceID, s.State, s.Detail, s.RuntimeToken)
+			if promoted != nil {
+				replayByInst[s.InstanceID] = promoted
+			}
 			s.Detail = annotateStoppedDetail(s.State, s.Detail, tagOpID)
 		}
 		r.Instances = append(r.Instances, statusMsg(s))
@@ -694,7 +756,10 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 					continue
 				}
 				if st.State == docker.StateMissing || isConfirmedStoppedStatus(st.State, st.Detail) {
-					tagOpID, _ := a.ops.reconcileStopped(instID, st.State, st.Detail, st.RuntimeToken)
+					tagOpID, promoted := a.ops.reconcileStopped(instID, st.State, st.Detail, st.RuntimeToken)
+					if promoted != nil {
+						replayByInst[instID] = promoted
+					}
 					st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
 					r.Instances = append(r.Instances, statusMsg(st))
 				}
@@ -704,11 +769,22 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 			a.mu.Unlock()
 		}
 	}
-	// 重放待送达 OperationResult 使用由父会话 ctx 派生的独立有界预算，
+	// 重放待送达 OperationResult（仅限 List 前已存在的待重放项 + 本轮对账新升级项）使用由父会话 ctx 派生的独立有界预算，
 	// 避免前方挂起的缺失实例 Status 耗尽 recCtx 时连带饿死本轮已确认或其他实例的结果重放（D-126）。
-	replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
-	a.ReplayResults(replayCtx, false)
-	replayCancel()
+	if len(replayByInst) > 0 {
+		ids := make([]string, 0, len(replayByInst))
+		for id := range replayByInst {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		items := make([]replayItem, 0, len(ids))
+		for _, id := range ids {
+			items = append(items, replayItem{instanceID: id, res: replayByInst[id]})
+		}
+		replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
+		a.replayItems(replayCtx, items)
+		replayCancel()
+	}
 	return r
 }
 

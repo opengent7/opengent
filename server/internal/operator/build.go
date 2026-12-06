@@ -183,7 +183,17 @@ func (a *Agent) startBuild(_ context.Context, m *tunnelv1.RunImageBuild) {
 	}
 	a.builds.running[m.GetBuildId()] = cancel
 	a.builds.mu.Unlock()
+	a.wgMu.Lock()
+	if leaderCtx.Err() != nil {
+		a.wgMu.Unlock()
+		a.builds.mu.Lock()
+		delete(a.builds.running, m.GetBuildId())
+		a.builds.mu.Unlock()
+		cancel(nil)
+		return
+	}
 	a.wg.Add(1)
+	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
 		defer func() {

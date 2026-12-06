@@ -121,6 +121,7 @@ type Agent struct {
 	pendingResults map[string]*trackedOperatorResult
 	lastResults    map[string]*trackedOperatorResult
 	resultOrder    []string
+	wgMu           sync.Mutex
 	wg             sync.WaitGroup
 	// reconcileMu 与 Node Agent 相同：保证全量对账快照不会排在更新的操作结果之后（见 nodeagent.Agent）。
 	reconcileMu sync.RWMutex
@@ -212,13 +213,22 @@ func (a *Agent) leaderContext() context.Context {
 	return lctx
 }
 
-// OnConnected 在隧道重连成功后异步重放未送达与最近完成的操作结果（纳入 wg 跟踪并遵循选主生命周期 ctx，D-126）。
+// OnConnected 在隧道重连成功后异步重放未送达与最近完成的操作结果（纳入 wg 跟踪、持 reconcileMu.RLock 并遵循选主生命周期 ctx，D-126）。
 func (a *Agent) OnConnected() {
+	lctx := a.leaderContext()
+	a.wgMu.Lock()
+	if lctx.Err() != nil {
+		a.wgMu.Unlock()
+		return
+	}
 	a.wg.Add(1)
+	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
-		ctx, cancel := context.WithTimeout(a.leaderContext(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(lctx, 15*time.Second)
 		defer cancel()
+		a.reconcileMu.RLock()
+		defer a.reconcileMu.RUnlock()
 		a.ReplayResults(ctx, true)
 	}()
 }
@@ -258,8 +268,12 @@ func (a *Agent) SetSender(s Sender) {
 	a.sender = s
 }
 
-// Wait 等待进行中的操作结束。
-func (a *Agent) Wait() { a.wg.Wait() }
+// Wait 等待进行中的操作结束（经 wgMu 与并发 HandleControl/startBuild/OnConnected 的 wg.Add 串行化，防止 WaitGroup 复用 panic，D-126）。
+func (a *Agent) Wait() {
+	a.wgMu.Lock()
+	defer a.wgMu.Unlock()
+	a.wg.Wait()
+}
 
 // ReconcileGuard 返回全量对账发送与实例操作共用的顺序锁。
 func (a *Agent) ReconcileGuard() sync.Locker { return &a.reconcileMu }
@@ -428,7 +442,17 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	if ensure {
 		ensureEntry, untrack = a.trackEnsure(instanceID, opID, fenceSeq, baseCancel)
 	}
+	a.wgMu.Lock()
+	if opParentCtx.Err() != nil {
+		a.wgMu.Unlock()
+		if untrack != nil {
+			untrack()
+		}
+		baseCancel()
+		return
+	}
 	a.wg.Add(1)
+	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
 		defer baseCancel()
@@ -582,12 +606,12 @@ func (a *Agent) waitStarted(ctx context.Context, instanceID, attemptID string, f
 				return
 			}
 			reported, wasWaiting = ai.Status.Message, true
-			a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusOf(ai)}})
+			_ = a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusOf(ai)}})
 			return
 		}
 		if wasWaiting {
 			reported, wasWaiting = "", false
-			a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusOf(ai)}})
+			_ = a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusOf(ai)}})
 		}
 	})
 	if !errors.Is(err, errUnschedulable) {
@@ -1193,11 +1217,6 @@ func (a *Agent) snapshotReplay(includeLast bool) []operatorReplayItem {
 	return out
 }
 
-// send 尽力发送；未连接时丢弃，重连后的全量对账与结果重放会补齐状态与操作回执。
-func (a *Agent) send(msg *tunnelv1.AgentMessage) {
-	_ = a.sendWithErr(context.Background(), msg)
-}
-
 func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) error {
 	if err := parent.Err(); err != nil {
 		return err
@@ -1396,9 +1415,13 @@ func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
 	return hb
 }
 
-// NodeInfo 返回 Hello 中上报的集群信息。
+// NodeInfo 返回 Hello 中上报的集群信息（绑定选主生命周期 leaderCtx，失主/停机立即中止避免阻塞 20s 拖延 Lease 释放，D-126）。
 func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	lctx := a.leaderContext()
+	if lctx.Err() != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(lctx, 20*time.Second)
 	defer cancel()
 	n := a.info(ctx)
 	if n != nil {

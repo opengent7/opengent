@@ -1430,8 +1430,12 @@ func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult,
 	if rec.PendingStopOpID != "" {
 		return false
 	}
-	if existing == nil || existing.OperationID == "" || existing.OperationID == opID {
+	if existing == nil || existing.OperationID == "" {
 		return true
+	}
+	if existing.OperationID == opID {
+		// 同一尝试编号的重复拒收绝不得覆盖已成功的 Ok=true 回执（D-126）。
+		return !existing.Ok || sr.Ok
 	}
 	if fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq < rec.MaxFenceSeq {
 		return false
@@ -1442,12 +1446,10 @@ func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult,
 	curBase, curAtt, curOK := parseOpAttempt(opID)
 	exBase, exAtt, exOK := parseOpAttempt(existing.OperationID)
 	if curOK && exOK && curBase == exBase {
-		// 仅当 existing 是当前停机阶段已成功的 Stop（LastStoppedOpID == existing）时，
-		// 才禁止同操作失败拒收覆盖之；多阶段操作中更早的 Ensure op.1(Ok=true) 允许被后续阶段 Stop op.2 的拒收替换（D-126）。
-		if existing.Ok && !sr.Ok && rec.LastStoppedOpID == existing.OperationID {
-			return false
-		}
-		return curAtt >= exAtt
+		// 控制面 PostgreSQL 的 operations.attempts 严格单调递增，一旦进入更高尝试序号 curAtt > exAtt，
+		// 旧尝试 exAtt 已无法写入 RecordOperationNodeResult；允许新尝试结果替换 PendingResult / LastResult，
+		// 同时保留 rec.LastStoppedOpID 及其在 CompletedStops 中的钉牢记录（D-126）。
+		return curAtt > exAtt
 	}
 	highFence := max(rec.MaxFenceSeq, existing.FenceSeq)
 	// 明确属于过旧代次/已淘汰运行的 STALE_STOP 绝不能覆盖未送达的不同操作结果；
@@ -1574,43 +1576,45 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 }
 
 // checkStop 在执行 Stop 前校验该 opID 是否已执行完成、已被更高 fence_seq 或同一操作的更新尝试覆盖，或已被跨 operation 的更新 Ensure 覆盖。
-func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string, fenceSeq uint64) (prev *tunnelv1.OperationResult, stale bool, reason string) {
+// runMismatchOnly 为真表示单调围栏均通过，仅因 WAL 中的 LastEnsureOpBase 与 expectedRunOpID 不一致而拒收；
+// 调用方若持有容器实体令牌可先经 Status + reconcileRuntimeToken 核实容器是否已被旧版 Agent 替换（兼容跨副本时钟偏差，D-126）。
+func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string, fenceSeq uint64) (prev *tunnelv1.OperationResult, stale, runMismatchOnly bool, reason string) {
 	if instanceID == "" || opID == "" {
-		return nil, false, ""
+		return nil, false, false, ""
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.corrupted {
-		return nil, false, ""
+		return nil, false, false, ""
 	}
 	rec := t.instances[instanceID]
 	stopBase := opBaseOf(opID)
 	if rec == nil {
 		if stale, reason := t.checkTombstoneLocked(instanceID, "stop", opID, fenceSeq); stale {
-			return nil, true, reason
+			return nil, true, false, reason
 		}
-		return nil, false, ""
+		return nil, false, false, ""
 	}
 	if sr, ok := rec.CompletedStops[opID]; ok {
-		return sr.toProto(), false, ""
+		return sr.toProto(), false, false, ""
 	}
 	if fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq < rec.MaxFenceSeq {
-		return nil, true, fmt.Sprintf("stop %s fence_seq %d superseded by %d", opID, fenceSeq, rec.MaxFenceSeq)
+		return nil, true, false, fmt.Sprintf("stop %s fence_seq %d superseded by %d", opID, fenceSeq, rec.MaxFenceSeq)
 	}
 	base, attempt, parsed := parseOpAttempt(opID)
 	if parsed && rec.MaxAttemptByOp != nil {
 		if maxAttempt, exists := rec.MaxAttemptByOp[base]; exists && attempt < maxAttempt {
-			return nil, true, fmt.Sprintf("stop attempt %s superseded by attempt %s.%d", opID, base, maxAttempt)
+			return nil, true, false, fmt.Sprintf("stop attempt %s superseded by attempt %s.%d", opID, base, maxAttempt)
 		}
 	}
 	authoritativeNewer := fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq > rec.MaxFenceSeq
 	if !authoritativeNewer {
 		if ref, stale := predatesReferenceOp(stopBase, rec.LastEnsureOpBase, rec.LastStoppedOpID, rec.PendingStopOpID, rec.LastOpBase); stale {
-			return nil, true, fmt.Sprintf("stop %s predates newer operation %s", opID, ref)
+			return nil, true, false, fmt.Sprintf("stop %s predates newer operation %s", opID, ref)
 		}
 	}
 	if expectedRunOpID != "" && rec.RetiredEnsureOps[expectedRunOpID] {
-		return nil, true, fmt.Sprintf("stop %s expected retired run %s", opID, expectedRunOpID)
+		return nil, true, false, fmt.Sprintf("stop %s expected retired run %s", opID, expectedRunOpID)
 	}
 	if rec.LastEnsureOpBase != "" {
 		if expectedRunOpID != "" && rec.LastEnsureOpBase != expectedRunOpID {
@@ -1618,7 +1622,7 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string, fenceSeq
 			//  1) 节点回滚 N-1 后旧版 Agent 执行了更新的 Ensure B（未写 WAL），升级回新版后用户对 B 发起合法 Stop：
 			//     expectedRunOpID（B）的毫秒时间戳严格晚于陈旧的 LastEnsureOpBase（A），同时未早于 LastOpBase；
 			//  2) 同一操作的撤回/回滚停止（Ensure 未送达节点、容器此前已停且当前 op 未被更新 Ensure 淘汰）。
-			// 其余跨操作不匹配（例如期望旧代次 A 但节点已运行新代次 B）一律按 STALE_STOP 拒绝（D-126）。
+			// 其余跨操作不匹配标为 runMismatchOnly=true，交由调用方在有容器实体令牌时核验是否已被 N-1 替换，否则按 STALE_STOP 拒绝（D-126）。
 			newerExpectedRun := false
 			if expU, ok1 := parseOpULID(expectedRunOpID); ok1 {
 				if lastU, ok2 := parseOpULID(rec.LastEnsureOpBase); ok2 && expU.Time() > lastU.Time() {
@@ -1631,11 +1635,11 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string, fenceSeq
 				!rec.RetiredEnsureOps[stopBase] &&
 				(rec.LastStoppedOpID != "" || rec.PendingStopOpID != "")
 			if !newerExpectedRun && !sameOpRollback {
-				return nil, true, fmt.Sprintf("stop %s expected run %s, but instance is on run %s", opID, expectedRunOpID, rec.LastEnsureOpBase)
+				return nil, true, true, fmt.Sprintf("stop %s expected run %s, but instance is on run %s", opID, expectedRunOpID, rec.LastEnsureOpBase)
 			}
 		}
 	}
-	return nil, false, ""
+	return nil, false, false, ""
 }
 
 // hasRuntimeToken 报告本实例是否在 WAL 中记录了与当前 LastEnsureOpBase 绑定的容器 ID 实体令牌（D-126）。
@@ -1859,8 +1863,13 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 	advanceLastOpBaseLocked(rec, opID, authoritativeNewer)
 	switch kind {
 	case "stop":
-		// 若非受保护 Stop 瞄准更新的运行代次（expectedRunOpID != LastContainerTokenOp）且无对应容器 ID 绑定，
-		// 清除陈旧代次的 LastContainerToken 避免后续 reconcileStopped 错拿旧容器 ID 拦截新容器停机确认（D-126）。
+		// 若非受保护 Stop 瞄准更新的运行代次（例如节点回滚 N-1 期间复用了原容器 ID 执行了新 Ensure B）：
+		// 同步淘汰陈旧的 LastEnsureOpBase（A）并推进至 expectedRunOpID（B），同时清空旧容器 ID 绑定，
+		// 避免后续同操作重试或新一轮 Stop 因 LastOpBase 晚于 B 而永久被误拒为 STALE_STOP（D-126）。
+		if expectedRunOpID != "" && rec.LastEnsureOpBase != "" && rec.LastEnsureOpBase != expectedRunOpID && expectedRunOpID != opBaseOf(opID) {
+			retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+			rec.LastEnsureOpBase = expectedRunOpID
+		}
 		if targetToken == "" && expectedRunOpID != "" && rec.LastContainerTokenOp != "" && rec.LastContainerTokenOp != expectedRunOpID {
 			rec.LastContainerToken = ""
 			rec.LastContainerTokenOp = ""

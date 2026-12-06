@@ -2787,7 +2787,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 
 	// 34) 第二轮 T1-P1-2：运行期 corrupted=true 时，checkEnsure / checkDelete / checkStop / hasRuntimeToken / runtimeTokenFor
 	//     一律不得读取未提交脏内存返回 ATTEMPT_SUPERSEDED 或 STALE_STOP。
-	if prev, stale, _ := aStg3.ops.checkStop(instStg3, opStg3Stop+".1", opStg3Ensure, 2); prev != nil || stale {
+	if prev, stale, _, _ := aStg3.ops.checkStop(instStg3, opStg3Stop+".1", opStg3Ensure, 2); prev != nil || stale {
 		t.Fatalf("corrupted tracker checkStop leaked dirty memory: prev=%v stale=%v", prev, stale)
 	}
 	if stale, _ := aStg3.ops.checkEnsure(instStg3, makeULIDOpAt(nowMS-5, 0xCF)+".1", 1); stale {
@@ -3179,6 +3179,191 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if sr, ok := recR5.CompletedStops[opR5Stop+".1"]; !ok || !sr.Ok {
 		t.Fatalf("R5-4: putCompletedStopLocked evicted active LastStoppedOpID %s.1", opR5Stop)
 	}
+
+	// 42) 第六轮 R6-1 / R6-2 / R6-3 / R6-4 回归：
+	//   a) R6-2: 替换容器后的同操作重试 op.2 (STALE_STOP) 必须替换 PendingResult / LastResult 中的 op.1 (Ok=true)，
+	//      使断线重连后可重放 op.2 的 STALE_STOP，同时保留 LastStoppedOpID 在 CompletedStops 中钉牢。
+	fR6 := &idAwareFakeProvider{
+		faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{
+			fakeProvider: newFake(),
+			tokens:       map[string]string{},
+		},
+	}
+	aR6 := New(fR6, "test", quiet)
+	aR6.SetStateDir(t.TempDir())
+	drainR6 := func(ch chan *tunnelv1.AgentMessage) {
+		for len(ch) > 0 {
+			<-ch
+		}
+	}
+	instR6A := "ins_r6_same_op_retry"
+	opR6AE := makeULIDOpAt(nowMS, 0xA1)
+	opR6AS := makeULIDOpAt(nowMS+5, 0xA2)
+	fR6.tokens[instR6A] = "ctr-r6a-1"
+	chR6 := make(chan *tunnelv1.AgentMessage, 32)
+	aR6.SetSender(sink{ch: chR6})
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR6AE + ".1", InstanceId: instR6A, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	aR6.SetSender(nil) // op.1 停机成功但断线未送达
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR6AS + ".1", InstanceId: instR6A, GraceSeconds: 5,
+		ExpectedRunOpId: opR6AE, RequireDurableStopAck: true, FenceSeq: 11,
+	}}})
+	aR6.Wait()
+	// 期间 N-1 替换了容器，随后 op.2 重试到达但仍断线
+	fR6.mu.Lock()
+	fR6.instances[instR6A] = docker.StateRunning
+	fR6.tokens[instR6A] = "ctr-r6a-2"
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR6AS + ".2", InstanceId: instR6A, GraceSeconds: 5,
+		ExpectedRunOpId: opR6AE, RequireDurableStopAck: true, FenceSeq: 12,
+	}}})
+	aR6.Wait()
+	if pr := aR6.ops.instances[instR6A].PendingResult; pr == nil || pr.OperationID != opR6AS+".2" || pr.Ok || pr.ErrorCode != provider.CodeStaleStop {
+		t.Fatalf("R6-2: replaced-container op.2 STALE_STOP did not replace op.1 PendingResult: %+v", pr)
+	}
+	if sr, ok := aR6.ops.instances[instR6A].CompletedStops[opR6AS+".1"]; !ok || !sr.Ok {
+		t.Fatalf("R6-2: op.1 must remain pinned in CompletedStops, got ok=%v sr=%+v", ok, sr)
+	}
+
+	//   b) R6-3: N-1 复用原容器 ID 执行 Ensure B 后，首轮 Stop(S.1) 失败时 beginInternal 须同步推进 LastEnsureOpBase=B，
+	//      使重试 Stop(S.2) 与后续 Stop(S2.1) 在零时钟偏差下不被误拒为 STALE_STOP。
+	instR6B := "ins_r6_same_cid_n1"
+	opR6BEA := makeULIDOpAt(nowMS, 0xB1)
+	opR6BEB := makeULIDOpAt(nowMS+5, 0xB2)
+	opR6BS1 := makeULIDOpAt(nowMS+10, 0xB3)
+	fR6.tokens[instR6B] = "ctr-r6b-same"
+	aR6.SetSender(sink{ch: chR6})
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR6BEA + ".1", InstanceId: instR6B, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	// 模拟 N-1 复用相同容器 ID 执行了 opR6BEB（未写 WAL），S1.1 首次 Stop 遇瞬态错误
+	fR6.mu.Lock()
+	fR6.stopErr = errors.New("transient stop failure")
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR6BS1 + ".1", InstanceId: instR6B, GraceSeconds: 5,
+		ExpectedRunOpId: opR6BEB, RequireDurableStopAck: false, FenceSeq: 11,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	fR6.mu.Lock()
+	fR6.stopErr = nil
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR6BS1 + ".2", InstanceId: instR6B, GraceSeconds: 5,
+		ExpectedRunOpId: opR6BEB, RequireDurableStopAck: false, FenceSeq: 12,
+	}}})
+	aR6.Wait()
+	if r := next(t, chR6).GetResult(); r == nil || !r.GetOk() || r.GetOperationId() != opR6BS1+".2" {
+		t.Fatalf("R6-3: retry Stop S1.2 after N-1 same-CID Ensure B failed: %+v", r)
+	}
+	drainR6(chR6)
+
+	//   c) R6-4: 跨副本时钟偏差下（Ensure B 的 ULID 时间戳 <= LastEnsureOpBase A，容器已替换为 ctr-2），
+	//      正常用户 Stop(expectedRun=B) 须经 runMismatchOnly -> Status + reconcileRuntimeToken 成功停机，不被卡死在 STALE_STOP。
+	instR6C := "ins_r6_skewed_n1"
+	opR6CEA := makeULIDOpAt(nowMS+20, 0xC1)
+	opR6CEB := makeULIDOpAt(nowMS+15, 0xC2) // 时钟偏差导致 B 早于 A
+	opR6CS := makeULIDOpAt(nowMS+25, 0xC3)
+	fR6.tokens[instR6C] = "ctr-r6c-1"
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR6CEA + ".1", InstanceId: instR6C, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	// N-1 替换容器为 ctr-r6c-2
+	fR6.mu.Lock()
+	fR6.tokens[instR6C] = "ctr-r6c-2"
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR6CS + ".1", InstanceId: instR6C, GraceSeconds: 5,
+		ExpectedRunOpId: opR6CEB, RequireDurableStopAck: false, FenceSeq: 11,
+	}}})
+	aR6.Wait()
+	if r := next(t, chR6).GetResult(); r == nil || !r.GetOk() || r.GetOperationId() != opR6CS+".1" {
+		t.Fatalf("R6-4: user Stop for clock-skewed N-1 replaced container failed: %+v", r)
+	}
+	drainR6(chR6)
+
+	//   d) R6-1: Reconcile() 在 prov.List 期间并发完成的 HandleControl PendingResult 绝不可抢在 ReconcileReport 之前重放。
+	listStarted := make(chan struct{})
+	listRelease := make(chan struct{})
+	fOrdR6 := &blockingListProvider{
+		fakeProvider: newFake(),
+		started:      listStarted,
+		release:      listRelease,
+	}
+	aOrdR6 := New(fOrdR6, "test", quiet)
+	aOrdR6.SetStateDir(t.TempDir())
+	chOrdR6 := make(chan *tunnelv1.AgentMessage, 16)
+	aOrdR6.SetSender(sink{ch: chOrdR6})
+	recDone := make(chan *tunnelv1.ReconcileReport, 1)
+	var preUnlockSent int
+	go func() {
+		aOrdR6.ReconcileGuard().Lock()
+		rep := aOrdR6.Reconcile(ctx)
+		preUnlockSent = len(chOrdR6)
+		aOrdR6.ReconcileGuard().Unlock()
+		recDone <- rep
+	}()
+	<-listStarted
+	opOrdEnsure := makeULIDOpAt(nowMS+30, 0xD1) + ".1"
+	aOrdR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opOrdEnsure, InstanceId: "ins_r6_order", TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	// 等并发 Ensure 落盘 PendingResult（但被 reconcileMu.RLock 阻塞尚未发送）。
+	deadlineOrd := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadlineOrd) {
+		aOrdR6.ops.mu.Lock()
+		rec := aOrdR6.ops.instances["ins_r6_order"]
+		ready := rec != nil && rec.PendingResult != nil && rec.PendingResult.OperationID == opOrdEnsure
+		aOrdR6.ops.mu.Unlock()
+		if ready {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(listRelease)
+	if rep := <-recDone; rep == nil {
+		t.Fatal("R6-1: Reconcile returned nil report")
+	}
+	if preUnlockSent != 0 {
+		t.Fatalf("R6-1: Reconcile leaked %d result(s) ahead of ReconcileReport before reconcileMu.Unlock()", preUnlockSent)
+	}
+	aOrdR6.Wait()
+	seenOpOrd := 0
+	for len(chOrdR6) > 0 {
+		if r := (<-chOrdR6).GetResult(); r != nil && r.GetOperationId() == opOrdEnsure {
+			seenOpOrd++
+		}
+	}
+	if seenOpOrd != 1 {
+		t.Fatalf("R6-1: expected opOrdEnsure delivered exactly once after ReconcileReport, got %d", seenOpOrd)
+	}
+}
+
+type blockingListProvider struct {
+	*fakeProvider
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (p *blockingListProvider) List(ctx context.Context) ([]docker.Status, error) {
+	p.once.Do(func() { close(p.started) })
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return p.fakeProvider.List(ctx)
 }
 
 type blockingStopProvider struct {

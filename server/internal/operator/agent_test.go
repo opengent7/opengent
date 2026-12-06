@@ -2138,4 +2138,56 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if !recFencedStale {
 		t.Fatal("R5-4: same-ms fenced STALE_STOP must replace delivered unfenced N-1 LastResult")
 	}
+
+	// 6) 第六轮 R6-1 / R6-2 / R6-3 回归：
+	//   a) R6-2: leaderCtx 取消后 NodeInfo() 立即返回 nil，不阻塞 20s 等待 info(ctx)。
+	infoCtx, infoCancel := context.WithCancel(ctx)
+	infoCalled := make(chan struct{}, 1)
+	aInfo := New(newFake(), func(c context.Context) *tunnelv1.NodeInfo {
+		select {
+		case infoCalled <- struct{}{}:
+		default:
+		}
+		<-c.Done()
+		return nil
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aInfo.SetResultStore(infoCtx, nil); err != nil {
+		t.Fatal(err)
+	}
+	infoCancel()
+	if got := aInfo.NodeInfo(); got != nil {
+		t.Fatalf("R6-2: canceled leader NodeInfo() = %+v, want nil", got)
+	}
+	select {
+	case <-infoCalled:
+		t.Fatal("R6-2: NodeInfo() invoked info callback after leaderCtx cancellation")
+	default:
+	}
+
+	//   b) R6-1: 并发 HandleControl / OnConnected 与 Wait() 在 leaderCtx 取消时经 wgMu 串行化，-race 下零竞态零 panic。
+	wgCtx, wgCancel := context.WithCancel(ctx)
+	aWG := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aWG.SetResultStore(wgCtx, nil); err != nil {
+		t.Fatal(err)
+	}
+	aWG.SetSender(&failingOnceSender{fail: false})
+	var callers sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		callers.Add(1)
+		go func(idx int) {
+			defer callers.Done()
+			for j := 0; j < 20; j++ {
+				aWG.OnConnected()
+				aWG.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+					OperationId: fmt.Sprintf("%s.%d", ids.New(ids.Operation), j+1),
+					InstanceId:  fmt.Sprintf("ins_wg_%d_%d", idx, j),
+				}}})
+			}
+		}(i)
+	}
+	time.Sleep(10 * time.Millisecond)
+	wgCancel()
+	aWG.Wait()
+	callers.Wait()
+	aWG.Wait()
 }
