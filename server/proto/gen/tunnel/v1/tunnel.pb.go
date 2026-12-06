@@ -417,9 +417,12 @@ type NodeInfo struct {
 	Cluster *ClusterInfo `protobuf:"bytes,11,opt,name=cluster,proto3" json:"cluster,omitempty"`
 	// 不由 OpenGent 管理的负载占用的资源，控制面调度时从容量中扣除。Docker 节点为非 OpenGent 容器的资源上限之和
 	// （未设上限的容器无法估算，不计入）；K8s / K3s 为各就绪节点上实例 Pod 以外的 Pod 的资源请求之和。旧版不发送。
-	External      *Resources `protobuf:"bytes,12,opt,name=external,proto3" json:"external,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	External *Resources `protobuf:"bytes,12,opt,name=external,proto3" json:"external,omitempty"`
+	// 节点支持持久化停止确认回执（重连重放 OperationResult、[stopped_attempt=<op>.<n>] 对账标签与跨操作 Stop 围栏，D-126）。
+	// 旧版 Node Agent / Operator 不发送该字段（默认 false），控制面不向旧节点调度自动能力清理重启而保留重启提示。
+	DurableStopAck bool `protobuf:"varint,13,opt,name=durable_stop_ack,json=durableStopAck,proto3" json:"durable_stop_ack,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *NodeInfo) Reset() {
@@ -534,6 +537,13 @@ func (x *NodeInfo) GetExternal() *Resources {
 		return x.External
 	}
 	return nil
+}
+
+func (x *NodeInfo) GetDurableStopAck() bool {
+	if x != nil {
+		return x.DurableStopAck
+	}
+	return false
 }
 
 // ClusterInfo 是 Operator 上报的集群版本、节点、StorageClass 与 RuntimeClass（需求文档 §8.3、§8.7）。
@@ -3948,7 +3958,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\tDialFrame\x12/\n" +
 	"\x06target\x18\x01 \x01(\v2\x15.tunnel.v1.DialTargetH\x00R\x06target\x12,\n" +
 	"\x05frame\x18\x02 \x01(\v2\x14.tunnel.v1.DataFrameH\x00R\x05frameB\t\n" +
-	"\apayload\"\xa2\x03\n" +
+	"\apayload\"\xcc\x03\n" +
 	"\bNodeInfo\x12\x1a\n" +
 	"\bhostname\x18\x01 \x01(\tR\bhostname\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12\x0e\n" +
@@ -3963,7 +3973,8 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\bcapacity\x18\n" +
 	" \x01(\v2\x14.tunnel.v1.ResourcesR\bcapacity\x120\n" +
 	"\acluster\x18\v \x01(\v2\x16.tunnel.v1.ClusterInfoR\acluster\x120\n" +
-	"\bexternal\x18\f \x01(\v2\x14.tunnel.v1.ResourcesR\bexternal\"\xd9\x01\n" +
+	"\bexternal\x18\f \x01(\v2\x14.tunnel.v1.ResourcesR\bexternal\x12(\n" +
+	"\x10durable_stop_ack\x18\r \x01(\bR\x0edurableStopAck\"\xd9\x01\n" +
 	"\vClusterInfo\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12,\n" +
 	"\x05nodes\x18\x02 \x03(\v2\x16.tunnel.v1.ClusterNodeR\x05nodes\x12@\n" +

@@ -1363,6 +1363,13 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 		if err != nil {
 			return err
 		}
+		if awaitPhase == phaseAwaitEnsure || awaitPhase == phaseAwaitSnapshotEnsure {
+			if err := q.SetInstanceLastEnsureOpID(ctx, sqlc.SetInstanceLastEnsureOpIDParams{
+				TenantID: op.TenantID, ID: inst.ID, LastEnsureOpID: text(op.ID),
+			}); err != nil {
+				return err
+			}
+		}
 		if trackAutoStop {
 			return q.SetCapabilityDrainHolderUnackedStopAttempt(ctx, sqlc.SetCapabilityDrainHolderUnackedStopAttemptParams{
 				UnackedStopAttempt: updated.Attempts,
@@ -1598,33 +1605,31 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 		return next{}, fmt.Errorf("pin stop grace: %w", err)
 	}
 	var expectedRunID string
-	runID, runSupported, runOK, runErr := c.providerCurrentRunID(ctx, inst)
-	if runSupported && op.Type == OpRestart {
+	if op.Type == OpRestart {
+		runID, runSupported, runOK, runErr := c.providerCurrentRunID(ctx, inst)
 		if runErr != nil {
 			c.o.Logger.WarnContext(ctx, "read current sandbox run id before stop failed; refusing unfenced stop",
-				"instance_id", inst.ID, "operation_id", op.ID, "error", runErr)
-			if op.ActorType == "system" {
-				return waitFor(c.o.PollInterval), nil
-			}
-			op.PhaseAttempts++
-			return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, runErr.Error())
+				"instance_id", inst.ID, "operation_id", op.ID, "run_supported", runSupported, "error", runErr)
+			return c.handleUnavailableRunIDBeforeStop(ctx, op, inst, sendPhase, runErr.Error())
 		}
-		if !runOK {
-			if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
-				c.o.Logger.InfoContext(ctx, "sandbox already stopped when reading current run id before stop",
+		if runSupported {
+			if !runOK {
+				if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
+					c.o.Logger.InfoContext(ctx, "sandbox already stopped when reading current run id before stop",
+						"instance_id", inst.ID, "operation_id", op.ID)
+					return c.stopped(ctx, op, inst)
+				}
+				c.o.Logger.WarnContext(ctx, "current sandbox run id unavailable before stop; refusing unfenced stop",
 					"instance_id", inst.ID, "operation_id", op.ID)
-				return c.stopped(ctx, op, inst)
+				return c.handleUnavailableRunIDBeforeStop(ctx, op, inst, sendPhase, "sandbox run identity is temporarily unavailable")
 			}
-			c.o.Logger.WarnContext(ctx, "current sandbox run id unavailable before stop; refusing unfenced stop",
-				"instance_id", inst.ID, "operation_id", op.ID)
-			if op.ActorType == "system" {
-				return waitFor(c.o.PollInterval), nil
-			}
-			op.PhaseAttempts++
-			return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, "sandbox run identity is temporarily unavailable")
+			expectedRunID = runID
+		} else {
+			expectedRunID = expectedNodeRunOpID(op, inst)
 		}
-		expectedRunID = runID
-	} else if !runSupported {
+	} else {
+		// 普通停止/休眠无需调用云沙箱管理 API 读取 CurrentRunID（避免无谓消耗最多 10 秒超时）；
+		// 节点型目标直接从本地实例行读取最近 Ensure 操作 ID 用于跨操作围栏（D-126）。
 		expectedRunID = expectedNodeRunOpID(op, inst)
 	}
 	stopBudget := stopDispatchBudget(c.stopTimeout(op))
@@ -1807,16 +1812,22 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 			if hasHolder && holderRow.UnackedStopAttempt > 0 {
 				// 已持久化但尚未收到终态回报的异步 Stop（含“持久化后、派发前崩溃”及“派发后回执超时”两种场景）：
 				// 1) 若当前 Provider 经只读接口明确确认原沙箱已进入暂停/停止终态，直接收敛至 stopped() → phaseEnsure；
-				// 2) 否则探测活体 Runtime：若 T3 确认仍在运行、已排空且无活跃回合（例如崩溃导致原 Stop 从未发出），
-				//    保持当前 await_stop 阶段并通过 AdvanceOperationAwaitAttempt 原子分配全新 AttemptID 补发 Stop 并刷新计时
-				//    （unacked_stop_attempt 保持原首次尝试编号，避免后续补发被拒清除首次未决标记），避免永久卡在 await_stop；
-				// 3) 若 Runtime 忙碌、返回 HTTP 错误或不可达且 Provider 未确认停机，则留在 await_stop 等待迟到回报对账，
-				//    绝不补发 Stop（不打断活跃回合）也绝不提前回写 running 或重开排空门闸（D-126）。
+				// 2) 若底层执行端在服务端不按运行代次隔离 Stop（例如 E2B、Daytona、OpenSandbox 均按复用 sandboxID 暂停/停止），
+				//    在首笔已派发 Stop 尚未到达终态前绝不叠加第二笔 Stop 与 Ensure，持续留在 await_stop 通过只读探测等待首笔变更收敛（D-126）；
+				// 3) 若执行端按运行代次隔离 Stop（Vercel sessionID、已升级 Node Agent / Operator）且活体 Runtime 确认空闲，
+				//    通过 AdvanceOperationAwaitAttempt 原子分配全新 AttemptID 补发 Stop 并刷新计时（unacked_stop_attempt 保持首次编号不变）；
+				// 4) 其余情况（忙碌、HTTP 错误或不可达且未确认停机）留在 await_stop 等待迟到回报对账，绝不提前回写 running 或重开排空门闸。
 				stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
 				if inspErr == nil && known && stopped {
 					c.o.Logger.WarnContext(ctx, "unacknowledged stop reconciled via provider inspection: instance confirmed stopped",
 						"instance_id", inst.ID, "operation_id", op.ID, "attempts", op.Attempts)
 					return c.stopped(ctx, op, inst)
+				}
+				if !c.providerStopGenerationFenced(ctx, inst) {
+					c.o.Logger.WarnContext(ctx, "keeping unacknowledged stop pending on non-generation-fenced provider: refusing stacked second stop",
+						"instance_id", inst.ID, "operation_id", op.ID, "attempts", op.Attempts,
+						"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr)
+					return waitFor(c.o.PollInterval), nil
 				}
 				dctx, dcancel := context.WithTimeout(ctx, drainCallTimeout)
 				dres, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
@@ -1830,12 +1841,12 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 						}
 						var expectedRunID string
 						runID, runSupported, runOK, runErr := c.providerCurrentRunID(ctx, inst)
+						if runErr != nil || (runSupported && !runOK) {
+							c.o.Logger.WarnContext(ctx, "skipping timeout stop redispatch: current sandbox run id unavailable",
+								"instance_id", inst.ID, "operation_id", op.ID, "run_supported", runSupported, "run_ok", runOK, "error", runErr)
+							return waitFor(c.o.PollInterval), nil
+						}
 						if runSupported {
-							if runErr != nil || !runOK {
-								c.o.Logger.WarnContext(ctx, "skipping timeout stop redispatch: current sandbox run id unavailable",
-									"instance_id", inst.ID, "operation_id", op.ID, "run_ok", runOK, "error", runErr)
-								return waitFor(c.o.PollInterval), nil
-							}
 							expectedRunID = runID
 						} else {
 							expectedRunID = expectedNodeRunOpID(op, inst)
@@ -1921,13 +1932,69 @@ func stopAttemptMatchesOp(attemptID string, op sqlc.Operation) bool {
 }
 
 func expectedNodeRunOpID(op sqlc.Operation, inst sqlc.AgentInstance) string {
+	// 仅节点/K8s 目标的隧道 Stop 按 op_* 校验容器代次；云沙箱（!inst.NodeID.Valid）使用平台原生 RunID（如 E2B startedAt / Vercel sessionID），
+	// 绝不可把 op_* 传给云沙箱驱动（D-126）。
+	if !inst.NodeID.Valid {
+		return ""
+	}
 	if op.EnsureDispatched {
 		return op.ID
 	}
-	if inst.RuntimeRunOpID.Valid && inst.RuntimeRunOpID.String != "" && !strings.HasPrefix(inst.RuntimeRunOpID.String, oginit.BootRunPrefix) {
-		return inst.RuntimeRunOpID.String
+	// 仅绑定实际派发过容器/CR Ensure 的操作 ID（last_ensure_op_id），不读取快照内重配 T3 也会推进的 runtime_run_op_id（D-126）。
+	if inst.LastEnsureOpID.Valid && inst.LastEnsureOpID.String != "" {
+		return inst.LastEnsureOpID.String
 	}
 	return ""
+}
+
+// handleUnavailableRunIDBeforeStop 处理派发重启 Stop 前无法读取沙箱运行标识的情况（D-126）：
+//   - 若存在未决 Stop（unacked_stop_attempt > 0），保持 pending 继续对账绝不提前释放门闸；
+//   - 若确认尚未派发过任何 Stop（unacked_stop_attempt == 0），按 MaxAttempts 有界退避并在耗尽后安全延期并释放排空门闸，
+//     避免健康 T3 因云端管理 API 故障而永久停留在排空态。
+func (c *Controller) handleUnavailableRunIDBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, reason string) (next, error) {
+	if op.Type == OpRestart && op.ActorType == "system" {
+		unacked, err := c.hasUnackedAutoStop(ctx, op, inst)
+		if err != nil {
+			return next{}, err
+		}
+		if unacked {
+			return waitFor(c.o.PollInterval), nil
+		}
+		op.PhaseAttempts++
+		if int(op.PhaseAttempts) >= c.o.MaxAttempts {
+			var (
+				holderRow sqlc.CapabilityDrainHolder
+				hasHolder bool
+			)
+			if err := c.o.Store.WithScope(ctx, store.Scope{TenantID: op.TenantID}, func(q *sqlc.Queries) error {
+				row, qerr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
+					TenantID: op.TenantID, RestartOpID: op.ID,
+				})
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return nil
+				}
+				if qerr != nil {
+					return qerr
+				}
+				holderRow = row
+				hasHolder = true
+				return nil
+			}); err != nil {
+				return next{}, fmt.Errorf("load capability drain holder before deferring %s: %w", op.ID, err)
+			}
+			if hasHolder && holderRow.UnackedStopAttempt == 0 {
+				outcome, n, derr := c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, false,
+					"deferred automatic capability restart because sandbox run identity could not be read before stop: "+reason)
+				if derr != nil || outcome == autoRestartVerifyDeferred {
+					return n, derr
+				}
+				return c.setPhase(ctx, op, sendPhase, 0)
+			}
+		}
+		return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, reason)
+	}
+	op.PhaseAttempts++
+	return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, reason)
 }
 
 // stopDispatchBudget 为异步 Stop 分配严格短于 stopTimeout(op) 的上下文预算，
@@ -2121,9 +2188,16 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 		}
 		stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
 		if inspErr == nil && known && stopped {
-			c.o.Logger.WarnContext(ctx, "proceeding with idempotent stop retry: provider confirmed instance stopped after unacked stop attempt",
+			c.o.Logger.WarnContext(ctx, "unacknowledged stop reconciled in phaseStop via provider inspection: converging to stopped()",
 				"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt)
-			return autoRestartVerifyReady, next{}, nil
+			n, serr := c.stopped(ctx, op, inst)
+			return autoRestartVerifyRetry, n, serr
+		}
+		if !c.providerStopGenerationFenced(ctx, inst) {
+			c.o.Logger.WarnContext(ctx, "keeping auto capability restart pending on non-generation-fenced provider: refusing stacked second stop",
+				"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt,
+				"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr)
+			return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
 		}
 		dctx, dcancel := context.WithTimeout(ctx, drainCallTimeout)
 		dres, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
@@ -2200,11 +2274,18 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 			"activity_error", actErr, "active_runs", act.ActiveRuns, "pending_approval", act.PendingApprovalSince != nil)
 	}
 
+	return c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, staleRunOp,
+		"deferred automatic capability restart because the runtime became active or could not be confirmed drained before stop")
+}
+
+func (c *Controller) deferAutoCapabilityRestart(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, holderRow sqlc.CapabilityDrainHolder, staleRunOp bool, errMsg string) (autoRestartVerifyOutcome, next, error) {
 	wantStop := false
 	alreadyFinished := false
+	hasUnackedStop := false
 	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		wantStop = false
 		alreadyFinished = false
+		hasUnackedStop = false
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			if err := q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
@@ -2229,6 +2310,14 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 		if err != nil {
 			return err
 		}
+		if curHolder, herr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
+			TenantID: op.TenantID, RestartOpID: op.ID,
+		}); herr == nil && curHolder.UnackedStopAttempt > 0 {
+			hasUnackedStop = true
+			return nil
+		} else if herr != nil && !errors.Is(herr, pgx.ErrNoRows) {
+			return herr
+		}
 		if cur.DesiredState != "running" {
 			wantStop = true
 			return nil
@@ -2243,7 +2332,7 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
 			TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed,
 			ErrorCode:    ReasonCapabilityRestartDeferred,
-			ErrorMessage: "deferred automatic capability restart because the runtime became active or could not be confirmed drained before stop",
+			ErrorMessage: errMsg,
 		}); err != nil {
 			return err
 		}
@@ -2277,6 +2366,9 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 		})
 	}); err != nil {
 		return autoRestartVerifyDeferred, next{}, fmt.Errorf("defer auto capability restart %s: %w", op.ID, err)
+	}
+	if hasUnackedStop {
+		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
 	}
 	if wantStop {
 		return autoRestartVerifyNone, next{}, nil
@@ -2997,7 +3089,8 @@ func (c *Controller) applyCapabilitySyncResult(
 		return false, true, nil
 	}
 	drainRunID := effectiveDrainRunID(inst, opts)
-	allowAutoRestart := c.queue != nil && !inst.Pinned && opts.Undrain &&
+	nodeReady := !inst.NodeID.Valid || c.nodeSupportsDurableStopAck(ctx, inst)
+	allowAutoRestart := c.queue != nil && !inst.Pinned && opts.Undrain && nodeReady &&
 		drainRunID != "" &&
 		domain.ModelPlatformRestartAllowed(timePtr(inst.CapabilityPlatformRestartedAt), timeNow())
 	inUse := true

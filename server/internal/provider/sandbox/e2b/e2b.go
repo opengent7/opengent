@@ -356,6 +356,10 @@ func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) 
 // 数据只在沙箱内，非 AllowCreateData 路径绝不新建空沙箱冒充原实例或制造双沙箱（D-126）。
 var ErrSandboxMissing = errors.New("e2b: the instance's sandbox does not exist and creating an empty replacement is not allowed")
 
+// ErrPauseSupersededRun 表示 POST /pause 发出后观测到沙箱以更新的 startedAt 进入 paused：
+// 绝不使用 ErrStaleStop 或 ErrStopNotDispatched，保留已派发语义交由控制面按停机对账处理（D-126）。
+var ErrPauseSupersededRun = errors.New("e2b: pause observed on a newer sandbox run generation")
+
 // Ensure 实现 sandbox.Driver：已有沙箱时恢复（暂停中）或保持，没有时仅在 AllowCreateData 为真时由模板创建；随后确保 og-init 在运行。
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
@@ -536,7 +540,12 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 		return nil
 	}
 	if r.ExpectedRunID != "" {
-		if cur := sandboxRunID(s); cur != "" && cur != r.ExpectedRunID {
+		cur := sandboxRunID(s)
+		if cur == "" {
+			// 无法读取当前运行标识（例如列表响应缺少 startedAt）：拒绝在无法核验代次时发送 /pause，并标记未派发（D-126）。
+			return fmt.Errorf("%w: e2b sandbox %s has no startedAt to verify expected run %s", provider.ErrStopNotDispatched, r.Instance.ID, r.ExpectedRunID)
+		}
+		if cur != r.ExpectedRunID {
 			return fmt.Errorf("%w: e2b sandbox %s moved to run %s (expected %s)", provider.ErrStaleStop, r.Instance.ID, cur, r.ExpectedRunID)
 		}
 	}
@@ -626,8 +635,9 @@ func (d *Driver) waitStateSince(ctx context.Context, t sandbox.Target, instanceI
 				// 目标轮次已完成暂停并由后续 Ensure 恢复进入新轮次（startedAt 推进），直接结束旧 Stop 轮询（D-126）。
 				return nil
 			}
-			// 沙箱虽已 paused，但 startedAt 已晚于本次目标轮次：说明迟到的 /pause 误停了后续已恢复的新运行，绝不伪造成功（D-126）。
-			return fmt.Errorf("%w: e2b sandbox %s paused newer run %s", provider.ErrStaleStop, instanceID, sandboxRunID(s))
+			// 沙箱虽已 paused，但 startedAt 已晚于本次目标轮次：使用独立错误 ErrPauseSupersededRun（绝非 ErrStaleStop / ErrStopNotDispatched），
+			// 保留已派发语义并交由控制面通过停机对账收敛（D-126）。
+			return fmt.Errorf("%w (%s: %s)", ErrPauseSupersededRun, instanceID, sandboxRunID(s))
 		} else if s.State == want {
 			return nil
 		}

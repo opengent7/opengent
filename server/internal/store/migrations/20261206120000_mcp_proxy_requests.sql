@@ -108,6 +108,11 @@ ALTER TABLE agent_instances ADD COLUMN capability_sync_revision bigint NOT NULL 
 -- runtime_run_op_id 绑定实际启动 T3 进程的操作 ID（op_*），不受 environment_id_rollout 重置为 erun_* 影响；
 -- 无论是新版还是旧版控制面重启实例推进 environment_id_run_op_id 到新的 op_*，触发器都会同步更新 runtime_run_op_id（D-126）。
 ALTER TABLE agent_instances ADD COLUMN runtime_run_op_id text;
+-- last_ensure_op_id 仅记录最近一次派发 Ensure（创建或拉起容器/CR）的操作 ID（op_*），
+-- 与仅在原容器内重新配置 T3 的快照恢复（OpSnapshot -> phaseConfigure）区分，供 Stop 跨操作围栏精确校验容器代次（D-126）。
+ALTER TABLE agent_instances ADD COLUMN last_ensure_op_id text;
+-- durable_stop_ack 标记节点是否已升级支持持久化停止确认回执（重放 OperationResult + [stopped_attempt=<op>.<n>] 标签 + 跨操作 Stop 围栏，D-126）。
+ALTER TABLE target_nodes ADD COLUMN durable_stop_ack boolean NOT NULL DEFAULT false;
 -- agent_instances 开启了 FORCE ROW LEVEL SECURITY：在非超级用户表所有者身份执行迁移时必须先在当前事务开启 platform_scope，
 -- 才能回填存量运行实例的 runtime_run_op_id（D-126）。
 -- +goose StatementBegin
@@ -204,8 +209,10 @@ $$;
 -- +goose StatementEnd
 
 DROP TABLE capability_drain_holders;
+ALTER TABLE target_nodes DROP COLUMN durable_stop_ack;
 DROP TRIGGER IF EXISTS og_agent_instances_sync_runtime_run_op_trg ON agent_instances;
 DROP FUNCTION IF EXISTS og_agent_instances_sync_runtime_run_op();
+ALTER TABLE agent_instances DROP COLUMN last_ensure_op_id;
 ALTER TABLE agent_instances DROP COLUMN runtime_run_op_id;
 ALTER TABLE agent_instances DROP COLUMN capability_sync_revision;
 ALTER TABLE agent_instances DROP COLUMN mcp_gateway_unsupported_servers;

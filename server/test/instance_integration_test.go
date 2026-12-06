@@ -656,6 +656,7 @@ func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
 	info := &tunnelv1.NodeInfo{
 		Hostname: "fake-node", AgentVersion: "0.1.0-test", Os: "linux", Arch: "amd64", SandboxRuntimes: []string{"runc"},
 		CgroupVersion: "2", Capacity: &tunnelv1.Resources{CpuMillis: 8000, MemoryBytes: 16 << 30, DiskBytes: 200 << 30},
+		DurableStopAck: true,
 	}
 	if f.sandboxRuntimes != nil {
 		info.SandboxRuntimes = f.sandboxRuntimes

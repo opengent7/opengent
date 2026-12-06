@@ -57,6 +57,8 @@ type instanceOpRecord struct {
 	StopOrder        []string                `json:"stop_order,omitempty"`
 	MaxAttemptByOp   map[string]int64        `json:"max_attempt_by_op,omitempty"`
 	OpOrder          []string                `json:"op_order,omitempty"`
+	RetiredEnsureOps map[string]bool         `json:"retired_ensure_ops,omitempty"`
+	RetiredOrder     []string                `json:"retired_order,omitempty"`
 	LastEnsureOpBase string                  `json:"last_ensure_op_base,omitempty"`
 	PendingStopOpID  string                  `json:"pending_stop_op_id,omitempty"`
 	LastStoppedOpID  string                  `json:"last_stopped_op_id,omitempty"`
@@ -87,6 +89,15 @@ func (r *instanceOpRecord) clone() *instanceOpRecord {
 	if r.OpOrder != nil {
 		cp.OpOrder = append([]string(nil), r.OpOrder...)
 	}
+	if r.RetiredEnsureOps != nil {
+		cp.RetiredEnsureOps = make(map[string]bool, len(r.RetiredEnsureOps))
+		for k, v := range r.RetiredEnsureOps {
+			cp.RetiredEnsureOps[k] = v
+		}
+	}
+	if r.RetiredOrder != nil {
+		cp.RetiredOrder = append([]string(nil), r.RetiredOrder...)
+	}
 	if r.PendingResult != nil {
 		pr := *r.PendingResult
 		cp.PendingResult = &pr
@@ -110,10 +121,12 @@ type persistedOpState struct {
 //  3. Provider 返回含糊错误（如 TIMEOUT）但实际容器已停机时，操作收尾与重启后的 Reconcile 均可按 PendingStopOpID 与真实状态对账，
 //     升级为成功回执并在对账状态中写入 [stopped_attempt=<op>.<n>] 标签。
 type opTracker struct {
-	mu        sync.Mutex
-	statePath string
-	instances map[string]*instanceOpRecord
-	order     []string
+	mu         sync.Mutex
+	statePath  string
+	corrupted  bool
+	corruptErr error
+	instances  map[string]*instanceOpRecord
+	order      []string
 }
 
 func newOpTracker() *opTracker {
@@ -164,14 +177,25 @@ func (t *opTracker) loadFromDir(dir string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read node op state %s: %w", p, err)
+		t.mu.Lock()
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("read node op state %s: %w", p, err)
+		t.mu.Unlock()
+		return t.corruptErr
 	}
 	var st persistedOpState
 	if err := json.Unmarshal(raw, &st); err != nil {
-		return fmt.Errorf("decode node op state %s: %w", p, err)
+		// 状态文件损坏：保留原文件不被覆盖，并锁存损坏状态使节点在恢复前拒绝相关变更（D-126）。
+		t.mu.Lock()
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("decode node op state %s: %w", p, err)
+		t.mu.Unlock()
+		return t.corruptErr
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.corrupted = false
+	t.corruptErr = nil
 	if st.Instances == nil {
 		st.Instances = map[string]*instanceOpRecord{}
 	}
@@ -202,23 +226,23 @@ func (t *opTracker) persistLocked() error {
 	return nil
 }
 
-func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, bool) {
+func (t *opTracker) ensureRecordLocked(instanceID string) (rec *instanceOpRecord, created bool, evictedID string, evictedRec *instanceOpRecord) {
 	if t.instances == nil {
 		t.instances = map[string]*instanceOpRecord{}
 	}
-	rec, ok := t.instances[instanceID]
-	if ok {
-		return rec, false
+	if cur, ok := t.instances[instanceID]; ok {
+		return cur, false, "", nil
 	}
-	for len(t.order) >= maxTrackedInstances {
-		evict := t.order[0]
+	if len(t.order) >= maxTrackedInstances {
+		evictedID = t.order[0]
 		t.order = t.order[1:]
-		delete(t.instances, evict)
+		evictedRec = t.instances[evictedID]
+		delete(t.instances, evictedID)
 	}
 	rec = &instanceOpRecord{}
 	t.instances[instanceID] = rec
 	t.order = append(t.order, instanceID)
-	return rec, true
+	return rec, true, evictedID, evictedRec
 }
 
 func recordMaxAttemptLocked(rec *instanceOpRecord, opID string) {
@@ -239,6 +263,24 @@ func recordMaxAttemptLocked(rec *instanceOpRecord, opID string) {
 	}
 	if attempt > rec.MaxAttemptByOp[base] {
 		rec.MaxAttemptByOp[base] = attempt
+	}
+}
+
+func retireEnsureOpLocked(rec *instanceOpRecord, opBase string) {
+	if opBase == "" {
+		return
+	}
+	if rec.RetiredEnsureOps == nil {
+		rec.RetiredEnsureOps = map[string]bool{}
+	}
+	if !rec.RetiredEnsureOps[opBase] {
+		for len(rec.RetiredOrder) >= maxOpsPerInstance {
+			evict := rec.RetiredOrder[0]
+			rec.RetiredOrder = rec.RetiredOrder[1:]
+			delete(rec.RetiredEnsureOps, evict)
+		}
+		rec.RetiredOrder = append(rec.RetiredOrder, opBase)
+		rec.RetiredEnsureOps[opBase] = true
 	}
 }
 
@@ -283,10 +325,24 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string) (prev *t
 		}
 	}
 	if rec.LastEnsureOpBase != "" {
-		if expectedRunOpID != "" && rec.LastEnsureOpBase != expectedRunOpID {
-			return nil, true, fmt.Sprintf("stop %s expected run %s, but instance is on run %s", opID, expectedRunOpID, rec.LastEnsureOpBase)
-		}
 		stopBase := opBaseOf(opID)
+		if expectedRunOpID != "" && rec.LastEnsureOpBase != expectedRunOpID {
+			// 允许同一操作的撤回/回滚停止（Ensure 未送达节点、容器此前已停且当前 op 未被更新 Ensure 淘汰）：
+			// 推进 MaxAttemptByOp 后还可拦截迟到的同操作旧 Ensure；其余跨操作不匹配一律按 STALE_STOP 拒绝。
+			sameOpRollback := stopBase != "" && expectedRunOpID == stopBase &&
+				!rec.RetiredEnsureOps[stopBase] &&
+				(rec.LastStoppedOpID != "" || rec.PendingStopOpID != "")
+			if sameOpRollback {
+				if stopTS, ok1 := parseOpULIDTime(stopBase); ok1 {
+					if ensureTS, ok2 := parseOpULIDTime(rec.LastEnsureOpBase); ok2 && stopTS < ensureTS {
+						sameOpRollback = false
+					}
+				}
+			}
+			if !sameOpRollback {
+				return nil, true, fmt.Sprintf("stop %s expected run %s, but instance is on run %s", opID, expectedRunOpID, rec.LastEnsureOpBase)
+			}
+		}
 		if expectedRunOpID == "" && stopBase != "" && stopBase != rec.LastEnsureOpBase {
 			if stopTS, ok1 := parseOpULIDTime(stopBase); ok1 {
 				if ensureTS, ok2 := parseOpULIDTime(rec.LastEnsureOpBase); ok2 && stopTS < ensureTS {
@@ -298,38 +354,85 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string) (prev *t
 	return nil, false, ""
 }
 
+// checkEnsure 在执行 Ensure 前校验该 opID 是否已被同操作的更高序号或跨操作的更新 Stop/Ensure 淘汰，
+// 防止迟到的旧 Ensure 覆写 LastEnsureOpBase 进而放行过期 Stop 或重启已停止容器（D-126）。
+func (t *opTracker) checkEnsure(instanceID, opID string) (stale bool, reason string) {
+	if instanceID == "" || opID == "" {
+		return false, ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rec := t.instances[instanceID]
+	if rec == nil {
+		return false, ""
+	}
+	base, attempt, parsed := parseOpAttempt(opID)
+	if parsed && rec.MaxAttemptByOp != nil {
+		if maxAttempt, exists := rec.MaxAttemptByOp[base]; exists && attempt < maxAttempt {
+			return true, fmt.Sprintf("ensure attempt %s superseded by attempt %s.%d", opID, base, maxAttempt)
+		}
+	}
+	ensureBase := opBaseOf(opID)
+	if ensureBase != "" && rec.RetiredEnsureOps[ensureBase] {
+		return true, fmt.Sprintf("ensure %s superseded by newer run state %s", opID, rec.LastEnsureOpBase)
+	}
+	if rec.LastEnsureOpBase != "" && ensureBase != "" && ensureBase != rec.LastEnsureOpBase {
+		if ensureTS, ok1 := parseOpULIDTime(ensureBase); ok1 {
+			if lastTS, ok2 := parseOpULIDTime(rec.LastEnsureOpBase); ok2 && ensureTS < lastTS {
+				return true, fmt.Sprintf("ensure %s predates newer ensure run %s", opID, rec.LastEnsureOpBase)
+			}
+		}
+	}
+	return false, ""
+}
+
 // begin 在真正调用 Provider 变更容器之前写入并持久化操作意图（WAL）；
-// 若状态文件持久化失败则回滚内存并返回错误，绝不留下无证据的停机或启动窗口（D-126）。
+// 若状态文件已损坏或持久化失败则完整回滚内存（包括被淘汰的实例记录）并返回错误，绝不留下无证据窗口（D-126）。
 func (t *opTracker) begin(instanceID, kind, opID string) error {
 	if instanceID == "" {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.corrupted {
+		return fmt.Errorf("node op state is corrupted (corrupt file preserved): %w", t.corruptErr)
+	}
 	prevRec := t.instances[instanceID].clone()
 	prevOrder := append([]string(nil), t.order...)
-	rec, created := t.ensureRecordLocked(instanceID)
+	rec, created, evictedID, evictedRec := t.ensureRecordLocked(instanceID)
 	recordMaxAttemptLocked(rec, opID)
 	switch kind {
 	case "stop":
 		if opID != "" {
 			rec.PendingStopOpID = opID
+			if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
+				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+			}
 		}
 	case "ensure":
 		rec.LastStoppedOpID = ""
 		rec.PendingStopOpID = ""
 		if base := opBaseOf(opID); base != "" {
+			if rec.LastEnsureOpBase != "" && rec.LastEnsureOpBase != base {
+				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+			}
 			rec.LastEnsureOpBase = base
 		}
 	case "delete":
 		rec.LastStoppedOpID = ""
 		rec.PendingStopOpID = ""
+		if rec.LastEnsureOpBase != "" {
+			retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+		}
 	}
 	if err := t.persistLocked(); err != nil {
 		if created {
 			delete(t.instances, instanceID)
 		} else {
 			t.instances[instanceID] = prevRec
+		}
+		if evictedID != "" && evictedRec != nil {
+			t.instances[evictedID] = evictedRec
 		}
 		t.order = prevOrder
 		return err
@@ -344,7 +447,10 @@ func (t *opTracker) record(instanceID, kind, opID string, res *tunnelv1.Operatio
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	rec, _ := t.ensureRecordLocked(instanceID)
+	if t.corrupted {
+		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
+	}
+	rec, _, _, _ := t.ensureRecordLocked(instanceID)
 	recordMaxAttemptLocked(rec, opID)
 	sr := toStoredResult(res)
 	if opID != "" {
@@ -372,6 +478,7 @@ func (t *opTracker) record(instanceID, kind, opID string, res *tunnelv1.Operatio
 }
 
 // reconcileStopped 将真实容器状态与持久化的停止意图对账（D-126）：
+// 优先处理当前有效的 PendingStopOpID（避免旧的 LastStoppedOpID 遮蔽更新的待确认 Stop），
 // 若此前 Stop 返回含糊错误（如 TIMEOUT）或在汇报前节点崩溃重启，但当前容器已实际进入 stopped，
 // 则将 PendingStopOpID 升级为已确认停止（写入 LastStoppedOpID、CompletedStops 及待重放 Ok 回执）。
 func (t *opTracker) reconcileStopped(instanceID, state string) (tagOpID string, promoted *tunnelv1.OperationResult) {
@@ -380,25 +487,28 @@ func (t *opTracker) reconcileStopped(instanceID, state string) (tagOpID string, 
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.corrupted {
+		return "", nil
+	}
 	rec := t.instances[instanceID]
 	if rec == nil {
 		return "", nil
 	}
+	if rec.PendingStopOpID != "" {
+		opID := rec.PendingStopOpID
+		sr := storedResult{OperationID: opID, Ok: true}
+		recordCompletedStopLocked(rec, opID, sr)
+		lastCopy := sr
+		pendCopy := sr
+		rec.LastResult = &lastCopy
+		rec.PendingResult = &pendCopy
+		_ = t.persistLocked()
+		return opID, sr.toProto()
+	}
 	if rec.LastStoppedOpID != "" {
 		return rec.LastStoppedOpID, nil
 	}
-	if rec.PendingStopOpID == "" {
-		return "", nil
-	}
-	opID := rec.PendingStopOpID
-	sr := storedResult{OperationID: opID, Ok: true}
-	recordCompletedStopLocked(rec, opID, sr)
-	lastCopy := sr
-	pendCopy := sr
-	rec.LastResult = &lastCopy
-	rec.PendingResult = &pendCopy
-	_ = t.persistLocked()
-	return opID, sr.toProto()
+	return "", nil
 }
 
 // markDelivered 在 OperationResult 经隧道成功发送后清除 PendingResult（保留 LastResult 供断线重连幂等重放）。

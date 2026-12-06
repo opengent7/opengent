@@ -1396,6 +1396,8 @@ type Querier interface {
 	// 保存实例最近一次镜像警告（custom_image_unavailable，与 instance.warning 事件同一事务）。
 	SetInstanceImageWarning(ctx context.Context, arg SetInstanceImageWarningParams) (AgentInstance, error)
 	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
+	// 记录最近一次派发 Ensure（容器/CR 创建或启动）的操作 ID，供后续 Stop 跨操作围栏绑定实际容器代次（不随快照内重配 T3 变更，D-126）。
+	SetInstanceLastEnsureOpID(ctx context.Context, arg SetInstanceLastEnsureOpIDParams) error
 	// 实例日志返回前是否替换格式已知的 Key 与令牌（第 228 项），整体替换，由 domain.InstanceLogSettings 校验。
 	SetInstanceLogSettings(ctx context.Context, instanceLogs []byte) (PlatformSetting, error)
 	// 记下（或清除）实例内 T3 定时任务的最早下次运行时间（M6 J）。

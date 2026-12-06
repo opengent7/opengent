@@ -171,6 +171,13 @@ type RunInspector interface {
 	CurrentRunID(ctx context.Context, t Target, inst provider.Instance) (runID string, ok bool, err error)
 }
 
+// StopGenerationFencer 由服务端按不可变运行代次/会话隔离 Stop 变更的驱动实现（例如 Vercel 按 sessionID 停机，D-126）：
+// 未实现该接口的平台（E2B、Daytona、OpenSandbox）的停机端点按复用的 sandboxID 生效，不具备服务端代次条件，
+// 控制面在首笔 Stop 结果未决时绝不叠加第二笔 Stop 与 Ensure，必须等待首笔变更到达终态。
+type StopGenerationFencer interface {
+	StopGenerationFenced() bool
+}
+
 // Limits 由单个沙箱有资源上限的驱动实现（M7-1，例如 Daytona 4 vCPU / 8 GiB / 10 GiB）：调度器不把超出上限的规格放到该
 // 驱动的目标（domain.PickSandboxTarget）。0 表示该项不限。
 type Limits interface {
@@ -625,6 +632,19 @@ func (r *Router) CurrentRunID(ctx context.Context, inst provider.Instance) (runI
 		return "", true, false, RedactError(err, t.APIKey)
 	}
 	return runID, true, ok, nil
+}
+
+// StopGenerationFenced 实现 lifecycle.StopFenceCapability：仅当目标驱动声明服务端按代次隔离 Stop 时返回 true（D-126）。
+func (r *Router) StopGenerationFenced(ctx context.Context, inst provider.Instance) bool {
+	if inst.TargetID == "" {
+		return false
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return false
+	}
+	sf, ok := r.Drivers[t.Driver].(StopGenerationFencer)
+	return ok && sf.StopGenerationFenced()
 }
 
 // Redact 把 s 中出现的凭据替换为 [redacted]。沙箱平台可能在错误应答中回显请求里的 API Key、引导令牌或仓库凭据，这些文本

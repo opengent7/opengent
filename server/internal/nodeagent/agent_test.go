@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -716,4 +717,212 @@ func TestNodeAgentStopAmbiguousTimeoutAndStatePersistFailure(t *testing.T) {
 		t.Fatalf("Provider.Stop must NOT run when state WAL write fails: state=%q calls=%v", f2.instances[inst2], f2.calls)
 	}
 	f2.mu.Unlock()
+}
+
+// TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile 覆盖 v31 P1-5、P1-6、P2-2、P2-3、P2-4：
+//  1. P1-5：迟到的旧 Ensure(op1.1) 在 Ensure(op2.1) 之后到达必须返回 ATTEMPT_SUPERSEDED 且不覆写 LastEnsureOpBase，
+//     随后的过期 Stop(expected=op1) 仍被 STALE_STOP 拒绝；被 Stop 淘汰的旧 Ensure 亦无法重启已停容器；
+//     同一操作的撤回/回滚 Stop（Ensure 未送达、容器已停）可正常完成并拦截后续迟到的该操作 Ensure；
+//  2. P1-6：NodeInfo 声明 DurableStopAck=true；
+//  3. P2-2：node-op-state.json 损坏时保留原文件不被覆盖，Stop fail-closed 返回 STOP_NOT_DISPATCHED 且不调用 Provider；
+//  4. P2-3：达到 4096 实例上限时第 4097 个实例 WAL 写入失败必须完整回滚，恢复被淘汰的第 0 号实例记录；
+//  5. P2-4：reconcileStopped 优先检查 PendingStopOpID（.4）而非旧 LastStoppedOpID（.3），重启后正确升级并上报 .4。
+func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) {
+	ctx := context.Background()
+
+	// 1) P1-6: NodeInfo 声明 DurableStopAck=true
+	f := newFake()
+	stateDir := t.TempDir()
+	a := New(f, "test", quiet)
+	a.SetStateDir(stateDir)
+	if !a.NodeInfo().GetDurableStopAck() {
+		t.Fatal("upgraded nodeagent NodeInfo must advertise DurableStopAck=true")
+	}
+
+	// 2) P1-5: Ensure(op1.1) -> Ensure(op2.1) -> late Ensure(op1.1) rejected -> stale Stop(expected=op1) rejected
+	ch := make(chan *tunnelv1.AgentMessage, 32)
+	a.SetSender(sink{ch: ch})
+	inst1 := "ins_late_ensure"
+	op1 := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	op2 := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	op3 := ids.New(ids.Operation)
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: op1 + ".1", InstanceId: inst1, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	a.Wait()
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: op2 + ".1", InstanceId: inst1, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	a.Wait()
+	for len(ch) > 0 {
+		<-ch
+	}
+	// 迟到的旧 Ensure(op1.1) 必须被拒绝
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: op1 + ".1", InstanceId: inst1, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	a.Wait()
+	resLateEnsure := next(t, ch).GetResult()
+	if resLateEnsure == nil || resLateEnsure.GetOk() || resLateEnsure.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+		t.Fatalf("late Ensure(op1.1) after Ensure(op2.1) = %+v, want ATTEMPT_SUPERSEDED", resLateEnsure)
+	}
+	for len(ch) > 0 {
+		<-ch
+	}
+	// 随后的过期 Stop(expected=op1) 必须仍被 STALE_STOP 拒绝，容器保持 running
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: op3 + ".1", InstanceId: inst1, GraceSeconds: 5, ExpectedRunOpId: op1,
+	}}})
+	a.Wait()
+	resStaleStop := next(t, ch).GetResult()
+	if resStaleStop == nil || resStaleStop.GetOk() || resStaleStop.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("stale Stop(expected=op1) after rejected late Ensure = %+v, want %s", resStaleStop, provider.CodeStaleStop)
+	}
+	f.mu.Lock()
+	if f.instances[inst1] != docker.StateRunning {
+		f.mu.Unlock()
+		t.Fatalf("instance must remain running after rejected late Ensure + stale Stop, got %q", f.instances[inst1])
+	}
+	f.mu.Unlock()
+
+	// 正常 Stop(expected=op2) 停掉容器后，迟到的 Ensure(op2.1) 不可重启容器；
+	// 且随后 op4 的撤回 Stop(op4.2, expected=op4)（Ensure op4.1 从未到达）可成功完成并拦截迟到的 Ensure(op4.1)。
+	for len(ch) > 0 {
+		<-ch
+	}
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: op3 + ".2", InstanceId: inst1, GraceSeconds: 5, ExpectedRunOpId: op2,
+	}}})
+	a.Wait()
+	if res := next(t, ch).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("valid Stop(expected=op2) = %+v, want Ok=true", res)
+	}
+	for len(ch) > 0 {
+		<-ch
+	}
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: op2 + ".1", InstanceId: inst1, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	a.Wait()
+	if res := next(t, ch).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+		t.Fatalf("late Ensure(op2.1) after Stop = %+v, want ATTEMPT_SUPERSEDED", res)
+	}
+	time.Sleep(2 * time.Millisecond)
+	op4 := ids.New(ids.Operation)
+	for len(ch) > 0 {
+		<-ch
+	}
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: op4 + ".2", InstanceId: inst1, GraceSeconds: 5, ExpectedRunOpId: op4,
+	}}})
+	a.Wait()
+	if res := next(t, ch).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("same-op rollback Stop(op4.2, expected=op4) after undelivered Ensure = %+v, want Ok=true", res)
+	}
+	for len(ch) > 0 {
+		<-ch
+	}
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: op4 + ".1", InstanceId: inst1, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	a.Wait()
+	if res := next(t, ch).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+		t.Fatalf("delayed Ensure(op4.1) after rollback Stop(op4.2) = %+v, want ATTEMPT_SUPERSEDED", res)
+	}
+
+	// 3) P2-2: 损坏的 node-op-state.json 必须保持原样不被覆盖，且 Stop fail-closed 返回 STOP_NOT_DISPATCHED
+	corruptDir := t.TempDir()
+	corruptPath := filepath.Join(corruptDir, opStateFileName)
+	corruptBytes := []byte("{corrupted-json-wal")
+	if err := os.WriteFile(corruptPath, corruptBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fCorrupt := newFake()
+	instCorrupt := "ins_corrupt_wal"
+	fCorrupt.instances[instCorrupt] = docker.StateRunning
+	aCorrupt := New(fCorrupt, "test", quiet)
+	aCorrupt.SetStateDir(corruptDir)
+	chCorrupt := make(chan *tunnelv1.AgentMessage, 16)
+	aCorrupt.SetSender(sink{ch: chCorrupt})
+	aCorrupt.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_corrupt.1", InstanceId: instCorrupt, GraceSeconds: 5,
+	}}})
+	aCorrupt.Wait()
+	resCorrupt := next(t, chCorrupt).GetResult()
+	if resCorrupt == nil || resCorrupt.GetOk() || resCorrupt.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("Stop with corrupted WAL = %+v, want %s", resCorrupt, provider.CodeStopNotDispatched)
+	}
+	fCorrupt.mu.Lock()
+	if fCorrupt.instances[instCorrupt] != docker.StateRunning || len(fCorrupt.calls) != 0 {
+		fCorrupt.mu.Unlock()
+		t.Fatalf("corrupted WAL must fail closed without touching container: state=%q calls=%v", fCorrupt.instances[instCorrupt], fCorrupt.calls)
+	}
+	fCorrupt.mu.Unlock()
+	afterBytes, err := os.ReadFile(corruptPath)
+	if err != nil || string(afterBytes) != string(corruptBytes) {
+		t.Fatalf("corrupted WAL file was modified or lost: err=%v content=%q", err, string(afterBytes))
+	}
+
+	// 4) P2-3: 4096 实例满载时第 4097 个实例 WAL 持久化失败必须恢复被淘汰的第 0 号实例记录
+	tr := newOpTracker()
+	for i := range maxTrackedInstances {
+		id := fmt.Sprintf("ins_cap_%04d", i)
+		if err := tr.begin(id, "ensure", "op_boot.1"); err != nil {
+			t.Fatalf("seed instance %d: %v", i, err)
+		}
+	}
+	blocker := filepath.Join(t.TempDir(), "file-not-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tr.statePath = filepath.Join(blocker, opStateFileName)
+	if err := tr.begin("ins_cap_4096", "stop", "op_overflow.1"); err == nil {
+		t.Fatal("expected persist failure on 4097th instance")
+	}
+	if len(tr.instances) != maxTrackedInstances || len(tr.order) != maxTrackedInstances {
+		t.Fatalf("tracker sizes after failed eviction rollback = (%d, %d), want (%d, %d)",
+			len(tr.instances), len(tr.order), maxTrackedInstances, maxTrackedInstances)
+	}
+	if tr.instances["ins_cap_0000"] == nil || tr.instances["ins_cap_0000"].LastEnsureOpBase != "op_boot" {
+		t.Fatalf("evicted instance ins_cap_0000 was not restored on WAL failure: %+v", tr.instances["ins_cap_0000"])
+	}
+	if _, exists := tr.instances["ins_cap_4096"]; exists {
+		t.Fatal("failed 4097th instance must not remain in tracker map")
+	}
+
+	// 5) P2-4: 已确认 .3（LastStoppedOpID=op.3）后再写入待确认 .4（PendingStopOpID=op.4）并重启，
+	// Reconcile 发现容器已停机必须优先升级 .4 并输出 [stopped_attempt=op.4]，绝不被旧 .3 遮蔽。
+	recDir := t.TempDir()
+	fRec := newFake()
+	instRec := "ins_pending_over_last"
+	fRec.instances[instRec] = docker.StateRunning
+	aRec1 := New(fRec, "test", quiet)
+	aRec1.SetStateDir(recDir)
+	aRec1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_seq.3", InstanceId: instRec, GraceSeconds: 5,
+	}}})
+	aRec1.Wait()
+	// 写入更新的 .4 到 PendingStopOpID（模拟 .4 在 Provider 返回 TIMEOUT 或节点崩溃前已落盘 WAL）
+	if err := aRec1.ops.begin(instRec, "stop", "op_seq.4"); err != nil {
+		t.Fatalf("persist pending op_seq.4: %v", err)
+	}
+	aRec2 := New(fRec, "test", quiet)
+	aRec2.SetStateDir(recDir)
+	chRec := make(chan *tunnelv1.AgentMessage, 16)
+	aRec2.SetSender(sink{ch: chRec})
+	rep := aRec2.Reconcile(ctx)
+	if rep == nil || len(rep.GetInstances()) != 1 {
+		t.Fatalf("Reconcile after restart = %+v, want 1 instance", rep)
+	}
+	gotTag, ok := provider.StopAttemptConfirmed(rep.GetInstances()[0].GetDetail())
+	if !ok || gotTag != "op_seq.4" {
+		t.Fatalf("Reconcile stopped_attempt = (%q, %v), want (op_seq.4, true)", gotTag, ok)
+	}
+	replayed4 := next(t, chRec).GetResult()
+	if replayed4 == nil || !replayed4.GetOk() || replayed4.GetOperationId() != "op_seq.4" {
+		t.Fatalf("Reconcile replayed result = %+v, want Ok=true for op_seq.4", replayed4)
+	}
 }

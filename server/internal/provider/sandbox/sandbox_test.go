@@ -766,3 +766,37 @@ func TestRouterStopHonorsTimeoutBudget(t *testing.T) {
 		t.Fatal("timed out waiting for Stop timeout budget enforcement")
 	}
 }
+
+type fencedStopDriver struct{ plainDriver }
+
+func (*fencedStopDriver) StopGenerationFenced() bool { return true }
+
+// TestRouterStopGenerationFenced 覆盖 v31 P1-3：
+// 仅声明服务端按不可变运行代次隔离 Stop 的驱动（如 Vercel）返回 true；
+// E2B / Daytona / OpenSandbox 等按复用 sandboxID 暂停的驱动及查找失败场景一律返回 false。
+func TestRouterStopGenerationFenced(t *testing.T) {
+	r := &Router{
+		Drivers: map[string]Driver{
+			"fenced":   &fencedStopDriver{},
+			"unfenced": &plainDriver{},
+		},
+		Lookup: func(_ context.Context, _, targetID string) (Target, error) {
+			if targetID == "tgt_err" {
+				return Target{}, errors.New("lookup failed")
+			}
+			return Target{ID: targetID, Driver: targetID}, nil
+		},
+	}
+	if !r.StopGenerationFenced(context.Background(), provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "fenced"}) {
+		t.Fatal("fenced driver must report StopGenerationFenced=true")
+	}
+	if r.StopGenerationFenced(context.Background(), provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "unfenced"}) {
+		t.Fatal("unfenced driver must report StopGenerationFenced=false")
+	}
+	if r.StopGenerationFenced(context.Background(), provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_err"}) {
+		t.Fatal("lookup error must fail closed to StopGenerationFenced=false")
+	}
+	if r.StopGenerationFenced(context.Background(), provider.Instance{ID: "ins_1", TenantID: "tnt_1"}) {
+		t.Fatal("empty targetID must return StopGenerationFenced=false")
+	}
+}

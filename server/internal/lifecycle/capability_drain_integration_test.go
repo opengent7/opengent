@@ -24,14 +24,18 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/nodeagent"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/docker"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
 // TestCheckRestartOperationPersistedRequiresInstanceRowLock 直接驱动同步对账路径 checkRestartOperationPersisted，
@@ -506,7 +510,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		if _, err := tx.Exec(ctx, `INSERT INTO execution_targets (id, tenant_id, name, type, visibility) VALUES ($1, $2, 'docker-tgt', 'docker', 'tenant')`, tgtID, tntID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'nod-1')`, nodID, tntID, tgtID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname, durable_stop_ack, firewall_healthy, firewall_status) VALUES ($1, $2, $3, 'nod-1', true, true, 'healthy')`, nodID, tntID, tgtID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `
@@ -648,6 +652,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			return inspectStopped.Load(), inspectKnown.Load(), nil
 		},
 	}
+	prov.stopGenerationFenced.Store(true)
 	ctrl := NewController(Options{
 		Logger:       logger,
 		Store:        db,
@@ -1315,7 +1320,8 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("expected 1 Stop call on first attempt, got %d", stopCalls.Load()-stopsBeforeLostAck)
 	}
 	// 沙箱已被第一次 Stop 暂停（Runtime 不可达），且当前 Provider 经只读接口明确确认沙箱已暂停，
-	// 异步结果丢失导致超时回退到 phaseStop（attempts=1, phase_attempts=1）：必须继续重发幂等 Stop 并收敛到 stopped() -> phaseEnsure。
+	// 异步结果丢失导致回退到 phaseStop（attempts=1, phase_attempts=1）：
+	// v32 直接通过只读确认收敛到 stopped() -> phaseEnsure 并释放排空持有者，不再叠加第二次多余的 Stop（D-126）。
 	runtimePaused.Store(true)
 	inspectKnown.Store(true)
 	inspectStopped.Store(true)
@@ -1330,23 +1336,14 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ctrl.Advance(ctx, tntID, lostAckOpID); err != nil && !errors.As(err, &snoozeErr) {
-		t.Fatalf("retry Advance on paused sandbox: %v", err)
+	if _, err := ctrl.step(ctx, tntID, lostAckOpID); err != nil {
+		t.Fatalf("step on paused sandbox in phaseStop: %v", err)
 	}
-	if stopCalls.Load() != stopsBeforeLostAck+2 {
-		t.Fatalf("lost-ack retry on paused sandbox must re-send idempotent Stop instead of deferring, stops=%d", stopCalls.Load()-stopsBeforeLostAck)
+	if stopCalls.Load() != stopsBeforeLostAck+1 {
+		t.Fatalf("lost-ack recovery on paused sandbox must converge directly to stopped() without stacking Stop #2, stops=%d", stopCalls.Load()-stopsBeforeLostAck)
 	}
 	if st := loadInst().State; st != "restarting" {
-		t.Fatalf("lost-ack retry on paused sandbox must stay restarting (not running), got %s", st)
-	}
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE operations SET node_result = 'ok' WHERE tenant_id = $1 AND id = $2`, tntID, lostAckOpID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ctrl.step(ctx, tntID, lostAckOpID); err != nil {
-		t.Fatalf("step stopped() after lost-ack retry: %v", err)
+		t.Fatalf("lost-ack recovery on paused sandbox must stay restarting (not running), got %s", st)
 	}
 	var lostAckPhase string
 	var lostAckHolderLeft int
@@ -2602,7 +2599,325 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if stopCalls.Load() != stopsBeforeRunErr {
 		t.Fatalf("CurrentRunID timeout MUST NOT dispatch unfenced Stop: stops=%d->%d", stopsBeforeRunErr, stopCalls.Load())
 	}
+
+	// 2aa) v31 P1-2a 回归（Router.CurrentRunID 在查找目标失败返回 supported=false, err!=nil 时，同样必须拒绝无围栏 Stop）。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operations SET phase_attempts = 0 WHERE tenant_id = $1 AND id = $2`, tntID, opStaleStopID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	prov.setRunInspector(func() (string, bool, bool, error) {
+		return "", false, false, errors.New("sandbox target lookup failed")
+	})
+	stopsBeforeLookupErr := stopCalls.Load()
+	if err := ctrl.Advance(ctx, tntID, opStaleStopID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("Advance when CurrentRunID returns supported=false+err must snooze, got err=%v", err)
+	}
+	if stopCalls.Load() != stopsBeforeLookupErr {
+		t.Fatalf("CurrentRunID lookup error (supported=false, err!=nil) MUST NOT dispatch unfenced Stop: stops=%d->%d", stopsBeforeLookupErr, stopCalls.Load())
+	}
 	prov.setRunInspector(nil)
+
+	// 2ab) v31 P2-1 回归（unacked_stop_attempt=0 且 CurrentRunID 连续失败达 MaxAttempts 次时，必须安全延期并释放排空门闸，绝不让健康 T3 永久停在排空态）。
+	prov.setRunInspector(func() (string, bool, bool, error) {
+		return "", true, false, errors.New("e2b api 503 unavailable")
+	})
+	stopsBeforeDeferRunErr := stopCalls.Load()
+	// opStaleStopID 此时 phase_attempts 经过前两次失败已累加，直接推进至耗尽 MaxAttempts。
+	for range ctrl.o.MaxAttempts + 1 {
+		n, serr := ctrl.step(ctx, tntID, opStaleStopID)
+		if serr != nil {
+			t.Fatalf("step during persistent CurrentRunID failure: %v", serr)
+		}
+		if n.done {
+			break
+		}
+	}
+	if stopCalls.Load() != stopsBeforeDeferRunErr {
+		t.Fatalf("persistent CurrentRunID failure must send 0 Stop calls, got %d", stopCalls.Load()-stopsBeforeDeferRunErr)
+	}
+	var runErrOpStatus, runErrOpCode string
+	var runErrHolders int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT status, error_code FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opStaleStopID).Scan(&runErrOpStatus, &runErrOpCode); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, staleStopHolder).Scan(&runErrHolders)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if runErrOpStatus != OpStatusFailed || runErrOpCode != ReasonCapabilityRestartDeferred || runErrHolders != 0 {
+		t.Fatalf("persistent CurrentRunID failure with unacked=0 must defer cleanly: status=%q code=%q holders=%d", runErrOpStatus, runErrOpCode, runErrHolders)
+	}
+	if got := loadInst(); got.State != "running" || !got.CapabilityRestartRequiredAt.Valid {
+		t.Fatalf("instance after CurrentRunID defer: state=%q restart_required=%v, want running + true", got.State, got.CapabilityRestartRequiredAt.Valid)
+	}
+	mu.Lock()
+	drainingAfterDefer := t3Draining
+	mu.Unlock()
+	if drainingAfterDefer {
+		t.Fatal("persistent CurrentRunID failure defer must undrain healthy T3")
+	}
+	prov.setRunInspector(nil)
+
+	// 2ac) v31 P1-1 + P3 回归（运行中实例完成快照后 runtime_run_op_id 更新为快照操作，但 last_ensure_op_id 保持上次 Ensure 的操作 ID；
+	// 随后普通 OpStop 必须跳过 CurrentRunID 调用，并以 last_ensure_op_id 作为 ExpectedRunOpId 被真实 nodeagent.Agent 接受；
+	// 同时验证无节点沙箱实例的普通 OpStop 不传 op_* 作为 ExpectedRunID）。
+	opBoot := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opSnap := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opUserStop := ids.New(ids.Operation)
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'starting', desired_state = 'running', node_id = $3, last_ensure_op_id = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID, nodID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type) VALUES ($1, $2, $3, $4, 'start', 'running', 'ensure', 'user')`, opBoot, tntID, prjID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 通过真实 controller.sendEnsure 派发 Ensure，验证自动原子持久化 last_ensure_op_id = opBoot。
+	if _, err := ctrl.step(ctx, tntID, opBoot); err != nil {
+		t.Fatalf("step sendEnsure for opBoot: %v", err)
+	}
+	if got := loadInst(); !got.LastEnsureOpID.Valid || got.LastEnsureOpID.String != opBoot {
+		t.Fatalf("sendEnsure must persist last_ensure_op_id=%q, got %+v", opBoot, got.LastEnsureOpID)
+	}
+	// 真实 nodeagent.Agent 执行 Ensure(opBoot.1)，记录 LastEnsureOpBase = opBoot。
+	nodeFake := &integrationFakeDocker{instances: map[string]string{}}
+	realNode := nodeagent.New(nodeFake, "test", logger)
+	realNode.SetStateDir(t.TempDir())
+	nodeCh := make(chan *tunnelv1.AgentMessage, 16)
+	realNode.SetSender(integrationNodeSink{ch: nodeCh})
+	realNode.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opBoot + ".1", InstanceId: instID, TenantId: tntID, Image: "img:1",
+	}}})
+	realNode.Wait()
+	for len(nodeCh) > 0 {
+		<-nodeCh
+	}
+	// 模拟运行中快照完成（phaseConfigure 推进 runtime_run_op_id = opSnap，但绝不改写 last_ensure_op_id）。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND id = $2`, tntID, opBoot); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'stopping', desired_state = 'stopped', runtime_run_op_id = $3, environment_id_run_op_id = $3 WHERE tenant_id = $1 AND id = $2`, tntID, instID, opSnap); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type) VALUES ($1, $2, $3, $4, 'stop', 'running', 'stop', 'user')`, opUserStop, tntID, prjID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadInst(); got.RuntimeRunOpID.String != opSnap || got.LastEnsureOpID.String != opBoot {
+		t.Fatalf("after running snapshot: runtime_run_op_id=%q last_ensure_op_id=%q, want (%q, %q)",
+			got.RuntimeRunOpID.String, got.LastEnsureOpID.String, opSnap, opBoot)
+	}
+	var runInspectorCalls atomic.Int32
+	prov.setRunInspector(func() (string, bool, bool, error) {
+		runInspectorCalls.Add(1)
+		return "sb_unexpected", true, true, nil
+	})
+	if _, err := ctrl.step(ctx, tntID, opUserStop); err != nil {
+		t.Fatalf("step ordinary OpStop after snapshot: %v", err)
+	}
+	if runInspectorCalls.Load() != 0 {
+		t.Fatalf("ordinary OpStop must NOT call CurrentRunID (P3), got %d calls", runInspectorCalls.Load())
+	}
+	gotStopReq := prov.getLastStopReq()
+	if gotStopReq.ExpectedRunID != opBoot {
+		t.Fatalf("ordinary OpStop after snapshot sent ExpectedRunID=%q, want last_ensure_op_id=%q (NOT snapshot op %q)",
+			gotStopReq.ExpectedRunID, opBoot, opSnap)
+	}
+	// 把控制器实际发出的 Stop 请求交付真实 nodeagent.Agent：必须返回 Ok=true 并停掉容器，绝不报 STALE_STOP。
+	realNode.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: gotStopReq.AttemptID, InstanceId: instID, GraceSeconds: 5, ExpectedRunOpId: gotStopReq.ExpectedRunID,
+	}}})
+	realNode.Wait()
+	stopNodeMsg := <-nodeCh
+	if res := stopNodeMsg.GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("real nodeagent rejected legitimate post-snapshot Stop: %+v", res)
+	}
+	if nodeFake.stateOf(instID) != docker.StateStopped {
+		t.Fatalf("container after post-snapshot Stop = %q, want stopped", nodeFake.stateOf(instID))
+	}
+	// 同时验证云沙箱实例（node_id IS NULL）普通 OpStop 既不调用 CurrentRunID，也不把 op_* 传给 ExpectedRunID。
+	opSandboxStop := ids.New(ids.Operation)
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND id = $2`, tntID, opUserStop); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'stopping', desired_state = 'stopped', node_id = NULL, last_ensure_op_id = $3 WHERE tenant_id = $1 AND id = $2`, tntID, instID, opBoot); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type) VALUES ($1, $2, $3, $4, 'stop', 'running', 'stop', 'user')`, opSandboxStop, tntID, prjID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opSandboxStop); err != nil {
+		t.Fatalf("step ordinary sandbox OpStop: %v", err)
+	}
+	if runInspectorCalls.Load() != 0 {
+		t.Fatalf("ordinary sandbox OpStop must NOT call CurrentRunID (P3), got %d calls", runInspectorCalls.Load())
+	}
+	if got := prov.getLastStopReq().ExpectedRunID; got != "" {
+		t.Fatalf("ordinary sandbox OpStop must NOT pass node op_* as ExpectedRunID, got %q", got)
+	}
+	prov.setRunInspector(nil)
+
+	// 2ad) v31 P1-3 + P1-4 回归（非代次隔离沙箱 StopGenerationFenced=false 模拟 E2B/Daytona/OpenSandbox）：
+	//   - 首笔 Stop 超时未决时，即使 Runtime 仍空闲、IsStopped 返回 running，await_stop 与 phaseStop 均绝不叠加派发 Stop #2；
+	//   - 收到 E2B 独立错误 ErrPauseSupersededRun 时保留 unacked_stop_attempt=1（绝不按 pre-mutation 清除或释放门闸）；
+	//   - 一旦只读 IsStopped 确认 paused，直接收敛到 stopped() -> phaseEnsure 且不额外发 Stop。
+	prov.stopGenerationFenced.Store(false)
+	inspectKnown.Store(true)
+	inspectStopped.Store(false)
+	runtimePaused.Store(false)
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	stopErr = nil
+	mu.Unlock()
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, tntID, instID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running', node_id = NULL, capability_platform_restarted_at = NULL, capability_restart_required_at = NULL, capability_sync_revision = 0, runtime_run_op_id = $3, environment_id_run_op_id = $3 WHERE tenant_id = $1 AND id = $2`, tntID, instID, runOpID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restartedUnfenced, appliedUnfenced, errUnfenced := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 201, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errUnfenced != nil || !restartedUnfenced || !appliedUnfenced {
+		t.Fatalf("unfenced sandbox auto-restart submit failed: restarted=%v applied=%v err=%v", restartedUnfenced, appliedUnfenced, errUnfenced)
+	}
+	var opUnfencedID, unfencedHolder string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opUnfencedID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opUnfencedID).Scan(&unfencedHolder)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopsBeforeUnfenced := stopCalls.Load()
+	if err := ctrl.Advance(ctx, tntID, opUnfencedID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("dispatch Stop #1 on unfenced sandbox: %v", err)
+	}
+	if stopCalls.Load() != stopsBeforeUnfenced+1 {
+		t.Fatalf("expected 1 Stop call on unfenced sandbox, got %d", stopCalls.Load()-stopsBeforeUnfenced)
+	}
+	// 模拟 Stop #1 超过 StopTimeout 但 IsStopped 仍报 running、T3 仍空闲：非代次隔离沙箱绝不可叠加 Stop #2！
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operations SET phase_started_at = now() - interval '1 hour' WHERE tenant_id = $1 AND id = $2`, tntID, opUnfencedID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opUnfencedID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("timed-out await_stop on unfenced sandbox must keep waiting, got err=%v", err)
+	}
+	if stopCalls.Load() != stopsBeforeUnfenced+1 {
+		t.Fatalf("non-generation-fenced sandbox MUST NOT stack Stop #2 on timeout: stops=%d", stopCalls.Load()-stopsBeforeUnfenced)
+	}
+	// 汇报 E2B 独立错误 ErrPauseSupersededRun（此时 IsStopped 暂不可知）：
+	// 必须保留 unacked_stop_attempt=1、留在 phaseStop、不释放门闸、且在 phaseStop 中继续拒绝叠加 Stop #2。
+	inspectKnown.Store(false)
+	inspectStopped.Store(false)
+	if err := ctrl.RecordProviderResult(ctx, opUnfencedID+".1", fmt.Errorf("%w (%s: sb2@new)", e2b.ErrPauseSupersededRun, instID)); err != nil {
+		t.Fatalf("RecordProviderResult ErrPauseSupersededRun: %v", err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opUnfencedID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("Advance after ErrPauseSupersededRun must snooze in phaseStop, got err=%v", err)
+	}
+	var unackedAfterSuperseded int
+	var phaseAfterSuperseded string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT phase FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opUnfencedID).Scan(&phaseAfterSuperseded); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT unacked_stop_attempt FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, unfencedHolder).Scan(&unackedAfterSuperseded)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if unackedAfterSuperseded != 1 || phaseAfterSuperseded != phaseStop {
+		t.Fatalf("ErrPauseSupersededRun must keep unacked_stop_attempt=1 and phase=%q, got (%d, %q)", phaseStop, unackedAfterSuperseded, phaseAfterSuperseded)
+	}
+	// 在 phaseStop 中即使重试推进，非代次隔离沙箱仍拒绝叠加 Stop #2。
+	if err := ctrl.Advance(ctx, tntID, opUnfencedID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("phaseStop on unfenced sandbox with unacked=1 must snooze, got err=%v", err)
+	}
+	if stopCalls.Load() != stopsBeforeUnfenced+1 {
+		t.Fatalf("phaseStop on unfenced sandbox MUST NOT stack Stop #2: stops=%d", stopCalls.Load()-stopsBeforeUnfenced)
+	}
+	// 一旦只读 IsStopped 确认 paused，直接收敛至 phaseEnsure 并清空持有者，全程保持 1 次 Stop。
+	inspectKnown.Store(true)
+	inspectStopped.Store(true)
+	if _, err := ctrl.step(ctx, tntID, opUnfencedID); err != nil {
+		t.Fatalf("step unfenced sandbox after IsStopped=paused: %v", err)
+	}
+	var convergedPhase string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT phase FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opUnfencedID).Scan(&convergedPhase)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if convergedPhase != phaseEnsure || stopCalls.Load() != stopsBeforeUnfenced+1 {
+		t.Fatalf("unfenced sandbox after paused must converge to %q with 1 total Stop, got phase=%q stops=%d",
+			phaseEnsure, convergedPhase, stopCalls.Load()-stopsBeforeUnfenced)
+	}
+	inspectKnown.Store(false)
+	inspectStopped.Store(false)
+
+	// 2ae) v31 P1-6 回归（滚动升级混跑旧版 Node Agent：target_nodes.durable_stop_ack = false 时，
+	// 绝不向旧节点调度自动能力重启，而是保留 capability_restart_required_at 提示）。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET durable_stop_ack = false WHERE id = $1`, nodID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running', node_id = $3, capability_platform_restarted_at = NULL, capability_restart_required_at = NULL, capability_sync_revision = 0, runtime_run_op_id = $4, environment_id_run_op_id = $4 WHERE tenant_id = $1 AND id = $2`, tntID, instID, nodID, runOpID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = db.WithScopeTx(context.Background(), store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(context.Background(), `UPDATE target_nodes SET durable_stop_ack = true WHERE id = $1`, nodID)
+			return err
+		})
+	})
+	restartsBeforeLegacyNode := countRestarts()
+	restartedLegacyNode, appliedLegacyNode, errLegacyNode := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 202, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errLegacyNode != nil || restartedLegacyNode || !appliedLegacyNode {
+		t.Fatalf("legacy node (durable_stop_ack=false) must NOT auto-restart: restarted=%v applied=%v err=%v",
+			restartedLegacyNode, appliedLegacyNode, errLegacyNode)
+	}
+	if countRestarts() != restartsBeforeLegacyNode {
+		t.Fatalf("legacy node must create 0 auto-restart operations, got %d", countRestarts()-restartsBeforeLegacyNode)
+	}
+	if got := loadInst(); !got.CapabilityRestartRequiredAt.Valid || got.State != "running" {
+		t.Fatalf("legacy node instance must stay running with capability_restart_required_at set: state=%q restart_required=%v",
+			got.State, got.CapabilityRestartRequiredAt.Valid)
+	}
 }
 
 type legacyOpProbeWorker struct {
@@ -2616,17 +2931,25 @@ func (w *legacyOpProbeWorker) Work(_ context.Context, _ *river.Job[OperationArgs
 }
 
 type drainStopRecordingProvider struct {
-	dial           func(context.Context) (net.Conn, error)
-	onStop         func(attemptID string) error
-	inspectStopped func() (bool, bool, error)
-	mu             sync.Mutex
-	runInspector   func() (string, bool, bool, error)
+	dial                 func(context.Context) (net.Conn, error)
+	onStop               func(attemptID string) error
+	inspectStopped       func() (bool, bool, error)
+	stopGenerationFenced atomic.Bool
+	mu                   sync.Mutex
+	runInspector         func() (string, bool, bool, error)
+	lastStopReq          provider.StopRequest
 }
 
 func (p *drainStopRecordingProvider) setRunInspector(fn func() (string, bool, bool, error)) {
 	p.mu.Lock()
 	p.runInspector = fn
 	p.mu.Unlock()
+}
+
+func (p *drainStopRecordingProvider) getLastStopReq() provider.StopRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastStopReq
 }
 
 func (p *drainStopRecordingProvider) CurrentRunID(context.Context, provider.Instance) (string, bool, bool, error) {
@@ -2639,9 +2962,16 @@ func (p *drainStopRecordingProvider) CurrentRunID(context.Context, provider.Inst
 	return "", false, false, nil
 }
 
+func (p *drainStopRecordingProvider) StopGenerationFenced(context.Context, provider.Instance) bool {
+	return p.stopGenerationFenced.Load()
+}
+
 func (*drainStopRecordingProvider) Ensure(context.Context, provider.EnsureRequest) error { return nil }
 
 func (p *drainStopRecordingProvider) Stop(_ context.Context, req provider.StopRequest) error {
+	p.mu.Lock()
+	p.lastStopReq = req
+	p.mu.Unlock()
 	if p.onStop != nil {
 		return p.onStop(req.AttemptID)
 	}
@@ -2663,4 +2993,79 @@ func (p *drainStopRecordingProvider) IsStopped(context.Context, provider.Instanc
 		return p.inspectStopped()
 	}
 	return false, false, nil
+}
+
+type integrationNodeSink struct{ ch chan *tunnelv1.AgentMessage }
+
+func (s integrationNodeSink) Send(_ context.Context, m *tunnelv1.AgentMessage) error {
+	s.ch <- m
+	return nil
+}
+
+type integrationFakeDocker struct {
+	mu        sync.Mutex
+	instances map[string]string
+}
+
+func (f *integrationFakeDocker) stateOf(id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.instances[id]
+}
+
+func (f *integrationFakeDocker) Ensure(_ context.Context, spec docker.Spec) error {
+	f.mu.Lock()
+	f.instances[spec.InstanceID] = docker.StateRunning
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *integrationFakeDocker) Stop(_ context.Context, id string, _ time.Duration) error {
+	f.mu.Lock()
+	f.instances[id] = docker.StateStopped
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *integrationFakeDocker) Delete(_ context.Context, id string, _ bool) error {
+	f.mu.Lock()
+	delete(f.instances, id)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *integrationFakeDocker) Status(_ context.Context, id string) (docker.Status, error) {
+	f.mu.Lock()
+	st, ok := f.instances[id]
+	f.mu.Unlock()
+	if !ok {
+		st = docker.StateMissing
+	}
+	return docker.Status{InstanceID: id, State: st}, nil
+}
+
+func (f *integrationFakeDocker) List(context.Context) ([]docker.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]docker.Status, 0, len(f.instances))
+	for id, st := range f.instances {
+		out = append(out, docker.Status{InstanceID: id, State: st})
+	}
+	return out, nil
+}
+
+func (*integrationFakeDocker) Dial(context.Context, string, uint32) (net.Conn, error) {
+	return nil, errors.New("unused")
+}
+
+func (*integrationFakeDocker) Info(context.Context) (docker.Capacity, error) {
+	return docker.Capacity{}, nil
+}
+
+func (*integrationFakeDocker) RunningUsage(context.Context) (int64, int64, int, error) {
+	return 0, 0, 0, nil
+}
+
+func (*integrationFakeDocker) ExternalUsage(context.Context) (int64, int64, error) {
+	return 0, 0, nil
 }

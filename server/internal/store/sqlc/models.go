@@ -170,6 +170,7 @@ type AgentInstance struct {
 	McpGatewayUnsupportedServers  []string
 	CapabilitySyncRevision        int64
 	RuntimeRunOpID                pgtype.Text
+	LastEnsureOpID                pgtype.Text
 }
 
 type AgentPlugin struct {
@@ -1648,6 +1649,7 @@ type TargetNode struct {
 	Cluster            []byte
 	NodeSettingsHash   string
 	External           []byte
+	DurableStopAck     bool
 }
 
 type TargetPoolGrant struct {

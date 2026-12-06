@@ -98,6 +98,9 @@ message NodeInfo {
   // 不由 OpenGent 管理的负载占用的资源，控制面调度时从容量中扣除。Docker 节点为非 OpenGent 容器的资源上限之和
   // （未设上限的容器无法估算，不计入）；K8s / K3s 为各就绪节点上实例 Pod 以外的 Pod 的资源请求之和。旧版不发送。
   Resources external = 12;
+  // 节点支持持久化停止确认回执（重连重放 OperationResult、[stopped_attempt=<op>.<n>] 对账标签与跨操作 Stop 围栏，D-126）。
+  // 旧版 Node Agent / Operator 不发送该字段（默认 false），控制面不向旧节点调度自动能力清理重启而保留重启提示。
+  bool durable_stop_ack = 13;
 }
 
 // ClusterInfo 是 Operator 上报的集群版本、节点、StorageClass 与 RuntimeClass（需求文档 §8.3、§8.7）。

@@ -109,6 +109,7 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 			ID: c.ID, Hostname: c.Hostname, AgentVersion: c.AgentVersion, Os: c.Os, Arch: c.Arch, Kernel: c.Kernel,
 			FormFactor: c.FormFactor, Kvm: c.Kvm, SandboxRuntimes: c.SandboxRuntimes, CgroupVersion: c.CgroupVersion,
 			Capacity: c.Capacity, ConnectedAt: ts(connectedAt), Cluster: c.Cluster, External: c.External,
+			DurableStopAck: c.DurableStopAck,
 		})
 		if err != nil {
 			return err
@@ -166,6 +167,7 @@ func nodeCapabilitiesOf(nodeID string, n *tunnelv1.NodeInfo) (sqlc.UpdateNodeInf
 		Os: truncate(n.GetOs(), 64), Arch: effectiveNodeArch(n), Kernel: truncate(n.GetKernel(), 128),
 		FormFactor: truncate(n.GetFormFactor(), 32), Kvm: n.GetKvm(), SandboxRuntimes: runtimes,
 		CgroupVersion: truncate(n.GetCgroupVersion(), 16), Capacity: capacity, Cluster: cluster, External: external,
+		DurableStopAck: n.GetDurableStopAck(),
 	}, nil
 }
 

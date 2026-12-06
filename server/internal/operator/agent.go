@@ -176,6 +176,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		run = func(ctx context.Context) error {
 			if expectedRunOpID != "" {
 				live, findErr := a.inst.FindDirect(ctx, instanceID)
+				if findErr != nil && !errors.Is(findErr, k8s.ErrNotFound) {
+					return fmt.Errorf("%w: inspect instance %s before stop: %w", provider.ErrStopNotDispatched, instanceID, findErr)
+				}
 				if findErr == nil && live != nil && live.Spec.Running && live.Spec.AttemptID != "" {
 					if liveBase, _, hasSep := strings.Cut(live.Spec.AttemptID, "."); hasSep && liveBase != "" && liveBase != expectedRunOpID {
 						return fmt.Errorf("%w: instance %s is running %s (expected %s)", provider.ErrStaleStop, instanceID, liveBase, expectedRunOpID)
@@ -699,7 +702,11 @@ func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
 func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return a.info(ctx)
+	n := a.info(ctx)
+	if n != nil {
+		n.DurableStopAck = true
+	}
+	return n
 }
 
 // Dial 连到实例 Pod 的端口（供隧道 OpenStream 使用）。
@@ -750,6 +757,8 @@ func errorCode(err error) string {
 		return provider.CodeUnschedulable
 	case errors.Is(err, provider.ErrStaleStop):
 		return provider.CodeStaleStop
+	case errors.Is(err, provider.ErrStopNotDispatched):
+		return provider.CodeStopNotDispatched
 	case errors.Is(err, k8s.ErrAttemptSuperseded):
 		return "ATTEMPT_SUPERSEDED"
 	case errors.Is(err, k8s.ErrNotFound):

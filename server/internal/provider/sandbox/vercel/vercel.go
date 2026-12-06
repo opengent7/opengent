@@ -468,7 +468,14 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	})
 }
 
-var _ sandbox.RunInspector = (*Driver)(nil)
+var (
+	_ sandbox.RunInspector         = (*Driver)(nil)
+	_ sandbox.StopGenerationFencer = (*Driver)(nil)
+)
+
+// StopGenerationFenced 实现 sandbox.StopGenerationFencer：Vercel 停机端点 POST /v2/sandboxes/sessions/{sessionID}/stop
+// 由服务端按不可变 sessionID 隔离，迟到的旧会话停机请求在服务端无法停掉随后 Ensure 创建的新会话（D-126）。
+func (*Driver) StopGenerationFenced() bool { return true }
 
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	name := SandboxName(r.Instance.ID)

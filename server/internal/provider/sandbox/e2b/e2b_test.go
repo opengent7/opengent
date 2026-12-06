@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1081,8 +1082,9 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		assert.Equal(t, "running", s.state, "AllowStop=false must prevent pausing resumed sandbox")
 	}
 
-	// v30 P1-1 回归：即使旧 /pause 在通过前置检查后被延迟、等新运行恢复后才命中并暂停了新运行，
-	// waitStateSince 读到 s.StartedAt > targetStartedAt 时绝不可返回 nil 成功，必须回报 ErrStaleStop。
+	// v31 P1-4 回归：即使旧 /pause 在通过前置检查后被延迟、等新运行恢复后才命中并暂停了新运行，
+	// waitStateSince 读到 s.StartedAt > targetStartedAt 时绝不可返回 nil、ErrStaleStop 或 ErrStopNotDispatched，
+	// 必须返回独立错误 ErrPauseSupersededRun，保留已派发语义交由控制面通过停机对账收敛。
 	f.mu.Lock()
 	tOld := now.Add(10 * time.Second)
 	for _, s := range f.sandboxes {
@@ -1091,5 +1093,28 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	}
 	f.mu.Unlock()
 	err = d.waitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
-	require.ErrorIs(t, err, provider.ErrStaleStop, "pausing a newer run generation must never report nil success")
+	require.ErrorIs(t, err, ErrPauseSupersededRun, "pausing a newer run generation must return ErrPauseSupersededRun")
+	require.False(t, errors.Is(err, provider.ErrStaleStop), "post-pause supersession must NOT return pre-mutation ErrStaleStop")
+	require.False(t, errors.Is(err, provider.ErrStopNotDispatched), "post-pause supersession must NOT return ErrStopNotDispatched")
+
+	// v31 P1-2b 回归：当列表响应缺少 startedAt（sandboxRunID 返回空串）且请求携带 ExpectedRunID 时，
+	// 必须拒绝派发 /pause 并返回 ErrStopNotDispatched，避免跳过代次核验。
+	f.mu.Lock()
+	for _, s := range f.sandboxes {
+		s.started = time.Time{}
+		s.state = "running"
+	}
+	f.mu.Unlock()
+	drvMissing := &Driver{HTTP: d.HTTP, PollInterval: d.PollInterval, Resolve: d.Resolve}
+	err = drvMissing.Stop(ctx, tgt, provider.StopRequest{
+		AttemptID:     "op_missing_started.1",
+		Instance:      inst,
+		ExpectedRunID: runBeforeStop,
+	})
+	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "missing startedAt must refuse pause with ErrStopNotDispatched")
+	f.mu.Lock()
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state, "missing startedAt must not pause sandbox")
+	}
+	f.mu.Unlock()
 }

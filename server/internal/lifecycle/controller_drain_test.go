@@ -76,6 +76,9 @@ func (s *phaseStore) Exec(_ context.Context, query string, args ...any) (pgconn.
 		s.waitingReasons = append(s.waitingReasons, reason)
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 	}
+	if strings.Contains(query, "SetInstanceLastEnsureOpID") {
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}
 	return pgconn.CommandTag{}, errors.New("unexpected exec")
 }
 

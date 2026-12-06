@@ -2,6 +2,7 @@ package operator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -1160,5 +1161,30 @@ func TestOperatorReconcileTagsConfirmedStopAttempt(t *testing.T) {
 	gotUnconfirmed := byID["ins_k8s_unconfirmed"]
 	if _, ok := provider.StopAttemptConfirmed(gotUnconfirmed.GetDetail()); ok {
 		t.Fatalf("mismatched ObservedAttemptID must NOT emit stopped_attempt tag: %+v", gotUnconfirmed)
+	}
+
+	// v31 P1-6: 升级后的 Operator 必须在 NodeInfo 中声明 DurableStopAck=true。
+	if !a.NodeInfo().GetDurableStopAck() {
+		t.Fatal("upgraded operator NodeInfo must advertise DurableStopAck=true")
+	}
+
+	// 携带 ExpectedRunOpId 且 FindDirect 遇到临时 API 错误时，必须 fail-closed 返回 STOP_NOT_DISPATCHED 且不调用 Stop。
+	fErr := newFake()
+	fErr.findDirectHook = func(context.Context, string) (*v1alpha1.AgentInstance, error) {
+		return nil, errors.New("apiserver temporarily unavailable")
+	}
+	aErr, rErr := newAgent(fErr)
+	aErr.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId: "op_fd_err.1", InstanceId: "ins_fd_err", ExpectedRunOpId: "op_prev_ensure",
+		}},
+	})
+	aErr.Wait()
+	if len(rErr.msgs) < 1 || rErr.msgs[0].GetResult() == nil {
+		t.Fatalf("expected OperationResult message, got %+v", rErr.msgs)
+	}
+	resErr := rErr.msgs[0].GetResult()
+	if resErr.GetOk() || resErr.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("Stop when FindDirect fails with ExpectedRunOpId = %+v, want %s", resErr, provider.CodeStopNotDispatched)
 	}
 }

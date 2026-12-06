@@ -411,6 +411,12 @@ SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2,
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetInstanceLastEnsureOpID :exec
+-- 记录最近一次派发 Ensure（容器/CR 创建或启动）的操作 ID，供后续 Stop 跨操作围栏绑定实际容器代次（不随快照内重配 T3 变更，D-126）。
+UPDATE agent_instances
+SET last_ensure_op_id = sqlc.arg('last_ensure_op_id'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
 -- name: AdvanceOperationAwaitAttempt :one
 -- 超时恢复且确认活体 Runtime 仍运行并已排空空闲时，仅当尚未收到回报（node_result = ''）且阶段与序号未变，
 -- 原子递增 attempts（同步更新 max_dispatched_attempt）并刷新 phase_started_at，分配全新 AttemptID 补发 Stop，

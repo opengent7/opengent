@@ -53,12 +53,19 @@ type RunInspector interface {
 	CurrentRunID(ctx context.Context, inst provider.Instance) (runID string, supported, ok bool, err error)
 }
 
+// StopFenceCapability 可选由 Provider 实现，声明底层执行端是否在变更边界按不可变运行代次隔离 Stop（D-126）：
+// 返回 false 的沙箱平台（E2B、Daytona、OpenSandbox）在首笔 Stop 未决时绝不叠加第二笔 Stop 与 Ensure。
+type StopFenceCapability interface {
+	StopGenerationFenced(ctx context.Context, inst provider.Instance) bool
+}
+
 var (
-	_ Provider           = (*node.Provider)(nil)
-	_ Provider           = (*sandbox.Router)(nil)
-	_ TargetCapabilities = (*sandbox.Router)(nil)
-	_ StopStateInspector = (*sandbox.Router)(nil)
-	_ RunInspector       = (*sandbox.Router)(nil)
+	_ Provider            = (*node.Provider)(nil)
+	_ Provider            = (*sandbox.Router)(nil)
+	_ TargetCapabilities  = (*sandbox.Router)(nil)
+	_ StopStateInspector  = (*sandbox.Router)(nil)
+	_ RunInspector        = (*sandbox.Router)(nil)
+	_ StopFenceCapability = (*sandbox.Router)(nil)
 )
 
 const stopStateInspectTimeout = 10 * time.Second
@@ -83,6 +90,36 @@ func (c *Controller) providerCurrentRunID(ctx context.Context, inst sqlc.AgentIn
 	ictx, cancel := context.WithTimeout(ctx, stopStateInspectTimeout)
 	defer cancel()
 	return insp.CurrentRunID(ictx, instanceRef(inst))
+}
+
+func (c *Controller) providerStopGenerationFenced(ctx context.Context, inst sqlc.AgentInstance) bool {
+	if inst.NodeID.Valid {
+		return c.nodeSupportsDurableStopAck(ctx, inst)
+	}
+	p := c.providerFor(ctx, inst)
+	sf, ok := p.(StopFenceCapability)
+	if !ok {
+		return false
+	}
+	ictx, cancel := context.WithTimeout(ctx, stopStateInspectTimeout)
+	defer cancel()
+	return sf.StopGenerationFenced(ictx, instanceRef(inst))
+}
+
+func (c *Controller) nodeSupportsDurableStopAck(ctx context.Context, inst sqlc.AgentInstance) bool {
+	if !inst.NodeID.Valid || c.o.Store == nil {
+		return false
+	}
+	var supported bool
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		n, qerr := q.GetInstanceNode(ctx, sqlc.GetInstanceNodeParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if qerr != nil {
+			return qerr
+		}
+		supported = n.DurableStopAck
+		return nil
+	})
+	return err == nil && supported
 }
 
 // capabilitiesFor 返回实例所在目标的能力：Provider 能按目标回答时用目标的能力；读取目标失败时退回家族能力，并按最严处理

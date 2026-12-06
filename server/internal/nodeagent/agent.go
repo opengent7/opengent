@@ -307,6 +307,15 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		defer l.Unlock()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), operationTimeout)
 		defer cancel()
+		if kind == "ensure" && a.ops != nil && opID != "" {
+			if stale, reason := a.ops.checkEnsure(instanceID, opID); stale {
+				a.logger.Warn("rejecting stale ensure operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
+				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: reason,
+				})
+				return
+			}
+		}
 		if kind == "stop" && a.ops != nil && opID != "" {
 			if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID); prev != nil {
 				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
@@ -474,7 +483,7 @@ func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
 	host, _ := os.Hostname()
 	n := &tunnelv1.NodeInfo{
 		Hostname: host, AgentVersion: a.version, Os: runtime.GOOS, Arch: runtime.GOARCH,
-		FormFactor: DetectFormFactor(), Kvm: kvmAvailable(),
+		FormFactor: DetectFormFactor(), Kvm: kvmAvailable(), DurableStopAck: true,
 	}
 	if c, err := a.prov.Info(ctx); err == nil {
 		n.Kernel, n.SandboxRuntimes, n.CgroupVersion = c.Kernel, c.SandboxRuntimes, c.CgroupVersion
