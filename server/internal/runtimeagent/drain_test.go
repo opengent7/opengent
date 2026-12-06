@@ -3,8 +3,10 @@ package runtimeagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +15,8 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pki"
 )
 
 // drainInit 模拟 og-init 的状态查询与排空会话签发。
@@ -23,6 +27,9 @@ type drainInit struct {
 
 func (d *drainInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
 	switch req.Op {
+	case oginit.OpStartRuntime:
+		d.running = true
+		return &oginit.Response{OK: true}, nil
 	case oginit.OpStatus:
 		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: d.running}}, nil
 	case oginit.OpIssueDrainSession:
@@ -218,5 +225,135 @@ func TestDrainHolderIsolationAndUnconditionalLock(t *testing.T) {
 	a.undrainRuntime(u3, httptest.NewRequest(http.MethodDelete, "/v1/drain?holder=h3", nil))
 	if uncond.Code != http.StatusOK || scoped.Code != http.StatusOK || u3.Code != http.StatusNoContent || deletes.Load() != 1 {
 		t.Fatalf("scoped undrain must not release unconditional stop drain: deletes=%d", deletes.Load())
+	}
+}
+
+func TestDrainRunOpIDFencingRejectsStaleRound(t *testing.T) {
+	var posts, deletes atomic.Int32
+	t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			posts.Add(1)
+			_, _ = io.WriteString(w, `{"draining":true,"settled":true}`)
+		case http.MethodDelete:
+			deletes.Add(1)
+			_, _ = io.WriteString(w, `{"draining":false}`)
+		default:
+			http.Error(w, "bad method", http.StatusMethodNotAllowed)
+		}
+	}))
+	defer t3.Close()
+	a := drainAgent(&drainInit{running: true}, t3)
+
+	// 1) 未配置 run_op_id 前，携带具体 run_op_id 的排空请求必须被原子拒绝（409），绝不触碰 T3。
+	staleBeforeConfig := httptest.NewRecorder()
+	a.drainRuntime(staleBeforeConfig, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h1&run_op_id=op_r1", nil))
+	if staleBeforeConfig.Code != http.StatusConflict || posts.Load() != 0 {
+		t.Fatalf("drain before config with run_op_id must return 409 without calling T3: code=%d posts=%d", staleBeforeConfig.Code, posts.Load())
+	}
+
+	// 2) 进入轮次 op_r1 后，匹配 run_op_id 的排空成功；切到 op_r2 后，旧轮次 op_r1 的排空被拒绝（409），新轮次不受影响。
+	a.drain.setRunOpID("op_r1")
+	okR1 := httptest.NewRecorder()
+	a.drainRuntime(okR1, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h1&run_op_id=op_r1", nil))
+	if okR1.Code != http.StatusOK || posts.Load() != 1 {
+		t.Fatalf("matching run_op_id drain failed: code=%d posts=%d", okR1.Code, posts.Load())
+	}
+
+	a.drain.setRunOpID("op_r2")
+	staleR1 := httptest.NewRecorder()
+	a.drainRuntime(staleR1, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h1_late&run_op_id=op_r1", nil))
+	if staleR1.Code != http.StatusConflict || posts.Load() != 1 {
+		t.Fatalf("stale run_op_id drain must return 409 without draining new round: code=%d posts=%d", staleR1.Code, posts.Load())
+	}
+
+	// 3) 新轮次 op_r2 已排空时，旧轮次 op_r1 的 DELETE /v1/drain 返回 204 但绝不能解除 op_r2 的门闸。
+	okR2 := httptest.NewRecorder()
+	a.drainRuntime(okR2, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h2&run_op_id=op_r2", nil))
+	if okR2.Code != http.StatusOK || posts.Load() != 2 {
+		t.Fatalf("op_r2 drain failed: code=%d posts=%d", okR2.Code, posts.Load())
+	}
+	staleUndrain := httptest.NewRecorder()
+	a.undrainRuntime(staleUndrain, httptest.NewRequest(http.MethodDelete, "/v1/drain?holder=h2&run_op_id=op_r1", nil))
+	if staleUndrain.Code != http.StatusNoContent || deletes.Load() != 0 {
+		t.Fatalf("stale run_op_id undrain must not release new round gate: code=%d deletes=%d", staleUndrain.Code, deletes.Load())
+	}
+	okUndrain := httptest.NewRecorder()
+	a.undrainRuntime(okUndrain, httptest.NewRequest(http.MethodDelete, "/v1/drain?holder=h2&run_op_id=op_r2", nil))
+	if okUndrain.Code != http.StatusNoContent || deletes.Load() != 1 {
+		t.Fatalf("matching run_op_id undrain must release gate: code=%d deletes=%d", okUndrain.Code, deletes.Load())
+	}
+}
+
+func TestPutConfigRotatesRunOpIDAndClientMapsStaleDrain(t *testing.T) {
+	var posts, deletes atomic.Int32
+	t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			posts.Add(1)
+			_, _ = io.WriteString(w, `{"draining":true,"settled":true}`)
+		case http.MethodDelete:
+			deletes.Add(1)
+			_, _ = io.WriteString(w, `{"draining":false}`)
+		}
+	}))
+	defer t3.Close()
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(Config{
+		ForwardAddr: "127.0.0.1:0",
+		ControlAddr: "127.0.0.1:0",
+		RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"),
+		CA:          ca.Certificate(),
+		Init:        &drainInit{},
+		Logger:      quiet,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = a.Serve(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	_, ctlAddr := a.Addrs()
+	pc, err := ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &Client{
+		Cert: pc,
+		Dial: func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", ctlAddr)
+		},
+	}
+	// 通过 PUT /v1/config 下发 run_op_id=op_boot_2，随后携带旧 run_op_id=op_boot_1 的 DrainFor 必须收到 ErrStaleRunOp，且绝不触碰 T3。
+	if err := client.PutConfig(context.Background(), ConfigRequest{RunOpID: "op_boot_2"}); err != nil {
+		t.Fatalf("put config with run_op_id: %v", err)
+	}
+	if _, err := client.DrainFor(context.Background(), "cap:op_boot_1:old", "op_boot_1"); !errors.Is(err, ErrStaleRunOp) {
+		t.Fatalf("stale DrainFor err = %v, want ErrStaleRunOp", err)
+	}
+	if posts.Load() != 0 {
+		t.Fatalf("stale DrainFor must not contact T3: posts=%d", posts.Load())
+	}
+	// 匹配的 run_op_id 正常排空并可由匹配的 UndrainFor 释放。
+	res, err := client.DrainFor(context.Background(), "cap:op_boot_2:cur", "op_boot_2")
+	if err != nil || !res.Settled || posts.Load() != 1 {
+		t.Fatalf("matching DrainFor = (%+v, %v) posts=%d, want settled=true posts=1", res, err, posts.Load())
+	}
+	if err := client.UndrainFor(context.Background(), "cap:op_boot_2:cur", "op_boot_2"); err != nil || deletes.Load() != 1 {
+		t.Fatalf("matching UndrainFor: err=%v deletes=%d", err, deletes.Load())
 	}
 }

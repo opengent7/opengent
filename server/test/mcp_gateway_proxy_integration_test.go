@@ -1548,17 +1548,12 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	f.rt.mu.Lock()
 	f.rt.onDrain = nil
 	f.rt.mu.Unlock()
-	f.rt.capsRestart.Store(false)
-	beforeDualFailRecoverPush := f.rt.pushes.Load()
-	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{
-		"delivery_mode": "direct",
-		"remote": map[string]any{
-			"url": "https://cond-drain.example.com/mcp", "transport": "streamable_http",
-			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
-		},
-	}, bearer(w.adminA), h), http.StatusOK, "")
-	waitSync(beforeDualFailRecoverPush)
-	eventually(t, "persisted holder recovered and released after config revert", func() bool {
+	// 保持 PUT /v1/capabilities 持续返回 503（同时 DELETE /v1/drain 正常），验证持久化 holder 的恢复不依赖另一次能力推送成功（P2 回归）。
+	f.rt.failCapabilities.Store(true)
+	t.Cleanup(func() { f.rt.failCapabilities.Store(false) })
+	beforeFailCapsPushes := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "recover-while-caps-503"}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "persisted holder recovered and released even while PUT /v1/capabilities keeps returning 503", func() bool {
 		var remaining, completed int
 		_ = lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, w.tenantA, instID).Scan(&remaining)
@@ -1566,8 +1561,11 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		_ = lp.built.DB.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			return tx.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'capability_drain_release' AND args->>'holder' = $1 AND state = 'completed'`, persistedHolder).Scan(&completed)
 		})
-		return !markerFor() && !f.rt.draining.Load() && f.rt.undrains.Load() > beforeDualFailUndrains && remaining == 0 && completed == 1
+		return !f.rt.draining.Load() && f.rt.undrains.Load() > beforeDualFailUndrains && remaining == 0 && completed == 1
 	})
+	if f.rt.pushes.Load() != beforeFailCapsPushes {
+		t.Fatalf("expected PUT /v1/capabilities to remain failing (pushes=%d want %d) while holder recovered", f.rt.pushes.Load(), beforeFailCapsPushes)
+	}
 	if auditCount() != 0 {
 		t.Fatalf("503+enqueue-failure recovery must not restart instance, got audits=%d", auditCount())
 	}
@@ -1580,6 +1578,21 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	if !foundPersistedRelease {
 		t.Fatalf("expected recovery to release exact persisted holder %q, trace=%v", persistedHolder, f.rt.drainTraceSnapshot()[traceStartDualFail:])
 	}
+	// 恢复 PUT /v1/capabilities 并切回直连，清除重启标记供后续步骤使用。
+	f.rt.failCapabilities.Store(false)
+	f.rt.capsRestart.Store(false)
+	beforeDualFailRecoverPush := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{
+		"delivery_mode": "direct",
+		"remote": map[string]any{
+			"url": "https://cond-drain.example.com/mcp", "transport": "streamable_http",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h), http.StatusOK, "")
+	waitSync(beforeDualFailRecoverPush)
+	eventually(t, "marker cleared after restoring PUT /v1/capabilities and switching back to direct", func() bool {
+		return !markerFor() && !f.rt.draining.Load()
+	})
 
 	// 4c) 在途 COMMIT / ROLLBACK 行锁对账（P1 + P3 回归）：
 	// 分别验证在途事务提交与回滚两种结果，且要求对应的 capability_drain_release River job 精确到达 completed。
@@ -1848,6 +1861,116 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	if !restartCommittedBeforeUndrainEntry.Load() {
 		t.Fatalf("expected winning restart commit (state=restarting) BEFORE losing worker DELETE mutated holders: trace=%v", trace)
 	}
+
+	// 6) 旧启动轮次同步不能排空刚重启的新实例（P2 回归）：
+	// 在旧同步完成 PUT /v1/capabilities 后暂停它，执行一次正常实例重启进入新 run_op_id，再恢复旧同步；
+	// Runtime 必须按 run_op_id 原子拒绝旧排空请求（409），新实例保持 draining=false（可继续接收新回合），且不残留 holder/release 任务。
+	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, w.tenantA, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var oldRunOpID string
+	if err := lp.built.DB.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
+		row, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: w.tenantA, ID: instID})
+		if err != nil {
+			return err
+		}
+		oldRunOpID = row.EnvironmentIDRunOpID.String
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.rt.activity.Store(&idle)
+	f.rt.capsRestart.Store(true)
+	staleSyncPaused := make(chan struct{})
+	resumeStaleSync := make(chan struct{})
+	var pauseOnce, resumeOnce sync.Once
+	f.rt.mu.Lock()
+	f.rt.onAfterCapsPush = func() {
+		pauseOnce.Do(func() {
+			close(staleSyncPaused)
+			select {
+			case <-resumeStaleSync:
+			case <-time.After(15 * time.Second):
+			}
+		})
+	}
+	f.rt.mu.Unlock()
+	t.Cleanup(func() {
+		resumeOnce.Do(func() { close(resumeStaleSync) })
+		f.rt.mu.Lock()
+		f.rt.onAfterCapsPush = nil
+		f.rt.mu.Unlock()
+	})
+	traceStartStaleRound := len(f.rt.drainTraceSnapshot())
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "stale-round-drain-fence"}, bearer(w.adminA), h), http.StatusOK, "")
+	select {
+	case <-staleSyncPaused:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stale capability sync did not reach post-PUT pause hook")
+	}
+	// 清掉 hook 并完成一次正常实例重启，使实例进入全新的 run_op_id。
+	f.rt.mu.Lock()
+	f.rt.onAfterCapsPush = nil
+	f.rt.mu.Unlock()
+	f.rt.capsRestart.Store(false)
+	beforeManualRestartConfigs := f.rt.configs.Load()
+	expect(t, c.do(http.MethodPost, "/instances/"+instID+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	var newRunOpID string
+	eventually(t, "normal restart enters new run_op_id and is ready", func() bool {
+		if f.rt.configs.Load() <= beforeManualRestartConfigs {
+			return false
+		}
+		var state, curRun string
+		_ = lp.built.DB.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
+			row, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: w.tenantA, ID: instID})
+			if err != nil {
+				return err
+			}
+			state, curRun = row.State, row.EnvironmentIDRunOpID.String
+			return nil
+		})
+		if state == "running" && curRun != "" && curRun != oldRunOpID {
+			newRunOpID = curRun
+			return true
+		}
+		return false
+	})
+	// 恢复旧同步，让它携带旧 run_op_id 向新实例发出条件排空请求。
+	resumeOnce.Do(func() { close(resumeStaleSync) })
+	eventually(t, "stale round drain rejected by Runtime run_op_id fence and holder cleaned", func() bool {
+		seenStale := false
+		for _, entry := range f.rt.drainTraceSnapshot()[traceStartStaleRound:] {
+			if strings.HasPrefix(entry, "drain_stale:cap:"+oldRunOpID+":") {
+				seenStale = true
+				break
+			}
+		}
+		if !seenStale {
+			return false
+		}
+		var remaining int
+		_ = lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, w.tenantA, instID).Scan(&remaining)
+		})
+		return remaining == 0
+	})
+	if f.rt.draining.Load() {
+		t.Fatalf("new instance round %s must remain undrained (accepting turns) after stale round %s drain attempt; trace=%v",
+			newRunOpID, oldRunOpID, f.rt.drainTraceSnapshot()[traceStartStaleRound:])
+	}
+	var staleReleaseJobs int
+	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'capability_drain_release' AND args->>'run_op_id' = $1 AND args->>'holder' LIKE $2`,
+			oldRunOpID, "cap:"+oldRunOpID+":%").Scan(&staleReleaseJobs)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if staleReleaseJobs != 0 {
+		t.Fatalf("stale round drain refused by Runtime must not leave/enqueue release jobs for %s, got %d", oldRunOpID, staleReleaseJobs)
+	}
 }
 
 func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
@@ -1925,7 +2048,7 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatalf("failed goose down must preserve mcp_proxy_requests table: %v", err)
 	}
 
-	// 2) 在新版中显式切回直连后，goose Down 必须成功，且所有存量行均可被旧版解码器解析为对象型 remote。
+	// 2) 在新版中显式切回直连，但仍有待释放的 capability_drain_holders 记录时，goose Down 仍必须拒绝回滚并保留该表与记录（P2 回归）。
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1939,8 +2062,46 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	projID := ids.New(ids.Project)
+	userID := ids.New(ids.User)
+	rtVerID := ids.New(ids.RuntimeVersion)
+	instID := ids.New(ids.Instance)
+	holderID := "cap:op_down_guard:1"
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO users (id, email, name) VALUES ($1, $2, 'Down User')`, userID, "down-"+userID[4:10]+"@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO projects (id, tenant_id, slug, name) VALUES ($1, $2, $3, 'Down Project')`, projID, tntID, "down-prj-"+projID[4:10]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO runtime_versions (id, version, image_ref, t3_version, status) VALUES ($1, $2, 'img@sha256:0000000000000000000000000000000000000000000000000000000000000001', '0.1.0', 'published')`, rtVerID, "down-"+rtVerID[4:10]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image)
+		VALUES ($1, $2, $3, $4, 'down-inst', 'running', 'running', 'standard', 1000, 1073741824, 10737418240, $5, 'img:down')
+	`, instID, tntID, projID, userID, rtVerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id, release_requested_at)
+		VALUES ($1, $2, $3, 'op_down_guard', now())
+	`, holderID, tntID, instID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Down(ctx); err == nil || !strings.Contains(err.Error(), "capability_drain_holders") {
+		t.Fatalf("goose down must refuse rollback while pending capability_drain_holders rows exist, got err=%v", err)
+	}
+	var keptHolders int
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM capability_drain_holders WHERE holder = $1`, holderID).Scan(&keptHolders); err != nil || keptHolders != 1 {
+		t.Fatalf("failed goose down must preserve capability_drain_holders record: count=%d err=%v", keptHolders, err)
+	}
+
+	// 3) 清理待释放记录后，goose Down 必须成功，且所有存量行均可被旧版解码器解析为对象型 remote。
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM capability_drain_holders WHERE holder = $1`, holderID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := provider.Down(ctx); err != nil {
-		t.Fatalf("goose down after converting gateway rows failed: %v", err)
+		t.Fatalf("goose down after converting gateway rows and clearing drain holders failed: %v", err)
 	}
 	rows, err := sqlDB.QueryContext(ctx, `SELECT config FROM mcp_servers WHERE tenant_id = $1`, tntID)
 	if err != nil {

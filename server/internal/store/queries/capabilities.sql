@@ -316,3 +316,11 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND instance_id = sqlc.arg('instance_id')
   AND (release_requested_at IS NOT NULL OR created_at < sqlc.arg('stale_before')::timestamptz)
 ORDER BY created_at ASC;
+
+-- name: ListPendingCapabilityDrainHoldersScope :many
+-- scope: platform 周期与租户级能力对账时扫出待释放或滞留的条件排空持有者（含已停止或已重启实例的孤立记录，D-126）。
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_requested_at, created_at
+FROM capability_drain_holders
+WHERE (sqlc.narg('tenant_id')::text IS NULL OR tenant_id = sqlc.narg('tenant_id')::text)
+  AND (release_requested_at IS NOT NULL OR created_at < sqlc.arg('stale_before')::timestamptz)
+ORDER BY created_at ASC;

@@ -50,6 +50,28 @@ const GATEWAY_MCP: Mcp = {
   updated_at: "2026-12-06T00:00:00Z",
 };
 
+const DIRECT_MCP: Mcp = {
+  id: "mcp_dir1",
+  scope: "tenant",
+  name: "jira",
+  description: "Direct Jira MCP",
+  kind: "remote",
+  remote: {
+    url: "https://mcp.jira.test/mcp",
+    transport: "streamable_http",
+    headers: [{ name: "Authorization", secret_id: "sec_1", prefix: "Bearer " }],
+  },
+  delivery_mode: "direct",
+  applicable_agents: [],
+  status: "active",
+  mode: "default",
+  config_version: 1,
+  uncovered_domains: ["mcp.jira.test"],
+  created_by: "usr_1",
+  created_at: "2026-12-06T00:00:00Z",
+  updated_at: "2026-12-06T00:00:00Z",
+};
+
 const STDIO_MCP: Mcp = {
   id: "mcp_stdio1",
   scope: "tenant",
@@ -375,7 +397,13 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     expect(screen.queryByRole("menuitem", { name: /远程域名|Remote domains/ })).toBeNull();
     await user.click(screen.getByRole("menuitem", { name: /测试连通性|Test connection/ }));
     await waitFor(() => expect(testSpy).toHaveBeenCalledTimes(1));
-    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "success",
+        title: expect.stringMatching(/Gateway 可访问 linear|Gateway can reach linear/),
+        description: undefined,
+      }),
+    );
 
     const refreshedBtn = within(screen.getByRole("row", { name: /linear/ })).getByRole("button", {
       name: /linear 的操作|Actions for linear/,
@@ -385,6 +413,33 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await user.click(await screen.findByRole("menuitem", { name: /测试连通性|Test connection/ }));
     await waitFor(() => expect(testSpy).toHaveBeenCalledTimes(2));
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  });
+
+  it("clarifies that direct MCP connectivity probes originate from Gateway and notes egress policy", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.mcpServers, "list").mockResolvedValue({ items: [DIRECT_MCP] });
+    const testSpy = vi.spyOn(api.mcpServers, "test").mockResolvedValueOnce({
+      ok: true,
+      transport: "streamable_http",
+      status_code: 200,
+      latency_ms: 31,
+      checked_at: "2026-12-06T01:00:00Z",
+    });
+    const toastSpy = vi.spyOn(toast, "add");
+
+    wrap(<McpTable tenant="acme" />);
+    await screen.findByText("jira");
+    const row = screen.getByRole("row", { name: /jira/ });
+    await user.click(within(row).getByRole("button", { name: /jira 的操作|Actions for jira/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /测试连通性|Test connection/ }));
+    await waitFor(() => expect(testSpy).toHaveBeenCalledTimes(1));
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "success",
+        title: expect.stringMatching(/Gateway 可访问 jira|Gateway can reach jira/),
+        description: expect.stringMatching(/出站策略约束|egress policy/),
+      }),
+    );
   });
 
   it("renders metadata-only audit rows, supports retry on error, and paginates", async () => {

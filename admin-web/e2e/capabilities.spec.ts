@@ -129,7 +129,7 @@ test.describe("skills, MCP and plugins", () => {
     // 触发连通性测试
     await row.getByLabel("linear 的操作").click();
     await page.getByRole("menuitem", { name: "测试连通性" }).click();
-    await expect(page.getByText("linear 连通正常（42 ms）")).toBeVisible();
+    await expect(page.getByText("Gateway 可访问 linear（42 ms）")).toBeVisible();
 
     // 打开元数据审计抽屉
     await row.getByLabel("linear 的操作").click();

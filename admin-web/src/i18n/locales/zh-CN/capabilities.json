@@ -146,8 +146,9 @@
     },
     "test": "测试连通性",
     "testing": "测试中…",
-    "testOk": "{name} 连通正常（{ms} ms）",
-    "testFailed": "{name} 连通失败：{reason}",
+    "testOk": "Gateway 可访问 {name}（{ms} ms）",
+    "testOkDirectNote": "当前为直连模式，实例访问该服务仍受出站策略约束。",
+    "testFailed": "Gateway 探测 {name} 失败：{reason}",
     "errorClasses": {
       "auth": "认证被拒绝",
       "rate_limited": "上游限流",

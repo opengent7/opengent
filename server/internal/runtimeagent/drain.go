@@ -40,6 +40,7 @@ type drainer struct {
 	opSem         chan struct{}
 	mu            sync.Mutex
 	token         string
+	runOpID       string
 	holders       map[string]struct{}
 	unconditional bool
 }
@@ -54,10 +55,11 @@ func (d *drainer) acquireOp(ctx context.Context) (func(), error) {
 	}
 }
 
-func (d *drainer) reset() {
+func (d *drainer) setRunOpID(runOpID string) {
 	d.mu.Lock()
 	d.holders = nil
 	d.unconditional = false
+	d.runOpID = runOpID
 	d.mu.Unlock()
 }
 
@@ -80,12 +82,23 @@ type t3DrainStatus struct {
 	EffectsDue     bool `json:"effectsDue"`
 }
 
-func (d *drainer) drain(ctx context.Context, holder string) (DrainResult, error) {
+func (d *drainer) drain(ctx context.Context, holder, expectedRunOpID string) (DrainResult, error) {
 	unlock, err := d.acquireOp(ctx)
 	if err != nil {
 		return DrainResult{}, err
 	}
 	defer unlock()
+	d.mu.Lock()
+	if expectedRunOpID != "" && d.runOpID != expectedRunOpID {
+		d.mu.Unlock()
+		return DrainResult{}, ErrStaleRunOp
+	}
+	d.mu.Unlock()
+	if d.init != nil {
+		if resp, err := d.init.Do(ctx, oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.Status != nil && !resp.Status.RuntimeRunning {
+			return DrainResult{Settled: true}, nil
+		}
+	}
 	d.mu.Lock()
 	if holder == "" {
 		d.unconditional = true
@@ -144,12 +157,24 @@ func (d *drainer) drain(ctx context.Context, holder string) (DrainResult, error)
 	return DrainResult{}, errors.New("drain runtime: unauthorized")
 }
 
-func (d *drainer) undrain(ctx context.Context, holder string) (released bool, err error) {
+func (d *drainer) undrain(ctx context.Context, holder, expectedRunOpID string) (released bool, err error) {
 	unlock, err := d.acquireOp(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer unlock()
+	d.mu.Lock()
+	if expectedRunOpID != "" && d.runOpID != expectedRunOpID {
+		d.mu.Unlock()
+		return false, nil
+	}
+	d.mu.Unlock()
+	if d.init != nil {
+		if resp, err := d.init.Do(ctx, oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.Status != nil && !resp.Status.RuntimeRunning {
+			d.releaseHolder(holder)
+			return true, nil
+		}
+	}
 	d.mu.Lock()
 	stillHeld := false
 	if holder != "" {
@@ -214,19 +239,20 @@ func (d *drainer) sessionToken(ctx context.Context, renew bool) (string, error) 
 }
 
 // drainRuntime 让 T3 进入排空（拒绝新的 run），等待在途副作用提交后返回（需求文档 §5.3.2 第 2 步，M3 R6）。
-// 控制面在休眠 / 停止前调用（不带 holder 表示无条件排空），能力变更自动重启则携带唯一 holder 参数，
-// 防止并发任务互相解除仍在等待重启的排空门闸（D-126）。T3 没有运行时直接返回 settled。
+// 控制面在休眠 / 停止前调用（不带 holder 表示无条件排空），能力变更自动重启则携带唯一 holder 与 run_op_id 参数：
+// Runtime 在排空互斥锁内原子校验 run_op_id，拒绝旧启动轮次的迟到请求，防止其排空刚重启的新实例（D-126）。
 func (a *Agent) drainRuntime(w http.ResponseWriter, r *http.Request) {
 	holder := strings.TrimSpace(r.URL.Query().Get("holder"))
-	if len(holder) > 128 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid drain holder"})
+	runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
+	if len(holder) > 128 || len(runOpID) > 128 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid drain parameter"})
 		return
 	}
-	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.Status != nil && !resp.Status.RuntimeRunning {
-		writeJSON(w, http.StatusOK, DrainResult{Settled: true})
+	res, err := a.drain.drain(r.Context(), holder, runOpID)
+	if errors.Is(err, ErrStaleRunOp) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime run operation"})
 		return
 	}
-	res, err := a.drain.drain(r.Context(), holder)
 	if err != nil {
 		a.cfg.Logger.Warn("drain runtime", "error", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "drain failed"})
@@ -237,19 +263,15 @@ func (a *Agent) drainRuntime(w http.ResponseWriter, r *http.Request) {
 }
 
 // undrainRuntime 解除 T3 的排空状态，恢复接收新回合（用于自动能力重启条件排空复核不通过时释放门闸，D-126）。
-// 携带 holder 时仅释放该持有者；若仍有其他条件排空持有者或无条件停止排空，保持 T3 排空并返回 204。
+// 携带 holder / run_op_id 时仅针对匹配启动轮次的该持有者生效；若启动轮次已变化或仍有其他持有者 / 无条件停止排空，保持 T3 状态并返回 204。
 func (a *Agent) undrainRuntime(w http.ResponseWriter, r *http.Request) {
 	holder := strings.TrimSpace(r.URL.Query().Get("holder"))
-	if len(holder) > 128 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid drain holder"})
+	runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
+	if len(holder) > 128 || len(runOpID) > 128 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid drain parameter"})
 		return
 	}
-	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.Status != nil && !resp.Status.RuntimeRunning {
-		a.drain.releaseHolder(holder)
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	released, err := a.drain.undrain(r.Context(), holder)
+	released, err := a.drain.undrain(r.Context(), holder, runOpID)
 	if err != nil {
 		a.cfg.Logger.Warn("undrain runtime", "error", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "undrain failed"})

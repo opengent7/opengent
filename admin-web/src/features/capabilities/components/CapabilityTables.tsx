@@ -234,9 +234,11 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
       }),
     onSuccess: (res, m) => {
       if (res.ok) {
+        const isDirect = m.delivery_mode !== "gateway";
         toast.add({
           type: "success",
           title: t("capabilities:mcp.testOk", { name: m.name, ms: res.latency_ms }),
+          description: isDirect ? t("capabilities:mcp.testOkDirectNote") : undefined,
         });
         return;
       }

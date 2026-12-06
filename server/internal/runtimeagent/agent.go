@@ -304,8 +304,11 @@ func isPlatformClient(cs *tls.ConnectionState) bool {
 // ConfigRequest 是平台下发的期望配置（PUT /v1/config）。env 与模型供应商中可含 API Key，只经 og-init 进入
 // T3 进程环境，不写入文件。
 type ConfigRequest struct {
-	Env   map[string]string `json:"env"`
-	Files []oginit.File     `json:"files"`
+	// RunOpID 是本次启动 / 重启 / 唤醒操作的 ID（与控制面 agent_instances.environment_id_run_op_id 对应），
+	// 用于在 POST/DELETE /v1/drain 时原子校验启动轮次，阻止迟到的旧轮次同步排空新启动的实例（D-126）。
+	RunOpID string            `json:"run_op_id,omitempty"`
+	Env     map[string]string `json:"env"`
+	Files   []oginit.File     `json:"files"`
 	// ModelGatewayOnly 表示租户策略开启了“只走模型网关”：Runtime 不得把未下发的旧模型供应商作为回退来源。
 	ModelGatewayOnly bool `json:"model_gateway_only,omitempty"`
 	// ModelGatewayUnavailable 只在控制面内使用（不下发）：网关专用模式下部署或 Runtime 不能经模型网关，所有协议都没有模型，
@@ -411,6 +414,14 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
 		return
 	}
+	if a.drain != nil {
+		unlockDrain, err := a.drain.acquireOp(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": "cancelled waiting for drain lock"})
+			return
+		}
+		defer unlockDrain()
+	}
 	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: ex.Env, Files: ex.Files, Secrets: secrets, Capabilities: plan})
 	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, AgentPackages: pkgStatuses}
 	if resp != nil {
@@ -428,7 +439,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.drain != nil {
-		a.drain.reset()
+		a.drain.setRunOpID(req.RunOpID)
 	}
 	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""

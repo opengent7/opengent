@@ -236,7 +236,9 @@ type fakeRuntime struct {
 	undrainFailures    atomic.Int32
 	drainHolders       map[string]struct{}
 	drainUnconditional bool
+	runOpID            string
 	drainTrace         []string
+	onAfterCapsPush    func()
 	onDrain            func(holder string)
 	onUndrainEntry     func(holder string)
 	onUndrainHeld      func(holder string)
@@ -332,6 +334,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		rt.mu.Lock()
 		rt.last = req
+		rt.runOpID = req.RunOpID
 		rt.drainHolders = nil
 		rt.drainUnconditional = false
 		rt.draining.Store(false)
@@ -381,9 +384,13 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			result.Removed = rt.unmanagedCapabilities
 			rt.unmanagedCapabilities = nil
 		}
+		afterHook := rt.onAfterCapsPush
 		rt.mu.Unlock()
 		rt.pushes.Add(1)
 		_ = json.NewEncoder(w).Encode(result)
+		if afterHook != nil {
+			afterHook()
+		}
 	})
 	mux.HandleFunc("POST /v1/pairing", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -476,9 +483,16 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 	})
 	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, r *http.Request) {
 		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
-		rt.recordEvent("drain")
-		rt.recordDrainTrace("drain:" + holder)
+		runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
 		rt.mu.Lock()
+		if runOpID != "" && rt.runOpID != runOpID {
+			rt.drainTrace = append(rt.drainTrace, "drain_stale:"+holder)
+			rt.mu.Unlock()
+			http.Error(w, "stale runtime run operation", http.StatusConflict)
+			return
+		}
+		rt.events = append(rt.events, "drain")
+		rt.drainTrace = append(rt.drainTrace, "drain:"+holder)
 		if holder == "" {
 			rt.drainUnconditional = true
 		} else {
@@ -510,7 +524,14 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			return
 		}
 		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
+		runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
 		rt.mu.Lock()
+		if runOpID != "" && rt.runOpID != runOpID {
+			rt.drainTrace = append(rt.drainTrace, "undrain_stale:"+holder)
+			rt.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		entryHook := rt.onUndrainEntry
 		rt.mu.Unlock()
 		if entryHook != nil {

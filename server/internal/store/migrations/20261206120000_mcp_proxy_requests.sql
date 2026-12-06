@@ -112,6 +112,7 @@ CREATE POLICY capability_drain_holders_scope ON capability_drain_holders USING (
 DO $$
 DECLARE
     gateway_count bigint;
+    holder_count bigint;
 BEGIN
     PERFORM set_config('app.platform_scope', 'on', true);
     LOCK TABLE mcp_servers IN SHARE MODE;
@@ -121,6 +122,13 @@ BEGIN
        OR config ? 'remote_gateway';
     IF gateway_count > 0 THEN
         RAISE EXCEPTION 'cannot roll back migration 20261206120000_mcp_proxy_requests while % gateway-proxied mcp_servers row(s) exist; delete them or explicitly switch delivery_mode=direct in the newer control plane first', gateway_count
+            USING ERRCODE = 'check_violation';
+    END IF;
+    LOCK TABLE capability_drain_holders IN SHARE MODE;
+    SELECT count(*) INTO holder_count
+    FROM capability_drain_holders;
+    IF holder_count > 0 THEN
+        RAISE EXCEPTION 'cannot roll back migration 20261206120000_mcp_proxy_requests while % capability_drain_holders recovery record(s) still exist; wait for drain-holder release or clear them before rolling back', holder_count
             USING ERRCODE = 'check_violation';
     END IF;
 END;

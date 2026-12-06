@@ -1271,6 +1271,48 @@ func (q *Queries) ListPendingCapabilityDrainHolders(ctx context.Context, arg Lis
 	return items, nil
 }
 
+const listPendingCapabilityDrainHoldersScope = `-- name: ListPendingCapabilityDrainHoldersScope :many
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_requested_at, created_at
+FROM capability_drain_holders
+WHERE ($1::text IS NULL OR tenant_id = $1::text)
+  AND (release_requested_at IS NOT NULL OR created_at < $2::timestamptz)
+ORDER BY created_at ASC
+`
+
+type ListPendingCapabilityDrainHoldersScopeParams struct {
+	TenantID    pgtype.Text
+	StaleBefore pgtype.Timestamptz
+}
+
+// scope: platform 周期与租户级能力对账时扫出待释放或滞留的条件排空持有者（含已停止或已重启实例的孤立记录，D-126）。
+func (q *Queries) ListPendingCapabilityDrainHoldersScope(ctx context.Context, arg ListPendingCapabilityDrainHoldersScopeParams) ([]CapabilityDrainHolder, error) {
+	rows, err := q.db.Query(ctx, listPendingCapabilityDrainHoldersScope, arg.TenantID, arg.StaleBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CapabilityDrainHolder{}
+	for rows.Next() {
+		var i CapabilityDrainHolder
+		if err := rows.Scan(
+			&i.Holder,
+			&i.TenantID,
+			&i.InstanceID,
+			&i.RunOpID,
+			&i.RestartOpID,
+			&i.ReleaseRequestedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
 SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision FROM agent_instances
 WHERE tenant_id = $1 AND state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)

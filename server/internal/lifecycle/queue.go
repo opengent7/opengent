@@ -335,6 +335,17 @@ func (q *Queue) EnqueueCapabilityDrainRelease(ctx context.Context, args Capabili
 	return nil
 }
 
+// EnqueueCapabilityDrainReleaseTx 在现有事务内放入条件排空持有者释放 / 提交对账任务（D-126）。
+func (q *Queue) EnqueueCapabilityDrainReleaseTx(ctx context.Context, tx pgx.Tx, args CapabilityDrainReleaseArgs) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.InsertTx(ctx, tx, args, nil); err != nil {
+		return fmt.Errorf("enqueue capability drain release: %w", err)
+	}
+	return nil
+}
+
 // EgressSyncArgs 是把出站策略下发到节点的任务（规则变化时立即放入；另每 30 秒周期执行，覆盖规则到期与补发）。
 type EgressSyncArgs struct{}
 

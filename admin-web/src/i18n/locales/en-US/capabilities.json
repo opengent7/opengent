@@ -146,8 +146,9 @@
     },
     "test": "Test connection",
     "testing": "Testing…",
-    "testOk": "{name} is reachable ({ms} ms)",
-    "testFailed": "{name} test failed: {reason}",
+    "testOk": "Gateway can reach {name} ({ms} ms)",
+    "testOkDirectNote": "This server uses direct delivery; instance access is still governed by its egress policy.",
+    "testFailed": "Gateway probe failed for {name}: {reason}",
     "errorClasses": {
       "auth": "Authentication rejected",
       "rate_limited": "Upstream rate limited",
