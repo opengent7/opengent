@@ -454,6 +454,12 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		a.logger.Warn("ignoring unknown control message", "type", fmt.Sprintf("%T", msg.GetPayload()))
 		return
 	}
+	if preempt && isStop && opID != "" {
+		if cached, _, _ := a.cachedDefinitiveStop(instanceID, opID); cached != nil && !cached.GetOk() {
+			// 已记录为确定性拒收（STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED）的重复 Stop 不得抢占进行中的 Ensure（D-126）。
+			preempt = false
+		}
+	}
 	if preempt {
 		a.preemptEnsure(instanceID, opID, expectedRunOpID, fenceSeq, false)
 	} else if ensure {
@@ -495,6 +501,14 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		defer l.Unlock()
 		if opParentCtx.Err() != nil {
 			return
+		}
+		if isStop && opID != "" {
+			// 同一 Stop 尝试编号若已存在确定性结果（Ok=true 或 STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED），
+			// 绝不再次执行集群 Stop 变更（避免已回报 STOP_NOT_DISPATCHED 的尝试在重复投递时误停实例），直接回报既有权威结果（D-126）。
+			if cached, durable, _ := a.cachedDefinitiveStop(instanceID, opID); cached != nil {
+				a.reportOperation(opParentCtx, instanceID, fenceSeq, cached, requireDurableStopAck, !durable, false, false)
+				return
+			}
 		}
 		timeout := a.opTimeout
 		if timeout <= 0 {
@@ -778,18 +792,34 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 		prefetchedStatus *tunnelv1.InstanceStatus
 		hasPrefetched    bool
 	)
-	var upgradedFromPersistedDurable bool
-	if ambiguousStopErr && res.GetOperationId() != "" {
-		// 先核对实时 CR 状态与已由并发 Reconcile 升级的缓存：若该尝试已在 CR 上确认进入 PhaseStopped，
-		// 直接升级为 Ok=true 再记录与发送，避免将过期的 TIMEOUT/PROVIDER_ERROR 写死 PG 一次性 node_result 槽位（D-126）。
+	var alreadyPersistedDurable bool
+	if res.GetOperationId() != "" {
+		// 统一核对同一尝试编号是否已有不可降级的权威结果（Ok=true 或确定性拒收 STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED）：
+		//  - 若新结果不可覆盖既有权威结果（canReplaceOperatorResult==false），改用既有权威结果（防低优先级错误写死 PG node_result）；
+		//  - 若既有权威结果已以 durableRequired && persisted 落盘 ConfigMap，跳过重复强制写盘，防止瞬态 ConfigMap 503 降级为 STATE_PERSIST_ERROR（D-126）。
 		a.mu.Lock()
-		if lr := a.lastResults[instanceID]; lr != nil && lr.res != nil && lr.res.GetOperationId() == res.GetOperationId() && lr.res.GetOk() {
-			res = cloneOperationResult(lr.res)
-			// 绝不把非 CR 支撑的持久 Stop 回执（durableRequired=true）误标为 crBackedStopped=true，防止后续覆盖抹除 ConfigMap 持久项；
-			// 若该 Ok=true 已持久化在 ConfigMap 中，也不再重复强制写盘或因瞬态写盘失败降级为 STATE_PERSIST_ERROR（D-126）。
-			crBackedStopped = !lr.durableRequired
-			upgradedFromPersistedDurable = lr.durableRequired && lr.persisted
-			ambiguousStopErr = false
+		var (
+			existing      *trackedOperatorResult
+			isUndelivered bool
+		)
+		if pr := a.pendingResults[instanceID]; pr != nil && pr.res != nil && pr.res.GetOperationId() == res.GetOperationId() {
+			existing = pr
+			isUndelivered = true
+		} else if lr := a.lastResults[instanceID]; lr != nil && lr.res != nil && lr.res.GetOperationId() == res.GetOperationId() {
+			existing = lr
+		}
+		if existing != nil && !existing.ambiguousStopErr {
+			sameOutcome := existing.res.GetOk() == res.GetOk() && existing.res.GetErrorCode() == res.GetErrorCode()
+			if !canReplaceOperatorResult(existing, res.GetOperationId(), fenceSeq, res, wasPreempted, isUndelivered) {
+				res = cloneOperationResult(existing.res)
+				crBackedStopped = !existing.durableRequired
+				alreadyPersistedDurable = existing.durableRequired && existing.persisted
+				ambiguousStopErr = false
+			} else if sameOutcome && existing.durableRequired && existing.persisted {
+				crBackedStopped = false
+				alreadyPersistedDurable = true
+				ambiguousStopErr = false
+			}
 		}
 		a.mu.Unlock()
 	}
@@ -824,7 +854,7 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 	}
 	// 仅对明确的非 CR 支撑 Stop 结果（Ok=true 且无 CR 支撑，或 STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED 确定性拒收）要求发送前落盘 ConfigMap；
 	// 含糊的停机后错误（TIMEOUT/PROVIDER_ERROR）既不占 durable 预算，也不先于 Reconcile 重放，待 CR 收敛后直接升级为 Ok=true（D-126）。
-	needPreSendPersist := requireDurableStopAck && !crBackedStopped && !wasPreempted && !ambiguousStopErr && !upgradedFromPersistedDurable && a.hasResultStore()
+	needPreSendPersist := requireDurableStopAck && !crBackedStopped && !wasPreempted && !ambiguousStopErr && !alreadyPersistedDurable && a.hasResultStore()
 	recorded, persisted, perr := a.recordResultForReplayOpts(a.leaderContext(), instanceID, fenceSeq, res, needPreSendPersist, wasPreempted, ambiguousStopErr, requireDurableStopAck)
 	if ctx.Err() != nil || errors.Is(perr, ErrResultStoreFenced) {
 		// 选主已取消或已被新 Leader 围栏接管：绝不降级发送 STATE_PERSIST_ERROR 或 InstanceStatus，避免写死控制面一次性 node_result 槽位（D-126）。
@@ -882,6 +912,27 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 	_ = a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: st}})
 }
 
+func (a *Agent) cachedDefinitiveStop(instanceID, opID string) (*tunnelv1.OperationResult, bool, bool) {
+	if instanceID == "" || opID == "" {
+		return nil, false, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	check := func(tr *trackedOperatorResult) (*tunnelv1.OperationResult, bool, bool) {
+		if tr == nil || tr.res == nil || tr.ambiguousStopErr || tr.res.GetOperationId() != opID {
+			return nil, false, false
+		}
+		if tr.res.GetOk() || isDefinitiveStopRejection(tr.res.GetErrorCode()) {
+			return cloneOperationResult(tr.res), tr.durableRequired, tr.persisted
+		}
+		return nil, false, false
+	}
+	if res, dur, pers := check(a.pendingResults[instanceID]); res != nil {
+		return res, dur, pers
+	}
+	return check(a.lastResults[instanceID])
+}
+
 func (a *Agent) hasResultStore() bool {
 	a.storeMu.Lock()
 	ok := a.resultStore != nil
@@ -924,12 +975,9 @@ func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID stri
 		if existing.res.GetOk() && !incoming.GetOk() {
 			return false
 		}
-		if !existing.res.GetOk() && (existing.res.GetErrorCode() == provider.CodeStaleStop || existing.res.GetErrorCode() == "ATTEMPT_SUPERSEDED") {
-			return incoming.GetErrorCode() == existing.res.GetErrorCode()
-		}
-		if !existing.res.GetOk() && existing.res.GetErrorCode() == provider.CodeStopNotDispatched {
-			// 已确认的 STOP_NOT_DISPATCHED 不得被同尝试的含糊 TIMEOUT/PROVIDER_ERROR 覆写，避免丢失去重或污染 ConfigMap（D-126）。
-			return incoming.GetOk() || isDefinitiveStopRejection(incoming.GetErrorCode())
+		if !existing.res.GetOk() && isDefinitiveStopRejection(existing.res.GetErrorCode()) {
+			// 已确认的确定性拒收（STALE_STOP / STOP_NOT_DISPATCHED / ATTEMPT_SUPERSEDED）不得被同尝试的其他错误或反转 Ok=true 覆写（D-126）。
+			return !incoming.GetOk() && incoming.GetErrorCode() == existing.res.GetErrorCode()
 		}
 		return true
 	}
@@ -1073,17 +1121,19 @@ func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string
 	if !canPend && !canLast {
 		return false, false, nil
 	}
-	// 同尝试编号重复记录时绝不降级既有条目的 durableRequired / persisted 标志（含糊停机错误除外，绝不继承 durableRequired=true），
-	// 且分别保留 Pending 与 Last 的 persisted 状态以防漏清 Pending 或重复写盘（D-126）。
+	// 同尝试编号且结果完全一致（Ok 与 ErrorCode 相同）时才继承既有条目的 durableRequired / persisted 标志，
+	// 严禁把旧结果的 persisted=true 错贴到不同结果上，也禁止含糊停机错误继承 durableRequired=true（D-126）。
 	preserveDurable := false
 	preservePendPersisted := false
 	preserveLastPersisted := false
 	if !ambiguousStopErr {
-		if cur := a.pendingResults[instanceID]; cur != nil && cur.res != nil && cur.res.GetOperationId() == opID {
+		if cur := a.pendingResults[instanceID]; cur != nil && cur.res != nil &&
+			cur.res.GetOperationId() == opID && cur.res.GetOk() == cp.GetOk() && cur.res.GetErrorCode() == cp.GetErrorCode() {
 			preserveDurable = preserveDurable || cur.durableRequired
 			preservePendPersisted = cur.persisted
 		}
-		if cur := a.lastResults[instanceID]; cur != nil && cur.res != nil && cur.res.GetOperationId() == opID {
+		if cur := a.lastResults[instanceID]; cur != nil && cur.res != nil &&
+			cur.res.GetOperationId() == opID && cur.res.GetOk() == cp.GetOk() && cur.res.GetErrorCode() == cp.GetErrorCode() {
 			preserveDurable = preserveDurable || cur.durableRequired
 			preserveLastPersisted = cur.persisted
 		}
@@ -1109,7 +1159,7 @@ func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string
 			requireDurableStopAck: requireDurableStopAck,
 		}
 	}
-	return canPend, false, nil
+	return canPend, preservePendPersisted, nil
 }
 
 // buildBoundedStoreSnapshotLocked 按严格优先级构造不超过 maxResultStorePayloadBytes 的 ConfigMap 快照（D-126）：

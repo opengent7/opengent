@@ -2515,6 +2515,78 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if !gotDupOk {
 		t.Fatal("R11-P2-3: expected Ok=true emitted for upgraded persisted durable Stop")
 	}
+
+	// 12) 第十二轮 R12-1 / R12-2 / R12-3 回归：
+	//   a) R12-1: pendingResults/lastResults 已有 Ok=true 时，reportOperation 收到同 opID 的 STOP_NOT_DISPATCHED 绝不得外发 STOP_NOT_DISPATCHED；
+	//      已有 STOP_NOT_DISPATCHED 时，HandleControl 重复 Stop 必须直接短路回报 STOP_NOT_DISPATCHED 且绝不再次停机。
+	sR11.mu.Lock()
+	sR11.sent = nil
+	sR11.mu.Unlock()
+	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, &tunnelv1.OperationResult{
+		OperationId: opR11Dup, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
+	}, true, false, false, false)
+	//   b) R12-2: 非含糊重复 Ok=true（ambiguousStopErr=false）遇 ConfigMap 503 时亦须识别已落盘，绝不降级 STATE_PERSIST_ERROR。
+	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, &tunnelv1.OperationResult{
+		OperationId: opR11Dup, Ok: true,
+	}, true, false, false, false)
+	okCountR12 := 0
+	sR11.mu.Lock()
+	for _, m := range sR11.sent {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opR11Dup {
+			if !r.GetOk() {
+				sR11.mu.Unlock()
+				t.Fatalf("R12-1/R12-2: emitted non-Ok %+v instead of cached persisted Ok=true", r)
+			}
+			okCountR12++
+		}
+	}
+	sR11.mu.Unlock()
+	if okCountR12 != 2 {
+		t.Fatalf("R12-1/R12-2: expected 2 Ok=true results, got %d", okCountR12)
+	}
+
+	//   c) R12-3: 已记录 STOP_NOT_DISPATCHED 的 opID 重复收到 HandleControl Stop 时直接短路回报 STOP_NOT_DISPATCHED，绝不再次调用 Stop 停机。
+	fR12 := newFake()
+	opR12E := ids.New(ids.Operation) + ".1"
+	opR12S := ids.New(ids.Operation) + ".1"
+	fR12.items["ins_r12_snd_shortcircuit"] = &v1alpha1.AgentInstance{
+		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r12_snd_shortcircuit", Running: true, AttemptID: opR12E},
+		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR12E},
+	}
+	aR12 := New(fR12, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aR12.SetResultStore(ctx, &recordingResultStore{}); err != nil {
+		t.Fatal(err)
+	}
+	sR12 := &failingOnceSender{fail: false}
+	aR12.SetSender(sR12)
+	aR12.mu.Lock()
+	aR12.lastResults["ins_r12_snd_shortcircuit"] = &trackedOperatorResult{
+		res:             &tunnelv1.OperationResult{OperationId: opR12S, Ok: false, ErrorCode: provider.CodeStopNotDispatched},
+		fenceSeq:        70,
+		persisted:       true,
+		durableRequired: true,
+	}
+	aR12.resultOrder = append(aR12.resultOrder, "ins_r12_snd_shortcircuit")
+	aR12.mu.Unlock()
+	aR12.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR12S, InstanceId: "ins_r12_snd_shortcircuit", ExpectedRunOpId: opBaseFromAttempt(opR12E),
+		RequireDurableStopAck: true, FenceSeq: 70,
+	}}})
+	aR12.Wait()
+	if !fR12.items["ins_r12_snd_shortcircuit"].Spec.Running {
+		t.Fatal("R12-3: duplicate Stop after cached STOP_NOT_DISPATCHED mutated live running CR!")
+	}
+	var gotCachedSND bool
+	sR12.mu.Lock()
+	for _, m := range sR12.sent {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opR12S && !r.GetOk() && r.GetErrorCode() == provider.CodeStopNotDispatched {
+			gotCachedSND = true
+		}
+	}
+	sR12.mu.Unlock()
+	if !gotCachedSND {
+		t.Fatal("R12-3: duplicate Stop did not replay cached STOP_NOT_DISPATCHED")
+	}
 }
 
 type recordingResultStore struct {
