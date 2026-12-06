@@ -2832,6 +2832,36 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if !aR15.markResultDeliveredInMemory("ins_r15_promo_flush", &tunnelv1.OperationResult{OperationId: opR15P2, Ok: true}) {
 		t.Fatal("R15-P2: reconcileSettledStops dropped storeHasPending=true on non-durable promotion")
 	}
+
+	// 16) 第十六轮 R16-P2 回归：目标 Ensure(opE.1, fence=0) 尚在 pendingResults 未送达时，
+	//     明确瞄准 expectedRunOpID=opE 的受保护 STOP_NOT_DISPATCHED（含时钟偏差）必须允许替换并落盘，绝不误降级为 STATE_PERSIST_ERROR。
+	aR15.mu.Lock()
+	aR15.pendingResults["ins_r16_undeliv_target"] = &trackedOperatorResult{
+		res: &tunnelv1.OperationResult{OperationId: opR15E, Ok: true}, fenceSeq: 0,
+	}
+	aR15.resultOrder = append(aR15.resultOrder, "ins_r16_undeliv_target")
+	aR15.mu.Unlock()
+	sR15.mu.Lock()
+	sR15.sent = nil
+	sR15.mu.Unlock()
+	aR15.reportOperationWithRun(ctx, "ins_r16_undeliv_target", opBaseFromAttempt(opR15E), 10, &tunnelv1.OperationResult{
+		OperationId: opR15S, Ok: false, ErrorCode: provider.CodeStopNotDispatched, Message: "transient 503",
+	}, true, false, false, false)
+	var gotR16SND bool
+	sR15.mu.Lock()
+	for _, m := range sR15.sent {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opR15S {
+			if r.GetErrorCode() != provider.CodeStopNotDispatched {
+				sR15.mu.Unlock()
+				t.Fatalf("R16-P2: targeted STOP_NOT_DISPATCHED against undelivered Ensure downgraded to %+v", r)
+			}
+			gotR16SND = true
+		}
+	}
+	sR15.mu.Unlock()
+	if !gotR16SND {
+		t.Fatal("R16-P2: expected STOP_NOT_DISPATCHED emitted and persisted for targeted Stop")
+	}
 }
 
 type recordingResultStore struct {

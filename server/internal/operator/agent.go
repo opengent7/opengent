@@ -1074,19 +1074,19 @@ func canReplaceOperatorResultForRun(existing *trackedOperatorResult, incomingOpI
 	if wasPreempted {
 		return false
 	}
-	targetsExistingRun := expectedRunOpID != "" && opBaseFromAttempt(existing.res.GetOperationId()) == expectedRunOpID
-	// 无围栏 N-1 结果绝不得覆盖带围栏的未送达结果；对已送达带围栏结果须明确瞄准其运行代次或 ULID 严格更新（D-126）。
+	if expectedRunOpID != "" && opBaseFromAttempt(existing.res.GetOperationId()) == expectedRunOpID {
+		// Stop 明确瞄准既有运行代次（由控制面 agent_instances.last_ensure_op_id 派生，因果上必晚于该 Ensure；
+		// 且上方 isSupersededByExistingResult 已拦住非零围栏倒退与同操作旧尝试）：无论既有 Ensure 是否已送达或伴随 N-1 时钟偏差，均允许替换（D-126）。
+		return true
+	}
+	// 无围栏 N-1 结果绝不得覆盖带围栏的未送达结果；对已送达带围栏结果须 ULID 严格更新（D-126）。
 	if incomingFenceSeq == 0 && existing.fenceSeq > 0 {
 		if isUndelivered {
 			return false
 		}
-		return targetsExistingRun || k8s.IsSupersededSameOperation(existing.res.GetOperationId(), incomingOpID)
+		return k8s.IsSupersededSameOperation(existing.res.GetOperationId(), incomingOpID)
 	}
 	if !incoming.GetOk() && isDefinitiveStopRejection(incoming.GetErrorCode()) {
-		if !isUndelivered && targetsExistingRun {
-			// Stop 明确瞄准已送达的运行代次（如 N-1 Ensure 在时钟偏差下早于/晚于本 Stop）：允许记录/持久化其确定性拒收（D-126）。
-			return true
-		}
 		if incomingFenceSeq > 0 && existing.fenceSeq == 0 && !isUndelivered {
 			// 带围栏的确定性拒收（STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED）可替换已送达的同毫秒 N-1 结果，
 			// 但不得覆盖未送达 pendingResults，且仍拒绝早于其 ULID 的迟到请求（D-126）。
