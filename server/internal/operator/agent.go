@@ -223,14 +223,23 @@ func (a *Agent) OnConnected() {
 	}()
 }
 
-// ReplayResults 经当前隧道重放待确认的操作结果；includeLast 为真时同时幂等重放各实例最近一次完成结果（防止半开连接丢包，D-126）。
+// ReplayResults 经当前隧道按 durable 优先顺序重放待确认的操作结果；includeLast 为真时同时幂等重放各实例最近一次完成结果，
+// 且循环结束后仅合并执行一次 ConfigMap 持久化，避免 O(N) 同步写盘拖垮 OnConnected 超时或阻塞 Reconcile（D-126）。
 func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
+	needPersist := false
+	defer func() {
+		if needPersist {
+			a.persistPendingBestEffort(a.leaderContext())
+		}
+	}()
 	for _, item := range a.snapshotReplay(includeLast) {
 		if ctx.Err() != nil {
 			return
 		}
 		if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: item.res}}); err == nil {
-			a.markResultDelivered(item.instanceID, item.res.GetOperationId())
+			if a.markResultDeliveredInMemory(item.instanceID, item.res) {
+				needPersist = true
+			}
 		}
 	}
 }
@@ -405,8 +414,13 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	} else if ensure {
 		a.preemptEnsure(instanceID, opID, "", fenceSeq, true)
 	}
-	detachedCtx := context.WithoutCancel(sessionCtx)
-	baseCtx, baseCancel := context.WithCancel(detachedCtx)
+	// 脱离单次隧道会话 sessionCtx 取消，同时绑定选主生命周期 leaderCtx：
+	// 隧道闪断不打断在途操作，但选主丢失或滚动停机立即中止等待，防止卡死 agent.Wait() 拖延 Lease 释放或失主后继续改写 CR（D-126）。
+	opParentCtx := a.leaderContext()
+	if opParentCtx.Err() != nil {
+		return
+	}
+	baseCtx, baseCancel := context.WithCancel(opParentCtx)
 	var (
 		untrack     func()
 		ensureEntry *inFlightEnsure
@@ -424,6 +438,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		l := a.lock(instanceID)
 		l.Lock()
 		defer l.Unlock()
+		if opParentCtx.Err() != nil {
+			return
+		}
 		timeout := a.opTimeout
 		if timeout <= 0 {
 			timeout = operationTimeout
@@ -431,6 +448,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		ctx, cancel := context.WithTimeout(baseCtx, timeout)
 		defer cancel()
 		err := run(ctx)
+		if opParentCtx.Err() != nil {
+			return
+		}
 		wasPreempted := false
 		if ensureEntry != nil {
 			a.mu.Lock()
@@ -442,7 +462,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			res.ErrorCode, res.Message = errorCode(err), err.Error()
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
 		}
-		a.reportOperation(detachedCtx, instanceID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted)
+		a.reportOperation(opParentCtx, instanceID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted)
 	}()
 }
 
@@ -709,7 +729,7 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 	}
 	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil {
 		if recorded {
-			a.markResultDelivered(instanceID, res.GetOperationId())
+			a.markResultDelivered(instanceID, res)
 		}
 	} else if recorded && !persisted && a.hasResultStore() {
 		a.persistPendingBestEffort(a.leaderContext())
@@ -756,26 +776,31 @@ func opBaseFromAttempt(attemptID string) string {
 }
 
 func isStrictlyNewerOperatorOp(incomingOpID string, incomingFenceSeq uint64, existingOpID string, existingFenceSeq uint64) bool {
-	if existingFenceSeq > 0 {
+	if incomingFenceSeq > 0 && existingFenceSeq > 0 {
 		return incomingFenceSeq > existingFenceSeq
-	}
-	if incomingFenceSeq > 0 {
-		return true
 	}
 	return k8s.IsSupersededSameOperation(existingOpID, incomingOpID)
 }
 
 func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID string, incomingFenceSeq uint64, incoming *tunnelv1.OperationResult, wasPreempted bool) bool {
-	if existing == nil || existing.res == nil || existing.res.GetOperationId() == "" || existing.res.GetOperationId() == incomingOpID {
+	if existing == nil || existing.res == nil || existing.res.GetOperationId() == "" {
+		return true
+	}
+	if existing.res.GetOperationId() == incomingOpID {
+		// 同一尝试编号的重复交付：绝不允许瞬态失败覆盖已成功的 Ok=true，也不允许非同类错误覆盖已确认的 STALE_STOP / ATTEMPT_SUPERSEDED（D-126）。
+		if existing.res.GetOk() && !incoming.GetOk() {
+			return false
+		}
+		if !existing.res.GetOk() && (existing.res.GetErrorCode() == provider.CodeStaleStop || existing.res.GetErrorCode() == "ATTEMPT_SUPERSEDED") {
+			return incoming.GetErrorCode() == existing.res.GetErrorCode()
+		}
 		return true
 	}
 	if k8s.IsSupersededAttempt(incomingOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq) {
 		return false
 	}
 	if opBaseFromAttempt(incomingOpID) == opBaseFromAttempt(existing.res.GetOperationId()) {
-		if existing.res.GetOk() && !incoming.GetOk() {
-			return false
-		}
+		// IsSupersededAttempt 已排除了 inSeq < exSeq；同一多阶段操作内更高序号的尝试（如 Stop .1 -> Ensure .2 或 Ensure .1 -> Stop .2）允许替换。
 		return true
 	}
 	if wasPreempted {
@@ -909,9 +934,12 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 	if candidateID != "" && candidate != nil {
 		addPending(candidateID, candidate)
 	}
-	// 用安全估算 epoch 校验编码体积（20 位数字上限），保证最终写入必不超限。
-	const estEpoch = int64(1 << 60)
-	baseRaw, err := marshalResultSnapshot(estEpoch, snap)
+	// 用安全估算 epoch（19 位）与 32 字节 fence_id 校验编码体积，保证最终写入必不超限。
+	const (
+		estEpoch   = int64(1 << 60)
+		estFenceID = "00000000000000000000000000000000"
+	)
+	baseRaw, err := marshalResultSnapshot(estEpoch, estFenceID, snap)
 	if err != nil {
 		return ResultSnapshot{}, nil, err
 	}
@@ -970,7 +998,7 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 
 	// 精确体积复核：若估算误差导致超出上限，依次裁剪普通 pending 与最旧 Last 直到严格满足预算。
 	for {
-		exact, merr := marshalResultSnapshot(estEpoch, snap)
+		exact, merr := marshalResultSnapshot(estEpoch, estFenceID, snap)
 		if merr != nil {
 			return ResultSnapshot{}, nil, merr
 		}
@@ -1055,20 +1083,28 @@ func (a *Agent) persistPendingBestEffort(ctx context.Context) {
 	a.convergeStoreLocked(ctx)
 }
 
-func (a *Agent) markResultDelivered(instanceID, opID string) {
-	if instanceID == "" || opID == "" {
-		return
+func (a *Agent) markResultDeliveredInMemory(instanceID string, res *tunnelv1.OperationResult) bool {
+	if instanceID == "" || res == nil || res.GetOperationId() == "" {
+		return false
 	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	cur, ok := a.pendingResults[instanceID]
-	if !ok || cur == nil || cur.res.GetOperationId() != opID {
-		a.mu.Unlock()
-		return
+	if !ok || cur == nil || cur.res == nil {
+		return false
+	}
+	if cur.res.GetOperationId() != res.GetOperationId() ||
+		cur.res.GetOk() != res.GetOk() ||
+		cur.res.GetErrorCode() != res.GetErrorCode() {
+		return false
 	}
 	wasPersisted := cur.persisted
 	delete(a.pendingResults, instanceID)
-	a.mu.Unlock()
-	if wasPersisted {
+	return wasPersisted
+}
+
+func (a *Agent) markResultDelivered(instanceID string, res *tunnelv1.OperationResult) {
+	if a.markResultDeliveredInMemory(instanceID, res) {
 		a.persistPendingBestEffort(a.leaderContext())
 	}
 }
@@ -1079,30 +1115,55 @@ func (a *Agent) snapshotReplay(includeLast bool) []operatorReplayItem {
 	if len(a.pendingResults) == 0 && (!includeLast || len(a.lastResults) == 0) {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(a.lastResults)+len(a.pendingResults))
-	ids := make([]string, 0, len(a.lastResults)+len(a.pendingResults))
-	for id := range a.pendingResults {
-		seen[id] = struct{}{}
-		ids = append(ids, id)
+	var (
+		durablePendIDs []string
+		durableLastIDs []string
+		otherPendIDs   []string
+		otherLastIDs   []string
+	)
+	for id, pr := range a.pendingResults {
+		if pr == nil || pr.res == nil {
+			continue
+		}
+		if pr.durableRequired {
+			durablePendIDs = append(durablePendIDs, id)
+		} else {
+			otherPendIDs = append(otherPendIDs, id)
+		}
 	}
 	if includeLast {
-		for id := range a.lastResults {
-			if _, ok := seen[id]; !ok {
-				ids = append(ids, id)
+		for id, lr := range a.lastResults {
+			if lr == nil || lr.res == nil {
+				continue
+			}
+			if _, inPend := a.pendingResults[id]; inPend {
+				continue
+			}
+			if lr.durableRequired {
+				durableLastIDs = append(durableLastIDs, id)
+			} else {
+				otherLastIDs = append(otherLastIDs, id)
 			}
 		}
 	}
-	sort.Strings(ids)
-	var out []operatorReplayItem
-	for _, id := range ids {
-		if pr, ok := a.pendingResults[id]; ok && pr != nil && pr.res != nil {
-			out = append(out, operatorReplayItem{instanceID: id, res: cloneOperationResult(pr.res)})
-		} else if includeLast {
-			if lr, ok := a.lastResults[id]; ok && lr != nil && lr.res != nil {
-				out = append(out, operatorReplayItem{instanceID: id, res: cloneOperationResult(lr.res)})
+	sort.Strings(durablePendIDs)
+	sort.Strings(durableLastIDs)
+	sort.Strings(otherPendIDs)
+	sort.Strings(otherLastIDs)
+	out := make([]operatorReplayItem, 0, len(durablePendIDs)+len(durableLastIDs)+len(otherPendIDs)+len(otherLastIDs))
+	appendFrom := func(ids []string, src map[string]*trackedOperatorResult) {
+		for _, id := range ids {
+			if tr := src[id]; tr != nil && tr.res != nil {
+				out = append(out, operatorReplayItem{instanceID: id, res: cloneOperationResult(tr.res)})
 			}
 		}
 	}
+	// 严格按优先级重放：durable Pending -> durable Last -> 普通 Pending -> 普通 Last，
+	// 避免大量非 durable 历史条目在 OnConnected 15s 预算内饿死受保护 Stop 回执（D-126）。
+	appendFrom(durablePendIDs, a.pendingResults)
+	appendFrom(durableLastIDs, a.lastResults)
+	appendFrom(otherPendIDs, a.pendingResults)
+	appendFrom(otherLastIDs, a.lastResults)
 	return out
 }
 

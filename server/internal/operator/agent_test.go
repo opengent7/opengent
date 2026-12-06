@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oklog/ulid/v2"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -1777,12 +1778,14 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	opInit := ids.New(ids.Operation)
 	for i := 0; i < maxTrackedOperatorResults; i++ {
 		id := fmt.Sprintf("ins_%04d", i)
-		_, _, _ = aEv.recordResultForReplay(ctx, id, 1, &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}, false, false)
-		aEv.markResultDelivered(id, opInit+".1")
+		okRes := &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}
+		_, _, _ = aEv.recordResultForReplay(ctx, id, 1, okRes, false, false)
+		aEv.markResultDelivered(id, okRes)
 	}
 	opPend := ids.New(ids.Operation)
-	_, _, _ = aEv.recordResultForReplay(ctx, "ins_0000", 2, &tunnelv1.OperationResult{OperationId: opPend + ".1", Ok: true}, false, false)
-	_, _, _ = aEv.recordResultForReplay(ctx, "ins_4096", 3, &tunnelv1.OperationResult{OperationId: opPend + ".1", Ok: true}, false, false)
+	okPendRes := &tunnelv1.OperationResult{OperationId: opPend + ".1", Ok: true}
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_0000", 2, okPendRes, false, false)
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_4096", 3, okPendRes, false, false)
 	replays := aEv.snapshotReplay(false)
 	found0 := false
 	for _, it := range replays {
@@ -1801,8 +1804,8 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		aEv.lastResults[id] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}, fenceSeq: 1}
 		aEv.mu.Unlock()
 	}
-	aEv.markResultDelivered("ins_0000", opPend+".1")
-	aEv.markResultDelivered("ins_4096", opPend+".1")
+	aEv.markResultDelivered("ins_0000", okPendRes)
+	aEv.markResultDelivered("ins_4096", okPendRes)
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_shrink_trigger", 4, &tunnelv1.OperationResult{OperationId: opPend + ".1", Ok: true}, false, false)
 	aEv.mu.Lock()
 	orderLen := len(aEv.resultOrder)
@@ -1973,4 +1976,96 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if gotFail == nil || gotFail.GetOk() || gotFail.GetErrorCode() != "STATE_PERSIST_ERROR" {
 		t.Fatalf("protected non-CR Stop with ResultStore.Save failure = %+v, want STATE_PERSIST_ERROR", gotFail)
 	}
+
+	// 4) 第四轮 O1/O2/O3/O4 回归：
+	//   a) O1: 多阶段单操作 opA.1(Ok=true) -> opA.2(Ok=false) 必须记录重放，而同编号重复 opA.1(Ok=false) 绝不覆盖 opA.1(Ok=true)；
+	//   b) O2: ConfigMap 被删除后 Save 必须返回 ErrResultStoreFenced 绝不重建；即使被删除后新 Leader 以 Epoch=1 重建，旧 Leader 仍因 fence_id 失配被拦截；
+	//   c) O3: snapshotReplay(true) 严格按 durable Pending -> durable Last -> 普通 Pending -> 普通 Last 排序，durable 条目排在首位不被非 durable 噪音饿死；
+	//   d) O4: HandleControl 绑定 leaderCtx，失主取消立即中止阻塞的 waitStarted 而不卡死 agent.Wait() 也不发出伪 PROVIDER_ERROR。
+	opMultiBase := ids.New(ids.Operation)
+	resM1 := &tunnelv1.OperationResult{OperationId: opMultiBase + ".1", Ok: true}
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_o1_multi", 50, resM1, false, false)
+	// 同编号重复失败绝不覆盖 Ok=true。
+	recDup, _, _ := aEv.recordResultForReplay(ctx, "ins_o1_multi", 50, &tunnelv1.OperationResult{
+		OperationId: opMultiBase + ".1", Ok: false, ErrorCode: "PROVIDER_ERROR",
+	}, false, false)
+	if recDup {
+		t.Fatal("O1: duplicate exact-same-attempt failure must NOT overwrite Ok=true")
+	}
+	aEv.markResultDelivered("ins_o1_multi", resM1)
+	// 多阶段更高尝试 opA.2 失败必须写入 pendingResults 与 lastResults。
+	recM2, _, _ := aEv.recordResultForReplay(ctx, "ins_o1_multi", 51, &tunnelv1.OperationResult{
+		OperationId: opMultiBase + ".2", Ok: false, ErrorCode: "UNSCHEDULABLE",
+	}, false, false)
+	if !recM2 {
+		t.Fatal("O1: multi-phase same-op failure opA.2 after delivered opA.1(Ok=true) must be recorded for replay")
+	}
+
+	// O2: 删除 ConfigMap 后，旧 Leader Save 必须 fail-closed 返回 ErrResultStoreFenced（绝不重建）；
+	//     即使新 Leader 在删除后创建出 Epoch=1 的全新 ConfigMap，旧 Leader（曾为 Epoch=1）仍因 fence_id 失配被围栏拦下。
+	k8sDel := fake.NewClientBuilder().WithScheme(scheme).Build()
+	storeOld := NewConfigMapResultStore(k8sDel, k8sDel, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
+	if _, err := storeOld.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sDel.Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "opengent-system", Name: DefaultResultStoreConfigMap}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeOld.Save(ctx, ResultSnapshot{}); !errors.Is(err, ErrResultStoreFenced) {
+		t.Fatalf("O2: Save after ConfigMap deletion = %v, want ErrResultStoreFenced (must not recreate)", err)
+	}
+	storeNew := NewConfigMapResultStore(k8sDel, k8sDel, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
+	if _, err := storeNew.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeOld.Save(ctx, ResultSnapshot{}); !errors.Is(err, ErrResultStoreFenced) {
+		t.Fatalf("O2: deposed epoch-1 leader Save after recreate = %v, want ErrResultStoreFenced via fence_id", err)
+	}
+
+	// O3: snapshotReplay(true) 将 durable Last（ins_zzzz）排在大量字母序靠前的非 durable（ins_0000..）之前。
+	aPrio := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	aPrio.mu.Lock()
+	aPrio.lastResults["ins_0000_noise"] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}, durableRequired: false}
+	aPrio.pendingResults["ins_0001_noise_pend"] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}, durableRequired: false}
+	aPrio.lastResults["ins_zzzz_durable_last"] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opCMMiss, Ok: true}, durableRequired: true}
+	aPrio.pendingResults["ins_zzzz_durable_pend"] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opCMStale, Ok: false, ErrorCode: provider.CodeStaleStop}, durableRequired: true}
+	aPrio.mu.Unlock()
+	prioList := aPrio.snapshotReplay(true)
+	if len(prioList) != 4 || prioList[0].instanceID != "ins_zzzz_durable_pend" || prioList[1].instanceID != "ins_zzzz_durable_last" {
+		t.Fatalf("O3: durable entries must precede non-durable entries in snapshotReplay: got order=%v",
+			[]string{prioList[0].instanceID, prioList[1].instanceID, prioList[2].instanceID, prioList[3].instanceID})
+	}
+
+	// O4: leaderCtx 取消后，阻塞在 waitStarted 的 HandleControl 立即退出，agent.Wait() 迅速返回且不发送伪 PROVIDER_ERROR。
+	leaderCtx, cancelLeader := context.WithCancel(ctx)
+	fHang := newFake()
+	fHang.waiting = "waiting for scheduling"
+	aHang := New(fHang, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aHang.SetResultStore(leaderCtx, nil); err != nil {
+		t.Fatal(err)
+	}
+	sHang := &failingOnceSender{fail: false}
+	aHang.SetSender(sHang)
+	aHang.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: ids.New(ids.Operation) + ".1", InstanceId: "ins_o4_hang", TenantId: "tnt_1", ProjectId: "prj_1", Image: "img:1",
+	}}})
+	time.Sleep(25 * time.Millisecond)
+	cancelLeader()
+	waitDone := make(chan struct{})
+	go func() {
+		aHang.Wait()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("O4: agent.Wait() hung after leaderCtx cancellation")
+	}
+	sHang.mu.Lock()
+	for _, m := range sHang.sent {
+		if r := m.GetResult(); r != nil {
+			t.Fatalf("O4: leaderCtx cancellation emitted spurious OperationResult: %+v", r)
+		}
+	}
+	sHang.mu.Unlock()
 }

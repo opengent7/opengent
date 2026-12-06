@@ -132,7 +132,7 @@ func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
 			return
 		}
 		if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: item.res}}); err == nil {
-			a.ops.markDelivered(item.instanceID, item.res.GetOperationId())
+			a.ops.markDelivered(item.instanceID, item.res)
 		}
 	}
 }
@@ -376,17 +376,33 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				})
 				return
 			}
-			if prevOpID, prevToken, doneSame := a.ops.alreadyCompletedSameStop(instanceID, opID, expectedRunOpID); doneSame {
-				// 同一 Stop 操作的更早尝试（如 op.1）已成功停机且其间未经任何 Ensure/Delete；
-				// 复核实机确实已消失或处于原实体停机终态后直接幂等回报 Ok=true，避免被自身淘汰的 LastEnsureOpBase 误拒（D-126）。
+			if requireDurableStopAck && expectedRunOpID == "" {
+				a.logger.Warn("rejecting protected stop without expected_run_op_id on node", "operation_id", opID, "instance_id", instanceID)
+				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched, "protected stop requires expected_run_op_id", true)
+				return
+			}
+			if prevOpID, prevToken, doneSame := a.ops.alreadyCompletedSameStop(instanceID, opID, expectedRunOpID, fenceSeq); doneSame {
+				// 同一 Stop 操作的更早尝试（如 op.1）已成功停机且其间未经任何更新操作或 Ensure/Delete：
+				//   - 实机确认已消失或原容器已停机：经两阶段事务 WAL 幂等持久化并回报 Ok=true；
+				//   - 瞬态 Status 失败或原容器尚未处于停机终态：回报可重试错误而非落入已淘汰代次的 STALE_STOP/STOP_NOT_DISPATCHED；
+				//   - 仅当明确检测到已被不同容器 ID 替换时，才落入后续 STALE_STOP 拒收（D-126）。
 				chkCtx, chkCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 				st, serr := a.prov.Status(chkCtx, instanceID)
 				chkCancel()
-				if serr == nil && (st.State == docker.StateMissing || (isConfirmedStoppedStatus(st.State, st.Detail) && (prevToken == "" || st.RuntimeToken == prevToken))) {
+				if serr != nil {
+					a.logger.Warn("failed to verify already-stopped container on retried stop; returning retryable error",
+						"operation_id", opID, "prior_attempt_id", prevOpID, "instance_id", instanceID, "error", serr)
+					a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+						OperationId: opID, Ok: false, ErrorCode: errorCode(serr),
+						Message: fmt.Sprintf("verify already-stopped instance %s: %v", instanceID, serr),
+					})
+					return
+				}
+				if st.State == docker.StateMissing || (isConfirmedStoppedStatus(st.State, st.Detail) && (prevToken == "" || st.RuntimeToken == prevToken)) {
 					a.logger.Info("confirming retried stop operation already completed by earlier attempt",
 						"operation_id", opID, "prior_attempt_id", prevOpID, "instance_id", instanceID)
 					res := &tunnelv1.OperationResult{OperationId: opID, Ok: true}
-					if perr := a.ops.record(instanceID, "stop", opID, fenceSeq, res); perr != nil && requireDurableStopAck {
+					if perr := a.ops.recordCompletedSameStop(instanceID, opID, fenceSeq, res); perr != nil && requireDurableStopAck {
 						res = &tunnelv1.OperationResult{
 							OperationId: opID, Ok: false, ErrorCode: "STATE_PERSIST_ERROR",
 							Message: fmt.Sprintf("failed to persist idempotent stop confirmation (%s): %v", opID, perr),
@@ -395,11 +411,15 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					a.reportOperation(ctx, instanceID, res)
 					return
 				}
-			}
-			if requireDurableStopAck && expectedRunOpID == "" {
-				a.logger.Warn("rejecting protected stop without expected_run_op_id on node", "operation_id", opID, "instance_id", instanceID)
-				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched, "protected stop requires expected_run_op_id", true)
-				return
+				if prevToken == "" || st.RuntimeToken == "" || st.RuntimeToken == prevToken {
+					a.logger.Warn("already-stopped container is not in confirmed stopped state on retried stop; returning retryable error",
+						"operation_id", opID, "prior_attempt_id", prevOpID, "instance_id", instanceID, "state", st.State, "detail", st.Detail)
+					a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+						OperationId: opID, Ok: false, ErrorCode: "PROVIDER_ERROR",
+						Message: fmt.Sprintf("instance %s is not in confirmed stopped state (%s: %s)", instanceID, st.State, st.Detail),
+					})
+					return
+				}
 			}
 			_, supportsContainerStop := a.prov.(containerStopper)
 			var preflightHasToken bool
@@ -559,7 +579,7 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tun
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
 	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil && a.ops != nil {
-		a.ops.markDelivered(instanceID, res.GetOperationId())
+		a.ops.markDelivered(instanceID, res)
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()

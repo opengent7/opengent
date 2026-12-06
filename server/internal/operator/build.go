@@ -162,7 +162,7 @@ func (a *Agent) cancelBuild(buildID, reason string) {
 }
 
 // startBuild 受理 RunImageBuild：同一构建重复下发时忽略；不是构建机时立即回报失败。
-func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild) {
+func (a *Agent) startBuild(_ context.Context, m *tunnelv1.RunImageBuild) {
 	if a.builds == nil {
 		a.sendBuildStatus(&tunnelv1.ImageBuildStatus{
 			BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: domain.BuildFailed,
@@ -170,7 +170,11 @@ func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild
 		})
 		return
 	}
-	ctx, cancel := context.WithCancelCause(context.WithoutCancel(sessionCtx))
+	leaderCtx := a.leaderContext()
+	if leaderCtx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithCancelCause(leaderCtx)
 	a.builds.mu.Lock()
 	if _, ok := a.builds.running[m.GetBuildId()]; ok {
 		a.builds.mu.Unlock()

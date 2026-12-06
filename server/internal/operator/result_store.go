@@ -3,6 +3,8 @@ package operator
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
@@ -90,8 +93,17 @@ type ResultStore interface {
 
 type persistedOperatorResults struct {
 	Epoch   int64                           `json:"epoch,omitempty"`
+	FenceID string                          `json:"fence_id,omitempty"`
 	Results map[string]StoredOperatorResult `json:"results,omitempty"`
 	Last    map[string]StoredOperatorResult `json:"last_results,omitempty"`
+}
+
+func newResultStoreFenceID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 func decodePersistedOperatorResults(raw []byte) (persistedOperatorResults, error) {
@@ -109,15 +121,17 @@ func decodePersistedOperatorResults(raw []byte) (persistedOperatorResults, error
 	return payload, nil
 }
 
-func marshalResultSnapshot(epoch int64, snap ResultSnapshot) ([]byte, error) {
+func marshalResultSnapshot(epoch int64, fenceID string, snap ResultSnapshot) ([]byte, error) {
 	return json.Marshal(persistedOperatorResults{
 		Epoch:   epoch,
+		FenceID: fenceID,
 		Results: snap.Pending,
 		Last:    snap.Last,
 	})
 }
 
-// ConfigMapResultStore 以 Operator 命名空间中的 ConfigMap 作为持久后端，并以单调递增 epoch 围栏防止旧 Leader 覆写新 Leader 数据（D-126）。
+// ConfigMapResultStore 以 Operator 命名空间中的 ConfigMap 作为持久后端，并以单调递增 epoch、
+// 随机 128-bit fence_id 与 ConfigMap UID 三重围栏防止失主旧 Leader 或被删重建后的 ConfigMap 发生覆写（D-126）。
 type ConfigMapResultStore struct {
 	client    client.Client
 	reader    client.Reader
@@ -127,6 +141,8 @@ type ConfigMapResultStore struct {
 	mu        sync.Mutex
 	leaderCtx context.Context
 	epoch     int64
+	fenceID   string
+	cmUID     types.UID
 }
 
 // NewConfigMapResultStore 创建基于 ConfigMap 的 Operator 回执持久存储。reader 为空时回退到 c。
@@ -158,14 +174,18 @@ func (s *ConfigMapResultStore) currentLeaderContext() context.Context {
 	return lctx
 }
 
-// Load 绕过本地缓存直连 apiserver 读取当前快照并原子递增 Leader 任期 epoch（建立旧 Leader 围栏，D-126）。
+// Load 绕过本地缓存直连 apiserver 读取当前快照并原子递增 Leader 任期 epoch 与唯一 fence_id（建立旧 Leader 围栏，D-126）。
 func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error) {
+	fenceID, err := newResultStoreFenceID()
+	if err != nil {
+		return ResultSnapshot{}, fmt.Errorf("generate operator result store fence id: %w", err)
+	}
 	const maxAttempts = 6
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		cm := &corev1.ConfigMap{}
 		err := s.reader.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, cm)
 		if apierrors.IsNotFound(err) {
-			initial := persistedOperatorResults{Epoch: 1}
+			initial := persistedOperatorResults{Epoch: 1, FenceID: fenceID}
 			raw, merr := json.Marshal(initial)
 			if merr != nil {
 				return ResultSnapshot{}, fmt.Errorf("encode initial operator result configmap: %w", merr)
@@ -186,6 +206,8 @@ func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error)
 			}
 			s.mu.Lock()
 			s.epoch = 1
+			s.fenceID = fenceID
+			s.cmUID = created.UID
 			s.mu.Unlock()
 			return ResultSnapshot{}, nil
 		}
@@ -201,6 +223,7 @@ func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error)
 			newEpoch = 1
 		}
 		payload.Epoch = newEpoch
+		payload.FenceID = fenceID
 		raw, merr := json.Marshal(payload)
 		if merr != nil {
 			return ResultSnapshot{}, fmt.Errorf("encode fenced operator result configmap: %w", merr)
@@ -217,13 +240,16 @@ func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error)
 		}
 		s.mu.Lock()
 		s.epoch = newEpoch
+		s.fenceID = fenceID
+		s.cmUID = cm.UID
 		s.mu.Unlock()
 		return ResultSnapshot{Pending: payload.Results, Last: payload.Last}, nil
 	}
 	return ResultSnapshot{}, fmt.Errorf("fence operator result configmap %s/%s: too many conflicts", s.namespace, s.name)
 }
 
-// Save 在校验本 Leader 任期 epoch 未被接管且选主 ctx 未取消后，将受字节预算约束的快照原子写入 ConfigMap（D-126）。
+// Save 在校验本 Leader 任期 epoch、唯一 fence_id、ConfigMap UID 与选主 ctx 全部匹配且 ConfigMap 未被删除后，
+// 将受字节预算约束的快照原子写入 ConfigMap；遇 NotFound 或任期失配一律 fail-closed 返回 ErrResultStoreFenced，绝不重建覆盖（D-126）。
 func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) error {
 	lctx := s.currentLeaderContext()
 	if err := lctx.Err(); err != nil {
@@ -236,11 +262,13 @@ func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) er
 	}
 	s.mu.Lock()
 	myEpoch := s.epoch
+	myFenceID := s.fenceID
+	myUID := s.cmUID
 	s.mu.Unlock()
-	if myEpoch <= 0 {
+	if myEpoch <= 0 || myFenceID == "" {
 		return errors.New("operator result store used before Load")
 	}
-	raw, err := marshalResultSnapshot(myEpoch, snap)
+	raw, err := marshalResultSnapshot(myEpoch, myFenceID, snap)
 	if err != nil {
 		return fmt.Errorf("encode operator pending results: %w", err)
 	}
@@ -257,31 +285,20 @@ func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) er
 		cm := &corev1.ConfigMap{}
 		err := s.reader.Get(saveCtx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, cm)
 		if apierrors.IsNotFound(err) {
-			created := &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      s.name,
-					Namespace: s.namespace,
-					Labels:    map[string]string{k8s.LabelManagedBy: k8s.ManagedBy},
-				},
-				Data: map[string]string{resultStoreDataKey: string(raw)},
-			}
-			if cerr := s.client.Create(saveCtx, created); cerr != nil {
-				if apierrors.IsAlreadyExists(cerr) {
-					continue
-				}
-				return fmt.Errorf("create operator result configmap %s/%s: %w", s.namespace, s.name, cerr)
-			}
-			return nil
+			return fmt.Errorf("%w: configmap %s/%s not found", ErrResultStoreFenced, s.namespace, s.name)
 		}
 		if err != nil {
 			return fmt.Errorf("get operator result configmap %s/%s: %w", s.namespace, s.name, err)
+		}
+		if myUID != "" && cm.UID != myUID {
+			return fmt.Errorf("%w: configmap UID changed (%s != %s)", ErrResultStoreFenced, cm.UID, myUID)
 		}
 		existing, derr := decodePersistedOperatorResults([]byte(cm.Data[resultStoreDataKey]))
 		if derr != nil {
 			return fmt.Errorf("decode operator result configmap %s/%s before save: %w", s.namespace, s.name, derr)
 		}
-		if existing.Epoch != myEpoch {
-			return fmt.Errorf("%w: local epoch %d != remote epoch %d", ErrResultStoreFenced, myEpoch, existing.Epoch)
+		if existing.Epoch != myEpoch || existing.FenceID != myFenceID {
+			return fmt.Errorf("%w: local (%d/%s) != remote (%d/%s)", ErrResultStoreFenced, myEpoch, myFenceID, existing.Epoch, existing.FenceID)
 		}
 		if cm.Data == nil {
 			cm.Data = map[string]string{}

@@ -2437,7 +2437,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	aPostFail.ops.markDelivered(instPF, opPFStop+".1")
+	aPostFail.ops.markDelivered(instPF, &tunnelv1.OperationResult{OperationId: opPFStop + ".1", Ok: false, ErrorCode: provider.CodeStaleStop})
 	walAfterMark, err := os.ReadFile(filepath.Join(postFailDir, opStateFileName))
 	if err != nil {
 		t.Fatal(err)
@@ -2825,7 +2825,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	// 送达 opSC2.1（清除 PendingResult，保留 LastResult=opSC2.1），再发更旧的 opSC1.1 STALE_STOP（fenceSeq=5 < 20）：
 	// 既不得覆写 LastResult，也不得写入 PendingResult 遮蔽半开重连的 LastResult。
-	aStaleClob.ops.markDelivered(instSC, opSC2+".1")
+	aStaleClob.ops.markDelivered(instSC, &tunnelv1.OperationResult{OperationId: opSC2 + ".1", Ok: true})
 	aStaleClob.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opSC1 + ".1", InstanceId: instSC, GraceSeconds: 5,
 		ExpectedRunOpId: opSC1, RequireDurableStopAck: true, FenceSeq: 5,
@@ -2935,7 +2935,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		OperationId: opFRB + ".1", InstanceId: instFR, TenantId: "tnt_1", Image: "img:1", FenceSeq: 20,
 	}}})
 	aFenceRes.Wait()
-	aFenceRes.ops.markDelivered(instFR, opFRB+".1")
+	aFenceRes.ops.markDelivered(instFR, &tunnelv1.OperationResult{OperationId: opFRB + ".1", Ok: true})
 	fFenceRes.mu.Lock()
 	fFenceRes.statusErr = errors.New("inspect transient error")
 	fFenceRes.mu.Unlock()
@@ -2945,7 +2945,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		ExpectedRunOpId: opFRB, RequireDurableStopAck: true, FenceSeq: 25,
 	}}})
 	aFenceRes.Wait()
-	aFenceRes.ops.markDelivered(instFR, opFRS2+".1")
+	aFenceRes.ops.markDelivered(instFR, &tunnelv1.OperationResult{OperationId: opFRS2 + ".1", Ok: false, ErrorCode: provider.CodeStopNotDispatched})
 	fFenceRes.mu.Lock()
 	fFenceRes.statusErr = nil
 	fFenceRes.mu.Unlock()
@@ -2976,6 +2976,130 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	if _, err := os.Stat(filepath.Join(nullTxDir, opStateFileName)); err != nil {
 		t.Fatalf("intact main WAL was deleted on null .tx: %v", err)
+	}
+
+	// 40) 第四轮 N1/N2/N3/N4/N5/N6 回归：
+	//   a) N1: alreadyCompletedSameStop 严格核验 fenceSeq / PendingStopOpID / expectedRunOpID，迟到的同操作重试 op_S.2@22 不得覆写更新 op_New.1@25；
+	//   b) N2: alreadyCompletedSameStop 遇瞬态 Status 错误返回可重试 PROVIDER_ERROR，不落入已淘汰代次的 STALE_STOP/STOP_NOT_DISPATCHED；
+	//   c) N3: recordCompletedSameStop 落盘失败时回滚内存（不泄漏未落盘 op.2 且不破坏 op.1 的 PendingResult）；
+	//   d) N4: 多阶段同操作 Ensure op_M.1(Ok=true) 后 Stop op_M.2 预检失败可替换 LastResult/PendingResult 供重连补发；
+	//   e) N5 & N6: reconcileStopped 保留 FenceSeq；markDelivered 精确匹配 (OperationID, Ok, ErrorCode)，旧 TIMEOUT 发送绝不清除已升级的 Ok=true。
+	r4Dir := t.TempDir()
+	fR4 := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aR4 := New(fR4, "test", quiet)
+	aR4.SetStateDir(r4Dir)
+	chR4 := make(chan *tunnelv1.AgentMessage, 32)
+	aR4.SetSender(sink{ch: chR4})
+	instR4 := "ins_r4_same_stop"
+	opR4Ens := makeULIDOpAt(nowMS, 0xF0)
+	opR4Stop := makeULIDOpAt(nowMS+10, 0xF1)
+	fR4.tokens[instR4] = "ctr-r4"
+	aR4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR4Ens + ".1", InstanceId: instR4, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR4.Wait()
+	aR4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR4Stop + ".1", InstanceId: instR4, GraceSeconds: 5,
+		ExpectedRunOpId: opR4Ens, RequireDurableStopAck: true, FenceSeq: 20,
+	}}})
+	aR4.Wait()
+	for len(chR4) > 0 {
+		<-chR4
+	}
+	// N1: RequireDurableStopAck=true 但 ExpectedRunOpId="" 绝不能命中 alreadyCompletedSameStop 绕过 STOP_NOT_DISPATCHED！
+	aR4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR4Stop + ".2", InstanceId: instR4, GraceSeconds: 5,
+		ExpectedRunOpId: "", RequireDurableStopAck: true, FenceSeq: 21,
+	}}})
+	aR4.Wait()
+	if r := next(t, chR4).GetResult(); r == nil || r.GetOk() || r.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("protected same-stop retry with empty ExpectedRunOpId = %+v, want STOP_NOT_DISPATCHED", r)
+	}
+	for len(chR4) > 0 {
+		<-chR4
+	}
+	// N2: 瞬态 Status 失败时，same-stop 重试 op.3 返回可重试错误且不被缓存为 STALE_STOP / STOP_NOT_DISPATCHED。
+	fR4.mu.Lock()
+	fR4.statusErr = errors.New("temporary docker socket hiccup")
+	fR4.mu.Unlock()
+	aR4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR4Stop + ".3", InstanceId: instR4, GraceSeconds: 5,
+		ExpectedRunOpId: opR4Ens, RequireDurableStopAck: true, FenceSeq: 22,
+	}}})
+	aR4.Wait()
+	if r := next(t, chR4).GetResult(); r == nil || r.GetOk() || r.GetErrorCode() == provider.CodeStaleStop || r.GetErrorCode() == provider.CodeStopNotDispatched {
+		t.Fatalf("same-stop retry with transient Status error = %+v, want retryable non-definitive error", r)
+	}
+	if cached := aR4.ops.completedStop(instR4, opR4Stop+".3"); cached != nil {
+		t.Fatalf("transient Status error on same-stop retry must NOT be cached: %+v", cached)
+	}
+	for len(chR4) > 0 {
+		<-chR4
+	}
+	// N3: recordCompletedSameStop 持久化失败时回滚内存（保留 op.1，不泄漏未落盘 op.4）。
+	fR4.mu.Lock()
+	fR4.statusErr = nil
+	fR4.mu.Unlock()
+	r4SyncCalls := 0
+	aR4.ops.syncDirFn = func(string) error {
+		r4SyncCalls++
+		if r4SyncCalls == 1 {
+			return errors.New("transient stage-1 syncDir error")
+		}
+		return nil
+	}
+	aR4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR4Stop + ".4", InstanceId: instR4, GraceSeconds: 5,
+		ExpectedRunOpId: opR4Ens, RequireDurableStopAck: true, FenceSeq: 23,
+	}}})
+	aR4.Wait()
+	aR4.ops.syncDirFn = nil
+	if r := next(t, chR4).GetResult(); r == nil || r.GetOk() || r.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("same-stop retry with failed transactional persist = %+v, want STATE_PERSIST_ERROR", r)
+	}
+	if aR4.ops.instances[instR4].LastStoppedOpID != opR4Stop+".1" || aR4.ops.completedStop(instR4, opR4Stop+".4") != nil {
+		t.Fatalf("failed recordCompletedSameStop leaked unpersisted state: lastStopped=%q completed=%v",
+			aR4.ops.instances[instR4].LastStoppedOpID, aR4.ops.completedStop(instR4, opR4Stop+".4"))
+	}
+	// N4: 多阶段同操作 Ensure opM.1(Ok=true) 送达后，同 opBase 的 Stop opM.2 预检拒收必须进入 PendingResult/LastResult 供断线补发。
+	instM := "ins_r4_multiphase"
+	opM := makeULIDOpAt(nowMS+20, 0xF2)
+	fR4.tokens[instM] = "ctr-m"
+	aR4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opM + ".1", InstanceId: instM, TenantId: "tnt_1", Image: "img:1", FenceSeq: 30,
+	}}})
+	aR4.Wait()
+	aR4.SetSender(nil)
+	fR4.mu.Lock()
+	fR4.statusErr = errors.New("preflight inspect failed")
+	fR4.mu.Unlock()
+	aR4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opM + ".2", InstanceId: instM, GraceSeconds: 5,
+		ExpectedRunOpId: opM, RequireDurableStopAck: true, FenceSeq: 31,
+	}}})
+	aR4.Wait()
+	if pr := aR4.ops.instances[instM].PendingResult; pr == nil || pr.OperationID != opM+".2" || pr.ErrorCode != provider.CodeStopNotDispatched {
+		t.Fatalf("multi-phase same-op Stop opM.2 rejection after Ensure opM.1(Ok=true) was dropped from PendingResult: %+v", pr)
+	}
+	// N6: markDelivered 仅在 (OperationID, Ok, ErrorCode) 完全一致时才清除 PendingResult，旧 TIMEOUT 发送绝不清除已升级的 Ok=true。
+	instMD := "ins_r4_mark_delivered"
+	opMD := makeULIDOpAt(nowMS+30, 0xF3)
+	if err := aR4.ops.begin(instMD, "stop", opMD+".1", 40); err != nil {
+		t.Fatal(err)
+	}
+	if _, prom := aR4.ops.reconcileStopped(instMD, docker.StateMissing, "", ""); prom == nil || !prom.GetOk() {
+		t.Fatalf("reconcileStopped failed to promote missing stop: %+v", prom)
+	}
+	if gotFence := aR4.ops.instances[instMD].PendingResult.FenceSeq; gotFence != 40 {
+		t.Fatalf("N5: reconcileStopped dropped FenceSeq: got %d, want 40", gotFence)
+	}
+	aR4.ops.markDelivered(instMD, &tunnelv1.OperationResult{OperationId: opMD + ".1", Ok: false, ErrorCode: "TIMEOUT"})
+	if pr := aR4.ops.instances[instMD].PendingResult; pr == nil || !pr.Ok {
+		t.Fatalf("N6: stale TIMEOUT markDelivered wiped newly promoted Ok=true PendingResult: %+v", pr)
+	}
+	aR4.ops.markDelivered(instMD, &tunnelv1.OperationResult{OperationId: opMD + ".1", Ok: true})
+	if pr := aR4.ops.instances[instMD].PendingResult; pr != nil {
+		t.Fatalf("matching Ok=true markDelivered should clear PendingResult, got %+v", pr)
 	}
 }
 
