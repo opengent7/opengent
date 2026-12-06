@@ -542,3 +542,41 @@ it("does not offer the confirmation for CLIProxyAPI", async () => {
   const dialog = within(await screen.findByRole("dialog"));
   expect(dialog.queryByRole("switch", { name: "后端只有一个上游账户" })).toBeNull();
 });
+
+it("hides management fields for LiteLLM and clears prior management inputs on plugin switch", async () => {
+  const user = userEvent.setup();
+  const { create } = setup(null);
+  const dialog = within(await screen.findByRole("dialog"));
+
+  // First pick New API and enter an incomplete management URL (leaving key blank).
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "New API" }));
+  await user.type(dialog.getByLabelText("管理地址"), "https://mgmt.example.com");
+
+  // Switch to LiteLLM Proxy: management inputs hide and must NOT trap submission.
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "LiteLLM Proxy" }));
+  expect(dialog.queryByLabelText("管理地址")).toBeNull();
+  expect(dialog.queryByLabelText("管理凭据")).toBeNull();
+  expect(dialog.getByTestId("management-not-offered")).toBeVisible();
+
+  await user.type(dialog.getByLabelText("名称"), "LiteLLM Corp");
+  await user.type(dialog.getByLabelText("推理地址"), "https://litellm.example.com/v1");
+  await user.type(dialog.getByLabelText("推理凭据"), "sk-litellm-12345678");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          plugin_key: "litellm",
+          name: "LiteLLM Corp",
+          inference_base_url: "https://litellm.example.com/v1",
+          inference_api_key: "sk-litellm-12345678",
+          management_base_url: undefined,
+          management_api_key: undefined,
+        }),
+      }),
+    ),
+  );
+});

@@ -37,6 +37,7 @@ const MAX_MESSAGE_CHARS = 10_000_000;
 const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 type PolicySimulatorSheetProps = {
+  canManage: boolean;
   projects: readonly Project[];
   routeGroups: readonly RouteGroup[];
   onClose: () => void;
@@ -47,6 +48,7 @@ type PolicySimulatorSheetProps = {
  * 仅提交合成请求元数据与可选结构指标，在服务端纯内存中评估当前启用的策略并返回命中轨迹。
  */
 export function PolicySimulatorSheet({
+  canManage,
   projects,
   routeGroups,
   onClose,
@@ -55,8 +57,8 @@ export function PolicySimulatorSheet({
   const [callerKind, setCallerKind] = useState<GatewayPolicyCallerKind>("instance");
   const [protocol, setProtocol] = useState<Protocol>("anthropic");
   const [modelSlug, setModelSlug] = useState("claude-sonnet-4-5");
-  const [projectId, setProjectId] = useState(projects.length > 0 ? ANY : "");
-  const [routeGroupId, setRouteGroupId] = useState(routeGroups.length > 0 ? ANY : "");
+  const [projectId, setProjectId] = useState("");
+  const [routeGroupId, setRouteGroupId] = useState("");
   const [stream, setStream] = useState(true);
   const [requestBytes, setRequestBytes] = useState("2048");
   const [evaluatedAt, setEvaluatedAt] = useState("");
@@ -95,6 +97,7 @@ export function PolicySimulatorSheet({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setClientErr(null);
+    runMutation.reset();
 
     const bytesNum = requestBytes.trim() !== "" ? Number(requestBytes) : 0;
     if (!Number.isInteger(bytesNum) || bytesNum < 0 || bytesNum > MAX_REQUEST_BYTES) {
@@ -117,18 +120,8 @@ export function PolicySimulatorSheet({
       return;
     }
 
-    const resolvedProject =
-      projects.length > 0
-        ? projectId === ANY || projectId === ""
-          ? undefined
-          : projectId
-        : projectId.trim() || undefined;
-    const resolvedRouteGroup =
-      routeGroups.length > 0
-        ? routeGroupId === ANY || routeGroupId === ""
-          ? undefined
-          : routeGroupId
-        : routeGroupId.trim() || undefined;
+    const resolvedProject = projectId.trim() || undefined;
+    const resolvedRouteGroup = routeGroupId.trim() || undefined;
 
     setResult(null);
     runMutation.mutate({
@@ -156,7 +149,7 @@ export function PolicySimulatorSheet({
           <SheetDescription>{t("policies.simulator.description")}</SheetDescription>
         </SheetHeader>
 
-        <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
+        <form noValidate onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label>{t("policies.simulator.callerKind")}</Label>
@@ -191,16 +184,19 @@ export function PolicySimulatorSheet({
               />
             </div>
 
-            {projects.length > 0 ? (
+            {canManage && projects.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 <Label>{t("policies.simulator.projectId")}</Label>
                 <OptionSelect
                   label={t("policies.simulator.projectId")}
                   value={projectId || ANY}
-                  onChange={setProjectId}
+                  onChange={(v) => setProjectId(v === ANY ? "" : v)}
                   options={[
                     { value: ANY, label: t("policies.simulator.anyOption") },
                     ...projects.map((p) => ({ value: p.id, label: p.name })),
+                    ...(projectId && !projects.some((p) => p.id === projectId)
+                      ? [{ value: projectId, label: projectId }]
+                      : []),
                   ]}
                 />
               </div>
@@ -209,23 +205,26 @@ export function PolicySimulatorSheet({
                 <Label htmlFor="sim-project-id">{t("policies.simulator.projectId")}</Label>
                 <Input
                   id="sim-project-id"
-                  value={projectId === ANY ? "" : projectId}
+                  value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
                   placeholder={t("policies.simulator.projectIdPlaceholder")}
                 />
               </div>
             )}
 
-            {routeGroups.length > 0 ? (
+            {canManage && routeGroups.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 <Label>{t("policies.simulator.routeGroupId")}</Label>
                 <OptionSelect
                   label={t("policies.simulator.routeGroupId")}
                   value={routeGroupId || ANY}
-                  onChange={setRouteGroupId}
+                  onChange={(v) => setRouteGroupId(v === ANY ? "" : v)}
                   options={[
                     { value: ANY, label: t("policies.simulator.anyOption") },
                     ...routeGroups.map((rg) => ({ value: rg.id, label: rg.name })),
+                    ...(routeGroupId && !routeGroups.some((rg) => rg.id === routeGroupId)
+                      ? [{ value: routeGroupId, label: routeGroupId }]
+                      : []),
                   ]}
                 />
               </div>
@@ -234,7 +233,7 @@ export function PolicySimulatorSheet({
                 <Label htmlFor="sim-route-group-id">{t("policies.simulator.routeGroupId")}</Label>
                 <Input
                   id="sim-route-group-id"
-                  value={routeGroupId === ANY ? "" : routeGroupId}
+                  value={routeGroupId}
                   onChange={(e) => setRouteGroupId(e.target.value)}
                   placeholder={t("policies.simulator.routeGroupIdPlaceholder")}
                 />
@@ -304,7 +303,7 @@ export function PolicySimulatorSheet({
             </Alert>
           ) : null}
 
-          {runMutation.isError ? <ErrorAlert error={runMutation.error} /> : null}
+          {!clientErr && runMutation.isError ? <ErrorAlert error={runMutation.error} /> : null}
 
           {result ? (
             <div

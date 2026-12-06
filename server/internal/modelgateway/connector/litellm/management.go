@@ -201,11 +201,12 @@ func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgate
 		if !inValid || !outValid || !crValid || !cwValid {
 			return modelgateway.BackendPricing{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
 		}
-		if !hasIn && !hasOut {
+		if !hasIn {
+			// 未上报 input_cost_per_token 时单价未知（而非 $0 免费），跳过该条目并避免对 nil inRat 解引用。
 			continue
 		}
-		// 仅有正向输出费用而无正向输入费用时无法在 ratio 口径准确表达，跳过而非误报为 $0 免费模型。
-		if (!hasIn || inRat.Sign() == 0) && hasOut && outRat.Sign() > 0 {
+		// 输入免费（$0）但输出或缓存收费时无法在 ratio 口径准确表达，跳过而非误报为 $0 免费模型。
+		if inRat.Sign() == 0 && ((hasOut && outRat.Sign() > 0) || (hasCR && crRat.Sign() > 0) || (hasCW && cwRat.Sign() > 0)) {
 			continue
 		}
 		if len(byModel) == modelgateway.MaxPricedModels {

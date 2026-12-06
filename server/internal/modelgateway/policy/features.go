@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
@@ -18,9 +19,11 @@ type Features struct {
 	MessageChars int
 }
 
-// ExtractFeatures 直接在原始 JSON 树上提取策略条件所需的结构特征（使用 json.Decoder + UseNumber，避免浮点数/科学计数法
-// 触发强类型 int 解码失败，同时覆盖 Anthropic 服务端工具与 Responses 内置工具）。若请求体不是合法的单个 JSON 对象则返回 false，
-// 由调用方按 fail-closed 拒绝，绝不把解析失败伪装成全零特征。
+// ExtractFeatures 直接在原始 JSON 树上提取策略条件所需的结构特征：
+//   - 使用 json.Decoder + UseNumber，避免浮点数/科学计数法触发强类型 int 解码失败；
+//   - 按 strings.EqualFold 匹配全部字段名，并遍历顶层所有重复键（防止大写/Unicode 折叠键如 "TOOLS"/"MESSAGES"
+//     或重复键在跨协议 translate.ParseRequest 中绕过内容策略）；
+//   - 覆盖 Anthropic 服务端工具与 Responses 内置工具；非合法单个 JSON 对象时返回 false（fail-closed）。
 func ExtractFeatures(proto wire.Protocol, body []byte) (Features, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -28,33 +31,56 @@ func ExtractFeatures(proto wire.Protocol, body []byte) (Features, bool) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.UseNumber()
-	var obj map[string]any
-	if err := dec.Decode(&obj); err != nil || obj == nil {
+	tok, err := dec.Token()
+	if err != nil {
 		return Features{}, false
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
 		return Features{}, false
 	}
 
 	var f Features
-	if tools, ok := obj["tools"].([]any); ok && len(tools) > 0 {
-		f.HasTools = true
-	}
-	if proto == wire.Chat {
-		if fns, ok := obj["functions"].([]any); ok && len(fns) > 0 {
-			f.HasTools = true
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return Features{}, false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return Features{}, false
+		}
+		var val any
+		if err := dec.Decode(&val); err != nil {
+			return Features{}, false
+		}
+		switch {
+		case strings.EqualFold(key, "tools"):
+			if tools, ok := val.([]any); ok && len(tools) > 0 {
+				f.HasTools = true
+			}
+		case proto == wire.Chat && strings.EqualFold(key, "functions"):
+			if fns, ok := val.([]any); ok && len(fns) > 0 {
+				f.HasTools = true
+			}
+		case proto == wire.Anthropic && strings.EqualFold(key, "system"):
+			walkContentValue(val, &f, 0)
+		case (proto == wire.Anthropic || proto == wire.Chat) && strings.EqualFold(key, "messages"):
+			walkMessages(val, &f, 0)
+		case proto == wire.Responses && strings.EqualFold(key, "instructions"):
+			walkContentValue(val, &f, 0)
+		case proto == wire.Responses && strings.EqualFold(key, "input"):
+			walkResponsesInput(val, &f, 0)
 		}
 	}
-
-	switch proto {
-	case wire.Anthropic:
-		walkContentValue(obj["system"], &f, 0)
-		walkMessages(obj["messages"], &f, 0)
-	case wire.Responses:
-		walkContentValue(obj["instructions"], &f, 0)
-		walkResponsesInput(obj["input"], &f, 0)
-	default: // wire.Chat
-		walkMessages(obj["messages"], &f, 0)
+	endTok, err := dec.Token()
+	if err != nil {
+		return Features{}, false
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return Features{}, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return Features{}, false
 	}
 	return f, true
 }
@@ -72,8 +98,10 @@ func walkMessages(v any, f *Features, depth int) {
 		if !ok {
 			continue
 		}
-		if content, exists := m["content"]; exists {
-			walkContentValue(content, f, depth+1)
+		for k, val := range m {
+			if strings.EqualFold(k, "content") {
+				walkContentValue(val, f, depth+1)
+			}
 		}
 	}
 }
@@ -106,22 +134,26 @@ func walkContentValue(v any, f *Features, depth int) {
 			walkContentValue(el, f, depth+1)
 		}
 	case map[string]any:
-		typ, _ := x["type"].(string)
-		switch typ {
-		case "image", "image_url", "input_image", "file", "input_file", "document", "input_audio":
-			f.HasImages = true
-		}
-		if imgURL, exists := x["image_url"]; exists && imgURL != nil {
-			f.HasImages = true
-		}
-		if txt, ok := x["text"].(string); ok {
-			f.MessageChars += len(txt)
-		}
-		if content, exists := x["content"]; exists {
-			walkContentValue(content, f, depth+1)
-		}
-		if out, exists := x["output"]; exists {
-			walkContentValue(out, f, depth+1)
+		for k, val := range x {
+			switch {
+			case strings.EqualFold(k, "type"):
+				if typ, ok := val.(string); ok {
+					switch strings.ToLower(typ) {
+					case "image", "image_url", "input_image", "file", "input_file", "document", "input_audio":
+						f.HasImages = true
+					}
+				}
+			case strings.EqualFold(k, "image_url"):
+				if val != nil {
+					f.HasImages = true
+				}
+			case strings.EqualFold(k, "text"):
+				if txt, ok := val.(string); ok {
+					f.MessageChars += len(txt)
+				}
+			case strings.EqualFold(k, "content"), strings.EqualFold(k, "output"):
+				walkContentValue(val, f, depth+1)
+			}
 		}
 	}
 }

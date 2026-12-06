@@ -358,12 +358,17 @@ func TestModelGatewayPolicyNonInferencePathsUnmutated(t *testing.T) {
 	base, _ := url.Parse(up.URL)
 
 	cap512 := 512
+	reg := prometheus.NewRegistry()
+	metrics := NewModelGatewayMetrics(clock.Real{})
+	if err := metrics.Register(reg); err != nil {
+		t.Fatal(err)
+	}
 	routes := &phase3Routes{
 		route: ModelRoute{
 			RouteGroupID: "mrg_1", ModelSlug: "claude-slug", RevisionID: "mrr_1", Strategy: route.StrategyOrder,
 			Members: []route.Member{{
 				ProviderID: "mgw_1", PluginKey: native.PluginKey, Protocol: wire.Anthropic,
-				BackendModel: "claude-5", Weight: 1, Accounts: []string{"mga_a"},
+				BackendModel: "claude-5", Weight: 1, Accounts: []string{"mga_a"}, ReasoningEffort: "high",
 			}},
 			BaseURLs: map[string]*url.URL{"mgw_1": base},
 			Policies: []domain.ModelGatewayPolicy{{
@@ -378,6 +383,7 @@ func TestModelGatewayPolicyNonInferencePathsUnmutated(t *testing.T) {
 		Routes:   routes,
 		Plugins:  map[string]modelgateway.Plugin{native.PluginKey: native.New(native.Options{Logger: e.proxy.Logger})},
 		Registry: route.NewRegistry(route.Options{}),
+		Metrics:  metrics,
 	}
 	e.proxy.Clock = clock.Real{}
 
@@ -389,7 +395,14 @@ func TestModelGatewayPolicyNonInferencePathsUnmutated(t *testing.T) {
 	sent := gotBody
 	mu.Unlock()
 	if strings.Contains(sent, "max_tokens") || strings.Contains(sent, "output_config") {
-		t.Fatalf("count_tokens body must not receive max_tokens or output_config: %s", sent)
+		t.Fatalf("count_tokens body must not receive max_tokens or output_config (even with member ReasoningEffort): %s", sent)
+	}
+	// Non-inference path must NOT record unapplied cap_max_tokens or set_reasoning_effort metrics.
+	if v := metricCounterVal(t, reg, "opengent_model_gateway_policy_evaluations_total", "enforce", "cap_max_tokens"); v != 0 {
+		t.Fatalf("count_tokens must not increment cap_max_tokens metric, got %v", v)
+	}
+	if v := metricCounterVal(t, reg, "opengent_model_gateway_policy_evaluations_total", "enforce", "set_reasoning_effort"); v != 0 {
+		t.Fatalf("count_tokens must not increment set_reasoning_effort metric, got %v", v)
 	}
 }
 

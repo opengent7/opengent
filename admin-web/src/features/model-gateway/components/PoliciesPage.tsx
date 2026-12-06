@@ -277,12 +277,19 @@ export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
           projects={projects}
           providers={providers}
           routeGroups={routeGroups}
+          refsReady={{
+            projects: projectsQuery.isSuccess,
+            providers: providersQuery.isSuccess,
+            routeGroups: routeGroupsQuery.isSuccess,
+          }}
+          refsError={projectsQuery.isError || providersQuery.isError || routeGroupsQuery.isError}
           onClose={() => setEditing(null)}
         />
       ) : null}
 
       {simOpen ? (
         <PolicySimulatorSheet
+          canManage={canManage}
           projects={projects}
           routeGroups={routeGroups}
           onClose={() => setSimOpen(false)}

@@ -48,6 +48,8 @@ type PolicyDialogProps = {
   projects: readonly Project[];
   providers: readonly GatewayProvider[];
   routeGroups: readonly RouteGroup[];
+  refsReady?: { projects: boolean; providers: boolean; routeGroups: boolean };
+  refsError?: boolean;
   onClose: () => void;
 };
 
@@ -64,6 +66,9 @@ function fromTri(v: TriBool): boolean | undefined {
 }
 
 const MAX_LIST_ITEMS = 32;
+const MAX_PRIORITY = 10_000;
+const MAX_REQUEST_BYTES = 104_857_600;
+const MAX_CAP_TOKENS = 1_000_000;
 const MAX_MESSAGE_CHARS = 10_000_000;
 
 function validModelSlugPattern(p: string): boolean {
@@ -92,6 +97,8 @@ export function PolicyDialog({
   projects,
   providers,
   routeGroups,
+  refsReady = { projects: true, providers: true, routeGroups: true },
+  refsError = false,
   onClose,
 }: PolicyDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
@@ -174,10 +181,24 @@ export function PolicyDialog({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setClientErr(null);
+    mutation.reset();
 
     const trimmedName = name.trim();
     if (trimmedName.length === 0 || trimmedName.length > 80 || hasControlChars(trimmedName)) {
       setClientErr(t("modelGateway:policies.dialog.validationName"));
+      return;
+    }
+
+    const trimmedDesc = description.trim();
+    if (trimmedDesc.length > 256 || hasControlChars(trimmedDesc)) {
+      setClientErr(t("modelGateway:policies.dialog.validationDescription"));
+      return;
+    }
+
+    const trimmedPrio = priority.trim();
+    const prio = Number(trimmedPrio);
+    if (trimmedPrio === "" || !Number.isInteger(prio) || prio < 0 || prio > MAX_PRIORITY) {
+      setClientErr(t("modelGateway:policies.dialog.validationPriority"));
       return;
     }
 
@@ -216,12 +237,17 @@ export function PolicyDialog({
       return;
     }
 
-    if (
-      projectIds.length > MAX_LIST_ITEMS ||
-      routeGroupIds.length > MAX_LIST_ITEMS ||
-      preferProviderIds.length > MAX_LIST_ITEMS
-    ) {
+    if (projectIds.length > MAX_LIST_ITEMS || routeGroupIds.length > MAX_LIST_ITEMS) {
       setClientErr(t("modelGateway:policies.dialog.validationListLimit"));
+      return;
+    }
+
+    const parsedBytes = requestBytesGt.trim() !== "" ? Number(requestBytesGt) : undefined;
+    if (
+      parsedBytes !== undefined &&
+      (!Number.isInteger(parsedBytes) || parsedBytes < 0 || parsedBytes > MAX_REQUEST_BYTES)
+    ) {
+      setClientErr(t("modelGateway:policies.dialog.validationRequestBytes"));
       return;
     }
 
@@ -246,7 +272,7 @@ export function PolicyDialog({
     if (routeGroupIds.length > 0) conditions.route_group_ids = routeGroupIds;
     const streamVal = fromTri(stream);
     if (streamVal !== undefined) conditions.stream = streamVal;
-    if (requestBytesGt.trim() !== "") conditions.request_bytes_gt = Number(requestBytesGt);
+    if (parsedBytes !== undefined) conditions.request_bytes_gt = parsedBytes;
     if (timeWindow) conditions.time_window_utc = timeWindow;
     const toolsVal = fromTri(hasTools);
     if (toolsVal !== undefined) conditions.has_tools = toolsVal;
@@ -259,7 +285,18 @@ export function PolicyDialog({
     if (actionKind === "deny") {
       actions.deny = true;
     } else {
-      if (capMaxTokens.trim() !== "") actions.cap_max_tokens = Number(capMaxTokens);
+      if (preferProviderIds.length > MAX_LIST_ITEMS) {
+        setClientErr(t("modelGateway:policies.dialog.validationListLimit"));
+        return;
+      }
+      if (capMaxTokens.trim() !== "") {
+        const capNum = Number(capMaxTokens);
+        if (!Number.isInteger(capNum) || capNum < 1 || capNum > MAX_CAP_TOKENS) {
+          setClientErr(t("modelGateway:policies.dialog.validationCapMaxTokens"));
+          return;
+        }
+        actions.cap_max_tokens = capNum;
+      }
       if (effort !== "") actions.set_reasoning_effort = effort;
       if (preferProviderIds.length > 0) actions.prefer_provider_ids = preferProviderIds;
       if (requirePii) actions.require_pii_redaction = true;
@@ -274,12 +311,11 @@ export function PolicyDialog({
       }
     }
 
-    const prio = Number(priority);
     mutation.mutate({
       name: trimmedName,
-      description: description.trim(),
+      description: trimmedDesc,
       enabled,
-      priority: Number.isFinite(prio) ? prio : 100,
+      priority: prio,
       mode,
       conditions,
       actions,
@@ -318,13 +354,20 @@ export function PolicyDialog({
           <DialogDescription>{t("modelGateway:policies.dialog.description")}</DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+        <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-5">
           {clientErr ? (
             <Alert variant="destructive">
               <AlertDescription>{clientErr}</AlertDescription>
             </Alert>
           ) : null}
-          {mutation.isError ? <ErrorAlert error={mutation.error} /> : null}
+          {!clientErr && mutation.isError ? <ErrorAlert error={mutation.error} /> : null}
+          {refsError ? (
+            <Alert>
+              <AlertDescription>
+                {t("modelGateway:policies.dialog.refsLoadWarning")}
+              </AlertDescription>
+            </Alert>
+          ) : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5 sm:col-span-2">
@@ -460,10 +503,12 @@ export function PolicyDialog({
                       key={id}
                       type="button"
                       size="sm"
-                      variant="destructive"
+                      variant={refsReady.projects ? "destructive" : "secondary"}
                       onClick={() => toggleIn(projectIds, id, setProjectIds)}
                     >
-                      {t("modelGateway:policies.dialog.unavailableRef", { id })}
+                      {refsReady.projects
+                        ? t("modelGateway:policies.dialog.unavailableRef", { id })
+                        : id}
                     </Button>
                   ))}
                 </div>
@@ -490,10 +535,12 @@ export function PolicyDialog({
                       key={id}
                       type="button"
                       size="sm"
-                      variant="destructive"
+                      variant={refsReady.routeGroups ? "destructive" : "secondary"}
                       onClick={() => toggleIn(routeGroupIds, id, setRouteGroupIds)}
                     >
-                      {t("modelGateway:policies.dialog.unavailableRef", { id })}
+                      {refsReady.routeGroups
+                        ? t("modelGateway:policies.dialog.unavailableRef", { id })
+                        : id}
                     </Button>
                   ))}
                 </div>
@@ -697,7 +744,7 @@ export function PolicyDialog({
                             key={id}
                             type="button"
                             size="sm"
-                            variant="destructive"
+                            variant={refsReady.providers ? "destructive" : "secondary"}
                             onClick={() => toggleIn(preferProviderIds, id, setPreferProviderIds)}
                           >
                             {rank >= 0 ? (
@@ -708,7 +755,9 @@ export function PolicyDialog({
                                 #{rank + 1}
                               </Badge>
                             ) : null}
-                            {t("modelGateway:policies.dialog.unavailableRef", { id })}
+                            {refsReady.providers
+                              ? t("modelGateway:policies.dialog.unavailableRef", { id })
+                              : id}
                           </Button>
                         );
                       })}

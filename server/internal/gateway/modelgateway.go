@@ -546,21 +546,36 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	isInferencePath := strings.Trim(path, "/") == translate.Path(proto)
+	policyModelSlug := rt.ModelSlug
+	if policyModelSlug == "" {
+		policyModelSlug = meta.Model
+	}
 	contentRoutingActive := rt.ContentRoutingEnabled && rt.ContentRouting.Active()
-	enforcedContentPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyEnforcedNeedsContent(rt.Policies)
-	contentPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyNeedsContent(rt.Policies)
+	enforcedContentPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyEnforcedNeedsContentFor(
+		rt.Policies, mc.callerKind(), caller.ProjectID, rt.RouteGroupID, policyModelSlug, string(proto),
+	)
+	contentPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyNeedsContentFor(
+		rt.Policies, mc.callerKind(), caller.ProjectID, rt.RouteGroupID, policyModelSlug, string(proto),
+	)
 	if continuation && (rt.PIIMasking || contentRoutingActive || enforcedContentPolicyActive) {
-		// D-122 §3③ / D-127: PII masking, per-turn content routing, and enforced content-inspection policies are mutually exclusive with D-085 stateful continuation.
+		// D-122 §3③ / D-127: PII masking, per-turn content routing, and matching enforced content-inspection policies are mutually exclusive with D-085 stateful continuation.
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported, continuationPhase3ConflictMessage)
 		return
 	}
 	// 租户级声明式策略规则预派发评估（D-127）：纯内存 O(N) 有界计算，不记录提示词或正文。
+	recordPolicyMatch := func(m mgpolicy.MatchedPolicy, acts []string) {
+		if len(acts) == 0 {
+			return
+		}
+		for _, act := range acts {
+			g.Metrics.policyEvaluated(m.Mode, act)
+		}
+		p.Logger.InfoContext(r.Context(), "model gateway policy matched",
+			"tenant_id", caller.TenantID, "route_group_id", rt.RouteGroupID,
+			"policy_id", m.PolicyID, "mode", m.Mode, "actions", acts)
+	}
 	var policyRes mgpolicy.Result
 	if len(rt.Policies) > 0 {
-		policyModelSlug := rt.ModelSlug
-		if policyModelSlug == "" {
-			policyModelSlug = meta.Model
-		}
 		pin := mgpolicy.Input{
 			CallerKind:   mc.callerKind(),
 			ProjectID:    caller.ProjectID,
@@ -584,24 +599,15 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			pin.MessageChars = f.MessageChars
 		}
 		policyRes = mgpolicy.Evaluate(rt.Policies, pin)
-		recordPolicyMatch := func(m mgpolicy.MatchedPolicy) {
-			acts := m.Actions.ActionNames()
-			for _, act := range acts {
-				g.Metrics.policyEvaluated(m.Mode, act)
-			}
-			p.Logger.InfoContext(r.Context(), "model gateway policy matched",
-				"tenant_id", caller.TenantID, "route_group_id", rt.RouteGroupID,
-				"policy_id", m.PolicyID, "mode", m.Mode, "actions", acts)
-		}
 		for _, m := range policyRes.Matched {
 			if m.Mode == domain.PolicyModeAuditOnly {
-				recordPolicyMatch(m)
+				recordPolicyMatch(m, m.Actions.ActionNames())
 			}
 		}
-		for _, m := range policyRes.Enforced {
-			recordPolicyMatch(m)
-		}
 		if policyRes.Denied {
+			for _, m := range policyRes.Enforced {
+				recordPolicyMatch(m, m.Actions.ActionNames())
+			}
 			fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodePolicyDenied,
 				"request denied by tenant model gateway policy")
 			return
@@ -623,6 +629,24 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			"no upstream is available for this model")
 		return
 	}
+	// Record non-deny enforced policy actions only once dispatch is permitted and only for actions actually applied on this path/turn.
+	for _, m := range policyRes.Enforced {
+		eff := m.Actions
+		if !isInferencePath {
+			eff.CapMaxTokens = nil
+			eff.SetReasoningEffort = ""
+		}
+		if continuation {
+			eff.PreferProviderIDs = nil
+		}
+		recordPolicyMatch(m, eff.ActionNames())
+	}
+	// Compute session prefix hash, turn marker, and token estimate from the original request body BEFORE
+	// PII masking or CapMaxTokens JSON compaction so stickiness stays identical across capped/uncapped turns.
+	origPrefixHash := translate.PrefixHash(proto, body)
+	origIsNewUserTurn := translate.IsNewUserTurn(proto, body)
+	origReqTokens := int64(len(body) / 4)
+
 	// PII masking (D-122 §3② / D-127): purely in memory, skips historical thinking blocks,
 	// runs before content routing / decision model so even decision excerpts are masked.
 	effectivePIIMasking := rt.PIIMasking || policyRes.RequirePIIRedaction
@@ -650,7 +674,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	}
 	sticky := ""
 	if len(cands) > 1 && !continuation && !contentRoutingActive && affinityMode != route.AffinityOff {
-		sticky = route.SessionKey(mc.stickyScope()+"|"+rt.RevisionID, r.Header, translate.PrefixHash(proto, reqBody))
+		sticky = route.SessionKey(mc.stickyScope()+"|"+rt.RevisionID, r.Header, origPrefixHash)
 	}
 	routePolicy := route.Policy{
 		Strategy:          rt.Strategy,
@@ -658,8 +682,8 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		SinkMode:          rt.SinkMode,
 		FirstTokenTimeout: time.Duration(rt.FirstTokenTimeoutSec) * time.Second,
 		Patience:          time.Duration(rt.PatienceSec) * time.Second,
-		RequestTokens:     int64(len(reqBody) / 4),
-		IsNewUserTurn:     translate.IsNewUserTurn(proto, reqBody),
+		RequestTokens:     origReqTokens,
+		IsNewUserTurn:     origIsNewUserTurn,
 	}
 	ordered := state.OrderWithPolicy(rt.RevisionID, cands, sticky, routePolicy)
 	budget := g.attempts()
@@ -668,7 +692,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		// no transparent retry or failover: the bound candidate once (plan §4.4)
 		ordered, budget = cands[:1], 1
 	} else {
-		if contentRoutingActive {
+		if isInferencePath && contentRoutingActive {
 			var routedBody []byte
 			ordered, routedBody, _, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
 			if len(routedBody) > 0 && (len(reqBody) == 0 || &routedBody[0] != &reqBody[0]) {
@@ -770,7 +794,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			cred.Header = resolved.AuthHeader
 		}
 		callBody := reqBody
-		if c.ReasoningEffort != "" && !contentAppliedEffort && !continuation {
+		if isInferencePath && c.ReasoningEffort != "" && !contentAppliedEffort && !continuation {
 			if rewritten := contentroute.ApplyReasoningEffort(proto, reqBody, c.ReasoningEffort); len(rewritten) > 0 && (len(reqBody) == 0 || &rewritten[0] != &reqBody[0]) {
 				callBody = rewritten
 				defer clear(rewritten)

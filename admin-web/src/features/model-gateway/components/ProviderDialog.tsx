@@ -115,11 +115,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
         .string()
         .trim()
         .refine((v) => v === "" || API_KEY_RE.test(v), t("modelGateway:validation.apiKeyFormat")),
-      management_base_url: url(t("modelGateway:validation.url")),
-      management_api_key: z
-        .string()
-        .trim()
-        .refine((v) => v === "" || API_KEY_RE.test(v), t("modelGateway:validation.apiKeyFormat")),
+      management_base_url: z.string().trim(),
+      management_api_key: z.string().trim(),
       backend_version: z.string().trim().max(64),
       external_scope_ref: z.string().trim().max(256),
       allowed_project_ids: z.array(z.string()).max(200),
@@ -150,11 +147,21 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       if (!editing && v.inference_api_key === "") {
         issue("inference_api_key", t("modelGateway:validation.inferenceKey"));
       }
-      if (v.management_api_key !== "" && v.management_base_url === "") {
-        issue("management_base_url", t("modelGateway:validation.managementUrl"));
-      }
-      if (v.management_base_url !== "" && v.management_api_key === "" && !hadManagement) {
-        issue("management_api_key", t("modelGateway:validation.managementKey"));
+      const compat = connectorCompat(v.plugin_key);
+      const mgmtActive = Boolean(compat?.selfTier || compat?.dedicatedTier || hadManagement);
+      if (mgmtActive) {
+        if (v.management_base_url !== "" && !validGatewayURL(v.management_base_url)) {
+          issue("management_base_url", t("modelGateway:validation.url"));
+        }
+        if (v.management_api_key !== "" && !API_KEY_RE.test(v.management_api_key)) {
+          issue("management_api_key", t("modelGateway:validation.apiKeyFormat"));
+        }
+        if (v.management_api_key !== "" && v.management_base_url === "") {
+          issue("management_base_url", t("modelGateway:validation.managementUrl"));
+        }
+        if (v.management_base_url !== "" && v.management_api_key === "" && !hadManagement) {
+          issue("management_api_key", t("modelGateway:validation.managementKey"));
+        }
       }
       if (v.management_scope === "dedicated" && connectorCompat(v.plugin_key)?.dedicatedTier) {
         if (v.management_base_url === "") {
@@ -392,7 +399,26 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                         value: k,
                         label: t(`modelGateway:plugins.${k}`),
                       }))}
-                      onChange={(k) => field.onChange(k)}
+                      onChange={(k) => {
+                        const nextKey = k as Values["plugin_key"];
+                        field.onChange(nextKey);
+                        const nextCompat = connectorCompat(nextKey);
+                        if (
+                          nextKey === "opengent" ||
+                          (!nextCompat?.selfTier && !nextCompat?.dedicatedTier)
+                        ) {
+                          form.setValue("management_base_url", "");
+                          form.setValue("management_api_key", "");
+                          form.setValue("management_scope", "none");
+                          form.setValue("dedicated_attestation", "");
+                          form.clearErrors([
+                            "management_base_url",
+                            "management_api_key",
+                            "management_scope",
+                            "dedicated_attestation",
+                          ]);
+                        }
+                      }}
                     />
                   )}
                 />

@@ -168,6 +168,18 @@ func TestRegistryBoundsMaxTenants(t *testing.T) {
 	}
 }
 
+func TestMaskRequestBodyFoldedKeys(t *testing.T) {
+	reg := NewRegistry(4)
+	sess := reg.NewSession("tnt_fold")
+	defer sess.Clear()
+
+	body := `{"model":"claude-5","MESSAGES":[{"role":"user","CONTENT":"Contact alice@fold.example now"}]}`
+	masked, changed := MaskRequestBody(wire.Anthropic, []byte(body), sess)
+	if !changed || strings.Contains(string(masked), "alice@fold.example") || !strings.Contains(string(masked), "__OG_PII_EMAIL_") {
+		t.Fatalf("folded keys bypassed PII masking: changed=%v out=%s", changed, masked)
+	}
+}
+
 func mustJSON(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)

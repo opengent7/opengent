@@ -235,7 +235,8 @@ func TestLiteLLMQuotaEdgeStates(t *testing.T) {
 			t.Fatal("expected error for negative cost")
 		}
 
-		// Zero-input + positive-output model is skipped rather than falsely reported as free ($0).
+		// Zero-input + positive-output, omitted-input + output=0 (must not nil-panic), and zero-input + paid-cache
+		// models are skipped rather than crashing or falsely reporting as free ($0).
 		srv.SetModelInfo(map[string]any{
 			"data": []map[string]any{
 				{
@@ -243,6 +244,21 @@ func TestLiteLLMQuotaEdgeStates(t *testing.T) {
 					"model_info": map[string]any{
 						"input_cost_per_token":  0,
 						"output_cost_per_token": 0.00001,
+					},
+				},
+				{
+					"model_name": "free-output-only-omitted-input",
+					"model_info": map[string]any{
+						"output_cost_per_token": 0,
+					},
+				},
+				{
+					"model_name": "paid-cache-free-input",
+					"model_info": map[string]any{
+						"input_cost_per_token":          0,
+						"output_cost_per_token":         0,
+						"cache_read_input_token_cost":   0.000001,
+						"cache_creation_input_tok_cost": 0.000005,
 					},
 				},
 				{

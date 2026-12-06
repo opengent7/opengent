@@ -11,7 +11,9 @@ package policy
 import (
 	"bytes"
 	"encoding/json"
-	"math/big"
+	"errors"
+	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,8 +75,17 @@ func AnyNeedsContent(policies []domain.ModelGatewayPolicy) bool {
 	return false
 }
 
+// AnyNeedsContentFor 报告在当前请求的静态范围（调用方、项目、路由组、模型 slug、协议）下，是否存在已启用且依赖请求体结构特征的策略。
+func AnyNeedsContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
+	for _, p := range policies {
+		if p.Enabled && p.Conditions.RequiresContentInspection() && matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
+			return true
+		}
+	}
+	return false
+}
+
 // AnyEnforcedNeedsContent 报告规则集合中是否存在已启用、处于 enforce 模式且依赖请求体结构特征的策略。
-// 仅此类策略按 D-122 §3③ 与 D-085 有状态 continuation 互斥，audit_only 影子观测策略绝不阻断续写。
 func AnyEnforcedNeedsContent(policies []domain.ModelGatewayPolicy) bool {
 	for _, p := range policies {
 		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresContentInspection() {
@@ -82,6 +93,46 @@ func AnyEnforcedNeedsContent(policies []domain.ModelGatewayPolicy) bool {
 		}
 	}
 	return false
+}
+
+// AnyEnforcedNeedsContentFor 报告在当前请求的静态范围下，是否存在已启用、处于 enforce 模式且依赖请求体结构特征的策略。
+// 按静态范围精确收敛，确保仅针对 Anthropic/Chat 或其他项目的 enforce 内容策略不会误伤无关的 D-085 Responses continuation。
+func AnyEnforcedNeedsContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
+	for _, p := range policies {
+		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresContentInspection() &&
+			matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesStaticScope(c domain.ModelGatewayPolicyConditions, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
+	if len(c.CallerKinds) > 0 && !slices.Contains(c.CallerKinds, callerKind) {
+		return false
+	}
+	if len(c.ProjectIDs) > 0 && !slices.Contains(c.ProjectIDs, projectID) {
+		return false
+	}
+	if len(c.RouteGroupIDs) > 0 && !slices.Contains(c.RouteGroupIDs, routeGroupID) {
+		return false
+	}
+	if len(c.ModelSlugs) > 0 {
+		ok := false
+		for _, pat := range c.ModelSlugs {
+			if domain.MatchPolicyModelPattern(pat, modelSlug) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	if len(c.Protocols) > 0 && !slices.Contains(c.Protocols, protocol) {
+		return false
+	}
+	return true
 }
 
 // Evaluate 按 (priority ASC, id ASC) 评估已启用策略并返回合并后的生效动作。
@@ -259,82 +310,268 @@ const (
 	fieldExceedsCap
 )
 
-// classifyTokenField 按 RFC 8259 数值语义判定 Token 字段值与 capTokens 的关系（支持整数、浮点数与科学计数法，并在调用 big.Rat 前
-// 先截断极大/极小指数以防 CPU/内存放大）。非数字类型（字符串、对象、数组等）返回 fieldNonNumber，调用方保持原样由上游/校验层拒绝。
+// classifyTokenField 以严格单趟 O(len(raw))、零大数分配的方式校验 RFC 8259 JSON 数值并与正整数 capTokens 比较：
+//   - 完整支持任意长度整数、小数与科学计数法（如 100000000000000000000000e-19 = 10000、0.0000000000000000001e20 = 10），
+//     免疫 big.Rat O(n^2) CPU 放大与小数零位溢出；
+//   - 非数字类型（字符串、布尔、对象、数组、非法数字字面量）返回 fieldNonNumber，调用方原样保留。
 func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return fieldNull
 	}
-	if !json.Valid(trimmed) {
-		return fieldNonNumber
-	}
-	first := trimmed[0]
-	if first != '-' && (first < '0' || first > '9') {
-		return fieldNonNumber
-	}
-	s := string(trimmed)
-	neg := first == '-'
-	if idx := strings.IndexAny(s, "eE"); idx >= 0 {
-		exp, err := strconv.Atoi(s[idx+1:])
-		if err != nil {
-			if strings.HasPrefix(s[idx+1:], "-") {
-				if neg || isZeroMantissa(s[:idx]) {
-					return fieldNonPositive
-				}
-				return fieldWithinCap
-			}
-			if neg {
-				return fieldNonPositive
-			}
-			if isZeroMantissa(s[:idx]) {
-				return fieldNonPositive
-			}
-			return fieldExceedsCap
+	n := len(trimmed)
+	i := 0
+	neg := false
+	if trimmed[i] == '-' {
+		neg = true
+		i++
+		if i >= n {
+			return fieldNonNumber
 		}
-		if exp > 18 {
-			if neg || isZeroMantissa(s[:idx]) {
-				return fieldNonPositive
-			}
-			return fieldExceedsCap
-		}
-		if exp < -18 {
-			if neg || isZeroMantissa(s[:idx]) {
-				return fieldNonPositive
-			}
-			return fieldWithinCap
-		}
-	} else if len(s) > 24 && !strings.ContainsRune(s, '.') {
-		if neg || isZeroMantissa(s) {
-			return fieldNonPositive
-		}
-		return fieldExceedsCap
 	}
 
-	r, ok := new(big.Rat).SetString(s)
-	if !ok {
+	// RFC 8259 integer part: "0" or [1-9][0-9]*
+	intStart := i
+	switch {
+	case trimmed[i] == '0':
+		i++
+		if i < n && trimmed[i] >= '0' && trimmed[i] <= '9' {
+			return fieldNonNumber // leading zero invalid in RFC 8259
+		}
+	case trimmed[i] >= '1' && trimmed[i] <= '9':
+		for i < n && trimmed[i] >= '0' && trimmed[i] <= '9' {
+			i++
+		}
+	default:
 		return fieldNonNumber
 	}
-	if r.Sign() <= 0 {
+	intEnd := i
+
+	// Optional fraction part: "." [0-9]+
+	fracStart, fracEnd := i, i
+	if i < n && trimmed[i] == '.' {
+		i++
+		fracStart = i
+		for i < n && trimmed[i] >= '0' && trimmed[i] <= '9' {
+			i++
+		}
+		if i == fracStart {
+			return fieldNonNumber
+		}
+		fracEnd = i
+	}
+
+	// Optional exponent part: ("e"|"E") ("+"|"-")? [0-9]+
+	var exp int64
+	if i < n && (trimmed[i] == 'e' || trimmed[i] == 'E') {
+		i++
+		expNeg := false
+		if i < n && (trimmed[i] == '+' || trimmed[i] == '-') {
+			expNeg = trimmed[i] == '-'
+			i++
+		}
+		expStart := i
+		const maxAbsExp int64 = math.MaxInt64 / 4
+		for i < n && trimmed[i] >= '0' && trimmed[i] <= '9' {
+			if exp < maxAbsExp {
+				exp = exp*10 + int64(trimmed[i]-'0')
+			}
+			i++
+		}
+		if i == expStart {
+			return fieldNonNumber
+		}
+		if expNeg {
+			exp = -exp
+		}
+	}
+	if i != n {
+		return fieldNonNumber
+	}
+
+	// Extract up to 20 significant digits and base-10 exponent of the leading non-zero digit.
+	var sigBuf [20]byte
+	sigLen := 0
+	foundNonZero := false
+	hasMoreNonZero := false
+	var sigExp int64
+
+	intLen := int64(intEnd - intStart)
+	for pos := intStart; pos < intEnd; pos++ {
+		d := trimmed[pos]
+		if !foundNonZero {
+			if d == '0' {
+				continue
+			}
+			foundNonZero = true
+			sigExp = intLen - 1 - int64(pos-intStart)
+		}
+		if sigLen < len(sigBuf) {
+			sigBuf[sigLen] = d
+			sigLen++
+		} else if d != '0' {
+			hasMoreNonZero = true
+		}
+	}
+	for pos := fracStart; pos < fracEnd; pos++ {
+		d := trimmed[pos]
+		if !foundNonZero {
+			if d == '0' {
+				continue
+			}
+			foundNonZero = true
+			sigExp = -int64(pos - fracStart + 1)
+		}
+		if sigLen < len(sigBuf) {
+			sigBuf[sigLen] = d
+			sigLen++
+		} else if d != '0' {
+			hasMoreNonZero = true
+		}
+	}
+
+	if !foundNonZero || neg {
 		return fieldNonPositive
 	}
-	if r.Cmp(big.NewRat(int64(capTokens), 1)) > 0 {
+
+	// Compute effective exponent = sigExp + exp safely without int64 overflow.
+	effExp := saturatingAddInt64(sigExp, exp)
+	capStr := strconv.Itoa(capTokens)
+	capExp := int64(len(capStr) - 1)
+	if effExp < capExp {
+		return fieldWithinCap
+	}
+	if effExp > capExp {
+		return fieldExceedsCap
+	}
+	for k := range len(capStr) {
+		dg := byte('0')
+		if k < sigLen {
+			dg = sigBuf[k]
+		}
+		if dg < capStr[k] {
+			return fieldWithinCap
+		}
+		if dg > capStr[k] {
+			return fieldExceedsCap
+		}
+	}
+	for k := len(capStr); k < sigLen; k++ {
+		if sigBuf[k] != '0' {
+			return fieldExceedsCap
+		}
+	}
+	if hasMoreNonZero {
 		return fieldExceedsCap
 	}
 	return fieldWithinCap
 }
 
-func isZeroMantissa(s string) bool {
-	for i := range len(s) {
-		if s[i] >= '1' && s[i] <= '9' {
-			return false
-		}
+func saturatingAddInt64(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
 	}
-	return true
+	if b < 0 && a < math.MinInt64-b {
+		return math.MinInt64
+	}
+	return a + b
 }
 
-// CapMaxTokens 在纯内存中将请求体的输出 Token 上限封顶为 capTokens（不读取或修改消息正文，且不转义 HTML 字符以保持 PrefixHash 一致）。
+type rawKeyVal struct {
+	key string
+	val json.RawMessage
+}
+
+func decodeTopLevelEntries(body []byte) (map[string]json.RawMessage, []rawKeyVal, bool) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, nil, false
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, nil, false
+	}
+	obj := map[string]json.RawMessage{}
+	var entries []rawKeyVal
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, nil, false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, nil, false
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, nil, false
+		}
+		obj[key] = val
+		entries = append(entries, rawKeyVal{key: key, val: val})
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, nil, false
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return nil, nil, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, nil, false
+	}
+	return obj, entries, true
+}
+
+func stateForFoldedField(entries []rawKeyVal, target string, capTokens int) (state tokenFieldState, hasAlias bool) {
+	state = fieldAbsent
+	for _, e := range entries {
+		if !strings.EqualFold(e.key, target) {
+			continue
+		}
+		if e.key != target {
+			hasAlias = true
+		}
+		st := classifyTokenField(e.val, capTokens)
+		// Escalate priority: ExceedsCap > NonPositive > NonNumber > WithinCap > Null > Absent.
+		if tokenStateRank(st) > tokenStateRank(state) {
+			state = st
+		}
+	}
+	return state, hasAlias
+}
+
+func tokenStateRank(s tokenFieldState) int {
+	switch s {
+	case fieldExceedsCap:
+		return 5
+	case fieldNonPositive:
+		return 4
+	case fieldNonNumber:
+		return 3
+	case fieldWithinCap:
+		return 2
+	case fieldNull:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func deleteFoldedKeys(obj map[string]json.RawMessage, target string) {
+	for k := range obj {
+		if strings.EqualFold(k, target) {
+			delete(obj, k)
+		}
+	}
+}
+
+// CapMaxTokens 在纯内存中将请求体的输出 Token 上限封顶为 capTokens（不读取或修改消息正文，且不转义 HTML 字符）。
 //   - 若请求已设置合法数值且不超过上限（含 100.0 / 1e2 等形式），原样返回 (body, false)，绝不抬高客户端上限；
+//   - 识别全部 strings.EqualFold 大小写/Unicode 折叠别名与重复键，改写时删除别名并写入规范小写键，防止跨协议解析绕过；
 //   - 若为非数字非法类型，原样返回以避免静默掩盖畸形输入；
 //   - wire.Chat 保留显式 null 的兄弟字段，绝不把 max_tokens:null 与 max_completion_tokens 同时置为非空；
 //   - wire.Anthropic 在封顶 max_tokens 时联动校验 thinking.budget_tokens（确保 budget_tokens < max_tokens 且 >= 1024，否则移除 thinking）。
@@ -342,64 +579,58 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 	if capTokens <= 0 || len(body) == 0 {
 		return body, false
 	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+	obj, entries, ok := decodeTopLevelEntries(body)
+	if !ok {
 		return body, false
 	}
 	capRaw := json.RawMessage(strconv.Itoa(capTokens))
 	changed := false
 
-	stateOf := func(key string) tokenFieldState {
-		raw, exists := obj[key]
-		if !exists {
-			return fieldAbsent
-		}
-		return classifyTokenField(raw, capTokens)
+	setCanonical := func(target string) {
+		deleteFoldedKeys(obj, target)
+		obj[target] = capRaw
+		changed = true
 	}
 
 	switch proto {
 	case wire.Responses:
-		switch stateOf("max_output_tokens") {
+		st, _ := stateForFoldedField(entries, "max_output_tokens", capTokens)
+		switch st {
 		case fieldAbsent, fieldNull, fieldNonPositive, fieldExceedsCap:
-			obj["max_output_tokens"] = capRaw
-			changed = true
+			setCanonical("max_output_tokens")
 		}
 	case wire.Anthropic:
-		switch stateOf("max_tokens") {
+		st, _ := stateForFoldedField(entries, "max_tokens", capTokens)
+		switch st {
 		case fieldAbsent, fieldNull, fieldNonPositive, fieldExceedsCap:
-			obj["max_tokens"] = capRaw
-			changed = true
+			setCanonical("max_tokens")
 		}
 		if changed {
 			adjustAnthropicThinking(obj, capTokens)
 		}
 	default: // wire.Chat
-		compState := stateOf("max_completion_tokens")
-		legState := stateOf("max_tokens")
+		compState, _ := stateForFoldedField(entries, "max_completion_tokens", capTokens)
+		legState, _ := stateForFoldedField(entries, "max_tokens", capTokens)
 		compPresent := compState != fieldAbsent && compState != fieldNull
 		legPresent := legState != fieldAbsent && legState != fieldNull
 		switch {
 		case compPresent:
 			if compState == fieldNonPositive || compState == fieldExceedsCap {
-				obj["max_completion_tokens"] = capRaw
-				changed = true
+				setCanonical("max_completion_tokens")
 			}
 			if legPresent && (legState == fieldNonPositive || legState == fieldExceedsCap) {
-				obj["max_tokens"] = capRaw
-				changed = true
+				setCanonical("max_tokens")
 			}
 		case legPresent:
 			if legState == fieldNonPositive || legState == fieldExceedsCap {
-				obj["max_tokens"] = capRaw
-				changed = true
+				setCanonical("max_tokens")
 			}
 		default:
 			if compState == fieldNull && legState == fieldAbsent {
-				obj["max_completion_tokens"] = capRaw
+				setCanonical("max_completion_tokens")
 			} else {
-				obj["max_tokens"] = capRaw
+				setCanonical("max_tokens")
 			}
-			changed = true
 		}
 	}
 
@@ -418,33 +649,48 @@ const anthropicMinThinkingBudget = 1024
 // adjustAnthropicThinking 在 CapMaxTokens 改写 Anthropic max_tokens 后保持扩展思考约束：
 // Anthropic 要求 max_tokens > thinking.budget_tokens 且 budget_tokens >= 1024。
 func adjustAnthropicThinking(obj map[string]json.RawMessage, capTokens int) {
-	raw, exists := obj["thinking"]
-	if !exists {
+	var thinkingKeys []string
+	for k := range obj {
+		if strings.EqualFold(k, "thinking") {
+			thinkingKeys = append(thinkingKeys, k)
+		}
+	}
+	if len(thinkingKeys) == 0 {
 		return
 	}
-	var thinking map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &thinking); err != nil || thinking == nil {
-		return
-	}
-	var typ string
-	if rawType, ok := thinking["type"]; ok {
-		_ = json.Unmarshal(rawType, &typ)
-	}
-	btRaw, hasBudget := thinking["budget_tokens"]
-	if !hasBudget && typ != "enabled" {
-		return
-	}
-	if capTokens <= anthropicMinThinkingBudget {
-		delete(obj, "thinking")
-		return
-	}
-	if !hasBudget {
-		return
-	}
-	if classifyTokenField(btRaw, capTokens-1) == fieldExceedsCap {
-		thinking["budget_tokens"] = json.RawMessage(strconv.Itoa(capTokens - 1))
-		if encoded := marshalNoEscape(thinking); encoded != nil {
-			obj["thinking"] = encoded
+	for _, tk := range thinkingKeys {
+		thinking, tEntries, ok := decodeTopLevelEntries(obj[tk])
+		if !ok {
+			continue
+		}
+		var typ string
+		for _, e := range tEntries {
+			if strings.EqualFold(e.key, "type") {
+				var s string
+				if json.Unmarshal(e.val, &s) == nil {
+					typ = s
+				}
+			}
+		}
+		btState, _ := stateForFoldedField(tEntries, "budget_tokens", capTokens-1)
+		hasBudget := btState != fieldAbsent && btState != fieldNull
+		if !hasBudget && !strings.EqualFold(typ, "enabled") {
+			continue
+		}
+		if capTokens <= anthropicMinThinkingBudget {
+			delete(obj, tk)
+			continue
+		}
+		if !hasBudget {
+			continue
+		}
+		if btState == fieldExceedsCap {
+			deleteFoldedKeys(thinking, "budget_tokens")
+			thinking["budget_tokens"] = json.RawMessage(strconv.Itoa(capTokens - 1))
+			if encoded := marshalNoEscape(thinking); encoded != nil {
+				delete(obj, tk)
+				obj["thinking"] = encoded
+			}
 		}
 	}
 }

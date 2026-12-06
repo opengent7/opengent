@@ -181,4 +181,38 @@ describe("PoliciesPage", () => {
       }),
     );
   });
+
+  it("lets auditors who belong to one project still type arbitrary project_id in simulator", async () => {
+    mocks.access.mockReturnValue(AUDITOR);
+    vi.spyOn(api.modelGatewayPolicies, "list").mockResolvedValue({ items: [POLICY] });
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_own", name: "Own Project", slug: "own", status: "active" } as never],
+    });
+    const evalSpy = vi.spyOn(api.modelGatewayPolicies, "evaluate").mockResolvedValue({
+      content_inspection_enabled: false,
+      skipped_content_policies: 0,
+      denied: false,
+      require_pii_redaction: false,
+      matched: [],
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PoliciesPage tenant="acme" />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "干跑模拟" }));
+    const projectInput = await screen.findByLabelText("项目（可选）");
+    fireEvent.change(projectInput, { target: { value: "prj_other_0000000000000000000" } });
+    fireEvent.click(screen.getByRole("button", { name: "运行模拟" }));
+
+    await waitFor(() =>
+      expect(evalSpy).toHaveBeenCalledWith({
+        body: expect.objectContaining({ project_id: "prj_other_0000000000000000000" }),
+      }),
+    );
+  });
 });

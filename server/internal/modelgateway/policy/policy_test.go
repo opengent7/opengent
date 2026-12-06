@@ -332,4 +332,79 @@ func TestExtractFeaturesRawJSON(t *testing.T) {
 	if _, ok := ExtractFeatures(wire.Chat, []byte(`{"model":"gpt-4o"}{"trailing":true}`)); ok {
 		t.Fatal("expected trailing JSON to fail closed")
 	}
+
+	// Regression (R2 P1-2): uppercase / Unicode-folded keys and duplicate keys must not evade ExtractFeatures.
+	folded := `{"model":"claude-5","max_tokens":128,"tools":[],"TOOLS":[{"name":"shell","input_schema":{"type":"object"}}],"MESSAGES":[{"role":"user","CONTENT":[{"TYPE":"text","TEXT":"run shell"},{"TYPE":"IMAGE"}]}]}`
+	ff, okf := ExtractFeatures(wire.Anthropic, []byte(folded))
+	if !okf || !ff.HasTools || !ff.HasImages || ff.MessageChars != len("run shell") {
+		t.Fatalf("folded keys bypassed ExtractFeatures: features=%+v ok=%v", ff, okf)
+	}
+}
+
+func TestCapMaxTokensLinearDecimalAndFoldedKeyDefenses(t *testing.T) {
+	// 1. Mantissa + negative exponent equal to 10000 must be capped to 512 (no bypass).
+	out, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":100000000000000000000000e-19,"messages":[]}`), 512)
+	if !chg || !strings.Contains(string(out), `"max_tokens":512`) {
+		t.Fatalf("expected 100000000000000000000000e-19 capped to 512, got chg=%v out=%s", chg, out)
+	}
+
+	// 2. Leading fractional zeros + positive exponent equal to 10 must NOT be raised to 4096.
+	if _, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":0.0000000000000000001e20,"messages":[]}`), 4096); chg {
+		t.Fatal("0.0000000000000000001e20 (=10) must not be raised to 4096")
+	}
+
+	// 3. Fractional epsilon above cap (512.0000...0001) must be capped; exact 512.0000...0000 stays within cap.
+	if _, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":512.0000000000000000000000001,"messages":[]}`), 512); !chg {
+		t.Fatal("512.000...1 must exceed cap 512")
+	}
+	if _, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":512.0000000000000000000000000,"messages":[]}`), 512); chg {
+		t.Fatal("exact 512.000...0 must stay within cap 512")
+	}
+
+	// 4. 1M+ trailing fractional zeros must still be capped quickly in O(n) without big.Rat rejection or DoS.
+	hugeFrac := `{"model":"claude","max_tokens":10000.` + strings.Repeat("0", 1_000_005) + `,"messages":[]}`
+	out, chg = CapMaxTokens(wire.Anthropic, []byte(hugeFrac), 512)
+	if !chg || !strings.Contains(string(out), `"max_tokens":512`) {
+		t.Fatalf("1M fractional-zero number bypassed cap: chg=%v", chg)
+	}
+
+	// 5. Case-insensitive and Unicode Kelvin-folded ('\u212a') token aliases must be canonicalized and capped.
+	foldedChat := `{"model":"m","MAX_COMPLETION_TOKENS":16000,"messages":[]}`
+	out, chg = CapMaxTokens(wire.Chat, []byte(foldedChat), 512)
+	if !chg || strings.Contains(string(out), "MAX_COMPLETION_TOKENS") || !strings.Contains(string(out), `"max_completion_tokens":512`) {
+		t.Fatalf("folded chat key not canonicalized/capped: chg=%v out=%s", chg, out)
+	}
+	foldedKelvin := `{"model":"m","max_tokens":100,"max_to\u212aens":16000,"messages":[]}`
+	out, chg = CapMaxTokens(wire.Anthropic, []byte(foldedKelvin), 512)
+	if !chg || strings.Contains(string(out), "\u212a") || !strings.Contains(string(out), `"max_tokens":512`) {
+		t.Fatalf("kelvin-folded max_tokens bypassed cap: chg=%v out=%s", chg, out)
+	}
+	// Duplicate exact key where first exceeds cap must also be canonicalized & capped.
+	dupKey := `{"model":"m","max_tokens":16000,"max_tokens":100,"messages":[]}`
+	out, chg = CapMaxTokens(wire.Anthropic, []byte(dupKey), 512)
+	if !chg || !strings.Contains(string(out), `"max_tokens":512`) {
+		t.Fatalf("duplicate exact max_tokens not canonicalized: chg=%v out=%s", chg, out)
+	}
+}
+
+func TestAnyEnforcedNeedsContentForRespectsStaticScope(t *testing.T) {
+	hasTools := true
+	policies := []domain.ModelGatewayPolicy{{
+		ID: "mgpol_ant", Name: "ant-tools", Enabled: true, Priority: 10, Mode: domain.PolicyModeEnforce,
+		Conditions: domain.ModelGatewayPolicyConditions{
+			Protocols:  []string{domain.GatewayProtocolAnthropic},
+			ProjectIDs: []string{"prj_a"},
+			HasTools:   &hasTools,
+		},
+		Actions: domain.ModelGatewayPolicyActions{Deny: true},
+	}}
+	if AnyEnforcedNeedsContentFor(policies, domain.LLMCallerInstance, "prj_a", "mrg_1", "gpt-5", domain.GatewayProtocolResponses) {
+		t.Fatal("Anthropic-only content policy must not mark Responses requests as enforced-content-active")
+	}
+	if AnyEnforcedNeedsContentFor(policies, domain.LLMCallerInstance, "prj_b", "mrg_1", "claude-5", domain.GatewayProtocolAnthropic) {
+		t.Fatal("prj_a-only content policy must not affect prj_b")
+	}
+	if !AnyEnforcedNeedsContentFor(policies, domain.LLMCallerInstance, "prj_a", "mrg_1", "claude-5", domain.GatewayProtocolAnthropic) {
+		t.Fatal("matching Anthropic + prj_a request must be marked enforced-content-active")
+	}
 }
