@@ -84,25 +84,33 @@ type pendingWithdrawal struct {
 const maxTrackedOperatorResults = 4096
 
 type trackedOperatorResult struct {
-	res              *tunnelv1.OperationResult
-	fenceSeq         uint64
-	persisted        bool
-	durableRequired  bool
-	ambiguousStopErr bool
+	res                   *tunnelv1.OperationResult
+	fenceSeq              uint64
+	persisted             bool
+	durableRequired       bool
+	ambiguousStopErr      bool
+	requireDurableStopAck bool
 }
 
 func isDefinitiveStopRejection(code string) bool {
 	return code == provider.CodeStaleStop || code == provider.CodeStopNotDispatched || code == "ATTEMPT_SUPERSEDED"
 }
 
-func isSettledStoppedCR(ai *v1alpha1.AgentInstance, opID string) bool {
+// isStoppedAttemptCR 检查 CR 是否已针对 opID 进入 PhaseStopped 终态（含正在前台删除中的 CR），
+// 用于将停机/含糊错误确认为 Ok=true（D-126）。
+func isStoppedAttemptCR(ai *v1alpha1.AgentInstance, opID string) bool {
 	return ai != nil &&
-		ai.DeletionTimestamp.IsZero() &&
 		!ai.Spec.Running &&
 		opID != "" &&
 		ai.Spec.AttemptID == opID &&
 		ai.Status.Phase == v1alpha1.PhaseStopped &&
 		ai.Status.ObservedAttemptID == opID
+}
+
+// isSettledStoppedCR 在 isStoppedAttemptCR 基础上进一步要求 DeletionTimestamp 为零，
+// 仅未进入删除流程的 CR 才能在断线或重启后由 Reconcile 持久背书 [stopped_attempt=<opID>]（D-126）。
+func isSettledStoppedCR(ai *v1alpha1.AgentInstance, opID string) bool {
+	return isStoppedAttemptCR(ai, opID) && ai.DeletionTimestamp.IsZero()
 }
 
 type operatorReplayItem struct {
@@ -405,7 +413,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				live.Status.Phase != v1alpha1.PhaseStopped || live.Status.ObservedAttemptID != opID {
 				return fmt.Errorf("instance %s stop %s is not yet settled", instanceID, opID)
 			}
-			crBackedStopped = true
+			// 仅未进入 DeletionTimestamp 删除流程的 CR 才可视为 CR 持久背书；前台删除中的 CR 仍须走 ConfigMapResultStore 持久化（D-126）。
+			crBackedStopped = isSettledStoppedCR(live, opID)
 			return nil
 		}
 	case *tunnelv1.ControlMessage_Delete:
@@ -788,20 +797,26 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 		case errors.Is(err, k8s.ErrNotFound):
 			prefetchedStatus = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
 			hasPrefetched = true
+			// 直连 API 已确认 CR 不存在，升级为 Ok=true（非 CR 支撑：当 requireDurableStopAck 为真时须经 ConfigMap 持久化再发送，D-126）。
+			res = &tunnelv1.OperationResult{OperationId: res.GetOperationId(), Ok: true}
+			crBackedStopped = false
+			ambiguousStopErr = false
+			a.clearPendingWithdrawal(instanceID, "")
 		case err == nil && ai != nil:
 			prefetchedStatus = statusOf(ai)
 			hasPrefetched = true
-			if isSettledStoppedCR(ai, res.GetOperationId()) {
+			if isStoppedAttemptCR(ai, res.GetOperationId()) {
 				res = &tunnelv1.OperationResult{OperationId: res.GetOperationId(), Ok: true}
-				crBackedStopped = true
+				crBackedStopped = ai.DeletionTimestamp.IsZero()
 				ambiguousStopErr = false
+				a.clearPendingWithdrawal(instanceID, "")
 			}
 		}
 	}
 	// 仅对明确的非 CR 支撑 Stop 结果（Ok=true 且无 CR 支撑，或 STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED 确定性拒收）要求发送前落盘 ConfigMap；
 	// 含糊的停机后错误（TIMEOUT/PROVIDER_ERROR）既不占 durable 预算，也不先于 Reconcile 重放，待 CR 收敛后直接升级为 Ok=true（D-126）。
 	needPreSendPersist := requireDurableStopAck && !crBackedStopped && !wasPreempted && !ambiguousStopErr && a.hasResultStore()
-	recorded, persisted, perr := a.recordResultForReplayOpts(a.leaderContext(), instanceID, fenceSeq, res, needPreSendPersist, wasPreempted, ambiguousStopErr)
+	recorded, persisted, perr := a.recordResultForReplayOpts(a.leaderContext(), instanceID, fenceSeq, res, needPreSendPersist, wasPreempted, ambiguousStopErr, requireDurableStopAck)
 	if ctx.Err() != nil || errors.Is(perr, ErrResultStoreFenced) {
 		// 选主已取消或已被新 Leader 围栏接管：绝不降级发送 STATE_PERSIST_ERROR 或 InstanceStatus，避免写死控制面一次性 node_result 槽位（D-126）。
 		a.logger.Warn("suppressing operation report after leader loss or result store fence",
@@ -819,6 +834,10 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 		}
 	}
 	if ctx.Err() != nil {
+		return
+	}
+	// 若 FindDirect 也瞬态失败未能确认 CR 状态（!hasPrefetched），暂不把含糊停机错误写入 PG 一次性 node_result 槽位，留待后续 Reconcile 核实升级（D-126）。
+	if ambiguousStopErr && !hasPrefetched {
 		return
 	}
 	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil {
@@ -933,17 +952,44 @@ func (a *Agent) promoteResultOrderLocked(instanceID string) {
 	}
 	for len(a.resultOrder) >= maxTrackedOperatorResults {
 		evicted := false
+		// 第一轮：优先淘汰最旧的非待送达且非 durableRequired 的条目，禁止普通 Ensure 风暴或日常轮转挤掉受保护 Stop 回执（D-126）。
 		for i, id := range a.resultOrder {
-			if _, isPending := a.pendingResults[id]; !isPending {
-				a.resultOrder = append(a.resultOrder[:i], a.resultOrder[i+1:]...)
-				delete(a.lastResults, id)
-				evicted = true
-				break
+			if _, isPending := a.pendingResults[id]; isPending {
+				continue
 			}
-		}
-		if !evicted {
+			if lr := a.lastResults[id]; lr != nil && lr.durableRequired {
+				continue
+			}
+			a.resultOrder = append(a.resultOrder[:i], a.resultOrder[i+1:]...)
+			delete(a.lastResults, id)
+			evicted = true
 			break
 		}
+		if evicted {
+			continue
+		}
+		// 第二轮：仅当 durableRequired 已送达条目自身达到容量上限时，才淘汰最旧的 durableRequired 非待送达条目；
+		// 断线风暴产生的非 durable 待送达条目不得挤掉任何 durableRequired 已送达回执（D-126）。
+		durableLastCount := 0
+		oldestDurableIdx := -1
+		for i, id := range a.resultOrder {
+			if _, isPending := a.pendingResults[id]; isPending {
+				continue
+			}
+			if lr := a.lastResults[id]; lr != nil && lr.durableRequired {
+				durableLastCount++
+				if oldestDurableIdx < 0 {
+					oldestDurableIdx = i
+				}
+			}
+		}
+		if durableLastCount >= maxTrackedOperatorResults && oldestDurableIdx >= 0 {
+			id := a.resultOrder[oldestDurableIdx]
+			a.resultOrder = append(a.resultOrder[:oldestDurableIdx], a.resultOrder[oldestDurableIdx+1:]...)
+			delete(a.lastResults, id)
+			continue
+		}
+		break
 	}
 	a.resultOrder = append(a.resultOrder, instanceID)
 }
@@ -957,10 +1003,10 @@ func (a *Agent) putResultLocked(instanceID string, entry *trackedOperatorResult,
 }
 
 func (a *Agent) recordResultForReplay(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted bool) (recorded, persisted bool, err error) {
-	return a.recordResultForReplayOpts(ctx, instanceID, fenceSeq, res, persistBeforeSend, wasPreempted, false)
+	return a.recordResultForReplayOpts(ctx, instanceID, fenceSeq, res, persistBeforeSend, wasPreempted, false, false)
 }
 
-func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted, ambiguousStopErr bool) (recorded, persisted bool, err error) {
+func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted, ambiguousStopErr, requireDurableStopAck bool) (recorded, persisted bool, err error) {
 	if instanceID == "" || res == nil || res.GetOperationId() == "" {
 		return false, false, nil
 	}
@@ -1010,7 +1056,12 @@ func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string
 	if !canPend && !canLast {
 		return false, false, nil
 	}
-	entry := &trackedOperatorResult{res: cp, fenceSeq: fenceSeq, ambiguousStopErr: ambiguousStopErr}
+	entry := &trackedOperatorResult{
+		res:                   cp,
+		fenceSeq:              fenceSeq,
+		ambiguousStopErr:      ambiguousStopErr,
+		requireDurableStopAck: requireDurableStopAck,
+	}
 	a.promoteResultOrderLocked(instanceID)
 	if canPend {
 		a.pendingResults[instanceID] = entry
@@ -1429,20 +1480,29 @@ func (a *Agent) tryWithdrawInstance(ctx context.Context, instanceID string, snap
 	a.rememberPendingWithdrawal(instanceID, expectedAttempt, expectedFenceSeq)
 }
 
-// reconcileSettledStops 在全量对账时检查已收敛至 PhaseStopped 且 Spec.AttemptID == ObservedAttemptID 的 CR，
-// 将对应尚未确认的含糊停机错误（TIMEOUT/PROVIDER_ERROR）升级为 Ok=true，使随后重放的回执与 CR 状态一致（D-126）。
-func (a *Agent) reconcileSettledStops(list []v1alpha1.AgentInstance) {
-	if len(list) == 0 {
-		return
+// reconcileSettledStops 在全量对账时检查已收敛至 PhaseStopped（含正在删除的 CR）或已消失（k8s.ErrNotFound）的实例，
+// 将对应尚未确认的含糊停机错误（TIMEOUT/PROVIDER_ERROR）升级为 Ok=true（对无 CR 持久背书的受保护 Stop 先落盘 ConfigMap），
+// 使随后重放的回执与真实集群状态一致（D-126）。
+func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.AgentInstance) {
+	type promoItem struct {
+		instanceID  string
+		opID        string
+		fenceSeq    uint64
+		needDurable bool
 	}
+	seen := make(map[string]struct{}, len(list))
+	var (
+		readyPromos   []promoItem
+		missingProbes []promoItem
+	)
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	for i := range list {
 		ai := &list[i]
-		if !isSettledStoppedCR(ai, ai.Spec.AttemptID) {
+		id := ai.Spec.InstanceID
+		seen[id] = struct{}{}
+		if !isStoppedAttemptCR(ai, ai.Spec.AttemptID) {
 			continue
 		}
-		id := ai.Spec.InstanceID
 		opID := ai.Spec.AttemptID
 		pr := a.pendingResults[id]
 		lr := a.lastResults[id]
@@ -1451,22 +1511,111 @@ func (a *Agent) reconcileSettledStops(list []v1alpha1.AgentInstance) {
 		if !matchPend && !matchLast {
 			continue
 		}
-		var fence uint64
+		var (
+			fence      uint64
+			reqDurable bool
+			crBacked   = ai.DeletionTimestamp.IsZero()
+		)
 		if matchPend {
 			fence = pr.fenceSeq
-		} else if matchLast {
-			fence = lr.fenceSeq
+			reqDurable = pr.requireDurableStopAck
+		}
+		if matchLast {
+			if fence == 0 {
+				fence = lr.fenceSeq
+			}
+			reqDurable = reqDurable || lr.requireDurableStopAck
 		}
 		if fence == 0 {
 			fence = k8s.FenceSeqForAttempt(ai.Annotations, opID)
 		}
-		promoted := &trackedOperatorResult{
-			res:      &tunnelv1.OperationResult{OperationId: opID, Ok: true},
-			fenceSeq: fence,
+		readyPromos = append(readyPromos, promoItem{
+			instanceID:  id,
+			opID:        opID,
+			fenceSeq:    fence,
+			needDurable: reqDurable && !crBacked,
+		})
+	}
+	// 收集未出现在 list 中、但内存仍有含糊停机错误的实例，待解锁后经 FindDirect 核实是否已删除（ErrNotFound）。
+	checkedMissing := make(map[string]struct{})
+	collectMissing := func(src map[string]*trackedOperatorResult) {
+		for id, tr := range src {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			if _, dup := checkedMissing[id]; dup {
+				continue
+			}
+			if tr == nil || !tr.ambiguousStopErr || tr.res == nil || tr.res.GetOperationId() == "" {
+				continue
+			}
+			checkedMissing[id] = struct{}{}
+			reqDurable := tr.requireDurableStopAck
+			if other := a.lastResults[id]; other != nil && other.ambiguousStopErr && other.res.GetOperationId() == tr.res.GetOperationId() {
+				reqDurable = reqDurable || other.requireDurableStopAck
+			}
+			missingProbes = append(missingProbes, promoItem{
+				instanceID:  id,
+				opID:        tr.res.GetOperationId(),
+				fenceSeq:    tr.fenceSeq,
+				needDurable: reqDurable,
+			})
 		}
-		a.promoteResultOrderLocked(id)
-		a.pendingResults[id] = promoted
-		a.lastResults[id] = promoted
+	}
+	collectMissing(a.pendingResults)
+	collectMissing(a.lastResults)
+	a.mu.Unlock()
+
+	sort.Slice(missingProbes, func(i, j int) bool { return missingProbes[i].instanceID < missingProbes[j].instanceID })
+	for _, p := range missingProbes {
+		if ctx.Err() != nil {
+			break
+		}
+		fctx, fcancel := context.WithTimeout(ctx, 5*time.Second)
+		ai, err := a.inst.FindDirect(fctx, p.instanceID)
+		fcancel()
+		switch {
+		case errors.Is(err, k8s.ErrNotFound):
+			a.clearPendingWithdrawal(p.instanceID, "")
+			readyPromos = append(readyPromos, promoItem{
+				instanceID:  p.instanceID,
+				opID:        p.opID,
+				fenceSeq:    p.fenceSeq,
+				needDurable: p.needDurable,
+			})
+		case err == nil && ai != nil && isStoppedAttemptCR(ai, p.opID):
+			a.clearPendingWithdrawal(p.instanceID, "")
+			readyPromos = append(readyPromos, promoItem{
+				instanceID:  p.instanceID,
+				opID:        p.opID,
+				fenceSeq:    p.fenceSeq,
+				needDurable: p.needDurable && !ai.DeletionTimestamp.IsZero(),
+			})
+		}
+	}
+
+	hasStore := a.hasResultStore()
+	for _, item := range readyPromos {
+		if ctx.Err() != nil {
+			return
+		}
+		okRes := &tunnelv1.OperationResult{OperationId: item.opID, Ok: true}
+		if item.needDurable && hasStore {
+			if _, _, err := a.recordResultForReplayOpts(a.leaderContext(), item.instanceID, item.fenceSeq, okRes, true, false, false, true); err != nil {
+				a.logger.Warn("persist promoted durable operator stop result failed; keeping pending until next reconcile",
+					"instance_id", item.instanceID, "operation_id", item.opID, "error", err)
+			}
+			continue
+		}
+		a.mu.Lock()
+		promoted := &trackedOperatorResult{
+			res:      okRes,
+			fenceSeq: item.fenceSeq,
+		}
+		a.promoteResultOrderLocked(item.instanceID)
+		a.pendingResults[item.instanceID] = promoted
+		a.lastResults[item.instanceID] = promoted
+		a.mu.Unlock()
 	}
 }
 
@@ -1483,7 +1632,7 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 		return nil
 	}
 	a.sweepPendingWithdrawals(listCtx, list)
-	a.reconcileSettledStops(list)
+	a.reconcileSettledStops(listCtx, list)
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
 	for i := range list {
 		if !list[i].DeletionTimestamp.IsZero() {

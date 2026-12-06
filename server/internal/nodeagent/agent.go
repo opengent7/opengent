@@ -667,6 +667,15 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tun
 			res = done
 		}
 	}
+	// 当 Status 瞬态失败或容器仍处于非终态停机过渡（如 systemd deactivating）且该错误属于待确认 PendingStopOpID 时，
+	// 绝不将未核实的 TIMEOUT/PROVIDER_ERROR 提前写死 PG 一次性 node_result 槽位，留待后续 Reconcile 观察实机状态升级为 Ok=true（D-126）。
+	if a.ops != nil && (stErr != nil || (st.State == docker.StateStopped && !isConfirmedStoppedStatus(st.State, st.Detail))) &&
+		a.ops.isUnconfirmedPendingStopError(instanceID, res) {
+		if stErr == nil {
+			_ = a.sendWithErr(baseCtx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusMsg(st)}})
+		}
+		return
+	}
 	if err := a.sendWithErr(baseCtx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil && a.ops != nil {
 		a.ops.markDelivered(instanceID, res)
 	}

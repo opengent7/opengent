@@ -1384,8 +1384,12 @@ func (t *opTracker) recordCompletedSameStop(instanceID, opID string, fenceSeq ui
 	advanceLastOpBaseLocked(rec, opID, authoritativeNewer)
 	sr := toStoredResult(res, fenceSeq)
 	recordCompletedStopLocked(rec, opID, sr)
-	if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
-		retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+	if rec.LastEnsureOpBase != "" {
+		if opBaseOf(opID) != rec.LastEnsureOpBase {
+			retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+		} else {
+			rec.LastEnsureOpBase = ""
+		}
 	}
 	rec.LastContainerToken = ""
 	rec.LastContainerTokenOp = ""
@@ -2005,8 +2009,12 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 		switch kind {
 		case "stop":
 			recordCompletedStopLocked(rec, opID, sr)
-			if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
-				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+			if rec.LastEnsureOpBase != "" {
+				if opBaseOf(opID) != rec.LastEnsureOpBase {
+					retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+				} else {
+					rec.LastEnsureOpBase = ""
+				}
 			}
 			rec.LastContainerToken = ""
 			rec.LastContainerTokenOp = ""
@@ -2032,9 +2040,11 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 			rec.LastContainerToken = ""
 			rec.LastContainerTokenOp = ""
 			// 仅跨操作删除成功时淘汰先前运行代次；同一 Rebuild 操作的 Ensure(.1)->Delete(.2)->Ensure(.3)
-			// 共享同一 opBase，由 MaxFenceSeq 与 MaxAttemptByOp 拦住 .1/.2 并放行替换容器 .3（D-126）。
-			if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
-				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+			// 共享同一 opBase，清空 LastEnsureOpBase（不写入 RetiredEnsureOps）以允许 .3 继续执行，同时避免残留未淘汰代次阻塞后续 N-1 Stop（D-126）。
+			if rec.LastEnsureOpBase != "" {
+				if opBaseOf(opID) != rec.LastEnsureOpBase {
+					retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+				}
 				rec.LastEnsureOpBase = ""
 			}
 		}
@@ -2130,8 +2140,12 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 		}
 		sr := storedResult{OperationID: opID, Ok: true, FenceSeq: recFence}
 		recordCompletedStopLocked(rec, opID, sr)
-		if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
-			retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+		if rec.LastEnsureOpBase != "" {
+			if opBaseOf(opID) != rec.LastEnsureOpBase {
+				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
+			} else {
+				rec.LastEnsureOpBase = ""
+			}
 		}
 		rec.LastContainerToken = ""
 		rec.LastContainerTokenOp = ""
@@ -2213,6 +2227,22 @@ func isPendingStopOpLocked(rec *instanceOpRecord, opID string) bool {
 
 func isUnconfirmedPendingStopErrorLocked(rec *instanceOpRecord, sr *storedResult) bool {
 	return sr != nil && !sr.Ok && !isDefinitiveStopRejection(sr.ErrorCode) && isPendingStopOpLocked(rec, sr.OperationID)
+}
+
+func (t *opTracker) isUnconfirmedPendingStopError(instanceID string, res *tunnelv1.OperationResult) bool {
+	if instanceID == "" || res == nil || res.GetOk() || res.GetOperationId() == "" {
+		return false
+	}
+	if isDefinitiveStopRejection(res.GetErrorCode()) {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return false
+	}
+	rec := t.instances[instanceID]
+	return isPendingStopOpLocked(rec, res.GetOperationId())
 }
 
 func (t *opTracker) snapshotReplay(includeLast bool) []replayItem {

@@ -3566,6 +3566,88 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R8-2: delayed unfenced N-1 Ensure %s.1 restarted stopped instance: %+v", opR8BEB, r)
 	}
 	drainR6(chR6)
+
+	// 45) 第九轮 R9-P1 / R9-P2 回归：
+	//   a) R9-P1: 隧道连通但 reportOperation 内 Status 瞬态失败时，含糊 PendingStopOpID 错误（TIMEOUT）不得发往控制面毒化 PG，
+	//      待恢复后 Reconcile 观察到 stopped 再升级并重放 Ok=true。
+	instR9A := "ins_r9_status_err_withhold"
+	opR9AE := makeULIDOpAt(nowMS+100, 0xF5)
+	opR9AS := makeULIDOpAt(nowMS+105, 0xF6)
+	fR6.tokens[instR9A] = "ctr-r9a-1"
+	aR6.SetSender(sink{ch: chR6})
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR9AE + ".1", InstanceId: instR9A, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	fR6.mu.Lock()
+	fR6.stopErr = context.DeadlineExceeded
+	fR6.onStop = func() {
+		fR6.mu.Lock()
+		fR6.statusErr = errors.New("docker daemon temporarily down")
+		fR6.mu.Unlock()
+	}
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR9AS + ".1", InstanceId: instR9A, GraceSeconds: 5,
+		ExpectedRunOpId: opR9AE, RequireDurableStopAck: true, FenceSeq: 11,
+	}}})
+	aR6.Wait()
+	for len(chR6) > 0 {
+		if r := (<-chR6).GetResult(); r != nil && r.GetOperationId() == opR9AS+".1" && !r.GetOk() {
+			t.Fatalf("R9-P1: reportOperation sent unconfirmed TIMEOUT while Status failed: %+v", r)
+		}
+	}
+	fR6.mu.Lock()
+	fR6.stopErr = nil
+	fR6.onStop = nil
+	fR6.statusErr = nil
+	fR6.instances[instR9A] = docker.StateStopped
+	fR6.mu.Unlock()
+	if rep := aR6.Reconcile(ctx); rep == nil {
+		t.Fatal("R9-P1: Reconcile returned nil")
+	}
+	foundR9Ok := false
+	for len(chR6) > 0 {
+		if r := (<-chR6).GetResult(); r != nil && r.GetOperationId() == opR9AS+".1" && r.GetOk() {
+			foundR9Ok = true
+		}
+	}
+	if !foundR9Ok {
+		t.Fatal("R9-P1: Reconcile did not promote and replay Ok=true after daemon recovered")
+	}
+
+	//   b) R9-P2: 同操作回滚 Stop(op_X.2, expectedRun=op_X) 完成后清空 LastEnsureOpBase（且不淘汰 op_X），
+	//      使后续 N-1 时钟偏差 Ensure(op_Y) + 用户 Stop(op_Z.1, expectedRun=op_Y) 成功停机而非永久 STALE_STOP。
+	instR9B := "ins_r9_same_op_rollback"
+	opR9BX := makeULIDOpAt(nowMS+120, 0xF7)
+	opR9BY := makeULIDOpAt(nowMS+115, 0xF8) // 时钟偏差导致 Y < X
+	opR9BZ := makeULIDOpAt(nowMS+125, 0xF9)
+	fR6.tokens[instR9B] = "ctr-r9b-1"
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR9BX + ".1", InstanceId: instR9B, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR9BX + ".2", InstanceId: instR9B, GraceSeconds: 5,
+		ExpectedRunOpId: opR9BX, RequireDurableStopAck: false, FenceSeq: 11,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	// N-1 在时钟偏差下执行 Ensure(op_Y) 启动 ctr-r9b-2
+	fR6.mu.Lock()
+	fR6.instances[instR9B] = docker.StateRunning
+	fR6.tokens[instR9B] = "ctr-r9b-2"
+	fR6.mu.Unlock()
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR9BZ + ".1", InstanceId: instR9B, GraceSeconds: 5,
+		ExpectedRunOpId: opR9BY, RequireDurableStopAck: false, FenceSeq: 12,
+	}}})
+	aR6.Wait()
+	if r := next(t, chR6).GetResult(); r == nil || !r.GetOk() || r.GetOperationId() != opR9BZ+".1" {
+		t.Fatalf("R9-P2: user Stop after same-op rollback + N-1 skewed Ensure failed: %+v", r)
+	}
+	drainR6(chR6)
 }
 
 type blockingListProvider struct {

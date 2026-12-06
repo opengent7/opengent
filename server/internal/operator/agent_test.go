@@ -2314,6 +2314,85 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if !gotPromotedOk {
 		t.Fatal("R8-1: Reconcile did not promote and replay Ok=true for settled stopped CR")
 	}
+
+	// 9) 第九轮 R9-1 / R9-2 / R9-3 回归：
+	//   a) R9-1: 含糊停机错误遇 CR 已删除（k8s.ErrNotFound）时，reportOperation 与 Reconcile 均须升级为 Ok=true 并先落盘 ConfigMap。
+	fR9 := newFake()
+	opR9E1 := ids.New(ids.Operation) + ".1"
+	opR9S1 := ids.New(ids.Operation) + ".1"
+	fR9.items["ins_r9_gone"] = &v1alpha1.AgentInstance{
+		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r9_gone", Running: true, AttemptID: opR9E1},
+		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR9E1},
+	}
+	fR9.waitHook = func(_ context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		return k8s.Result{}, context.DeadlineExceeded
+	}
+	fR9.findDirectHook = func(_ context.Context, _ string) (*v1alpha1.AgentInstance, error) {
+		return nil, k8s.ErrNotFound
+	}
+	cmR9 := &recordingResultStore{}
+	aR9 := New(fR9, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aR9.SetResultStore(ctx, cmR9); err != nil {
+		t.Fatal(err)
+	}
+	sR9 := &failingOnceSender{fail: false}
+	aR9.SetSender(sR9)
+	aR9.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR9S1, InstanceId: "ins_r9_gone", ExpectedRunOpId: opBaseFromAttempt(opR9E1),
+		RequireDurableStopAck: true, FenceSeq: 30,
+	}}})
+	aR9.Wait()
+	if st, ok := cmR9.lastSaved.Last["ins_r9_gone"]; !ok || !st.Ok || !st.Durable {
+		t.Fatalf("R9-1: ErrNotFound promotion must persist durable Ok=true to ConfigMap, got pending=%+v last=%+v", cmR9.lastSaved.Pending, cmR9.lastSaved.Last)
+	}
+	//   b) R9-2: DeletionTimestamp 非零的已停 CR 不得视作 crBackedStopped=true，受保护 Stop 仍须经 ConfigMap 持久化。
+	nowMeta := metav1.Now()
+	opR9E2 := ids.New(ids.Operation) + ".1"
+	opR9S2 := ids.New(ids.Operation) + ".1"
+	fR9.mu.Lock()
+	fR9.items["ins_r9_deleting"] = &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &nowMeta},
+		Spec:       v1alpha1.AgentInstanceSpec{InstanceID: "ins_r9_deleting", Running: true, AttemptID: opR9E2},
+		Status:     v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR9E2},
+	}
+	fR9.waitHook = func(_ context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
+	}
+	fR9.findDirectHook = func(_ context.Context, id string) (*v1alpha1.AgentInstance, error) {
+		return &v1alpha1.AgentInstance{
+			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &nowMeta},
+			Spec:       v1alpha1.AgentInstanceSpec{InstanceID: id, Running: false, AttemptID: opR9S2},
+			Status:     v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: opR9S2},
+		}, nil
+	}
+	fR9.mu.Unlock()
+	aR9.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR9S2, InstanceId: "ins_r9_deleting", ExpectedRunOpId: opBaseFromAttempt(opR9E2),
+		RequireDurableStopAck: true, FenceSeq: 31,
+	}}})
+	aR9.Wait()
+	if st, ok := cmR9.lastSaved.Last["ins_r9_deleting"]; !ok || !st.Ok || !st.Durable {
+		t.Fatalf("R9-2: deleting CR Stop must NOT set crBackedStopped=true and must persist durable Ok=true, got last=%+v", cmR9.lastSaved.Last)
+	}
+	//   c) R9-3: 非 durable 断线风暴不得通过 promoteResultOrderLocked 挤掉已送达的 durableRequired lastResults。
+	aR9Ev := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	aR9Ev.mu.Lock()
+	aR9Ev.lastResults["ins_durable_keep"] = &trackedOperatorResult{
+		res: &tunnelv1.OperationResult{OperationId: opR9S1, Ok: true}, fenceSeq: 1, durableRequired: true,
+	}
+	aR9Ev.resultOrder = append(aR9Ev.resultOrder, "ins_durable_keep")
+	for i := 1; i <= maxTrackedOperatorResults; i++ {
+		id := fmt.Sprintf("ins_storm_%04d", i)
+		entry := &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opR9E1, Ok: false, ErrorCode: "PROVIDER_ERROR"}}
+		aR9Ev.promoteResultOrderLocked(id)
+		aR9Ev.pendingResults[id] = entry
+		aR9Ev.lastResults[id] = entry
+	}
+	_, stillKept := aR9Ev.lastResults["ins_durable_keep"]
+	aR9Ev.mu.Unlock()
+	if !stillKept {
+		t.Fatal("R9-3: non-durable pending storm evicted delivered durableRequired lastResults entry")
+	}
 }
 
 type recordingResultStore struct {
