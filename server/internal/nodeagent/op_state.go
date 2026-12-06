@@ -16,6 +16,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -129,16 +130,17 @@ type persistedOpState struct {
 	Instances         map[string]*instanceOpRecord `json:"instances,omitempty"`
 	Order             []string                     `json:"order,omitempty"`
 	DeletedTombstones map[string]deletedTombstone  `json:"deleted_tombstones,omitempty"`
+	TombstoneOrder    []string                     `json:"tombstone_order,omitempty"`
 }
 
 // opTracker 按实例维护节点侧操作围栏、变更前操作意图日志与未送达操作结果的持久/内存缓存（D-126）：
 //  1. 拒绝同编号重复 Stop、同一操作的旧尝试乱序 Ensure/Stop/Delete，以及跨 operation 的过期 Ensure/Stop/Delete
 //     （优先按 PostgreSQL 事务单调递增的 per-instance fence_seq 严格定序，兼容回退到毫秒级 ULID、expected_run_op_id、
-//     按 Ensure 绑定的容器 ID 实体令牌及按实例隔离的已淘汰删除墓碑）；
+//     按 Ensure 绑定的容器 ID 实体令牌及按实例隔离、FIFO 有界淘汰的已删除墓碑）；
 //  2. 在执行 Provider.Stop 之前持久化 PendingStopOpID 意图（写入失败则 fail-closed 拒绝执行 Stop，不留无证据停机窗口）；
 //     且仅在确认容器停机后才淘汰 LastEnsureOpBase，使超时后容器仍在运行时可按原运行代次重试 Stop；
-//  3. Provider 返回含糊错误（如 TIMEOUT）但实际容器已停机时，操作收尾与重启后的 Reconcile 均可按 PendingStopOpID 与真实状态对账，
-//     升级为成功回执并在对账状态中写入 [stopped_attempt=<op>.<n>] 标签。
+//  3. Provider 返回含糊错误（如 TIMEOUT）但实际容器已确认进入停机终态（排除 paused/restarting 等非终态）时，
+//     操作收尾与重启后的 Reconcile 均可按 PendingStopOpID 与真实状态对账，升级为成功回执并写入 [stopped_attempt=<op>.<n>] 标签。
 type opTracker struct {
 	mu                sync.Mutex
 	statePath         string
@@ -147,6 +149,7 @@ type opTracker struct {
 	instances         map[string]*instanceOpRecord
 	order             []string
 	deletedTombstones map[string]deletedTombstone
+	tombstoneOrder    []string
 }
 
 func newOpTracker() *opTracker {
@@ -224,6 +227,10 @@ func (t *opTracker) loadFromDir(dir string) error {
 		t.mu.Unlock()
 		return t.corruptErr
 	}
+	if len(st.DeletedTombstones) > 0 && len(st.TombstoneOrder) == 0 {
+		// 兼容升级自不含 tombstone_order 字段的旧 WAL：按最旧优先确定性重建淘汰顺序（D-126）。
+		st.TombstoneOrder = sortTombstoneKeysOldestFirst(st.DeletedTombstones)
+	}
 	if err := validatePersistedOpState(&st); err != nil {
 		// 语法合法但结构损坏（例如实例记录为 null、order 与 instances 不一致等）：同样锁存损坏并保留原文件（D-126）。
 		t.mu.Lock()
@@ -245,7 +252,34 @@ func (t *opTracker) loadFromDir(dir string) error {
 	t.instances = st.Instances
 	t.order = st.Order
 	t.deletedTombstones = st.DeletedTombstones
+	t.tombstoneOrder = st.TombstoneOrder
 	return nil
+}
+
+func tombstoneSortTime(tomb deletedTombstone) uint64 {
+	if u, ok := parseOpULID(tomb.LastOpBase); ok {
+		return u.Time()
+	}
+	return 0
+}
+
+func sortTombstoneKeysOldestFirst(tombs map[string]deletedTombstone) []string {
+	keys := make([]string, 0, len(tombs))
+	for id := range tombs {
+		keys = append(keys, id)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		ti, tj := tombs[keys[i]], tombs[keys[j]]
+		msI, msJ := tombstoneSortTime(ti), tombstoneSortTime(tj)
+		if msI != msJ {
+			return msI < msJ
+		}
+		if ti.MaxFenceSeq != tj.MaxFenceSeq {
+			return ti.MaxFenceSeq < tj.MaxFenceSeq
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
 }
 
 func validatePersistedOpState(st *persistedOpState) error {
@@ -255,12 +289,31 @@ func validatePersistedOpState(st *persistedOpState) error {
 	if len(st.DeletedTombstones) > maxDeletedTombstones {
 		return fmt.Errorf("deleted tombstones count %d exceeds limit %d", len(st.DeletedTombstones), maxDeletedTombstones)
 	}
+	if len(st.TombstoneOrder) != len(st.DeletedTombstones) {
+		return fmt.Errorf("tombstone_order length %d does not match deleted_tombstones length %d", len(st.TombstoneOrder), len(st.DeletedTombstones))
+	}
+	seenTombs := make(map[string]struct{}, len(st.TombstoneOrder))
+	for _, id := range st.TombstoneOrder {
+		if id == "" {
+			return errors.New("tombstone_order contains empty instance id")
+		}
+		if _, dup := seenTombs[id]; dup {
+			return fmt.Errorf("tombstone_order contains duplicate instance id %q", id)
+		}
+		seenTombs[id] = struct{}{}
+		if _, ok := st.DeletedTombstones[id]; !ok {
+			return fmt.Errorf("tombstone_order references missing deleted tombstone %q", id)
+		}
+	}
 	for id, tomb := range st.DeletedTombstones {
 		if id == "" {
 			return errors.New("deleted_tombstones contains empty instance id")
 		}
 		if _, dup := st.Instances[id]; dup {
 			return fmt.Errorf("instance %q appears in both instances and deleted_tombstones", id)
+		}
+		if _, inOrder := seenTombs[id]; !inOrder {
+			return fmt.Errorf("deleted tombstone %q missing from tombstone_order", id)
 		}
 		if tomb.LastAttempt < 0 {
 			return fmt.Errorf("deleted tombstone %q has negative last_attempt %d", id, tomb.LastAttempt)
@@ -372,6 +425,7 @@ func (t *opTracker) persistLocked() error {
 		Instances:         t.instances,
 		Order:             t.order,
 		DeletedTombstones: t.deletedTombstones,
+		TombstoneOrder:    t.tombstoneOrder,
 	})
 	if err != nil {
 		return fmt.Errorf("encode node op state: %w", err)
@@ -445,6 +499,17 @@ type recordMutation struct {
 	hadInstTomb       bool
 	prevInstTomb      deletedTombstone
 	insertedEvictTomb bool
+	poppedTombID      string
+	poppedTomb        deletedTombstone
+}
+
+func removeFromSlice(order []string, target string) []string {
+	for i, id := range order {
+		if id == target {
+			return append(order[:i], order[i+1:]...)
+		}
+	}
+	return order
 }
 
 func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, recordMutation, error) {
@@ -459,8 +524,9 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 	}
 	var mut recordMutation
 	if len(t.order) >= maxTrackedInstances {
-		// 仅允许淘汰已删除且无待重放/未决停机记录的实例，并将其围栏摘要迁入按实例隔离的 deletedTombstones，
-		// 绝不淘汰存活实例，也不以节点级全局水位误伤从未见过的新实例（D-126）。
+		// 仅允许淘汰已删除且无待重放/未决停机记录的实例，并将其围栏摘要迁入按实例隔离的 deletedTombstones；
+		// 当 deletedTombstones 达到上限（65,536）时按 FIFO 淘汰最旧墓碑，避免长寿命或高周转空节点永久拒绝新实例，
+		// 同时绝不淘汰存活实例、也不以节点级全局水位误伤从未见过的新实例（D-126）。
 		evictIdx := -1
 		var (
 			evictTomb    deletedTombstone
@@ -476,11 +542,6 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 			}
 			if r.Deleted && r.PendingStopOpID == "" && r.PendingResult == nil {
 				tomb, ok := buildDeletedTombstone(r)
-				if ok {
-					if _, exists := t.deletedTombstones[id]; !exists && len(t.deletedTombstones) >= maxDeletedTombstones {
-						continue
-					}
-				}
 				evictIdx = i
 				mut.evictedID = id
 				mut.evictedRec = r
@@ -495,7 +556,24 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 		t.order = append(t.order[:evictIdx], t.order[evictIdx+1:]...)
 		delete(t.instances, mut.evictedID)
 		if hasEvictTomb {
-			mut.prevEvictedTomb, mut.hadEvictedTomb = t.deletedTombstones[mut.evictedID]
+			if prev, exists := t.deletedTombstones[mut.evictedID]; exists {
+				mut.prevEvictedTomb = prev
+				mut.hadEvictedTomb = true
+			} else {
+				if len(t.deletedTombstones) >= maxDeletedTombstones {
+					if len(t.tombstoneOrder) != len(t.deletedTombstones) {
+						t.tombstoneOrder = sortTombstoneKeysOldestFirst(t.deletedTombstones)
+					}
+					if len(t.tombstoneOrder) > 0 {
+						oldestID := t.tombstoneOrder[0]
+						t.tombstoneOrder = t.tombstoneOrder[1:]
+						mut.poppedTombID = oldestID
+						mut.poppedTomb = t.deletedTombstones[oldestID]
+						delete(t.deletedTombstones, oldestID)
+					}
+				}
+				t.tombstoneOrder = append(t.tombstoneOrder, mut.evictedID)
+			}
 			t.deletedTombstones[mut.evictedID] = evictTomb
 			mut.insertedEvictTomb = true
 		}
@@ -511,6 +589,7 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 			rec.OpOrder = []string{tomb.LastOpBase}
 		}
 		delete(t.deletedTombstones, instanceID)
+		t.tombstoneOrder = removeFromSlice(t.tombstoneOrder, instanceID)
 	}
 	t.instances[instanceID] = rec
 	t.order = append(t.order, instanceID)
@@ -895,6 +974,7 @@ func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error 
 	}
 	prevRec := t.instances[instanceID].clone()
 	prevOrder := append([]string(nil), t.order...)
+	prevTombOrder := append([]string(nil), t.tombstoneOrder...)
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
 		return err
@@ -949,8 +1029,12 @@ func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error 
 					delete(t.deletedTombstones, mut.evictedID)
 				}
 			}
+			if mut.poppedTombID != "" {
+				t.deletedTombstones[mut.poppedTombID] = mut.poppedTomb
+			}
 		}
 		t.order = prevOrder
+		t.tombstoneOrder = prevTombOrder
 		return err
 	}
 	return nil
@@ -1016,12 +1100,33 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 	return t.persistLocked()
 }
 
+// isConfirmedStoppedStatus 判定容器状态是否已明确进入停机终态，仅此时才允许升级 PendingStopOpID 并签发 [stopped_attempt] 标签（D-126）：
+// 明确排除 paused、restarting、running、removing、unknown 等非停机终态。
+func isConfirmedStoppedStatus(state, detail string) bool {
+	if state != docker.StateStopped {
+		return false
+	}
+	d := strings.TrimSpace(detail)
+	if d == "" {
+		return true
+	}
+	token := strings.ToLower(d)
+	if idx := strings.IndexAny(token, " \t("); idx >= 0 {
+		token = token[:idx]
+	}
+	switch token {
+	case "paused", "restarting", "running", "removing", "unknown":
+		return false
+	}
+	return true
+}
+
 // reconcileStopped 将真实容器状态与持久化的停止意图对账（D-126）：
+// 仅在容器已明确进入停机终态（isConfirmedStoppedStatus，排除 paused / restarting 等非终态）时才推进确认：
 // 优先处理当前有效的 PendingStopOpID（避免旧的 LastStoppedOpID 遮蔽更新的待确认 Stop），
-// 若此前 Stop 返回含糊错误（如 TIMEOUT）或在汇报前节点崩溃重启，但当前容器已实际进入 stopped，
-// 则将 PendingStopOpID 升级为已确认停止（写入 LastStoppedOpID、CompletedStops 及待重放 Ok 回执）。
-func (t *opTracker) reconcileStopped(instanceID, state string) (tagOpID string, promoted *tunnelv1.OperationResult) {
-	if instanceID == "" || state != "stopped" {
+// 若此前 Stop 返回含糊错误（如 TIMEOUT）或在汇报前节点崩溃重启，则将 PendingStopOpID 升级为已确认停止（写入 LastStoppedOpID、CompletedStops 及待重放 Ok 回执）。
+func (t *opTracker) reconcileStopped(instanceID, state, detail string) (tagOpID string, promoted *tunnelv1.OperationResult) {
+	if instanceID == "" || !isConfirmedStoppedStatus(state, detail) {
 		return "", nil
 	}
 	t.mu.Lock()

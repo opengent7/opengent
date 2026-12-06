@@ -823,3 +823,52 @@ func TestScopedListAndUsageSkipOtherScopes(t *testing.T) {
 		t.Fatalf("RunningUsage running=%d inspected=%v err=%v", running, inspected, err)
 	}
 }
+
+// TestListAndStatusOfDoNotTreatPausedOrRestartingAsStopped 覆盖 v35 P1-2：
+// Docker 的 paused 与 restarting 均非停机终态，List 与 statusOf 绝不可将其映射为 StateStopped，
+// 防止 Node Agent 在对账时误将未决 Stop 提前升级为 ok:true。
+func TestListAndStatusOfDoNotTreatPausedOrRestartingAsStopped(t *testing.T) {
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		if r.Method == http.MethodGet && path == "/containers/json" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[
+				{"Id":"c1","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_running"}},
+				{"Id":"c2","State":"paused","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_paused"}},
+				{"Id":"c3","State":"restarting","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_restarting"}},
+				{"Id":"c4","State":"exited","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_exited"}},
+				{"Id":"c5","State":"dead","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_dead"}}
+			]`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}), Options{})
+	list, err := p.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	got := map[string]Status{}
+	for _, s := range list {
+		got[s.InstanceID] = s
+	}
+	for id, wantState := range map[string]string{
+		"ins_running":    StateRunning,
+		"ins_paused":     StateRunning,
+		"ins_restarting": StateRunning,
+		"ins_exited":     StateStopped,
+		"ins_dead":       StateStopped,
+	} {
+		if got[id].State != wantState {
+			t.Fatalf("List[%s] = %+v, want State=%q", id, got[id], wantState)
+		}
+	}
+	if st := statusOf("ins_paused", &container.State{Status: container.StatePaused, Paused: true}); st.State != StateRunning {
+		t.Fatalf("statusOf(paused) = %+v, want State=%q", st, StateRunning)
+	}
+	if st := statusOf("ins_restarting", &container.State{Status: container.StateRestarting, Restarting: true}); st.State != StateRunning {
+		t.Fatalf("statusOf(restarting) = %+v, want State=%q", st, StateRunning)
+	}
+	if st := statusOf("ins_exited", &container.State{Status: container.StateExited}); st.State != StateStopped {
+		t.Fatalf("statusOf(exited) = %+v, want State=%q", st, StateStopped)
+	}
+}

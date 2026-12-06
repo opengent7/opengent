@@ -37,12 +37,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/nodeagent"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider/docker"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
 // TestMCPGatewayProxyEndToEnd 验证 Phase 3（D-126）全链路：
@@ -2273,7 +2276,53 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatalf("failed goose down must preserve capability_drain_holders record: count=%d err=%v", keptHolders, err)
 	}
 
-	// 3) 清理待释放记录后，goose Down 必须成功，且所有存量行均可被旧版解码器解析为对象型 remote。
+	// 3) 清理待释放记录前，模拟升级前节点已在 WAL 持久化高水位（合成值 12 与真实触发器序号各一例，v35 P1-4），
+	//    再执行 goose Down -> Up 并验证保留原 WAL 的真实 Node Agent 接受再升级后的第一条合法 Ensure。
+	instRealSeqID := ids.New(ids.Instance)
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image)
+		VALUES ($1, $2, $3, $4, 'down-inst-real-seq', 'running', 'running', 'standard', 1000, 1073741824, 10737418240, $5, 'img:down')
+	`, instRealSeqID, tntID, projID, userID, rtVerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE agent_instances SET node_fence_seq = 12 WHERE id = $1`, instID); err != nil {
+		t.Fatal(err)
+	}
+	opPreReal := ids.New(ids.Operation)
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, attempts, actor_type)
+		VALUES ($1, $2, $3, $4, 'start', 'running', 'await_ensure', 1, 'user')
+	`, opPreReal, tntID, projID, instRealSeqID); err != nil {
+		t.Fatal(err)
+	}
+	var preRealSeq int64
+	if err := sqlDB.QueryRowContext(ctx, `SELECT node_fence_seq FROM agent_instances WHERE id = $1`, instRealSeqID).Scan(&preRealSeq); err != nil {
+		t.Fatal(err)
+	}
+	if preRealSeq <= 12 {
+		t.Fatalf("expected epoch-seeded preRealSeq > 12, got %d", preRealSeq)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE operations SET status = 'succeeded' WHERE id = $1`, opPreReal); err != nil {
+		t.Fatal(err)
+	}
+	// 在真实 Node Agent 磁盘 WAL 中写入两个实例的回滚前围栏高水位（12 与 preRealSeq）。
+	walDir := t.TempDir()
+	fakeDocker := &migNodeFakeDocker{instances: map[string]string{}}
+	agentBefore := nodeagent.New(fakeDocker, "test", discard)
+	agentBefore.SetStateDir(walDir)
+	chBefore := make(chan *tunnelv1.AgentMessage, 16)
+	agentBefore.SetSender(migNodeSink{ch: chBefore})
+	opPre12 := ids.New(ids.Operation)
+	agentBefore.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opPre12 + ".1", InstanceId: instID, TenantId: tntID, Image: "img:1", FenceSeq: 12,
+	}}})
+	agentBefore.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opPreReal + ".1", InstanceId: instRealSeqID, TenantId: tntID, Image: "img:1",
+		FenceSeq: uint64(preRealSeq), //nolint:gosec // preRealSeq > 12 已断言
+	}}})
+	agentBefore.Wait()
+
+	// 清理待释放记录后，goose Down 必须成功，且所有存量行均可被旧版解码器解析为对象型 remote。
 	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM capability_drain_holders WHERE holder = $1`, holderID); err != nil {
 		t.Fatal(err)
 	}
@@ -2364,6 +2413,75 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	}
 	if !backfilledRunOp.Valid || backfilledRunOp.String != "op_pre_mig_owner_1" {
 		t.Fatalf("NOSUPERUSER NOBYPASSRLS migration backfill under FORCE RLS failed: got %+v, want op_pre_mig_owner_1", backfilledRunOp)
+	}
+	// 4b) v35 P1-4 回归：goose Down -> Up 再升级后，两个存量实例的第一条合法 Ensure 必须获得严格高于原 WAL 水位的 fence_seq，
+	// 保留原磁盘 WAL 的真实 Node Agent 必须立即接受这两条 Ensure（Ok=true），同时继续拦截回滚前旧序号重放。
+	agentAfter := nodeagent.New(fakeDocker, "test", discard)
+	agentAfter.SetStateDir(walDir)
+	chAfter := make(chan *tunnelv1.AgentMessage, 32)
+	agentAfter.SetSender(migNodeSink{ch: chAfter})
+	for _, tc := range []struct {
+		name   string
+		inst   string
+		oldSeq int64
+		oldOp  string
+	}{
+		{name: "synthetic_12", inst: instID, oldSeq: 12, oldOp: opPre12},
+		{name: "real_trigger_seq", inst: instRealSeqID, oldSeq: preRealSeq, oldOp: opPreReal},
+	} {
+		time.Sleep(2 * time.Millisecond)
+		opPost := ids.New(ids.Operation)
+		if _, err := sqlDB.ExecContext(ctx, `
+			INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, attempts, actor_type)
+			VALUES ($1, $2, $3, $4, 'start', 'running', 'await_ensure', 1, 'user')
+		`, opPost, tntID, projID, tc.inst); err != nil {
+			t.Fatalf("%s: insert post-reupgrade op: %v", tc.name, err)
+		}
+		var postSeq int64
+		if err := sqlDB.QueryRowContext(ctx, `SELECT node_fence_seq FROM agent_instances WHERE id = $1`, tc.inst).Scan(&postSeq); err != nil {
+			t.Fatalf("%s: select postSeq: %v", tc.name, err)
+		}
+		if postSeq <= tc.oldSeq {
+			t.Fatalf("%s: post-reupgrade node_fence_seq=%d must exceed pre-rollback high-water %d", tc.name, postSeq, tc.oldSeq)
+		}
+		for len(chAfter) > 0 {
+			<-chAfter
+		}
+		agentAfter.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+			OperationId: opPost + ".1", InstanceId: tc.inst, TenantId: tntID, Image: "img:2",
+			FenceSeq: uint64(postSeq), //nolint:gosec // postSeq > oldSeq > 0 已断言
+		}}})
+		agentAfter.Wait()
+		var gotRes *tunnelv1.OperationResult
+		for len(chAfter) > 0 {
+			if r := (<-chAfter).GetResult(); r != nil {
+				gotRes = r
+				break
+			}
+		}
+		if gotRes == nil || !gotRes.GetOk() {
+			t.Fatalf("%s: node holding preserved WAL rejected first post-reupgrade Ensure(seq=%d > %d): %+v",
+				tc.name, postSeq, tc.oldSeq, gotRes)
+		}
+		// 回滚前旧序号重放仍被拒绝！
+		for len(chAfter) > 0 {
+			<-chAfter
+		}
+		agentAfter.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+			OperationId: tc.oldOp + ".1", InstanceId: tc.inst, TenantId: tntID, Image: "img:1",
+			FenceSeq: uint64(tc.oldSeq), //nolint:gosec // oldSeq >= 12 已断言
+		}}})
+		agentAfter.Wait()
+		var staleRes *tunnelv1.OperationResult
+		for len(chAfter) > 0 {
+			if r := (<-chAfter).GetResult(); r != nil {
+				staleRes = r
+				break
+			}
+		}
+		if staleRes == nil || staleRes.GetOk() || staleRes.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+			t.Fatalf("%s: replayed pre-rollback Ensure(seq=%d) = %+v, want ATTEMPT_SUPERSEDED", tc.name, tc.oldSeq, staleRes)
+		}
 	}
 
 	// 5) v26/v27 P2 回归（两步无死锁冻结 + SHARE 表锁排空在途 Gateway MCP 写入）：
@@ -2528,4 +2646,67 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM mcp_servers WHERE config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text) OR config ? 'remote_gateway'`).Scan(&afterRRCount); err != nil || afterRRCount != 0 {
 		t.Fatalf("gateway_v1 rows must remain 0 after aborted stale REPEATABLE READ write: count=%d err=%v", afterRRCount, err)
 	}
+}
+
+type migNodeSink struct{ ch chan *tunnelv1.AgentMessage }
+
+func (s migNodeSink) Send(_ context.Context, m *tunnelv1.AgentMessage) error {
+	s.ch <- m
+	return nil
+}
+
+type migNodeFakeDocker struct {
+	mu        sync.Mutex
+	instances map[string]string
+}
+
+func (f *migNodeFakeDocker) Ensure(_ context.Context, spec docker.Spec) error {
+	f.mu.Lock()
+	f.instances[spec.InstanceID] = docker.StateRunning
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *migNodeFakeDocker) Stop(_ context.Context, id string, _ time.Duration) error {
+	f.mu.Lock()
+	f.instances[id] = docker.StateStopped
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *migNodeFakeDocker) Delete(_ context.Context, id string, _ bool) error {
+	f.mu.Lock()
+	delete(f.instances, id)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *migNodeFakeDocker) Status(_ context.Context, id string) (docker.Status, error) {
+	f.mu.Lock()
+	st, ok := f.instances[id]
+	f.mu.Unlock()
+	if !ok {
+		st = docker.StateMissing
+	}
+	return docker.Status{InstanceID: id, State: st}, nil
+}
+
+func (f *migNodeFakeDocker) List(context.Context) ([]docker.Status, error) {
+	return nil, nil
+}
+
+func (*migNodeFakeDocker) Dial(context.Context, string, uint32) (net.Conn, error) {
+	return nil, errors.New("unused")
+}
+
+func (*migNodeFakeDocker) Info(context.Context) (docker.Capacity, error) {
+	return docker.Capacity{}, nil
+}
+
+func (*migNodeFakeDocker) RunningUsage(context.Context) (int64, int64, int, error) {
+	return 0, 0, 0, nil
+}
+
+func (*migNodeFakeDocker) ExternalUsage(context.Context) (int64, int64, error) {
+	return 0, 0, nil
 }

@@ -34,9 +34,19 @@ type Instances interface {
 	Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error)
 }
 
-// expectedRunStopper 由 *k8s.Cluster 实现，在乐观锁重试循环内对每一次要 Patch 的同一份 CR 校验 expectedRunOpID（D-126）。
+// fencedStopper 由 *k8s.Cluster 实现，在乐观锁重试循环内对每次要 Patch 的同一份 CR 校验 expectedRunOpID 与 fenceSeq（D-126）。
+type fencedStopper interface {
+	StopWithFence(ctx context.Context, instanceID, attemptID, expectedRunOpID string, fenceSeq uint64, grace time.Duration) (*v1alpha1.AgentInstance, error)
+}
+
+// expectedRunStopper 兼容仅实现 StopWithExpectedRun 的测试替身。
 type expectedRunStopper interface {
 	StopWithExpectedRun(ctx context.Context, instanceID, attemptID, expectedRunOpID string, grace time.Duration) (*v1alpha1.AgentInstance, error)
+}
+
+// fencedDeleter 由 *k8s.Cluster 实现，优先按数据库单调 fenceSeq 校验删除先后（D-126）。
+type fencedDeleter interface {
+	DeleteWithFence(ctx context.Context, instanceID, attemptID string, fenceSeq uint64) error
 }
 
 // Sender 经隧道发送消息（*tunnel.Agent 满足该接口）。
@@ -59,6 +69,7 @@ const operationTimeout = 15 * time.Minute
 
 type inFlightEnsure struct {
 	attemptID string
+	fenceSeq  uint64
 	cancel    context.CancelFunc
 }
 
@@ -141,15 +152,16 @@ func (a *Agent) lock(instanceID string) *sync.Mutex {
 func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlMessage) {
 	var (
 		opID, instanceID, expectedRunOpID string
+		fenceSeq                          uint64
 		run                               func(ctx context.Context) error
 		ensure, preempt                   bool
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
 		e := m.Ensure
-		opID, instanceID = e.GetOperationId(), e.GetInstanceId()
+		opID, instanceID, fenceSeq = e.GetOperationId(), e.GetInstanceId(), e.GetFenceSeq()
 		spec := k8s.EnsureSpec{
-			AttemptID: opID, InstanceID: instanceID, TenantID: e.GetTenantId(), ProjectID: e.GetProjectId(), Image: e.GetImage(),
+			AttemptID: opID, FenceSeq: fenceSeq, InstanceID: instanceID, TenantID: e.GetTenantId(), ProjectID: e.GetProjectId(), Image: e.GetImage(),
 			Resources: v1alpha1.InstanceResources{
 				CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(), DiskBytes: e.GetLimits().GetDiskBytes(),
 			},
@@ -176,6 +188,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	case *tunnelv1.ControlMessage_Stop:
 		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
 		expectedRunOpID = m.Stop.GetExpectedRunOpId()
+		fenceSeq = m.Stop.GetFenceSeq()
 		requireDurableStopAck := m.Stop.GetRequireDurableStopAck()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
 		preempt = true
@@ -184,7 +197,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return fmt.Errorf("%w: protected stop for %s requires expected_run_op_id", provider.ErrStopNotDispatched, instanceID)
 			}
 			var stopErr error
-			if es, ok := a.inst.(expectedRunStopper); ok {
+			if fs, ok := a.inst.(fencedStopper); ok {
+				_, stopErr = fs.StopWithFence(ctx, instanceID, opID, expectedRunOpID, fenceSeq, grace)
+			} else if es, ok := a.inst.(expectedRunStopper); ok {
 				_, stopErr = es.StopWithExpectedRun(ctx, instanceID, opID, expectedRunOpID, grace)
 			} else {
 				if expectedRunOpID != "" {
@@ -227,10 +242,16 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			return nil
 		}
 	case *tunnelv1.ControlMessage_Delete:
-		opID, instanceID = m.Delete.GetOperationId(), m.Delete.GetInstanceId()
+		opID, instanceID, fenceSeq = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), m.Delete.GetFenceSeq()
 		preempt = true
 		run = func(ctx context.Context) error {
-			if err := a.inst.Delete(ctx, instanceID, opID); err != nil {
+			var err error
+			if fd, ok := a.inst.(fencedDeleter); ok {
+				err = fd.DeleteWithFence(ctx, instanceID, opID, fenceSeq)
+			} else {
+				err = a.inst.Delete(ctx, instanceID, opID)
+			}
+			if err != nil {
 				return err
 			}
 			a.clearPendingWithdrawal(instanceID, "")
@@ -258,15 +279,15 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		return
 	}
 	if preempt {
-		a.preemptEnsure(instanceID, opID, expectedRunOpID, false)
+		a.preemptEnsure(instanceID, opID, expectedRunOpID, fenceSeq, false)
 	} else if ensure {
-		a.preemptEnsure(instanceID, opID, "", true)
+		a.preemptEnsure(instanceID, opID, "", fenceSeq, true)
 	}
 	detachedCtx := context.WithoutCancel(sessionCtx)
 	baseCtx, baseCancel := context.WithCancel(detachedCtx)
 	var untrack func()
 	if ensure {
-		untrack = a.trackEnsure(instanceID, opID, baseCancel)
+		untrack = a.trackEnsure(instanceID, opID, fenceSeq, baseCancel)
 	}
 	a.wg.Add(1)
 	go func() {
@@ -295,8 +316,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 }
 
 // trackEnsure 登记实例已入队或进行中的启动尝试，返回的函数注销它。
-func (a *Agent) trackEnsure(instanceID, attemptID string, cancel context.CancelFunc) func() {
-	entry := &inFlightEnsure{attemptID: attemptID, cancel: cancel}
+func (a *Agent) trackEnsure(instanceID, attemptID string, fenceSeq uint64, cancel context.CancelFunc) func() {
+	entry := &inFlightEnsure{attemptID: attemptID, fenceSeq: fenceSeq, cancel: cancel}
 	a.mu.Lock()
 	a.ensuring[instanceID] = append(a.ensuring[instanceID], entry)
 	a.mu.Unlock()
@@ -318,24 +339,26 @@ func (a *Agent) trackEnsure(instanceID, attemptID string, cancel context.CancelF
 	}
 }
 
-// preemptEnsure 在同一把锁下按命令序号判断是否有权结束进行中的启动：
-//   - Stop / Delete（sameOpNewerOnly=false）仅在自身不是同一操作中较旧序号时取消当前启动；
-//   - Ensure（sameOpNewerOnly=true）仅在自身是同一操作的更高序号时取消上一轮卡住的启动。
-func (a *Agent) preemptEnsure(instanceID, incomingAttemptID, expectedRunOpID string, sameOpNewerOnly bool) {
+// preemptEnsure 在同一把锁下按围栏序号与命令序号判断是否有权结束进行中的启动：
+//   - Stop / Delete（sameOpNewerOnly=false）仅在自身未被当前启动覆盖时取消它；
+//   - Ensure（sameOpNewerOnly=true）仅在自身覆盖当前启动时取消上一轮卡住的启动。
+func (a *Agent) preemptEnsure(instanceID, incomingAttemptID, expectedRunOpID string, incomingFenceSeq uint64, sameOpNewerOnly bool) {
 	var cancels []context.CancelFunc
 	a.mu.Lock()
 	for _, entry := range a.ensuring[instanceID] {
 		if sameOpNewerOnly {
-			if k8s.IsSupersededSameOperation(entry.attemptID, incomingAttemptID) {
+			if k8s.IsSupersededAttempt(entry.attemptID, entry.fenceSeq, incomingAttemptID, incomingFenceSeq) {
 				cancels = append(cancels, entry.cancel)
 			}
-		} else if !k8s.IsSupersededSameOperation(incomingAttemptID, entry.attemptID) {
-			if expectedRunOpID != "" {
-				if entryBase, _, hasSep := strings.Cut(entry.attemptID, "."); hasSep && entryBase != "" && entryBase != expectedRunOpID {
-					continue
-				}
+		} else {
+			entryBase, _, hasSep := strings.Cut(entry.attemptID, ".")
+			if expectedRunOpID != "" && hasSep && entryBase != "" && entryBase != expectedRunOpID {
+				continue
 			}
-			cancels = append(cancels, entry.cancel)
+			targetsEntry := expectedRunOpID != "" && hasSep && entryBase == expectedRunOpID
+			if targetsEntry || !k8s.IsSupersededAttempt(incomingAttemptID, incomingFenceSeq, entry.attemptID, entry.fenceSeq) {
+				cancels = append(cancels, entry.cancel)
+			}
 		}
 	}
 	a.mu.Unlock()

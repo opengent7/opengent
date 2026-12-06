@@ -182,7 +182,11 @@ BEGIN
             OR OLD.phase IS DISTINCT FROM NEW.phase
             OR OLD.attempts IS DISTINCT FROM NEW.attempts) THEN
         UPDATE agent_instances
-        SET node_fence_seq = node_fence_seq + 1,
+        SET node_fence_seq = GREATEST(
+                node_fence_seq + 1,
+                (EXTRACT(EPOCH FROM GREATEST(clock_timestamp(), updated_at)) * 1000000)::bigint
+                    + CASE WHEN node_fence_seq = 0 THEN 1000 ELSE 0 END
+            ),
             last_ensure_op_id = CASE
                 WHEN NEW.phase IN ('await_ensure', 'await_snapshot_ensure') THEN NEW.id
                 ELSE last_ensure_op_id

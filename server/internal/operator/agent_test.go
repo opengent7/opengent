@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -21,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
@@ -1234,6 +1236,13 @@ func TestOperatorStopOptimisticLockConflictRechecksExpectedRunOpID(t *testing.T)
 	}
 	const ns = "default"
 	const targetInst = "ins_k8s_conflict_fence"
+	// 使用按时间严格递增的真实生产格式 ULID（v35 P1-3）：409 冲突重读到新一代运行 CR 时，
+	// 必须优先校验 expectedRunOpID 并明确返回 STALE_STOP（而非被 ULID 先后拦截成 ATTEMPT_SUPERSEDED）。
+	opOldGen := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opStaleStop := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opNewGen := ids.New(ids.Operation)
 	initial := &v1alpha1.AgentInstance{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      targetInst,
@@ -1243,32 +1252,33 @@ func TestOperatorStopOptimisticLockConflictRechecksExpectedRunOpID(t *testing.T)
 		Spec: v1alpha1.AgentInstanceSpec{
 			InstanceID: targetInst,
 			Running:    true,
-			AttemptID:  "op_old_gen.1",
+			AttemptID:  opOldGen + ".1",
 		},
 		Status: v1alpha1.AgentInstanceStatus{
 			Phase:             v1alpha1.PhaseRunning,
-			ObservedAttemptID: "op_old_gen.1",
+			ObservedAttemptID: opOldGen + ".1",
 		},
 	}
 	backing := fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(initial).WithObjects(initial).Build()
 	wrapped := &conflictAdvancingClient{
 		Client:   backing,
 		backing:  backing,
-		newGenOp: "op_new_gen.1",
+		newGenOp: opNewGen + ".1",
 	}
 	cluster := k8s.NewCluster(wrapped).WithAPIReader(backing)
 	a := New(cluster, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{DurableStopAck: true} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	r := &recorder{}
 	a.SetSender(r)
 
-	// 1) 第一次 Patch 冲突且 CR 已推进到 op_new_gen.1：必须返回 STALE_STOP，仅 1 次冲突 Patch，新代次仍 Running=true。
+	// 1) 第一次 Patch 冲突且 CR 已推进到 opNewGen.1（真实生产 ULID）：必须返回 STALE_STOP，仅 1 次冲突 Patch，新代次仍 Running=true。
 	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-			OperationId:           "op_stale_stop.1",
+			OperationId:           opStaleStop + ".1",
 			InstanceId:            targetInst,
 			GraceSeconds:          5,
-			ExpectedRunOpId:       "op_old_gen",
+			ExpectedRunOpId:       opOldGen,
 			RequireDurableStopAck: true,
+			FenceSeq:              2,
 		}},
 	})
 	a.Wait()
@@ -1278,7 +1288,7 @@ func TestOperatorStopOptimisticLockConflictRechecksExpectedRunOpID(t *testing.T)
 	}
 	res := msgs[0].GetResult()
 	if res.GetOk() || res.GetErrorCode() != provider.CodeStaleStop {
-		t.Fatalf("Stop after conflict + generation advance = %+v, want %s", res, provider.CodeStaleStop)
+		t.Fatalf("Stop after conflict + generation advance (real ULIDs) = %+v, want %s", res, provider.CodeStaleStop)
 	}
 	if gotPatches := wrapped.patchCalls.Load(); gotPatches != 1 {
 		t.Fatalf("patch_calls = %d, want 1 (must NOT issue second patch after conflict revealed newer generation)", gotPatches)
@@ -1287,14 +1297,14 @@ func TestOperatorStopOptimisticLockConflictRechecksExpectedRunOpID(t *testing.T)
 	if err := backing.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: targetInst}, &live); err != nil {
 		t.Fatalf("get live CR: %v", err)
 	}
-	if !live.Spec.Running || live.Spec.AttemptID != "op_new_gen.1" {
-		t.Fatalf("newer generation CR was mutated by stale Stop: running=%v attempt=%q", live.Spec.Running, live.Spec.AttemptID)
+	if !live.Spec.Running || live.Spec.AttemptID != opNewGen+".1" {
+		t.Fatalf("newer generation CR was mutated by stale Stop: running=%v attempt=%q want %q", live.Spec.Running, live.Spec.AttemptID, opNewGen+".1")
 	}
 
 	// 2) RequireDurableStopAck=true 但 ExpectedRunOpId 为空：fail-closed 返回 STOP_NOT_DISPATCHED 且 0 次新 Patch。
 	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-			OperationId:           "op_missing_expected.1",
+			OperationId:           ids.New(ids.Operation) + ".1",
 			InstanceId:            targetInst,
 			GraceSeconds:          5,
 			ExpectedRunOpId:       "",
@@ -1311,5 +1321,158 @@ func TestOperatorStopOptimisticLockConflictRechecksExpectedRunOpID(t *testing.T)
 	}
 	if gotPatches := wrapped.patchCalls.Load(); gotPatches != 1 {
 		t.Fatalf("protected Stop without expected_run_op_id must NOT patch CR, patch_calls=%d", gotPatches)
+	}
+}
+
+type patchObservingStopClient struct {
+	client.Client
+	patchCalls atomic.Int32
+}
+
+func (c *patchObservingStopClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	c.patchCalls.Add(1)
+	if err := c.Client.Patch(ctx, obj, patch, opts...); err != nil {
+		return err
+	}
+	// 模拟集群控制器把 Spec.Running=false 立即调和为 PhaseStopped（ObservedAttemptID 匹配）。
+	if ai, ok := obj.(*v1alpha1.AgentInstance); ok && !ai.Spec.Running {
+		var cur v1alpha1.AgentInstance
+		if err := c.Get(ctx, client.ObjectKeyFromObject(ai), &cur); err == nil {
+			base := cur.DeepCopy()
+			cur.Status.Phase = v1alpha1.PhaseStopped
+			cur.Status.ObservedAttemptID = cur.Spec.AttemptID
+			_ = c.Status().Patch(ctx, &cur, client.MergeFrom(base))
+		}
+	}
+	return nil
+}
+
+// TestOperatorStopUsesFenceSeqUnderClockSkew 覆盖 v35 P2-5：
+//  1. 期望运行 ID 与实时 CR 完全匹配且携带更高数据库 fence_seq=12，即使签发 Stop 的控制面副本时钟早 1ms，
+//     无论 CR 已有 AnnotationFenceSeq="11" 还是升级前存量无注解 CR，均必须放行 Patch 并写入新序号；
+//  2. 携带更旧 fence_seq=10 < 11 的过期命令（即使其 ULID 时间戳更晚），必须在 Patch 前被拒收，0 次 Patch。
+func TestOperatorStopUsesFenceSeqUnderClockSkew(t *testing.T) {
+	sch := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(sch); err != nil {
+		t.Fatal(err)
+	}
+	if err := v1alpha1.AddToScheme(sch); err != nil {
+		t.Fatal(err)
+	}
+	makeOpAt := func(ms uint64, fill byte) string {
+		var u ulid.ULID
+		_ = u.SetTime(ms)
+		for i := 6; i < len(u); i++ {
+			u[i] = fill
+		}
+		return "op_" + strings.ToLower(u.String())
+	}
+	nowMS := uint64(time.Now().UTC().UnixMilli())
+	opEnsure := makeOpAt(nowMS, 0x22)
+	opStopSkewed := makeOpAt(nowMS-1, 0x11) // 签发副本时钟早 1ms
+	opStopFuture := makeOpAt(nowMS+5, 0x33) // 时钟更晚但 fence_seq 更小
+
+	for _, tc := range []struct {
+		name           string
+		initialAnn     map[string]string
+		instName       string
+		stopOp         string
+		stopSeq        uint64
+		wantOK         bool
+		wantErrCode    string
+		wantPatchCalls int32
+		wantRunning    bool
+	}{
+		{
+			name:           "fenced_cr_clock_skew_accepted",
+			initialAnn:     map[string]string{k8s.AnnotationFenceSeq: "11"},
+			instName:       "ins_k8s_skew_fenced",
+			stopOp:         opStopSkewed + ".1",
+			stopSeq:        12,
+			wantOK:         true,
+			wantPatchCalls: 1,
+			wantRunning:    false,
+		},
+		{
+			name:           "legacy_cr_no_annotation_clock_skew_accepted",
+			initialAnn:     nil,
+			instName:       "ins_k8s_skew_legacy",
+			stopOp:         opStopSkewed + ".1",
+			stopSeq:        12,
+			wantOK:         true,
+			wantPatchCalls: 1,
+			wantRunning:    false,
+		},
+		{
+			name:           "older_fence_seq_rejected_despite_newer_clock",
+			initialAnn:     map[string]string{k8s.AnnotationFenceSeq: "11"},
+			instName:       "ins_k8s_stale_seq",
+			stopOp:         opStopFuture + ".1",
+			stopSeq:        10,
+			wantOK:         false,
+			wantErrCode:    provider.CodeStaleStop,
+			wantPatchCalls: 0,
+			wantRunning:    true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const ns = "default"
+			initial := &v1alpha1.AgentInstance{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        tc.instName,
+					Namespace:   ns,
+					Labels:      map[string]string{k8s.LabelInstance: tc.instName},
+					Annotations: tc.initialAnn,
+				},
+				Spec: v1alpha1.AgentInstanceSpec{
+					InstanceID: tc.instName,
+					Running:    true,
+					AttemptID:  opEnsure + ".1",
+				},
+				Status: v1alpha1.AgentInstanceStatus{
+					Phase:             v1alpha1.PhaseRunning,
+					ObservedAttemptID: opEnsure + ".1",
+				},
+			}
+			backing := fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(initial).WithObjects(initial).Build()
+			obs := &patchObservingStopClient{Client: backing}
+			cluster := k8s.NewCluster(obs).WithAPIReader(backing)
+			a := New(cluster, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{DurableStopAck: true} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			r := &recorder{}
+			a.SetSender(r)
+
+			a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+					OperationId:           tc.stopOp,
+					InstanceId:            tc.instName,
+					GraceSeconds:          5,
+					ExpectedRunOpId:       opEnsure,
+					RequireDurableStopAck: true,
+					FenceSeq:              tc.stopSeq,
+				}},
+			})
+			a.Wait()
+			msgs := r.take()
+			if len(msgs) < 1 || msgs[0].GetResult() == nil {
+				t.Fatalf("expected OperationResult, got %+v", msgs)
+			}
+			res := msgs[0].GetResult()
+			if res.GetOk() != tc.wantOK || (!tc.wantOK && res.GetErrorCode() != tc.wantErrCode) {
+				t.Fatalf("result = %+v, want ok=%v code=%q", res, tc.wantOK, tc.wantErrCode)
+			}
+			if got := obs.patchCalls.Load(); got != tc.wantPatchCalls {
+				t.Fatalf("patch_calls = %d, want %d", got, tc.wantPatchCalls)
+			}
+			var live v1alpha1.AgentInstance
+			if err := backing.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: tc.instName}, &live); err != nil {
+				t.Fatal(err)
+			}
+			if live.Spec.Running != tc.wantRunning {
+				t.Fatalf("live.Spec.Running = %v, want %v", live.Spec.Running, tc.wantRunning)
+			}
+			if tc.wantOK && live.Annotations[k8s.AnnotationFenceSeq] != "12" {
+				t.Fatalf("AnnotationFenceSeq = %q, want 12", live.Annotations[k8s.AnnotationFenceSeq])
+			}
+		})
 	}
 }

@@ -86,6 +86,7 @@ func (k *Cluster) WithLogger(l *slog.Logger) *Cluster {
 // EnsureSpec 是让实例运行所需的期望状态。
 type EnsureSpec struct {
 	AttemptID      string
+	FenceSeq       uint64
 	InstanceID     string
 	TenantID       string
 	ProjectID      string
@@ -138,7 +139,7 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		return nil, fmt.Errorf("get agent instance %s: %w", name, preErr)
 	}
 	if preErr == nil {
-		if IsSupersededSameOperation(s.AttemptID, preExisting.Spec.AttemptID) {
+		if IsSupersededAttempt(s.AttemptID, s.FenceSeq, preExisting.Spec.AttemptID, fenceSeqOfAnnotations(preExisting.Annotations)) {
 			return preExisting, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, s.AttemptID, preExisting.Spec.AttemptID)
 		}
 		if isAlreadyWithdrawnOrLatchedSameAttempt(preExisting, s.AttemptID) {
@@ -178,7 +179,7 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 	}
 	// 引导 Secret 先于 AgentInstance 写入：Pod 创建时读取的就是本次启动的引导变量。
 	if len(s.Env) > 0 {
-		if err := applyBootstrapSecretForAttempt(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.Env); err != nil {
+		if err := applyBootstrapSecretForAttemptWithFence(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.FenceSeq, s.Env); err != nil {
 			if !apierrors.IsForbidden(err) {
 				return nil, err
 			}
@@ -200,7 +201,7 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 			return nil, fmt.Errorf("get agent instance %s: %w", name, getErr)
 		}
 		if getErr == nil {
-			if IsSupersededSameOperation(s.AttemptID, existing.Spec.AttemptID) {
+			if IsSupersededAttempt(s.AttemptID, s.FenceSeq, existing.Spec.AttemptID, fenceSeqOfAnnotations(existing.Annotations)) {
 				return existing, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, s.AttemptID, existing.Spec.AttemptID)
 			}
 			if isAlreadyWithdrawnOrLatchedSameAttempt(existing, s.AttemptID) {
@@ -210,9 +211,13 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 
 		var ai *v1alpha1.AgentInstance
 		if apierrors.IsNotFound(getErr) {
+			var ann map[string]string
+			if s.FenceSeq > 0 {
+				ann = map[string]string{AnnotationFenceSeq: strconv.FormatUint(s.FenceSeq, 10)}
+			}
 			ai = &v1alpha1.AgentInstance{
 				TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentInstance"},
-				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns.Namespace.Name, Labels: instanceLabels(spec)},
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns.Namespace.Name, Labels: instanceLabels(spec), Annotations: ann},
 				Spec:       spec,
 			}
 			err = k.createAgentInstance(ctx, ai, s.InstanceID)
@@ -225,7 +230,7 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 			}
 		} else {
 			patchedExisting = true
-			ai, err = k.patchExistingAgentInstance(ctx, existing, spec, s.InstanceID)
+			ai, err = k.patchExistingAgentInstance(ctx, existing, spec, s.InstanceID, s.FenceSeq)
 			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
@@ -238,7 +243,7 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 			return nil, fmt.Errorf("apply agent instance %s: %w", name, err)
 		}
 		if (patchedExisting || retriedConflict) && len(s.Env) > 0 && len(spec.BootstrapEnv) == 0 {
-			if err := applyBootstrapSecretForAttempt(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.Env); err != nil {
+			if err := applyBootstrapSecretForAttemptWithFence(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.FenceSeq, s.Env); err != nil {
 				return nil, err
 			}
 		}
@@ -261,7 +266,7 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 //   - 与首次 Create 同属 Update 字段管理操作，任何退出期望规格的平台可选字段（如从单架构自定义镜像切回标准多架构镜像时清空的
 //     nodeSelector、imagePullSecret、runtimeClassName、egressProxy、bootstrapEnv）都会由 MergeFrom 生成显式 null 清除；
 //   - 保留集群侧原有的 spec.storageClassName。
-func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1alpha1.AgentInstance, desiredSpec v1alpha1.AgentInstanceSpec, instanceID string) (*v1alpha1.AgentInstance, error) {
+func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1alpha1.AgentInstance, desiredSpec v1alpha1.AgentInstanceSpec, instanceID string, fenceSeq uint64) (*v1alpha1.AgentInstance, error) {
 	buildTarget := func(spec v1alpha1.AgentInstanceSpec) (*v1alpha1.AgentInstance, client.Patch) {
 		if spec.StorageClassName == "" {
 			spec.StorageClassName = existing.Spec.StorageClassName
@@ -272,6 +277,12 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 			updated.Labels = map[string]string{}
 		}
 		maps.Copy(updated.Labels, instanceLabels(spec))
+		if fenceSeq > fenceSeqOfAnnotations(updated.Annotations) {
+			if updated.Annotations == nil {
+				updated.Annotations = map[string]string{}
+			}
+			updated.Annotations[AnnotationFenceSeq] = strconv.FormatUint(fenceSeq, 10)
+		}
 		updated.Spec = spec
 		return updated, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
 	}
@@ -298,6 +309,42 @@ func isAlreadyWithdrawnOrLatchedSameAttempt(existing *v1alpha1.AgentInstance, at
 	return existing.Spec.Running && existing.Spec.AttemptID == attemptID &&
 		existing.Status.Phase == v1alpha1.PhaseFailed && existing.Status.ObservedAttemptID == attemptID &&
 		strings.HasPrefix(existing.Status.Message, MessageUnschedulable)
+}
+
+func fenceSeqOfAnnotations(ann map[string]string) uint64 {
+	if len(ann) == 0 {
+		return 0
+	}
+	raw := ann[AnnotationFenceSeq]
+	if raw == "" {
+		return 0
+	}
+	v, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func isOlderSameOperation(incomingAttempt, existingAttempt string) bool {
+	inOp, inSeq, inOK := parseAttemptSeq(incomingAttempt)
+	curOp, curSeq, curOK := parseAttemptSeq(existingAttempt)
+	return inOK && curOK && inOp == curOp && inSeq < curSeq
+}
+
+// IsSupersededAttempt 优先按 PostgreSQL 单调围栏序号 fenceSeq 判定因果先后（容忍跨副本时钟偏差），
+// 仅在任一方缺少 fenceSeq（如 N-1 混部或历史 CR）时回退到 IsSupersededSameOperation（D-126）。
+func IsSupersededAttempt(incomingAttempt string, incomingFenceSeq uint64, existingAttempt string, existingFenceSeq uint64) bool {
+	if incomingFenceSeq > 0 && existingFenceSeq > 0 {
+		if incomingFenceSeq < existingFenceSeq {
+			return true
+		}
+		if incomingFenceSeq > existingFenceSeq {
+			return false
+		}
+		return isOlderSameOperation(incomingAttempt, existingAttempt)
+	}
+	return IsSupersededSameOperation(incomingAttempt, existingAttempt)
 }
 
 // IsSupersededSameOperation 判断 incomingAttempt 是否已被同一操作的更高命令序号（含对应 -withdraw 后缀）或时间戳更晚的生产操作接管。
@@ -375,12 +422,19 @@ func RuntimeClassFor(ctx context.Context, c client.Reader, handler string) (stri
 
 // Stop 经直连 API 查找实例并将期望状态改为停止（StatefulSet 缩到 0，卷保留），再按 grace 安全删除属于本次停止的旧 Pod。
 func (k *Cluster) Stop(ctx context.Context, instanceID, attemptID string, grace time.Duration) (*v1alpha1.AgentInstance, error) {
-	return k.StopWithExpectedRun(ctx, instanceID, attemptID, "", grace)
+	return k.StopWithFence(ctx, instanceID, attemptID, "", 0, grace)
 }
 
 // StopWithExpectedRun 与 Stop 相同，但在乐观锁冲突重试循环的每一次读取后都对当前要 Patch 的同一份 CR 复核 expectedRunOpID，
 // 防止第一次 Patch 冲突后新一代 Ensure 已推进 CR 时误把新一代 CR 改为 Running=false（D-126）。
 func (k *Cluster) StopWithExpectedRun(ctx context.Context, instanceID, attemptID, expectedRunOpID string, grace time.Duration) (*v1alpha1.AgentInstance, error) {
+	return k.StopWithFence(ctx, instanceID, attemptID, expectedRunOpID, 0, grace)
+}
+
+// StopWithFence 在乐观锁冲突重试循环的每一次读取后先校验 expectedRunOpID，再按数据库单调 fenceSeq（兼容回退 ULID）判定先后：
+//   - 若实时 CR 已切换到不同运行代次，优先返回 provider.ErrStaleStop（使控制器清除本次未决标记）；
+//   - 若 Stop 携带权威 fenceSeq 或精确命中当前运行代次，绝不因控制面多副本毫秒级时钟偏差被误判过期（D-126）。
+func (k *Cluster) StopWithFence(ctx context.Context, instanceID, attemptID, expectedRunOpID string, fenceSeq uint64, grace time.Duration) (*v1alpha1.AgentInstance, error) {
 	for {
 		ai, err := k.findDirect(ctx, instanceID)
 		if err != nil {
@@ -389,16 +443,42 @@ func (k *Cluster) StopWithExpectedRun(ctx context.Context, instanceID, attemptID
 			}
 			return nil, err
 		}
-		if IsSupersededSameOperation(attemptID, ai.Spec.AttemptID) {
-			return ai, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, ai.Spec.AttemptID)
-		}
-		if expectedRunOpID != "" && ai.Spec.Running && ai.Spec.AttemptID != "" {
-			if liveBase, _, hasSep := strings.Cut(ai.Spec.AttemptID, "."); hasSep && liveBase != "" && liveBase != expectedRunOpID {
-				return ai, fmt.Errorf("%w: instance %s is running %s (expected %s)", provider.ErrStaleStop, instanceID, liveBase, expectedRunOpID)
+		var liveBase string
+		if ai.Spec.AttemptID != "" {
+			if b, _, hasSep := strings.Cut(ai.Spec.AttemptID, "."); hasSep {
+				liveBase = b
 			}
+		}
+		// 优先校验期望运行代次：在 409 乐观锁冲突后重读到新一代运行 CR 时，无论生产 ULID 顺序如何都必须明确回报 STALE_STOP（D-126）。
+		if expectedRunOpID != "" && ai.Spec.Running && liveBase != "" && liveBase != expectedRunOpID {
+			return ai, fmt.Errorf("%w: instance %s is running %s (expected %s)", provider.ErrStaleStop, instanceID, liveBase, expectedRunOpID)
+		}
+		existingSeq := fenceSeqOfAnnotations(ai.Annotations)
+		targetsLiveRun := expectedRunOpID != "" && ai.Spec.Running && liveBase == expectedRunOpID
+		var superseded bool
+		switch {
+		case fenceSeq > 0 && existingSeq > 0:
+			superseded = fenceSeq < existingSeq || (fenceSeq == existingSeq && isOlderSameOperation(attemptID, ai.Spec.AttemptID))
+		case targetsLiveRun:
+			// Stop 精确瞄准当前正在运行的代次：仅拒绝同一操作的更旧尝试，绝不因另一副本时钟早 1ms 拒绝合法 Stop（D-126）。
+			superseded = isOlderSameOperation(attemptID, ai.Spec.AttemptID)
+		default:
+			superseded = IsSupersededSameOperation(attemptID, ai.Spec.AttemptID)
+		}
+		if superseded {
+			if expectedRunOpID != "" {
+				return ai, fmt.Errorf("%w: %s superseded by %s", provider.ErrStaleStop, attemptID, ai.Spec.AttemptID)
+			}
+			return ai, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, ai.Spec.AttemptID)
 		}
 		patch := client.MergeFromWithOptions(ai.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		ai.Spec.Running, ai.Spec.AttemptID = false, attemptID
+		if fenceSeq > existingSeq {
+			if ai.Annotations == nil {
+				ai.Annotations = map[string]string{}
+			}
+			ai.Annotations[AnnotationFenceSeq] = strconv.FormatUint(fenceSeq, 10)
+		}
 		if err := k.c.Patch(ctx, ai, patch); err != nil {
 			if apierrors.IsConflict(err) {
 				if ctx.Err() != nil {
@@ -539,6 +619,11 @@ func (k *Cluster) deleteStoppedPod(ctx context.Context, instanceID, namespace, n
 //
 // 已不存在时返回 nil。
 func (k *Cluster) Delete(ctx context.Context, instanceID, attemptID string) error {
+	return k.DeleteWithFence(ctx, instanceID, attemptID, 0)
+}
+
+// DeleteWithFence 与 Delete 相同，优先按数据库单调围栏序号 fenceSeq 判定删除是否已被更新指令覆盖（D-126）。
+func (k *Cluster) DeleteWithFence(ctx context.Context, instanceID, attemptID string, fenceSeq uint64) error {
 	for {
 		ai, err := k.findDirect(ctx, instanceID)
 		if errors.Is(err, ErrNotFound) {
@@ -547,7 +632,7 @@ func (k *Cluster) Delete(ctx context.Context, instanceID, attemptID string) erro
 		if err != nil {
 			return err
 		}
-		if IsSupersededSameOperation(attemptID, ai.Spec.AttemptID) {
+		if IsSupersededAttempt(attemptID, fenceSeq, ai.Spec.AttemptID, fenceSeqOfAnnotations(ai.Annotations)) {
 			return fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, ai.Spec.AttemptID)
 		}
 		precond := client.Preconditions{}

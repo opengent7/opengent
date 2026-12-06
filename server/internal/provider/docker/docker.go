@@ -1274,7 +1274,8 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 			continue
 		}
 		st := StateStopped
-		if c.State == container.StateRunning {
+		switch c.State {
+		case container.StateRunning, container.StatePaused, container.StateRestarting:
 			st = StateRunning
 		}
 		out = append(out, Status{InstanceID: id, State: st, Detail: string(c.State)})
@@ -1414,9 +1415,10 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 
 func statusOf(instanceID string, st *container.State) Status {
 	if st == nil {
-		return Status{InstanceID: instanceID, State: StateStopped}
+		return Status{InstanceID: instanceID, State: StateStopped, Detail: "unknown"}
 	}
-	if st.Running {
+	if st.Running || st.Paused || st.Restarting ||
+		st.Status == container.StateRunning || st.Status == container.StatePaused || st.Status == container.StateRestarting {
 		return Status{InstanceID: instanceID, State: StateRunning, Detail: string(st.Status)}
 	}
 	detail := string(st.Status)

@@ -3395,6 +3395,47 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("PG node_fence_seq must strictly increase across Ensure -> Stop -> Delete: ensure=%d stop=%d delete=%d",
 			seqEnsure, seqStop, seqDel)
 	}
+
+	// d) v35 P1-3 (PG18): 当受保护自动重启 Stop 收到 STALE_STOP（如 K8s 409 冲突重读发现新一代 CR 后）时，
+	// 控制器精确清除当前 attempts 对应的 unacked_stop_attempt 标记（设为 0），绝不卡死在无休止等待中。
+	opStaleClear := ids.New(ids.Operation)
+	holderStaleClear := "cap-stale-clear-" + ids.New(ids.Operation)
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'restarting', desired_state = 'running', node_id = $3, last_ensure_op_id = $4 WHERE tenant_id = $1 AND id = $2`, tntID, instID, nodID, opSeqEnsure); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, attempts, phase_attempts, node_result, node_error, actor_type)
+			VALUES ($1, $2, $3, $4, 'restart', 'running', 'await_stop', 1, 1, 'error', 'STALE_STOP: instance moved to newer generation', 'system')
+		`, opStaleClear, tntID, prjID, instID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id, restart_op_id, unacked_stop_attempt)
+			VALUES ($1, $2, $3, $4, $5, 1)
+		`, holderStaleClear, tntID, instID, runOpID, opStaleClear)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opStaleClear); err != nil {
+		t.Fatalf("step STALE_STOP in await_stop: %v", err)
+	}
+	var unackedAfterStale int32
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT unacked_stop_attempt FROM capability_drain_holders WHERE holder = $1`, holderStaleClear).Scan(&unackedAfterStale)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if unackedAfterStale != 0 {
+		t.Fatalf("unacked_stop_attempt after pre-patch STALE_STOP = %d, want 0", unackedAfterStale)
+	}
 }
 
 type legacyOpProbeWorker struct {

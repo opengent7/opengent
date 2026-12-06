@@ -1754,8 +1754,8 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		}
 		if op.Type == OpRestart && op.ActorType == "system" && (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) {
 			code := nodeErrorCode(op.NodeError)
-			if code == provider.CodeStopNotDispatched || code == provider.CodeStaleStop {
-				// 仅按当前 op.Attempts 精确清除未决标记：STOP_NOT_DISPATCHED 与 STALE_STOP 均在变更前被拒绝；
+			if code == provider.CodeStopNotDispatched || code == provider.CodeStaleStop || code == "ATTEMPT_SUPERSEDED" {
+				// 仅按当前 op.Attempts 精确清除未决标记：STOP_NOT_DISPATCHED、STALE_STOP 与 ATTEMPT_SUPERSEDED 均在变更前被拒绝；
 				// 若更早一次尝试已处于未决态（unacked_stop_attempt < op.Attempts），绝不因本次被拒绝而抹去更早尝试的不确定性（D-126）。
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, op.Attempts); cerr != nil {
 					return next{}, cerr

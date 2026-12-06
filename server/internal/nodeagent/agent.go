@@ -343,7 +343,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				})
 				return
 			}
-			if expectedRunOpID != "" && a.ops.hasRuntimeToken(instanceID) {
+			if expectedRunOpID != "" && (requireDurableStopAck || a.ops.hasRuntimeToken(instanceID)) {
 				tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 				st, serr := a.prov.Status(tokCtx, instanceID)
 				tokCancel()
@@ -357,6 +357,14 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 						})
 						return
 					}
+				} else if requireDurableStopAck && a.ops.hasRuntimeToken(instanceID) && st.State == docker.StateRunning && st.RuntimeToken == "" {
+					a.logger.Warn("pre-stop container identity token unavailable for protected stop; failing closed without stopping",
+						"operation_id", opID, "instance_id", instanceID)
+					a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+						OperationId: opID, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
+						Message: "container identity token unavailable before protected stop",
+					})
+					return
 				} else if st.RuntimeToken != "" {
 					a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken)
 				}
@@ -389,13 +397,13 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		err := run(ctx)
 		if err != nil && kind == "stop" {
-			// Provider 返回含糊错误（如 TIMEOUT）时立即以真实容器状态对账：若容器实际已停机，升级为成功并保留证据（D-126）。
+			// Provider 返回含糊错误（如 TIMEOUT）时立即以真实容器状态对账：仅当容器已确认进入停机终态或已不存在（排除 paused/restarting）才升级为成功（D-126）。
 			checkCtx, checkCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 			st, serr := a.prov.Status(checkCtx, instanceID)
 			checkCancel()
-			if serr == nil && (st.State == docker.StateStopped || st.State == docker.StateMissing) {
+			if serr == nil && (st.State == docker.StateMissing || isConfirmedStoppedStatus(st.State, st.Detail)) {
 				a.logger.Warn("stop returned error but container is confirmed stopped; reconciling result to ok",
-					"operation_id", opID, "instance_id", instanceID, "error", err, "state", st.State)
+					"operation_id", opID, "instance_id", instanceID, "error", err, "state", st.State, "detail", st.Detail)
 				err = nil
 			}
 		}
@@ -438,7 +446,7 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tun
 	defer cancel()
 	if st, err := a.prov.Status(statusCtx, instanceID); err == nil {
 		if a.ops != nil {
-			tagOpID, _ := a.ops.reconcileStopped(instanceID, st.State)
+			tagOpID, _ := a.ops.reconcileStopped(instanceID, st.State, st.Detail)
 			st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
 		}
 		a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusMsg(st)}})
@@ -480,7 +488,7 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
 	for _, s := range list {
 		if a.ops != nil {
-			tagOpID, _ := a.ops.reconcileStopped(s.InstanceID, s.State)
+			tagOpID, _ := a.ops.reconcileStopped(s.InstanceID, s.State, s.Detail)
 			s.Detail = annotateStoppedDetail(s.State, s.Detail, tagOpID)
 		}
 		r.Instances = append(r.Instances, statusMsg(s))

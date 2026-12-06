@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -47,20 +48,25 @@ func WriteBootstrapSecret(ctx context.Context, c client.Client, tenantID, projec
 // 若已被更新的操作尝试接管，返回 ErrAttemptSuperseded 且不改动现有凭据；
 // 若实时 AgentInstance 仍残留上一轮旧写法的 spec.bootstrapEnv，先以乐观锁将其清空，阻断滞后调和器回写旧凭据。
 func WriteBootstrapSecretForAttempt(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, env map[string]string) error {
+	return WriteBootstrapSecretForAttemptWithFence(ctx, c, tenantID, projectID, instanceID, attemptID, 0, env)
+}
+
+// WriteBootstrapSecretForAttemptWithFence 与 WriteBootstrapSecretForAttempt 相同，并携带数据库单调围栏序号 fenceSeq 以容忍多副本时钟偏差（D-126）。
+func WriteBootstrapSecretForAttemptWithFence(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64, env map[string]string) error {
 	ns, err := RenderNamespace(tenantID, projectID, NamespaceQuota{})
 	if err != nil {
 		return err
 	}
-	if err := clearSupersededLegacyBootstrapEnv(ctx, c, ns.Namespace.Name, instanceID, attemptID); err != nil {
+	if err := clearSupersededLegacyBootstrapEnv(ctx, c, ns.Namespace.Name, instanceID, attemptID, fenceSeq); err != nil {
 		return err
 	}
 	if err := Apply(ctx, c, ns.Namespace); err != nil {
 		return fmt.Errorf("apply namespace %s: %w", ns.Namespace.Name, err)
 	}
-	return applyBootstrapSecretForAttempt(ctx, c, c, tenantID, projectID, instanceID, attemptID, env)
+	return applyBootstrapSecretForAttemptWithFence(ctx, c, c, tenantID, projectID, instanceID, attemptID, fenceSeq, env)
 }
 
-func clearSupersededLegacyBootstrapEnv(ctx context.Context, c client.Client, namespace, instanceID, attemptID string) error {
+func clearSupersededLegacyBootstrapEnv(ctx context.Context, c client.Client, namespace, instanceID, attemptID string, fenceSeq uint64) error {
 	instName, err := InstanceName(instanceID)
 	if err != nil {
 		return err
@@ -73,7 +79,7 @@ func clearSupersededLegacyBootstrapEnv(ctx context.Context, c client.Client, nam
 			}
 			return fmt.Errorf("get agent instance %s: %w", instName, err)
 		}
-		if attemptID != "" && IsSupersededSameOperation(attemptID, existing.Spec.AttemptID) {
+		if attemptID != "" && IsSupersededAttempt(attemptID, fenceSeq, existing.Spec.AttemptID, fenceSeqOfAnnotations(existing.Annotations)) {
 			return fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, existing.Spec.AttemptID)
 		}
 		if len(existing.Spec.BootstrapEnv) == 0 || (attemptID != "" && existing.Spec.AttemptID == attemptID) {
@@ -98,7 +104,7 @@ func clearSupersededLegacyBootstrapEnv(ctx context.Context, c client.Client, nam
 	}
 }
 
-func checkInstanceAttemptNotSuperseded(ctx context.Context, r client.Reader, namespace, instanceID, attemptID string) error {
+func checkInstanceAttemptNotSuperseded(ctx context.Context, r client.Reader, namespace, instanceID, attemptID string, fenceSeq uint64) error {
 	if attemptID == "" {
 		return nil
 	}
@@ -113,14 +119,14 @@ func checkInstanceAttemptNotSuperseded(ctx context.Context, r client.Reader, nam
 		}
 		return fmt.Errorf("get agent instance %s: %w", instName, err)
 	}
-	if IsSupersededSameOperation(attemptID, existing.Spec.AttemptID) {
+	if IsSupersededAttempt(attemptID, fenceSeq, existing.Spec.AttemptID, fenceSeqOfAnnotations(existing.Annotations)) {
 		return fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, existing.Spec.AttemptID)
 	}
 	return nil
 }
 
-func applyBootstrapSecretForAttempt(ctx context.Context, c client.Client, r client.Reader, tenantID, projectID, instanceID, attemptID string, env map[string]string) error {
-	return applyBootstrapSecretForAttemptWithOwner(ctx, c, r, tenantID, projectID, instanceID, attemptID, env, nil, nil)
+func applyBootstrapSecretForAttemptWithFence(ctx context.Context, c client.Client, r client.Reader, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64, env map[string]string) error {
+	return applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, c, r, tenantID, projectID, instanceID, attemptID, fenceSeq, env, nil, nil)
 }
 
 // applyBootstrapSecretForAttemptWithOwner 在仅依赖 secrets [create, patch] 与 agentinstances [get] 权限的前提下原子保护引导 Secret：
@@ -136,6 +142,19 @@ func applyBootstrapSecretForAttemptWithOwner(
 	owner *metav1.OwnerReference,
 	guard func(ctx context.Context, current *corev1.Secret) error,
 ) error {
+	return applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, c, r, tenantID, projectID, instanceID, attemptID, 0, env, owner, guard)
+}
+
+func applyBootstrapSecretForAttemptWithOwnerAndFence(
+	ctx context.Context,
+	c client.Client,
+	r client.Reader,
+	tenantID, projectID, instanceID, attemptID string,
+	fenceSeq uint64,
+	env map[string]string,
+	owner *metav1.OwnerReference,
+	guard func(ctx context.Context, current *corev1.Secret) error,
+) error {
 	if r == nil {
 		r = c
 	}
@@ -143,11 +162,17 @@ func applyBootstrapSecretForAttemptWithOwner(
 	if err != nil {
 		return err
 	}
+	if fenceSeq > 0 {
+		if desired.Annotations == nil {
+			desired.Annotations = map[string]string{}
+		}
+		desired.Annotations[AnnotationFenceSeq] = strconv.FormatUint(fenceSeq, 10)
+	}
 	if owner != nil {
 		desired.SetOwnerReferences([]metav1.OwnerReference{*owner})
 	}
 	for {
-		if err := checkInstanceAttemptNotSuperseded(ctx, r, desired.Namespace, instanceID, attemptID); err != nil {
+		if err := checkInstanceAttemptNotSuperseded(ctx, r, desired.Namespace, instanceID, attemptID, fenceSeq); err != nil {
 			return err
 		}
 		if guard != nil {
@@ -174,10 +199,11 @@ func applyBootstrapSecretForAttemptWithOwner(
 			}
 			return fmt.Errorf("probe bootstrap secret %s/%s: %w", desired.Namespace, desired.Name, err)
 		}
-		if existingAttempt := current.Annotations[AnnotationBootstrapAttempt]; IsSupersededSameOperation(attemptID, existingAttempt) {
+		curFenceSeq := fenceSeqOfAnnotations(current.Annotations)
+		if existingAttempt := current.Annotations[AnnotationBootstrapAttempt]; IsSupersededAttempt(attemptID, fenceSeq, existingAttempt, curFenceSeq) {
 			return fmt.Errorf("%w: bootstrap secret %s superseded by %s", ErrAttemptSuperseded, attemptID, existingAttempt)
 		}
-		if err := checkInstanceAttemptNotSuperseded(ctx, r, desired.Namespace, instanceID, attemptID); err != nil {
+		if err := checkInstanceAttemptNotSuperseded(ctx, r, desired.Namespace, instanceID, attemptID, fenceSeq); err != nil {
 			return err
 		}
 		if guard != nil {
@@ -186,6 +212,7 @@ func applyBootstrapSecretForAttemptWithOwner(
 			}
 		}
 		if owner == nil && attemptID != "" && current.Annotations[AnnotationBootstrapAttempt] == attemptID &&
+			(fenceSeq == 0 || curFenceSeq >= fenceSeq) &&
 			maps.EqualFunc(current.Data, desired.Data, bytes.Equal) {
 			return nil
 		}
@@ -201,6 +228,12 @@ func applyBootstrapSecretForAttemptWithOwner(
 				updated.Annotations = map[string]string{}
 			}
 			updated.Annotations[AnnotationBootstrapAttempt] = attemptID
+		}
+		if fenceSeq > curFenceSeq {
+			if updated.Annotations == nil {
+				updated.Annotations = map[string]string{}
+			}
+			updated.Annotations[AnnotationFenceSeq] = strconv.FormatUint(fenceSeq, 10)
 		}
 		if owner != nil {
 			updated.SetOwnerReferences([]metav1.OwnerReference{*owner})
@@ -249,7 +282,7 @@ func (p *APIBootstrap) Ensure(ctx context.Context, r provider.EnsureRequest) err
 		}
 		if c != nil {
 			wctx, cancel := context.WithTimeout(ctx, bootstrapWriteTimeout)
-			err := WriteBootstrapSecretForAttempt(wctx, c, r.Instance.TenantID, r.Instance.ProjectID, r.Instance.ID, r.AttemptID, r.Env)
+			err := WriteBootstrapSecretForAttemptWithFence(wctx, c, r.Instance.TenantID, r.Instance.ProjectID, r.Instance.ID, r.AttemptID, r.FenceSeq, r.Env)
 			cancel()
 			if err != nil {
 				return err

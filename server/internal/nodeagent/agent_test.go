@@ -1434,9 +1434,11 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fP4.mu.Unlock()
 
-	// 15) v34 P1-5:
-	//   Ensure A 记录容器 ID 令牌 ctr-A；随后 Ensure B 成功但紧随其后的单次 Status Inspect 失败，
-	//   WAL 绝不可残留旧代次令牌 ctr-A；后续针对 B 的合法 Stop 必须成功停掉容器（绝不误报 STALE_STOP）。
+	// 15) v34 P1-5 + v35 P1-1:
+	//   Ensure A 记录容器 ID 令牌 ctr-A；随后 Ensure B 成功但紧随其后的 Status Inspect 失败，WAL 必须清空旧令牌 ctr-A：
+	//   a) 若 Docker Inspect 在下一次受保护 Stop 到达时仍持续报错，绝不可因为 hasRuntimeToken=false 而跳过校验，
+	//      必须 fail-closed 返回 STOP_NOT_DISPATCHED 且 0 次 Provider.Stop 调用；
+	//   b) 当 Inspect 恢复正常并返回新容器 ctr-B 时，针对 B 的合法受保护 Stop 必须成功停掉容器（绝不误报 STALE_STOP）。
 	fP5 := &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
 	aP5 := New(fP5, "test", quiet)
 	aP5.SetStateDir(t.TempDir())
@@ -1451,17 +1453,33 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		OperationId: opP5A + ".1", InstanceId: instP5, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
 	}}})
 	aP5.Wait()
-	// Ensure B 期间新容器 ID 变为 ctr-B，但 post-Ensure Status Inspect 临时失败！
+	// Ensure B 期间新容器 ID 变为 ctr-B，但 post-Ensure Status Inspect 持续报错！
 	fP5.mu.Lock()
 	fP5.tokens[instP5] = "ctr-B"
-	fP5.statusErr = errors.New("transient docker inspect timeout")
+	fP5.statusErr = errors.New("persistent docker inspect timeout")
 	fP5.mu.Unlock()
 	aP5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
 		OperationId: opP5B + ".1", InstanceId: instP5, TenantId: "tnt_1", Image: "img:2", FenceSeq: 2,
 	}}})
 	aP5.Wait()
-	// Inspect 恢复正常并返回新容器 ctr-B：Stop(expected=B) 必须成功，不能被残留的 ctr-A 误淘汰 B！
+	for len(chP5) > 0 {
+		<-chP5
+	}
+	// Branch (a): Inspect 持续报错时，受保护 Stop 必须 fail-closed 返回 STOP_NOT_DISPATCHED，0 次 Provider.Stop 调用。
+	aP5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: ids.New(ids.Operation) + ".1", InstanceId: instP5, GraceSeconds: 5,
+		ExpectedRunOpId: opP5B, RequireDurableStopAck: true, FenceSeq: 3,
+	}}})
+	aP5.Wait()
+	if res := next(t, chP5).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("protected Stop while post-Ensure Inspect keeps failing = %+v, want %s", res, provider.CodeStopNotDispatched)
+	}
 	fP5.mu.Lock()
+	if fP5.stopCalls != 0 || fP5.instances[instP5] != docker.StateRunning {
+		fP5.mu.Unlock()
+		t.Fatalf("protected Stop with persistent Inspect error must NOT stop container: stopCalls=%d state=%q", fP5.stopCalls, fP5.instances[instP5])
+	}
+	// Branch (b): Inspect 恢复正常并返回新容器 ctr-B：Stop(expected=B) 必须成功，不能被残留的 ctr-A 误淘汰 B！
 	fP5.statusErr = nil
 	fP5.mu.Unlock()
 	for len(chP5) > 0 {
@@ -1469,16 +1487,16 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	aP5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: ids.New(ids.Operation) + ".1", InstanceId: instP5, GraceSeconds: 5,
-		ExpectedRunOpId: opP5B, RequireDurableStopAck: true, FenceSeq: 3,
+		ExpectedRunOpId: opP5B, RequireDurableStopAck: true, FenceSeq: 4,
 	}}})
 	aP5.Wait()
 	if res := next(t, chP5).GetResult(); res == nil || !res.GetOk() {
-		t.Fatalf("Stop(expected=B) after post-Ensure Inspect failure = %+v, want Ok=true", res)
+		t.Fatalf("Stop(expected=B) after Inspect recovered = %+v, want Ok=true", res)
 	}
 	fP5.mu.Lock()
 	if fP5.stopCalls != 1 || fP5.instances[instP5] != docker.StateStopped {
 		fP5.mu.Unlock()
-		t.Fatalf("Stop(expected=B) after post-Ensure Inspect failure: stopCalls=%d state=%q, want (1, stopped)", fP5.stopCalls, fP5.instances[instP5])
+		t.Fatalf("Stop(expected=B) after Inspect recovered: stopCalls=%d state=%q, want (1, stopped)", fP5.stopCalls, fP5.instances[instP5])
 	}
 	fP5.mu.Unlock()
 
@@ -1535,6 +1553,133 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("after Stop(.2) retry: stopCalls=%d state=%q, want (2, stopped)", fP6.stopCalls, fP6.instances[instP6])
 	}
 	fP6.mu.Unlock()
+
+	// 17) v35 P1-2: 容器处于 paused 或 restarting 非终态时，即便 Provider.List 返回 StateStopped+Detail="paused"/"restarting"，
+	// Node Agent 的 Reconcile 与对账绝不可升级 PendingStopOpID 或签发 [stopped_attempt] 标签；
+	// 仅当容器真正进入 stopped + exited 时才升级为 Ok:true 并附带标签。
+	for _, transientDetail := range []string{"paused", "restarting"} {
+		fNonTerm := newFake()
+		instNT := "ins_non_terminal_" + transientDetail
+		fNonTerm.instances[instNT] = docker.StateRunning
+		fNonTerm.list = func(context.Context) ([]docker.Status, error) {
+			return []docker.Status{{InstanceID: instNT, State: docker.StateStopped, Detail: transientDetail}}, nil
+		}
+		aNT := New(fNonTerm, "test", quiet)
+		aNT.SetStateDir(t.TempDir())
+		chNT := make(chan *tunnelv1.AgentMessage, 16)
+		aNT.SetSender(sink{ch: chNT})
+		if err := aNT.ops.begin(instNT, "stop", "op_nt.1", 1); err != nil {
+			t.Fatal(err)
+		}
+		repNT := aNT.Reconcile(ctx)
+		if repNT == nil || len(repNT.GetInstances()) != 1 {
+			t.Fatalf("%s: unexpected reconcile report %+v", transientDetail, repNT)
+		}
+		if _, tagged := provider.StopAttemptConfirmed(repNT.GetInstances()[0].GetDetail()); tagged {
+			t.Fatalf("%s: non-terminal state MUST NOT emit stopped_attempt tag: %q", transientDetail, repNT.GetInstances()[0].GetDetail())
+		}
+		if len(chNT) != 0 {
+			t.Fatalf("%s: non-terminal state MUST NOT promote PendingStopOpID to Ok replay, got %d msgs", transientDetail, len(chNT))
+		}
+		if aNT.ops.instances[instNT].PendingStopOpID != "op_nt.1" {
+			t.Fatalf("%s: PendingStopOpID should remain pending, got %q", transientDetail, aNT.ops.instances[instNT].PendingStopOpID)
+		}
+		// 容器真正 exited 后，Reconcile 必须立即升级 PendingStopOpID 为 Ok:true 并附带标签。
+		fNonTerm.list = func(context.Context) ([]docker.Status, error) {
+			return []docker.Status{{InstanceID: instNT, State: docker.StateStopped, Detail: "exited (exit 0)"}}, nil
+		}
+		repExited := aNT.Reconcile(ctx)
+		tag, ok := provider.StopAttemptConfirmed(repExited.GetInstances()[0].GetDetail())
+		if !ok || tag != "op_nt.1" {
+			t.Fatalf("%s -> exited: want [stopped_attempt=op_nt.1], got detail=%q", transientDetail, repExited.GetInstances()[0].GetDetail())
+		}
+		if promoted := next(t, chNT).GetResult(); promoted == nil || !promoted.GetOk() || promoted.GetOperationId() != "op_nt.1" {
+			t.Fatalf("%s -> exited: promoted replay = %+v, want Ok=true op_nt.1", transientDetail, promoted)
+		}
+	}
+
+	// 18) v35 P2-6: 满载容量边界（0 个存活实例、4096 个已删除记录、65536 个删除墓碑，含无 tombstone_order 的 v35 WAL 重载）：
+	// 节点重启后首次接收全新实例 Ensure 必须成功（FIFO 淘汰最旧墓碑并迁入 1 条已删除记录），同时仍拦截较新墓碑的旧命令重放，
+	// 且若 WAL 写入失败必须完整回滚 tombstone 与 tombstoneOrder。
+	tombDir := t.TempDir()
+	fTomb := newFake()
+	aTomb1 := New(fTomb, "test", quiet)
+	aTomb1.SetStateDir(tombDir)
+	for i := 0; i < maxTrackedInstances; i++ {
+		id := fmt.Sprintf("ins_del_active_%04d", i)
+		aTomb1.ops.instances[id] = &instanceOpRecord{
+			Deleted:        true,
+			MaxFenceSeq:    uint64(100000 + i),
+			LastOpBase:     opNewGen,
+			MaxAttemptByOp: map[string]int64{opNewGen: 1},
+			OpOrder:        []string{opNewGen},
+		}
+		aTomb1.ops.order = append(aTomb1.ops.order, id)
+	}
+	for i := 0; i < maxDeletedTombstones; i++ {
+		id := fmt.Sprintf("ins_tomb_%05d", i)
+		aTomb1.ops.deletedTombstones[id] = deletedTombstone{
+			MaxFenceSeq: uint64(i + 1),
+			LastOpBase:  opNewGen,
+			LastAttempt: 1,
+		}
+	}
+	// 故意不填充 tombstoneOrder（模拟从 v35 WAL 升级加载），持久化后由新实例重载。
+	if err := aTomb1.ops.persistLocked(); err != nil {
+		t.Fatalf("persist full tombstone boundary WAL: %v", err)
+	}
+	aTomb2 := New(fTomb, "test", quiet)
+	aTomb2.SetStateDir(tombDir)
+	chTomb2 := make(chan *tunnelv1.AgentMessage, 16)
+	aTomb2.SetSender(sink{ch: chTomb2})
+	// 先验证 WAL 写入失败时的原子回滚（不丢弃最旧墓碑，也不错乱顺序）。
+	tombBlocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(tombBlocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origTombPath := aTomb2.ops.statePath
+	aTomb2.ops.statePath = filepath.Join(tombBlocker, opStateFileName)
+	if err := aTomb2.ops.begin("ins_brand_new_fail", "ensure", opNewGen+".1", 1); err == nil {
+		t.Fatal("expected persist failure during full tombstone eviction")
+	}
+	if len(aTomb2.ops.deletedTombstones) != maxDeletedTombstones || len(aTomb2.ops.tombstoneOrder) != maxDeletedTombstones {
+		t.Fatalf("tombstone rollback sizes = (%d, %d), want (%d, %d)",
+			len(aTomb2.ops.deletedTombstones), len(aTomb2.ops.tombstoneOrder), maxDeletedTombstones, maxDeletedTombstones)
+	}
+	if _, keptOldest := aTomb2.ops.deletedTombstones["ins_tomb_00000"]; !keptOldest {
+		t.Fatal("failed WAL write rollback must restore popped oldest tombstone ins_tomb_00000")
+	}
+	aTomb2.ops.statePath = origTombPath
+
+	// WAL 正常可写时：空节点（0 存活、4096 已删除、65536 墓碑）接收全新实例 Ensure 必须成功！
+	aTomb2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opOldGen + ".1", InstanceId: "ins_brand_new_after_cap", TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aTomb2.Wait()
+	if res := next(t, chTomb2).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("first Ensure on empty node at 4096 deleted + 65536 tombstones = %+v, want Ok=true", res)
+	}
+	fTomb.mu.Lock()
+	if fTomb.instances["ins_brand_new_after_cap"] != docker.StateRunning {
+		fTomb.mu.Unlock()
+		t.Fatalf("new instance state = %q, want running", fTomb.instances["ins_brand_new_after_cap"])
+	}
+	fTomb.mu.Unlock()
+	if len(aTomb2.ops.deletedTombstones) != maxDeletedTombstones || len(aTomb2.ops.tombstoneOrder) != maxDeletedTombstones {
+		t.Fatalf("post-eviction tombstone count = (%d, %d), want (%d, %d)",
+			len(aTomb2.ops.deletedTombstones), len(aTomb2.ops.tombstoneOrder), maxDeletedTombstones, maxDeletedTombstones)
+	}
+	// 刚淘汰进墓碑的 ins_del_active_0000 以及较新墓碑 ins_tomb_65535 仍必须拦住旧 Ensure 重放。
+	for len(chTomb2) > 0 {
+		<-chTomb2
+	}
+	aTomb2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opNewGen + ".1", InstanceId: "ins_del_active_0000", TenantId: "tnt_1", Image: "img:1", FenceSeq: 100000,
+	}}})
+	aTomb2.Wait()
+	if res := next(t, chTomb2).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+		t.Fatalf("replayed Ensure on newly-evicted deleted instance = %+v, want ATTEMPT_SUPERSEDED", res)
+	}
 }
 
 type faultyStatusStopFakeProvider struct {
