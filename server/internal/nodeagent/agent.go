@@ -300,11 +300,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		packageWait := PrepareOptions{Wait: e.GetAgentPackageWait(), WaitSeconds: e.GetAgentPackageWaitSeconds()}
 		spec.AgentPackagesStrict = e.GetAgentPackageStrictImage()
 		run = func(ctx context.Context) error {
-			if a.ensureGate != nil {
-				if err := a.ensureGate.Check(ctx); err != nil {
-					return err
-				}
-			}
 			// Agent 制品：限时内在节点缓存中准备好的才挂载，其余本次使用镜像中的 CLI（不让启动失败）。
 			if a.packages != nil && len(packages) > 0 {
 				spec.AgentPackages = a.packages.Prepare(ctx, packages, packageWait)
@@ -464,25 +459,38 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return
 			} else if stale {
 				reconciled := false
-				if runMismatchOnly && a.ops.hasRuntimeToken(instanceID) {
-					tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
-					st, serr := a.prov.Status(tokCtx, instanceID)
-					tokCancel()
-					if serr == nil && st.RuntimeToken != "" && a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken) {
-						preflightDone = true
-						preflightHasToken = true
+				replacedByToken := false
+				if runMismatchOnly {
+					if a.ops.hasRuntimeToken(instanceID) {
+						tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
+						st, serr := a.prov.Status(tokCtx, instanceID)
+						tokCancel()
+						if serr == nil && st.RuntimeToken != "" {
+							preflightDone = true
+							preflightHasToken = true
+							if a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken) {
+								replacedByToken = true
+								reconciled = true
+							}
+						}
+					}
+					// 仅对非受保护的用户 Stop：若 PG 单调 fence_seq 严格高于节点已知 MaxFenceSeq（且 expectedRunOpID 未被淘汰），
+					// 说明节点回滚 N-1 期间发生了容器 ID 复用或 systemd 重建且伴随跨副本时钟偏差，放行用户 Stop 并由 beginInternal 推进运行代次（D-126）。
+					if !reconciled && !requireDurableStopAck && a.ops.isStrictlyNewerFence(instanceID, fenceSeq) {
 						reconciled = true
 					}
 				}
 				if reconciled {
-					if prev2, stale2, _, reason2 := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev2 != nil {
-						a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
-						a.reportOperation(ctx, instanceID, prev2)
-						return
-					} else if stale2 {
-						a.logger.Warn("rejecting stale stop operation after container replacement", "operation_id", opID, "instance_id", instanceID, "reason", reason2)
-						a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason2, requireDurableStopAck)
-						return
+					if replacedByToken {
+						if prev2, stale2, _, reason2 := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev2 != nil {
+							a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
+							a.reportOperation(ctx, instanceID, prev2)
+							return
+						} else if stale2 {
+							a.logger.Warn("rejecting stale stop operation after container replacement", "operation_id", opID, "instance_id", instanceID, "reason", reason2)
+							a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason2, requireDurableStopAck)
+							return
+						}
 					}
 				} else {
 					a.logger.Warn("rejecting stale stop operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
@@ -555,6 +563,18 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return
 			}
 		}
+		if msg.GetEnsure() != nil && a.ensureGate != nil {
+			// 在 beginForExecution 落盘 LastEnsureOpBase 之前先过宿主防火墙门禁，防止被拦截的 Ensure 污染 WAL 运行代次（D-126）。
+			if err := a.ensureGate.Check(ctx); err != nil {
+				res := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: errorCode(err), Message: err.Error()}
+				a.logger.Warn("instance operation blocked by ensure gate", "operation_id", opID, "instance_id", instanceID, "error", err)
+				if a.ops != nil {
+					_ = a.ops.record(instanceID, kind, opID, fenceSeq, res)
+				}
+				a.reportOperation(ctx, instanceID, res)
+				return
+			}
+		}
 		if a.ops != nil {
 			if berr := a.ops.beginForExecution(instanceID, kind, opID, expectedRunOpID, fenceSeq, verifiedContainerID); berr != nil {
 				a.logger.Error("persist node op state before execution failed; refusing to mutate instance",
@@ -599,6 +619,16 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					tokCancel()
 				}
 			}
+		}
+		if err != nil && msg.GetEnsure() != nil && a.ops != nil && opID != "" {
+			// Ensure 失败且实机确认容器并未处于运行态（missing / confirmed stopped）时清空本次未生效的 LastEnsureOpBase，
+			// 避免后续回滚 N-1 经时钟偏差重启后被已失败的 Ensure 永久误拒为 STALE_STOP（保留 MaxFenceSeq 与 MaxAttemptByOp，D-126）。
+			checkCtx, checkCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
+			if st, serr := a.prov.Status(checkCtx, instanceID); serr == nil &&
+				(st.State == docker.StateMissing || isConfirmedStoppedStatus(st.State, st.Detail)) {
+				a.ops.clearFailedEnsureRun(instanceID, opID)
+			}
+			checkCancel()
 		}
 		res := &tunnelv1.OperationResult{OperationId: opID, Ok: err == nil}
 		if err != nil {

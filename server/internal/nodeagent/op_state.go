@@ -1543,8 +1543,9 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 	if err != nil {
 		return err
 	}
-	if mut.created {
-		// 从未在本节点创建过容器或来自已删除墓碑的未知实例保持 Deleted=true，避免永久占用 4096 活跃槽位。
+	if mut.created && res.GetErrorCode() != provider.CodeStopNotDispatched {
+		// 非 STOP_NOT_DISPATCHED 的未知/墓碑实例保持 Deleted=true 避免永久占用 4096 槽位；
+		// STOP_NOT_DISPATCHED 须保留 CompletedStops 去重与 LastResult 重放（直到实际 Delete 标记 Deleted=true），绝不得被无墓碑淘汰擦除（D-126）。
 		rec.Deleted = true
 	}
 	putCompletedStopLocked(rec, opID, sr)
@@ -1661,6 +1662,39 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string, fenceSeq
 		}
 	}
 	return nil, false, false, ""
+}
+
+// isStrictlyNewerFence 判断给定非零 fenceSeq 是否严格高于 WAL 中记录的该实例 MaxFenceSeq（D-126）。
+func (t *opTracker) isStrictlyNewerFence(instanceID string, fenceSeq uint64) bool {
+	if instanceID == "" || fenceSeq == 0 {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return false
+	}
+	rec := t.instances[instanceID]
+	return rec != nil && rec.MaxFenceSeq > 0 && fenceSeq > rec.MaxFenceSeq
+}
+
+// clearFailedEnsureRun 在 Ensure 失败且实机确认容器未处于运行态时清除本次未生效的 LastEnsureOpBase，
+// 不将 opID 写入 RetiredEnsureOps（允许控制面继续重试 op.2）且保留 MaxFenceSeq / MaxAttemptByOp（D-126）。
+func (t *opTracker) clearFailedEnsureRun(instanceID, opID string) {
+	base := opBaseOf(opID)
+	if instanceID == "" || base == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return
+	}
+	rec := t.instances[instanceID]
+	if rec == nil || rec.LastEnsureOpBase != base {
+		return
+	}
+	rec.LastEnsureOpBase = ""
 }
 
 // hasRuntimeToken 报告本实例是否在 WAL 中记录了与当前 LastEnsureOpBase 绑定的容器 ID 实体令牌（D-126）。

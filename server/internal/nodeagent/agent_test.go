@@ -3648,6 +3648,42 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R9-P2: user Stop after same-op rollback + N-1 skewed Ensure failed: %+v", r)
 	}
 	drainR6(chR6)
+
+	// 46) 第十轮 R10-P2-1 / R10-P2-2 回归：
+	//   a) R10-P2-1 (Trace B): N-1 复用同容器 ID 执行时钟偏差 Ensure(op_Y) 后，携带严格更高 PG fence_seq 的用户 Stop(op_Z) 须放行停机而非永久 STALE_STOP。
+	instR10A := "ins_r10_reuse_cid_skew"
+	opR10AX := makeULIDOpAt(nowMS+140, 0xA3)
+	opR10AY := makeULIDOpAt(nowMS+130, 0xA4) // 时钟偏差 Y < X
+	opR10AZ := makeULIDOpAt(nowMS+145, 0xA5)
+	fR6.tokens[instR10A] = "ctr-r10-same"
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR10AX + ".1", InstanceId: instR10A, TenantId: "tnt_1", Image: "img:1", FenceSeq: 10,
+	}}})
+	aR6.Wait()
+	drainR6(chR6)
+	// N-1 停机并复用同一容器 ID ctr-r10-same 重建 opR10AY（未写 WAL）；升级后用户对 opR10AY 发起 Stop(fence=13 > 10)。
+	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR10AZ + ".1", InstanceId: instR10A, GraceSeconds: 5,
+		ExpectedRunOpId: opR10AY, RequireDurableStopAck: false, FenceSeq: 13,
+	}}})
+	aR6.Wait()
+	if r := next(t, chR6).GetResult(); r == nil || !r.GetOk() || r.GetOperationId() != opR10AZ+".1" {
+		t.Fatalf("R10-P2-1: user Stop with strictly newer fenceSeq after N-1 same-CID skewed Ensure failed: %+v", r)
+	}
+	drainR6(chR6)
+
+	//   b) R10-P2-2: 首次对未知/升级存活实例记录 STOP_NOT_DISPATCHED 时绝不可标记 Deleted=true，
+	//      防止 4096 槽位淘汰无墓碑擦除 CompletedStops[op.1] 与 LastResult。
+	instR10B := "ins_r10_stop_not_dispatched_live"
+	opR10BS := makeULIDOpAt(nowMS+150, 0xA6) + ".1"
+	if err := aR6.ops.recordPreDispatchStopRejection(instR10B, opR10BS, 50, &tunnelv1.OperationResult{
+		OperationId: opR10BS, Ok: false, ErrorCode: provider.CodeStopNotDispatched, Message: "status err",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := aR6.ops.instances[instR10B]; rec == nil || rec.Deleted {
+		t.Fatalf("R10-P2-2: STOP_NOT_DISPATCHED on upgraded live instance must NOT set Deleted=true, got rec=%+v", rec)
+	}
 }
 
 type blockingListProvider struct {

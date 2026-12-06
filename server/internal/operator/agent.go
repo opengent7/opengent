@@ -784,11 +784,13 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 		a.mu.Lock()
 		if lr := a.lastResults[instanceID]; lr != nil && lr.res != nil && lr.res.GetOperationId() == res.GetOperationId() && lr.res.GetOk() {
 			res = cloneOperationResult(lr.res)
-			crBackedStopped = true
+			// 绝不把非 CR 支撑的持久 Stop 回执（durableRequired=true）误标为 crBackedStopped=true，防止后续覆盖抹除 ConfigMap 持久项（D-126）。
+			crBackedStopped = !lr.durableRequired
 			ambiguousStopErr = false
 		}
 		a.mu.Unlock()
 	}
+	var crStoppingOrDeleting bool
 	if ambiguousStopErr && res.GetOperationId() != "" {
 		statusCtx, cancel := context.WithTimeout(ctx, statusTimeout)
 		ai, err := a.inst.FindDirect(statusCtx, instanceID)
@@ -810,6 +812,10 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 				crBackedStopped = ai.DeletionTimestamp.IsZero()
 				ambiguousStopErr = false
 				a.clearPendingWithdrawal(instanceID, "")
+			} else if !ai.DeletionTimestamp.IsZero() || (requireDurableStopAck && !ai.Spec.Running && ai.Spec.AttemptID == res.GetOperationId()) {
+				// CR 正在前台删除中，或受保护 Stop 补丁已写入 CR 且 Pod 正在停机收敛中：
+				// 暂不把含糊错误写死 PG 一次性 node_result 槽位，留待后续 Reconcile 确认停机/删除后升级为 Ok=true（D-126）。
+				crStoppingOrDeleting = true
 			}
 		}
 	}
@@ -836,8 +842,12 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 	if ctx.Err() != nil {
 		return
 	}
-	// 若 FindDirect 也瞬态失败未能确认 CR 状态（!hasPrefetched），暂不把含糊停机错误写入 PG 一次性 node_result 槽位，留待后续 Reconcile 核实升级（D-126）。
-	if ambiguousStopErr && !hasPrefetched {
+	// 若 FindDirect 也瞬态失败未能确认 CR 状态（!hasPrefetched），或 CR 正在删除/受保护停机收敛中（crStoppingOrDeleting），
+	// 暂不把含糊停机错误写入 PG 一次性 node_result 槽位，留待后续 Reconcile 核实升级（仅转发最新状态，D-126）。
+	if ambiguousStopErr && (!hasPrefetched || crStoppingOrDeleting) {
+		if hasPrefetched {
+			_ = a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: prefetchedStatus}})
+		}
 		return
 	}
 	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil {
@@ -1056,9 +1066,21 @@ func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string
 	if !canPend && !canLast {
 		return false, false, nil
 	}
+	// 同尝试编号重复记录时绝不降级既有条目的 durableRequired / persisted 标志，防止后续快照丢弃 ConfigMap 持久项或漏清 Pending（D-126）。
+	preserveDurable := false
+	preservePersisted := false
+	if cur := a.pendingResults[instanceID]; cur != nil && cur.res != nil && cur.res.GetOperationId() == opID {
+		preserveDurable = preserveDurable || cur.durableRequired
+		preservePersisted = preservePersisted || cur.persisted
+	}
+	if cur := a.lastResults[instanceID]; cur != nil && cur.res != nil && cur.res.GetOperationId() == opID {
+		preserveDurable = preserveDurable || cur.durableRequired
+	}
 	entry := &trackedOperatorResult{
 		res:                   cp,
 		fenceSeq:              fenceSeq,
+		persisted:             preservePersisted,
+		durableRequired:       preserveDurable,
 		ambiguousStopErr:      ambiguousStopErr,
 		requireDurableStopAck: requireDurableStopAck,
 	}
@@ -1528,6 +1550,17 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 		}
 		if fence == 0 {
 			fence = k8s.FenceSeqForAttempt(ai.Annotations, opID)
+		}
+		if reqDurable && crBacked {
+			// informer 缓存可能落后于 apiserver 删除事件：对受保护 Stop 且缓存看似未删除的 CR，
+			// 交由解锁后的 FindDirect 直连核实是否已进入删除/消失，绝不凭陈旧缓存跳过 ConfigMap 持久化（D-126）。
+			missingProbes = append(missingProbes, promoItem{
+				instanceID:  id,
+				opID:        opID,
+				fenceSeq:    fence,
+				needDurable: true,
+			})
+			continue
 		}
 		readyPromos = append(readyPromos, promoItem{
 			instanceID:  id,

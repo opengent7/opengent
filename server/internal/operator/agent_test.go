@@ -2393,6 +2393,75 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if !stillKept {
 		t.Fatal("R9-3: non-durable pending storm evicted delivered durableRequired lastResults entry")
 	}
+
+	// 10) 第十轮 R10-1 / R10-2 / R10-3 回归：
+	//   a) R10-1: 隧道连通时受保护 Stop 遇含糊错误且 FindDirect 观察到 CR 正在停机收敛（!Running && AttemptID==op），
+	//      reportOperation 须暂扣含糊错误不毒化 PG 一次性 node_result，待 CR 消失后由 Reconcile 升级并持久化 Ok=true。
+	fR10 := newFake()
+	opR10E := ids.New(ids.Operation) + ".1"
+	opR10S := ids.New(ids.Operation) + ".1"
+	fR10.items["ins_r10_withhold"] = &v1alpha1.AgentInstance{
+		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r10_withhold", Running: true, AttemptID: opR10E},
+		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR10E},
+	}
+	fR10.waitHook = func(_ context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		return k8s.Result{}, context.DeadlineExceeded
+	}
+	fR10.findDirectHook = func(_ context.Context, id string) (*v1alpha1.AgentInstance, error) {
+		return &v1alpha1.AgentInstance{
+			Spec:   v1alpha1.AgentInstanceSpec{InstanceID: id, Running: false, AttemptID: opR10S},
+			Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR10E},
+		}, nil
+	}
+	cmR10 := &recordingResultStore{}
+	aR10 := New(fR10, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aR10.SetResultStore(ctx, cmR10); err != nil {
+		t.Fatal(err)
+	}
+	sR10 := &failingOnceSender{fail: false}
+	aR10.SetSender(sR10)
+	aR10.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR10S, InstanceId: "ins_r10_withhold", ExpectedRunOpId: opBaseFromAttempt(opR10E),
+		RequireDurableStopAck: true, FenceSeq: 40,
+	}}})
+	aR10.Wait()
+	sR10.mu.Lock()
+	for _, m := range sR10.sent {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opR10S {
+			sR10.mu.Unlock()
+			t.Fatalf("R10-1: reportOperation sent premature error over live tunnel while CR was stopping: %+v", r)
+		}
+	}
+	sR10.mu.Unlock()
+
+	//   b) R10-3: informer 缓存落后（List 返回 DeletionTimestamp==nil），直连 FindDirect 返回 ErrNotFound 时，
+	//      reconcileSettledStops 必须走 FindDirect 核实并持久化 durable Ok=true 到 ConfigMap。
+	fR10.mu.Lock()
+	fR10.items["ins_r10_withhold"].Spec.Running = false
+	fR10.items["ins_r10_withhold"].Spec.AttemptID = opR10S
+	fR10.items["ins_r10_withhold"].Status.Phase = v1alpha1.PhaseStopped
+	fR10.items["ins_r10_withhold"].Status.ObservedAttemptID = opR10S
+	fR10.findDirectHook = func(_ context.Context, _ string) (*v1alpha1.AgentInstance, error) {
+		return nil, k8s.ErrNotFound
+	}
+	fR10.mu.Unlock()
+	if rep := aR10.Reconcile(ctx); rep == nil {
+		t.Fatal("R10-3: Reconcile returned nil")
+	}
+	if st, ok := cmR10.lastSaved.Last["ins_r10_withhold"]; !ok || !st.Ok || !st.Durable {
+		t.Fatalf("R10-3: stale informer cache skipped durable ConfigMap persistence: last=%+v pending=%+v", cmR10.lastSaved.Last, cmR10.lastSaved.Pending)
+	}
+
+	//   c) R10-2: 已落盘 durableRequired=true 的 Ok=true 重复交付遇瞬态错误升级后，不得降级抹除 durableRequired 标志。
+	aR10.reportOperation(ctx, "ins_r10_withhold", 40, &tunnelv1.OperationResult{
+		OperationId: opR10S, Ok: false, ErrorCode: "TIMEOUT",
+	}, true, false, false, true)
+	aR10.mu.Lock()
+	lr10 := aR10.lastResults["ins_r10_withhold"]
+	aR10.mu.Unlock()
+	if lr10 == nil || !lr10.durableRequired || !lr10.res.GetOk() {
+		t.Fatalf("R10-2: duplicate Stop downgraded durableRequired on persisted Ok=true entry: %+v", lr10)
+	}
 }
 
 type recordingResultStore struct {
