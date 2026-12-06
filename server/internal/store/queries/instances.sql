@@ -411,6 +411,16 @@ SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2,
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: TouchOperationPhaseStartedAt :exec
+-- 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，供自动能力重启按原 AttemptID 幂等补发 Stop 后继续等待（D-126）。
+UPDATE operations
+SET phase_started_at = now(), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = sqlc.arg('id')
+  AND status = 'running'
+  AND phase = sqlc.arg('phase')
+  AND node_result = '';
+
 -- name: WithdrawOperation :one
 -- 取消等待调度或等待调度超时未确认撤回时转入停止阶段：保留单调递增序号，重置 phase_attempts 并持久记录 withdraw_reason / withdraw_message。
 UPDATE operations

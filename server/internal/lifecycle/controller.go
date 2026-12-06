@@ -1384,9 +1384,16 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
 			"node_id", inst.NodeID.String, "error", err)
 		if trackAutoStop {
-			if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, updated.Attempts); cerr != nil {
-				return next{}, cerr
+			if errors.Is(err, provider.ErrStopNotDispatched) {
+				// 明确证明 Stop 在投递到节点或沙箱平台前被拒绝，无在途副作用：清除标记并允许退回 phaseStop 安全延期/重试（D-126）。
+				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, updated.Attempts); cerr != nil {
+					return next{}, cerr
+				}
+				return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 			}
+			// 同步错误不确定（例如 Gateway 已转发 Stop 给节点但 RPC 回执超时）：保留 await_stop 阶段与 unacked_stop_attempt，
+			// 绝不离开 await 阶段（以免迟到回报被丢弃）也绝不提前重开排空门闸（D-126）。
+			return waitFor(c.o.PollInterval), nil
 		}
 		return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 	}
@@ -1656,8 +1663,16 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 			}
 		}
 		if op.Type == OpRestart && op.ActorType == "system" && (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) {
-			if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, 0); cerr != nil {
-				return next{}, cerr
+			if nodeErrorCode(op.NodeError) == provider.CodeStopNotDispatched {
+				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, 0); cerr != nil {
+					return next{}, cerr
+				}
+			} else if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
+				// 异步 Stop 虽因状态轮询失败等原因回报不确定 error（例如 E2B 接受 /pause 后查状态报错），
+				// 但只读探测已明确确认原沙箱进入暂停/停止终态：直接收敛至 stopped() → phaseEnsure（D-126）。
+				c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via provider inspection: instance confirmed stopped",
+					"instance_id", inst.ID, "operation_id", op.ID, "node_error", op.NodeError)
+				return c.stopped(ctx, op, inst)
 			}
 		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, op.NodeError)
@@ -1742,18 +1757,54 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				return next{}, fmt.Errorf("load capability drain holder on stop timeout %s: %w", op.ID, err)
 			}
 			if hasHolder && holderRow.UnackedStopAttempt > 0 {
-				// 已受理的异步 Stop 尚未回报终态结果：绝不离开 await_stop 阶段，更不可提前回写 running 或打开排空门闸，
-				// 避免迟到的 Stop 回报被 RecordOperationProviderResult/RecordOperationNodeResult 丢弃并在门闸打开后暂停运行中实例；
-				// 若当前 Provider 经只读接口明确确认原沙箱已进入暂停/停止终态，则直接收敛至 stopped() → phaseEnsure（D-126）。
+				// 已持久化但尚未收到终态回报的异步 Stop（含“持久化后、派发前崩溃”及“派发后回执超时”两种场景）：
+				// 1) 若当前 Provider 经只读接口明确确认原沙箱已进入暂停/停止终态，直接收敛至 stopped() → phaseEnsure；
+				// 2) 否则探测活体 Runtime：若 T3 确认仍在运行、已排空且无活跃回合（例如崩溃导致原 Stop 从未发出），
+				//    保持当前 await_stop 阶段与原 op.Attempts 不变，按原 AttemptID 幂等补发 Stop 并刷新计时，避免永久卡在 await_stop；
+				// 3) 若 Runtime 忙碌、返回 HTTP 错误或不可达且 Provider 未确认停机，则留在 await_stop 等待迟到回报对账，
+				//    绝不补发 Stop（不打断活跃回合）也绝不提前回写 running 或重开排空门闸（D-126）。
 				stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
 				if inspErr == nil && known && stopped {
 					c.o.Logger.WarnContext(ctx, "unacknowledged stop reconciled via provider inspection: instance confirmed stopped",
 						"instance_id", inst.ID, "operation_id", op.ID, "attempts", op.Attempts)
 					return c.stopped(ctx, op, inst)
 				}
+				dctx, dcancel := context.WithTimeout(ctx, drainCallTimeout)
+				dres, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
+				dcancel()
+				if derr == nil && dres.RuntimeRunning && dres.Settled {
+					act, actErr := c.Activity(ctx, inst)
+					if !ActivityInUse(act, actErr) {
+						grace := c.o.StopGrace
+						if op.StopGraceSeconds.Valid {
+							grace = time.Duration(op.StopGraceSeconds.Int32) * time.Second
+						}
+						attemptID := nodeOpID(op, op.Attempts)
+						if terr := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+							return q.TouchOperationPhaseStartedAt(ctx, sqlc.TouchOperationPhaseStartedAtParams{
+								TenantID: op.TenantID, ID: op.ID, Phase: op.Phase,
+							})
+						}); terr != nil {
+							return next{}, fmt.Errorf("touch await phase for %s: %w", op.ID, terr)
+						}
+						sctx, scancel := context.WithTimeout(ctx, 10*time.Second)
+						rerr := c.providerFor(ctx, inst).Stop(sctx, provider.StopRequest{
+							AttemptID: attemptID, Instance: instanceRef(inst), Grace: grace,
+						})
+						scancel()
+						if rerr != nil {
+							c.o.Logger.WarnContext(ctx, "redispach unacknowledged stop attempt failed; keeping await phase",
+								"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID, "error", rerr)
+						} else {
+							c.o.Logger.InfoContext(ctx, "redispatched unacknowledged stop attempt on verified idle runtime",
+								"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID)
+						}
+						return waitFor(c.o.PollInterval), nil
+					}
+				}
 				c.o.Logger.WarnContext(ctx, "keeping unacknowledged auto-restart stop pending in await phase until reconciled",
 					"instance_id", inst.ID, "operation_id", op.ID, "attempts", op.Attempts,
-					"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr)
+					"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr, "drain_error", derr)
 				return waitFor(c.o.PollInterval), nil
 			}
 		}
@@ -1897,17 +1948,30 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 		return autoRestartVerifyNone, next{}, nil
 	}
 	if holderRow.UnackedStopAttempt > 0 {
-		// 仍有已受理但尚未收到终态回报的异步 Stop（防御兜底）：仅在 Provider 明确确认原沙箱已暂停/停止时重发幂等 Stop 收敛，
-		// 其余情况绝不提前回写 running 或打开排空门闸，保持 restarting 等待对账（D-126）。
+		// 存在结果尚不确定的已派发 Stop（例如异步回报了不确定 error 后回到 phaseStop）：
+		// 1) Provider 明确确认原沙箱已停 -> 重发幂等 Stop 收敛；
+		// 2) 活体 Runtime 确认仍在运行、已排空且空闲 -> 安全重试 Stop；
+		// 3) 其余情况（忙碌、HTTP 502、不可达且未确认停机）绝不下发 Stop，也绝不提前回写 running 或重开排空门闸（D-126）。
 		stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
 		if inspErr == nil && known && stopped {
 			c.o.Logger.WarnContext(ctx, "proceeding with idempotent stop retry: provider confirmed instance stopped after unacked stop attempt",
 				"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt)
 			return autoRestartVerifyReady, next{}, nil
 		}
+		dctx, dcancel := context.WithTimeout(ctx, drainCallTimeout)
+		dres, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
+		dcancel()
+		if derr == nil && dres.RuntimeRunning && dres.Settled {
+			act, actErr := c.Activity(ctx, inst)
+			if !ActivityInUse(act, actErr) {
+				c.o.Logger.InfoContext(ctx, "runtime drained on retry after ambiguous stop error",
+					"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt)
+				return autoRestartVerifyReady, next{}, nil
+			}
+		}
 		c.o.Logger.WarnContext(ctx, "keeping auto capability restart pending: unacknowledged stop attempt has not reconciled",
 			"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt,
-			"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr)
+			"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr, "drain_error", derr)
 		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
 	}
 

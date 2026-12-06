@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -1495,7 +1496,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	t3Draining = false
 	drainFail502 = false
 	undrainFail503 = false
-	stopErr = errors.New("first stop dispatch failed")
+	stopErr = fmt.Errorf("%w: node offline before stop", provider.ErrStopNotDispatched)
 	mu.Unlock()
 	restarted502, applied502, err502 := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 150, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
 	if err502 != nil || !restarted502 || !applied502 {
@@ -1545,7 +1546,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
-	stopErr = errors.New("stop attempt 1 ambiguous")
+	stopErr = fmt.Errorf("%w: node offline before stop", provider.ErrStopNotDispatched)
 	mu.Unlock()
 	restartedUnk, appliedUnk, errUnk := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 151, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
 	if errUnk != nil || !restartedUnk || !appliedUnk {
@@ -1605,7 +1606,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	activeRuns = 0
 	t3Draining = false
 	undrainFail503 = true
-	stopErr = errors.New("persistent stop failure")
+	stopErr = fmt.Errorf("%w: persistent pre-dispatch stop failure", provider.ErrStopNotDispatched)
 	mu.Unlock()
 	restartedFail, appliedFail, errFail := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 152, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
 	if errFail != nil || !restartedFail || !appliedFail {
@@ -1897,8 +1898,8 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Lock()
 	lateErrAttemptID := lastStopAttemptID
 	mu.Unlock()
-	// 迟到的异步 Stop 明确回报失败 -> 先进入 phaseStop，再由下一次探测在 HTTP 502 + active_runs=1 下安全延期并打开门闸。
-	if err := ctrl.RecordProviderResult(ctx, lateErrAttemptID, errors.New("sandbox pause failed")); err != nil {
+	// 迟到的异步 Stop 明确回报未受理（CodeStopNotDispatched）-> 先进入 phaseStop，再由下一次探测在 HTTP 502 + active_runs=1 下安全延期并打开门闸。
+	if err := ctrl.RecordProviderResult(ctx, lateErrAttemptID, fmt.Errorf("%w: sandbox rejected before pause", provider.ErrStopNotDispatched)); err != nil {
 		t.Fatalf("RecordProviderResult late error: %v", err)
 	}
 	if err := ctrl.Advance(ctx, tntID, opLateErrID); err != nil && !errors.As(err, &snoozeErr) {
@@ -1918,6 +1919,221 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if stopCalls.Load() != stopsBeforeLateErr+1 || loadInst().State != string(domain.StateRunning) || drainingAfterLateErr {
 		t.Fatalf("after reconciled Stop error must defer without extra Stop and release gate: stops=%d state=%s draining=%v",
 			stopCalls.Load()-stopsBeforeLateErr, loadInst().State, drainingAfterLateErr)
+	}
+
+	// 2o) v27 P1-1a 回归（不确定同步错误如 RPC 回执超时绝不清 unacked_stop_attempt）：
+	// Provider.Stop 返回不携带 ErrStopNotDispatched 的超时错误（模拟 Gateway 已投递 Stop 但 RPC 回执超时）：
+	// 控制器必须留在 await_stop、保持 restarting 与排空门闸关闭；即使下一次排空返回 HTTP 502 也不得提前重开门闸，
+	// 随后迟到的 RecordProviderResult(nil) 必须写入 node_result='ok' 并收敛到 phaseEnsure。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	stopErr = context.DeadlineExceeded
+	lastStopAttemptID = ""
+	mu.Unlock()
+	inspectKnown.Store(false)
+	inspectStopped.Store(false)
+	restartedAmbSync, appliedAmbSync, errAmbSync := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 162, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errAmbSync != nil || !restartedAmbSync || !appliedAmbSync {
+		t.Fatalf("ambiguous-sync auto-restart submit failed: restarted=%v applied=%v err=%v", restartedAmbSync, appliedAmbSync, errAmbSync)
+	}
+	var opAmbSyncID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opAmbSyncID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opAmbSyncID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("ambiguous sync timeout Stop: %v", err)
+	}
+	mu.Lock()
+	ambSyncAttemptID := lastStopAttemptID
+	stopErr = nil
+	drainFail502 = true
+	activeRuns = 1
+	mu.Unlock()
+	// 模拟超时后排空返回 HTTP 502：不得提前重开门闸或离开 await_stop。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operations SET phase_started_at = now() - interval '10 minutes' WHERE tenant_id = $1 AND id = $2`, tntID, opAmbSyncID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opAmbSyncID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("ambiguous sync timeout must stay pending on HTTP 502, got err=%v", err)
+	}
+	mu.Lock()
+	drainingAmbSync := t3Draining
+	drainFail502 = false
+	mu.Unlock()
+	if loadInst().State != string(domain.StateRestarting) || !drainingAmbSync {
+		t.Fatalf("ambiguous sync timeout MUST NOT reopen gate or mark running: state=%s draining=%v", loadInst().State, drainingAmbSync)
+	}
+	if err := ctrl.RecordProviderResult(ctx, ambSyncAttemptID, nil); err != nil {
+		t.Fatalf("late ok after ambiguous sync timeout: %v", err)
+	}
+	var ambSyncNodeRes string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT node_result FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opAmbSyncID).Scan(&ambSyncNodeRes)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ambSyncNodeRes != "ok" {
+		t.Fatalf("late ok after ambiguous sync timeout must update 1 row (node_result=ok), got %q", ambSyncNodeRes)
+	}
+	if _, err := ctrl.step(ctx, tntID, opAmbSyncID); err != nil {
+		t.Fatalf("step stopped() after late ok on ambiguous sync timeout: %v", err)
+	}
+
+	// 2p) v27 P1-1b 回归（不确定异步错误如 E2B /pause 后查状态报错，绝不清 unacked_stop_attempt）：
+	// 异步回报不含 CodeStopNotDispatched 的错误后，HTTP 502 绝不得提前重开门闸；下一次只读探测确认原沙箱已暂停即收敛至 phaseEnsure。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opAmbSyncID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	lastStopAttemptID = ""
+	mu.Unlock()
+	restartedAmbAsync, appliedAmbAsync, errAmbAsync := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 163, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errAmbAsync != nil || !restartedAmbAsync || !appliedAmbAsync {
+		t.Fatalf("ambiguous-async auto-restart submit failed: restarted=%v applied=%v err=%v", restartedAmbAsync, appliedAmbAsync, errAmbAsync)
+	}
+	var opAmbAsyncID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opAmbAsyncID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opAmbAsyncID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("dispatch Stop for ambiguous async error test: %v", err)
+	}
+	mu.Lock()
+	ambAsyncAttemptID := lastStopAttemptID
+	mu.Unlock()
+	if err := ctrl.RecordProviderResult(ctx, ambAsyncAttemptID, errors.New("e2b: status poll failed after pause")); err != nil {
+		t.Fatalf("RecordProviderResult ambiguous async error: %v", err)
+	}
+	// 推进 awaitNode -> phaseStop（但 unacked_stop_attempt 保持非零）。
+	if err := ctrl.Advance(ctx, tntID, opAmbAsyncID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("Advance after ambiguous async error: %v", err)
+	}
+	mu.Lock()
+	drainFail502 = true
+	activeRuns = 1
+	mu.Unlock()
+	if err := ctrl.Advance(ctx, tntID, opAmbAsyncID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("ambiguous async Stop error must stay pending on HTTP 502 instead of deferring, got err=%v", err)
+	}
+	mu.Lock()
+	drainingAmbAsync := t3Draining
+	drainFail502 = false
+	mu.Unlock()
+	if loadInst().State != string(domain.StateRestarting) || !drainingAmbAsync {
+		t.Fatalf("ambiguous async Stop error MUST NOT reopen gate or mark running: state=%s draining=%v", loadInst().State, drainingAmbAsync)
+	}
+	// 下一次只读探测确认原沙箱已暂停 -> 继续幂等 Stop 并推进到 stopped() -> phaseEnsure。
+	inspectKnown.Store(true)
+	inspectStopped.Store(true)
+	if err := ctrl.Advance(ctx, tntID, opAmbAsyncID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("Advance after provider confirms paused: %v", err)
+	}
+	inspectKnown.Store(false)
+	inspectStopped.Store(false)
+	mu.Lock()
+	ambAsyncRetryAttemptID := lastStopAttemptID
+	mu.Unlock()
+	if err := ctrl.RecordProviderResult(ctx, ambAsyncRetryAttemptID, nil); err != nil {
+		t.Fatalf("RecordProviderResult ok after provider confirmed paused: %v", err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opAmbAsyncID); err != nil {
+		t.Fatalf("step stopped() after ambiguous async error recovery: %v", err)
+	}
+
+	// 2q) v27 P1-2 回归（控制面在持久化 BeginOperationCommand + unacked_stop_attempt=1 后、实际派发 Stop 前退出）：
+	// 恢复时 Provider 报告实例仍在运行且活体 Runtime 已排空空闲，awaitNode 超时后必须按原 AttemptID 补发 Stop（0 -> 1 次调用），
+	// 避免永久卡在 await_stop。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opAmbAsyncID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	lastStopAttemptID = ""
+	mu.Unlock()
+	restartedPersistCrash, appliedPersistCrash, errPersistCrash := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 164, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errPersistCrash != nil || !restartedPersistCrash || !appliedPersistCrash {
+		t.Fatalf("crash-before-dispatch auto-restart submit failed: restarted=%v applied=%v err=%v", restartedPersistCrash, appliedPersistCrash, errPersistCrash)
+	}
+	var opCrashID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opCrashID); err != nil {
+			return err
+		}
+		// 精确模拟 BeginOperationCommand + SetCapabilityDrainHolderUnackedStopAttempt(1) 已提交，但在调用 p.Stop 之前进程退出（0 次 Stop 调用）。
+		if _, err := tx.Exec(ctx, `
+			UPDATE operations
+			SET phase = $3, status = 'running', attempts = 1, max_dispatched_attempt = 1, phase_attempts = 1,
+			    node_result = '', phase_started_at = now() - interval '10 minutes'
+			WHERE tenant_id = $1 AND id = $2
+		`, tntID, opCrashID, phaseAwaitStop); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE capability_drain_holders SET unacked_stop_attempt = 1 WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opCrashID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopsBeforeCrashRecovery := stopCalls.Load()
+	inspectKnown.Store(true)
+	inspectStopped.Store(false)
+	if err := ctrl.Advance(ctx, tntID, opCrashID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("recovery Advance after crash-before-dispatch: %v", err)
+	}
+	inspectKnown.Store(false)
+	mu.Lock()
+	recoveredAttemptID := lastStopAttemptID
+	mu.Unlock()
+	wantAttemptID := opCrashID + ".1"
+	if stopCalls.Load() != stopsBeforeCrashRecovery+1 || recoveredAttemptID != wantAttemptID {
+		t.Fatalf("crash-before-dispatch recovery must redispatch same AttemptID %q: stops=%d attempt=%q",
+			wantAttemptID, stopCalls.Load()-stopsBeforeCrashRecovery, recoveredAttemptID)
+	}
+	if err := ctrl.RecordProviderResult(ctx, recoveredAttemptID, nil); err != nil {
+		t.Fatalf("RecordProviderResult ok after crash recovery redispatch: %v", err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opCrashID); err != nil {
+		t.Fatalf("step stopped() after crash recovery: %v", err)
+	}
+	var crashPhaseAfter string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT phase FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opCrashID).Scan(&crashPhaseAfter)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if crashPhaseAfter != phaseEnsure {
+		t.Fatalf("crash-before-dispatch recovery must converge to %s, got %q", phaseEnsure, crashPhaseAfter)
 	}
 }
 

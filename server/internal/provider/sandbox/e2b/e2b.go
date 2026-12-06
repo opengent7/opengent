@@ -348,7 +348,11 @@ func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) 
 	return &items[0], nil
 }
 
-// Ensure 实现 sandbox.Driver：已有沙箱时恢复（暂停中）或保持，没有时由模板创建；随后确保 og-init 在运行。
+// ErrSandboxMissing 表示实例应当已有沙箱但列表未查到（例如暂停过渡期暂不可见或被外部删除）：
+// 数据只在沙箱内，非 AllowCreateData 路径绝不新建空沙箱冒充原实例或制造双沙箱（D-126）。
+var ErrSandboxMissing = errors.New("e2b: the instance's sandbox does not exist and creating an empty replacement is not allowed")
+
+// Ensure 实现 sandbox.Driver：已有沙箱时恢复（暂停中）或保持，没有时仅在 AllowCreateData 为真时由模板创建；随后确保 og-init 在运行。
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {
@@ -376,6 +380,9 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 			eg, _ = d.platformEgress(ctx, addrs)
 		}
 	} else {
+		if !r.AllowCreateData {
+			return fmt.Errorf("%w (%s)", ErrSandboxMissing, r.Instance.ID)
+		}
 		if eg, err = d.platformEgress(ctx, addrs); err != nil {
 			return err
 		}
@@ -471,17 +478,49 @@ func (d *Driver) createRequest(tpl string, r provider.EnsureRequest, allow []str
 	}
 }
 
-// Stop 实现 sandbox.Driver：暂停沙箱（进程、内存与文件系统保留）。没有沙箱或已暂停时视为已停止。
+// confirmAbsentPolls 是 Stop 首次未在 running,paused 列表看到沙箱时的复查次数，
+// 防止 Perplexity SPACE 等暂停过渡期瞬态空列表被误判为已停止（D-126）。
+const confirmAbsentPolls = 3
+
+// Stop 实现 sandbox.Driver：暂停沙箱（进程、内存与文件系统保留）。已暂停或连续复查确认不存在时视为已停止。
+// 仅在尚未发送 /pause 或平台以确定性 4xx 拒绝受理时标记 ErrStopNotDispatched；
+// 已发 /pause 后在 waitState 遇到的轮询/网络错误保持不确定错误语义（D-126）。
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
-	if err != nil || s == nil || s.State == "paused" {
-		return err
+	if err != nil {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+	}
+	if s == nil {
+		for range confirmAbsentPolls {
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("e2b: confirm sandbox %s absent before stop: %w", r.Instance.ID, ctx.Err())
+			case <-time.After(d.interval()):
+			}
+			s, err = d.find(ctx, t, r.Instance.ID)
+			if err != nil {
+				return err
+			}
+			if s != nil {
+				break
+			}
+		}
+		if s == nil {
+			return nil
+		}
+	}
+	if s.State == "paused" {
+		return nil
 	}
 	err = d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/pause", nil, nil)
 	// Perplexity SPACE 有时在暂停（suspend）已经提交、旧 Pod 还在回收时返回 503（M7-2 实测"sandbox changed before
 	// suspended pod retirement"），暂停随后完成：与 409 一样等待进入 paused（由调用方 ctx 限时）；这期间沙箱可能短暂
 	// 不在"运行中 / 已暂停"的列表中，最多容忍 missingPolls 次查询。
 	if err != nil && !conflict(err) && !unavailable(err) {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+		}
 		return err
 	}
 	missing := 0

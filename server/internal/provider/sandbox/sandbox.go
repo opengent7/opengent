@@ -477,11 +477,14 @@ func ensureAndDeliver(ctx context.Context, d Driver, t Target, req provider.Ensu
 	return nil
 }
 
-// Stop 实现 lifecycle.Provider：异步暂停沙箱。
+// Stop 实现 lifecycle.Provider：异步暂停沙箱。dispatch 在启动后台协程前返回的同步错误可确定未向平台发单，标记 ErrStopNotDispatched（D-126）。
 func (r *Router) Stop(ctx context.Context, req provider.StopRequest) error {
-	return r.dispatch(ctx, req.Instance, req.AttemptID, "stop", func(ctx context.Context, d Driver, t Target) error {
+	if err := r.dispatch(ctx, req.Instance, req.AttemptID, "stop", func(ctx context.Context, d Driver, t Target) error {
 		return d.Stop(ctx, t, req)
-	})
+	}); err != nil {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+	}
+	return nil
 }
 
 // Delete 实现 lifecycle.Provider：异步删除沙箱。

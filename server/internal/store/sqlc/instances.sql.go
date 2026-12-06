@@ -4694,6 +4694,28 @@ func (q *Queries) TouchInstanceActivity(ctx context.Context, arg TouchInstanceAc
 	return err
 }
 
+const touchOperationPhaseStartedAt = `-- name: TouchOperationPhaseStartedAt :exec
+UPDATE operations
+SET phase_started_at = now(), updated_at = now()
+WHERE tenant_id = $1
+  AND id = $2
+  AND status = 'running'
+  AND phase = $3
+  AND node_result = ''
+`
+
+type TouchOperationPhaseStartedAtParams struct {
+	TenantID string
+	ID       string
+	Phase    string
+}
+
+// 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，供自动能力重启按原 AttemptID 幂等补发 Stop 后继续等待（D-126）。
+func (q *Queries) TouchOperationPhaseStartedAt(ctx context.Context, arg TouchOperationPhaseStartedAtParams) error {
+	_, err := q.db.Exec(ctx, touchOperationPhaseStartedAt, arg.TenantID, arg.ID, arg.Phase)
+	return err
+}
+
 const transferInstance = `-- name: TransferInstance :one
 UPDATE agent_instances
 SET owner_id = $1, session_revoke_version = session_revoke_version + 1, updated_at = now()

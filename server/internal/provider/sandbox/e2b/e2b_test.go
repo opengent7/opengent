@@ -412,6 +412,7 @@ func ensureReq(id string) provider.EnsureRequest {
 	return provider.EnsureRequest{
 		Instance: provider.Instance{ID: id, TenantID: "tnt_1"}, Image: "registry.example.com/opengent/runtime:1.2.3",
 		Resources: provider.Resources{CPUMillis: 1500, MemoryBytes: 2 << 30}, Env: map[string]string{"OPENGENT_INSTANCE_ID": id, "OPENGENT_BOOTSTRAP": "b"},
+		AllowCreateData: true,
 	}
 }
 
@@ -967,4 +968,31 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	assert.True(t, stopped)
 	assert.True(t, known)
 	assert.Len(t, f.sandboxes, 1, "must not duplicate sandbox")
+
+	// v27 P1-3 回归：真实 Stop -> Ensure(AllowCreateData=false) 路径中连续两次隐藏同一实例，
+	// Stop 必须复查直至沙箱重新可见并真正暂停它，且 Ensure 在 AllowCreateData=false 时绝不创建第二个沙箱。
+	resumeReq := ensureReq(inst.ID)
+	resumeReq.AllowCreateData = false
+	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
+	require.Len(t, f.sandboxes, 1)
+
+	f.mu.Lock()
+	f.hiddenLists = 2
+	f.mu.Unlock()
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "paused", s.state, "Stop must wait out transient empty listings and actually pause the sandbox")
+	}
+
+	// 即使 Ensure 遇到暂态空列表（hiddenLists=1），AllowCreateData=false 必须返回 ErrSandboxMissing 而绝不新建第二个沙箱。
+	f.mu.Lock()
+	f.hiddenLists = 1
+	f.mu.Unlock()
+	err = d.Ensure(ctx, tgt, resumeReq)
+	require.ErrorIs(t, err, ErrSandboxMissing)
+	assert.Len(t, f.sandboxes, 1, "Ensure with AllowCreateData=false must never create a duplicate sandbox")
+
+	// 列表恢复后再次 Ensure 正常恢复原沙箱，全程保持唯一沙箱。
+	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
+	assert.Len(t, f.sandboxes, 1)
 }

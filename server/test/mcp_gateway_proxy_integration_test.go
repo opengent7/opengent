@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -2344,9 +2346,9 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatalf("NOSUPERUSER NOBYPASSRLS migration backfill under FORCE RLS failed: got %+v, want op_pre_mig_owner_1", backfilledRunOp)
 	}
 
-	// 5) v26 P2 回归（双连接回滚冻结 + SHARE 表锁排空在途 Gateway MCP 写入）：
-	// 连接 1 先开启一个尚未提交的 gateway_v1 写入事务；连接 2 执行回滚手册 Step 1（置 mcp_gateway_writes_frozen=true 并
-	// 获取 LOCK TABLE mcp_servers IN SHARE MODE 后计数），必须等待连接 1 提交并准确观测到 count=1（绝不误报 0）；
+	// 5) v26/v27 P2 回归（两步无死锁冻结 + SHARE 表锁排空在途 Gateway MCP 写入）：
+	// 连接 1 先开启一个尚未提交的 gateway_v1 写入事务；连接 2 执行回滚手册 Step 1（先提交 mcp_gateway_writes_frozen=true，
+	// 再在独立事务获取 LOCK TABLE mcp_servers IN SHARE MODE 后计数），必须等待连接 1 提交并准确观测到 count=1（绝不误报 0）；
 	// 随后冻结生效期间拒绝新的 gateway_v1 INSERT/UPDATE，同时放行显式 delivery_mode=direct 降级，归零后保持冻结至切流。
 	inflightID := ids.New(ids.MCPServer)
 	inflightTx, err := sqlDB.BeginTx(ctx, nil)
@@ -2367,6 +2369,12 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	}
 	freezeCh := make(chan freezeResult, 1)
 	go func() {
+		// 第一步：独立提交数据库级冻结，避免和在途触发器在 platform_settings FOR SHARE 上互锁死锁。
+		if _, ferr := sqlDB.ExecContext(ctx, `UPDATE platform_settings SET mcp_gateway_writes_frozen = true WHERE id = 'default'`); ferr != nil {
+			freezeCh <- freezeResult{err: ferr}
+			return
+		}
+		// 第二步：独立事务获取 SHARE 表锁排空冻结前已开始写 mcp_servers 的在途事务并做跨租户计数。
 		fTx, ferr := sqlDB.BeginTx(ctx, nil)
 		if ferr != nil {
 			freezeCh <- freezeResult{err: ferr}
@@ -2374,10 +2382,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		}
 		defer func() { _ = fTx.Rollback() }()
 		if _, ferr = fTx.ExecContext(ctx, `SET LOCAL app.platform_scope = 'on'`); ferr != nil {
-			freezeCh <- freezeResult{err: ferr}
-			return
-		}
-		if _, ferr = fTx.ExecContext(ctx, `UPDATE platform_settings SET mcp_gateway_writes_frozen = true WHERE id = 'default'`); ferr != nil {
 			freezeCh <- freezeResult{err: ferr}
 			return
 		}
@@ -2452,5 +2456,56 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	var finalGatewayCount int
 	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM mcp_servers WHERE config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text) OR config ? 'remote_gateway'`).Scan(&finalGatewayCount); err != nil || finalGatewayCount != 0 {
 		t.Fatalf("expected 0 gateway_v1 rows after downgrade under freeze: count=%d err=%v", finalGatewayCount, err)
+	}
+
+	// 6) v27 P2-4 回归（opengent_app 的 REPEATABLE READ 旧快照写事务绝不可绕过回滚冻结）：
+	// 在冻结前先开启 REPEATABLE READ 事务并取得旧快照（frozen=false），随后另一连接提交冻结与 SHARE 计数归零，
+	// 持旧快照的 opengent_app 事务再更新 mcp_servers 为 gateway_v1 时，触发器的 platform_settings FOR SHARE 必须以 40001 中止它。
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE platform_settings SET mcp_gateway_writes_frozen = false WHERE id = 'default'`); err != nil {
+		t.Fatal(err)
+	}
+	rrTx, err := sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rrTx.Rollback() }()
+	if _, err := rrTx.ExecContext(ctx, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rrTx.ExecContext(ctx, `SET LOCAL ROLE opengent_app`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rrTx.ExecContext(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tntID); err != nil {
+		t.Fatal(err)
+	}
+	var rrSnapCount int
+	if err := rrTx.QueryRowContext(ctx, `SELECT count(*) FROM mcp_servers`).Scan(&rrSnapCount); err != nil {
+		t.Fatal(err)
+	}
+	// 另一连接提交回滚冻结并确认归零。
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE platform_settings SET mcp_gateway_writes_frozen = true WHERE id = 'default'`); err != nil {
+		t.Fatal(err)
+	}
+	var zeroBeforeRR int
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM mcp_servers WHERE config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text) OR config ? 'remote_gateway'`).Scan(&zeroBeforeRR); err != nil || zeroBeforeRR != 0 {
+		t.Fatalf("expected 0 gateway_v1 rows before stale REPEATABLE READ write: count=%d err=%v", zeroBeforeRR, err)
+	}
+	// 持旧快照的 opengent_app 尝试写入 gateway_v1 -> 触发器 FOR SHARE 检测到 platform_settings 并发更新并立即以 40001 中止。
+	_, rrWriteErr := rrTx.ExecContext(ctx, `
+		UPDATE mcp_servers
+		SET config = '{"remote":"gateway_v1","remote_gateway":{"url":"https://stale-rr.example.com/mcp","transport":"streamable_http","delivery_mode":"gateway"}}'::jsonb
+		WHERE tenant_id = $1 AND id = $2
+	`, tntID, dirID)
+	if rrWriteErr == nil {
+		t.Fatal("stale REPEATABLE READ snapshot under opengent_app MUST NOT bypass rollback freeze")
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(rrWriteErr, &pgErr) || pgErr.Code != "40001" {
+		t.Fatalf("expected PostgreSQL serialization failure (40001) on stale REPEATABLE READ snapshot, got %v", rrWriteErr)
+	}
+	_ = rrTx.Rollback()
+	var afterRRCount int
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM mcp_servers WHERE config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text) OR config ? 'remote_gateway'`).Scan(&afterRRCount); err != nil || afterRRCount != 0 {
+		t.Fatalf("gateway_v1 rows must remain 0 after aborted stale REPEATABLE READ write: count=%d err=%v", afterRRCount, err)
 	}
 }

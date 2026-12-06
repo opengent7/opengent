@@ -75,11 +75,14 @@ opengent-server rollout environment-id pending  [--config FILE]   # 仅用于在
 - **完整回滚排空要求（`gateway_v1` MCP 配置、`instance_operation_v2`、`instance_capability_restart_v1` 与 `capability_drain_holders`）**：无论 `environment_id_rollout` 是否仍为 `pending`，新版 `server` 创建或从 `default` 队列原子交接的实例操作都会在专用队列 `instance_operation_v2` 上推进，携带条件排空的自动能力重启及其释放补偿任务在专用队列 `instance_capability_restart_v1` 上推进（`lifecycle.workers >= 3` 时总上限在 `default`、`instance_operation_v2` 与 `instance_capability_restart_v1` 之间切分，三队列之和严格等于 `workers`；`lifecycle.workers <= 2` 时各队列保留 1 个最小槽位），而上一版本（N−1）只消费 `default`（或 `default` + `instance_operation_v2`）队列，且无法解码 `gateway_v1` 格式的远程 MCP 配置。若需要把全部 `server` 副本完整回滚到 N−1，按以下四步执行：
   1. **冻结 Gateway MCP 新写入、排空在途写事务并跨租户核验清零**：在把流量切回 N−1 之前，必须先阻断所有新的 Gateway MCP 创建与直连→Gateway 转换（同时保留删除与切回 `delivery_mode=direct` 能力），再在排空在途写事务后核验归零，消除"计数为 0 后在途写入才提交"的竞态：
      - 先在入口网关 / 负载均衡屏蔽 `POST /api/v1/mcp-proxy/servers` 与 `PATCH /api/v1/mcp-proxy/servers/*`（返回 `503`），并保持该屏蔽直至完整切流到 N−1 完成；
-     - 在同一 PostgreSQL 事务中开启数据库级写入冻结（`platform_settings.mcp_gateway_writes_frozen = true`，触发器 `og_mcp_servers_guard_gateway_downgrade_trg` 会拒绝所有写入 `gateway_v1` 的 `INSERT`/`UPDATE`，控制面返回 `503 UNAVAILABLE`，但不阻止 `DELETE` 或显式 `delivery_mode=direct` 降级），随后获取 `LOCK TABLE mcp_servers IN SHARE MODE` 等待所有冻结前已开始的在途写事务提交或回滚后再统计：
+     - 在 PostgreSQL 中按两步连续提交：先提交数据库级写入冻结（`platform_settings.mcp_gateway_writes_frozen = true`，触发器 `og_mcp_servers_guard_gateway_downgrade_trg` 对写入 `gateway_v1` 的行先以 `FOR SHARE` 锁 `platform_settings` 默认行再校验冻结位，既使 `READ COMMITTED` 写入立刻被拒并由控制面返回 `503 UNAVAILABLE`，也使冻结前开启的 `REPEATABLE READ`/`SERIALIZABLE` 旧快照写事务在触发器处直接因并发更新 `40001` 中止，同时不阻止 `DELETE` 或显式 `delivery_mode=direct` 降级）；随后在独立事务中获取 `LOCK TABLE mcp_servers IN SHARE MODE`（与第一步分事务执行，彻底避免和在途触发器的 `FOR SHARE` 互锁死锁）等待冻结前已获取表写锁的在途事务提交或回滚后再统计：
        ```sql
+       -- 第一步：开启数据库级冻结并提交（立即生效，阻断所有新写与旧快照 REPEATABLE READ 写入）
+       UPDATE platform_settings SET mcp_gateway_writes_frozen = true WHERE id = 'default';
+
+       -- 第二步：排空冻结前已开始写 mcp_servers 的在途事务并做跨租户最终计数
        BEGIN;
        SET LOCAL app.platform_scope = 'on';
-       UPDATE platform_settings SET mcp_gateway_writes_frozen = true WHERE id = 'default';
        LOCK TABLE mcp_servers IN SHARE MODE;
        SELECT count(*) AS gateway_mcp_servers
        FROM mcp_servers

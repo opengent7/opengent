@@ -489,6 +489,43 @@ func TestVolumeName(t *testing.T) {
 	}
 }
 
+func TestIsStoppedStates(t *testing.T) {
+	ctx := context.Background()
+	inst := provider.Instance{ID: "ins_01STATE"}
+	for _, tc := range []struct {
+		name        string
+		state       string
+		absent      bool
+		wantStopped bool
+		wantKnown   bool
+	}{
+		{name: "paused", state: "Paused", wantStopped: true, wantKnown: true},
+		{name: "running", state: "Running", wantStopped: false, wantKnown: true},
+		{name: "pending transitional", state: "Pending", wantStopped: false, wantKnown: false},
+		{name: "pausing transitional", state: "Pausing", wantStopped: false, wantKnown: false},
+		{name: "resuming transitional", state: "Resuming", wantStopped: false, wantKnown: false},
+		{name: "failed", state: "Failed", wantStopped: false, wantKnown: false},
+		{name: "absent", absent: true, wantStopped: false, wantKnown: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+			if !tc.absent {
+				f.sandboxes["sb1"] = &fakeSandbox{id: "sb1", instance: inst.ID, state: tc.state}
+			}
+			srv := httptest.NewServer(f)
+			defer srv.Close()
+			d := &Driver{}
+			stopped, known, err := d.IsStopped(ctx, sandbox.Target{Endpoint: srv.URL, APIKey: "key"}, inst)
+			if err != nil {
+				t.Fatalf("IsStopped error: %v", err)
+			}
+			if stopped != tc.wantStopped || known != tc.wantKnown {
+				t.Fatalf("IsStopped(%s) = (stopped=%v, known=%v), want (%v, %v)", tc.name, stopped, known, tc.wantStopped, tc.wantKnown)
+			}
+		})
+	}
+}
+
 // TestNetworkPolicyAllowsInjectedPlatformAddrs：网络策略放行本次注入实例的平台地址（按目标的平台入口选择，D-080）。
 func TestNetworkPolicyAllowsInjectedPlatformAddrs(t *testing.T) {
 	d := &Driver{Allow: []string{"10.0.0.1:8444"}}

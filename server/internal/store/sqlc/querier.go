@@ -1538,6 +1538,8 @@ type Querier interface {
 	TouchModelGatewayBackendCostsSynced(ctx context.Context, arg TouchModelGatewayBackendCostsSyncedParams) error
 	// 最近使用时间（异步、节流）：只在比已记录的值晚至少 interval 秒时写入。
 	TouchModelVirtualKey(ctx context.Context, arg TouchModelVirtualKeyParams) error
+	// 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，供自动能力重启按原 AttemptID 幂等补发 Stop 后继续等待（D-126）。
+	TouchOperationPhaseStartedAt(ctx context.Context, arg TouchOperationPhaseStartedAtParams) error
 	TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRuntimeRolloutInstanceParams) error
 	// 自定义镜像在目标 Runtime 上还没有可用构建：记为 waiting_image（不设置待生效版本，不计入失败率）。
 	TrackWaitingRuntimeRolloutInstance(ctx context.Context, arg TrackWaitingRuntimeRolloutInstanceParams) error

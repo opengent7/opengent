@@ -125,6 +125,13 @@ const CodeDataNotProtected = "DATA_NOT_PROTECTED"
 // data that was neither captured in a snapshot nor retained independently. Nothing was changed.
 var ErrDataNotProtected = errors.New(CodeDataNotProtected + ": deleting this sandbox would delete its uncaptured persistent data")
 
+// CodeStopNotDispatched 是 Stop 指令在送达节点或沙箱平台产生副作用前即明确被拒绝/阻断时的错误前缀（D-126）。
+const CodeStopNotDispatched = "STOP_NOT_DISPATCHED"
+
+// ErrStopNotDispatched 表示 Stop 指令尚未被节点或沙箱平台受理即已终态失败（例如节点离线、目标未配置、驱动不可用或平台在执行前明确拒绝）；
+// 仅携带该哨兵的错误才允许自动能力重启清除 unacked_stop_attempt 并在后续安全延期，超时/断连/轮询报错等不确定错误绝不携带该哨兵（D-126）。
+var ErrStopNotDispatched = errors.New(CodeStopNotDispatched + ": stop command was not dispatched")
+
 // Instance 标识一个实例及其所在位置。NodeID 只对有节点的目标有意义（见 Capabilities.Nodes）。
 type Instance struct {
 	ID        string

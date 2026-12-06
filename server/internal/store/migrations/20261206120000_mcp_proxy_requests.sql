@@ -64,11 +64,16 @@ ALTER TABLE platform_settings
 CREATE OR REPLACE FUNCTION og_mcp_servers_guard_gateway_downgrade() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF (NEW.config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text) OR NEW.config ? 'remote_gateway')
-       AND coalesce((SELECT mcp_gateway_writes_frozen FROM platform_settings WHERE id = 'default'), false)
-    THEN
-        RAISE EXCEPTION 'gateway-proxied mcp_server writes are frozen for rollback'
-            USING ERRCODE = 'check_violation';
+    IF (NEW.config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text) OR NEW.config ? 'remote_gateway') THEN
+        -- 在 platform_settings 默认行上加 FOR SHARE 锁：
+        -- 1) READ COMMITTED 下与回滚冻结 UPDATE 严格串行，冻结提交后立刻看到 true；
+        -- 2) REPEATABLE READ / SERIALIZABLE 事务若持有冻结前的旧快照，PostgreSQL 在 FOR SHARE 检测到并发更新后
+        --    直接以 40001（could not serialize access due to concurrent update）中止，彻底杜绝旧快照绕过回滚冻结（D-126）。
+        PERFORM 1 FROM platform_settings WHERE id = 'default' FOR SHARE;
+        IF coalesce((SELECT mcp_gateway_writes_frozen FROM platform_settings WHERE id = 'default'), false) THEN
+            RAISE EXCEPTION 'gateway-proxied mcp_server writes are frozen for rollback'
+                USING ERRCODE = 'check_violation';
+        END IF;
     END IF;
     IF TG_OP = 'UPDATE'
        AND OLD.config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text)

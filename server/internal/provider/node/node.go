@@ -5,6 +5,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -62,11 +63,16 @@ func registryAuthProto(a *provider.RegistryAuth) *tunnelv1.RegistryAuth {
 	return &tunnelv1.RegistryAuth{Server: a.Server, Token: a.Token, Username: a.Username, Password: a.Password}
 }
 
-// Stop 下发 StopInstance；宽限时间按整秒下发。
+// Stop 下发 StopInstance；宽限时间按整秒下发。仅当节点明确离线或无权投递（未发出控制消息）时标记 ErrStopNotDispatched，
+// 其余 RPC 超时/断连等不确定错误保留原样，防止控制器在节点已收到 Stop 的情况下提前重开排空门闸（D-126）。
 func (p *Provider) Stop(ctx context.Context, r provider.StopRequest) error {
-	return p.send(ctx, r.Instance, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+	err := p.send(ctx, r.Instance, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: r.AttemptID, InstanceId: r.Instance.ID, GraceSeconds: int32(r.Grace / time.Second), //nolint:gosec // 宽限时间由配置与策略限定上限
 	}}})
+	if errors.Is(err, tunnel.ErrNodeOffline) || errors.Is(err, tunnel.ErrNotPermitted) {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+	}
+	return err
 }
 
 // Delete 下发 DeleteInstance。

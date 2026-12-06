@@ -80,10 +80,11 @@ func (h *e2bHarness) Timeout() time.Duration { return 12 * time.Minute }
 func (h *e2bHarness) NewInstance(t *testing.T) provider.EnsureRequest {
 	id := ids.New(ids.Instance)
 	return provider.EnsureRequest{
-		Instance:  provider.Instance{ID: id, TenantID: h.tenantID, TargetID: h.target.ID},
-		Image:     h.image,
-		Resources: provider.Resources{CPUMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 4 << 30},
-		Env:       h.newEnv(t, id),
+		Instance:        provider.Instance{ID: id, TenantID: h.tenantID, TargetID: h.target.ID},
+		Image:           h.image,
+		Resources:       provider.Resources{CPUMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 4 << 30},
+		Env:             h.newEnv(t, id),
+		AllowCreateData: true,
 	}
 }
 
