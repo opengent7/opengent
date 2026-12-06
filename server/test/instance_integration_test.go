@@ -334,7 +334,11 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		rt.mu.Lock()
 		rt.last = req
-		rt.runOpID = req.RunOpID
+		if req.RunOpID != "" {
+			rt.runOpID = req.RunOpID
+		} else {
+			rt.runOpID = "boot:" + ids.New(ids.Operation)
+		}
 		rt.drainHolders = nil
 		rt.drainUnconditional = false
 		rt.draining.Store(false)
@@ -434,10 +438,13 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		if rt.legacyRestoreCapability.Load() {
 			protocol = ""
 		}
+		rt.mu.Lock()
+		curRunOpID := rt.runOpID
+		rt.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
 			Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp, RestoreProtocol: protocol,
 			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(), MCPGateway: rt.mcpGateway.Load(),
-			Undrain: !rt.noUndrain.Load(),
+			Undrain: !rt.noUndrain.Load(), DrainRunID: curRunOpID,
 		})
 	})
 	mux.HandleFunc("PUT /v1/models", func(w http.ResponseWriter, r *http.Request) {

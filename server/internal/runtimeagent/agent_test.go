@@ -131,7 +131,7 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 			return &oginit.Response{OK: true, Stale: true}, nil
 		}
 		f.running = true
-		f.drain.ResetForRun(req.RunOpID)
+		f.drain.StartRun(req.RunOpID)
 		f.baseline = append(json.RawMessage(nil), req.CapabilityBaseline...)
 		return &oginit.Response{OK: true}, nil
 	case oginit.OpDrainState:
@@ -154,8 +154,11 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 	case oginit.OpSelfCheck:
 		return &oginit.Response{OK: true, Checks: []oginit.Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}}}, nil
 	case oginit.OpStatus:
-		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: f.running}}, nil
+		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: f.running, RunOpID: f.drain.RunOpID()}}, nil
 	case oginit.OpSyncModels:
+		if len(req.CapabilityBaseline) > 0 {
+			f.baseline = append(json.RawMessage(nil), req.CapabilityBaseline...)
+		}
 		return &oginit.Response{OK: true}, nil
 	case oginit.OpStartIDE:
 		f.ideStarts++

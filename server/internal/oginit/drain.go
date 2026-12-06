@@ -1,6 +1,13 @@
 package oginit
 
-import "sync"
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"sync"
+)
+
+// BootRunPrefix 标识由 og-init 为旧控制面（未下发 run_op_id）生成的单次 T3 启动轮次 ID（D-126）。
+const BootRunPrefix = "boot:"
 
 // DrainTracker 在 og-init 进程生命周期内保存当前 T3 启动轮次（run_op_id）与条件排空持有者集合（D-126）。
 // 因为 og-init 独立监管 runtime-agent 与 T3，把排空状态保存在 og-init 中可确保 runtime-agent 单独重启时
@@ -19,6 +26,18 @@ func (t *DrainTracker) ResetForRun(runOpID string) {
 	t.holders = nil
 	t.unconditional = false
 	t.mu.Unlock()
+}
+
+// StartRun 为本次 T3 启动绑定可核验的轮次 ID：控制面提供 run_op_id（op_*）时直接使用，
+// 旧版控制面省略 run_op_id 时由 og-init 生成唯一的 boot:<hex> 标识，供 GET /v1/status 透出并用于排空围栏（D-126）。
+func (t *DrainTracker) StartRun(runOpID string) string {
+	if runOpID == "" {
+		var b [16]byte
+		_, _ = rand.Read(b[:])
+		runOpID = BootRunPrefix + hex.EncodeToString(b[:])
+	}
+	t.ResetForRun(runOpID)
+	return runOpID
 }
 
 // RunOpID 返回最近一次由 start_runtime 绑定的启动操作 ID。

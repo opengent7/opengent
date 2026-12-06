@@ -32,7 +32,7 @@ func (d *drainInit) Do(_ context.Context, req oginit.Request) (*oginit.Response,
 	switch req.Op {
 	case oginit.OpStartRuntime:
 		d.running = true
-		d.drain.ResetForRun(req.RunOpID)
+		d.drain.StartRun(req.RunOpID)
 		return &oginit.Response{OK: true}, nil
 	case oginit.OpDrainState:
 		if d.failDrain {
@@ -44,7 +44,7 @@ func (d *drainInit) Do(_ context.Context, req oginit.Request) (*oginit.Response,
 		resp := d.drain.Handle(*req.Drain, d.running)
 		return &resp, nil
 	case oginit.OpStatus:
-		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: d.running}}, nil
+		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: d.running, RunOpID: d.drain.RunOpID()}}, nil
 	case oginit.OpIssueDrainSession:
 		return &oginit.Response{OK: true, Token: fmt.Sprintf("drain-%d", d.tokens.Add(1))}, nil
 	}
@@ -348,18 +348,22 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 	initSrv := &oginit.Server{Runtime: rt, Agent: capAgent, Logger: quiet}
 	sharedInit := directInit{server: initSrv}
 
+	idDir := t.TempDir()
 	startAgent := func() (*Client, func()) {
 		a, err := New(Config{
-			ForwardAddr: "127.0.0.1:0",
-			ControlAddr: "127.0.0.1:0",
-			RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"),
-			CA:          ca.Certificate(),
-			Init:        sharedInit,
-			Logger:      quiet,
+			ForwardAddr:        "127.0.0.1:0",
+			ControlAddr:        "127.0.0.1:0",
+			ModelAddr:          "127.0.0.1:0",
+			CredentialEndpoint: "credentials.test:443",
+			RuntimeAddr:        strings.TrimPrefix(t3.URL, "http://"),
+			CA:                 ca.Certificate(),
+			Init:               sharedInit,
+			Logger:             quiet,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
+		a.SetIdentity(&Identity{dir: idDir})
 		if err := a.Listen(); err != nil {
 			t.Fatal(err)
 		}
@@ -380,28 +384,66 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 		return cl, func() { cancel(); <-done }
 	}
 
-	// 1) Agent #1 启动 T3（op_run_1），下发带直连密钥头的远程 MCP 与 Codex 模型供应商，并登记排空持有者 h1。
+	// 1) Agent #1 启动 T3（op_run_1），下发带直连密钥头的远程 MCP、密钥驱动的 NO_PROXY stdio MCP 与模型网关 Codex 供应商，并登记排空持有者 h1。
+	const secretNoProxy = "secret-internal-host-999.corp"
 	initialCaps := Capabilities{
 		Revision: 10,
-		MCP: []MCPPayload{{
-			ID:        "mcp_dir_1",
-			Name:      "linear",
-			Kind:      "remote",
-			URL:       "https://mcp.linear.example/mcp",
-			Transport: "streamable_http",
-			Headers:   []MCPValue{{Name: "Authorization", Value: "Bearer secret-v1", Secret: true}},
-		}},
+		MCP: []MCPPayload{
+			{
+				ID:        "mcp_dir_1",
+				Name:      "linear",
+				Kind:      "remote",
+				URL:       "https://mcp.linear.example/mcp",
+				Transport: "streamable_http",
+				Headers:   []MCPValue{{Name: "Authorization", Value: "Bearer secret-v1", Secret: true}},
+			},
+			{
+				ID:      "mcp_stdio_noproxy",
+				Name:    "proxy-helper",
+				Kind:    "stdio",
+				Command: "helper",
+				Env:     []MCPValue{{Name: "NO_PROXY", Value: secretNoProxy, Secret: true}},
+			},
+		},
 	}
 	cl1, stop1 := startAgent()
 	if err := cl1.PutConfig(context.Background(), ConfigRequest{
-		RunOpID: "op_run_1",
+		RunOpID:          "op_run_1",
+		ModelGatewayOnly: true,
 		ModelProviders: []adapter.ModelProvider{{
-			Type: "openai", BaseURL: "https://api.openai.example/v1", APIKey: "sk-test",
-			Models: []adapter.Model{{Slug: "gpt-5", Name: "GPT-5"}},
+			Type: "openai", Gateway: adapter.GatewayResponses, BaseURL: "https://api.openai.example/v1", APIKey: "sk-test",
+			Models: []adapter.Model{{Slug: "old-model", Name: "Old Model"}},
 		}},
 		Capabilities: &initialCaps,
 	}); err != nil {
 		t.Fatalf("agent #1 PutConfig: %v", err)
+	}
+	// 验证 og-init 内存基线及 OpCapabilityBaseline 响应绝不含明文秘密（含密钥支持的 NO_PROXY 值，P2 回归）。
+	rawBaseResp, err := sharedInit.Do(context.Background(), oginit.Request{Op: oginit.OpCapabilityBaseline})
+	if err != nil || rawBaseResp == nil || !rawBaseResp.OK || len(rawBaseResp.CapabilityBaseline) == 0 {
+		t.Fatalf("OpCapabilityBaseline failed: resp=%+v err=%v", rawBaseResp, err)
+	}
+	if strings.Contains(string(rawBaseResp.CapabilityBaseline), secretNoProxy) || strings.Contains(string(rawBaseResp.CapabilityBaseline), "secret-v1") {
+		t.Fatalf("OpCapabilityBaseline leaked plaintext secret into init.sock response: %s", string(rawBaseResp.CapabilityBaseline))
+	}
+	// 在 Agent #1 上通过 PUT /v1/models 热更新 Codex 默认模型（old-model -> new-model），
+	// 验证后续能力热同步在当前 Agent #1 与重启后的新 Agent #2 上均携带 new-model（绝不回滚为 old-model，P2 回归）。
+	modelRes, err := cl1.PutModels(context.Background(), ModelsRequest{
+		ModelProviders: []adapter.ModelProvider{{
+			Type: "openai", Gateway: adapter.GatewayResponses, BaseURL: "https://api.openai.example/v1", APIKey: "sk-test",
+			Models: []adapter.Model{{Slug: "new-model", Name: "New Model"}},
+		}},
+	})
+	if err != nil || modelRes.RestartRequired {
+		t.Fatalf("agent #1 PutModels(new-model) = (%+v, %v), want restart_required=false", modelRes, err)
+	}
+	sameCapsLive := initialCaps
+	sameCapsLive.Revision = 11
+	if liveRes, err := cl1.PutCapabilities(context.Background(), sameCapsLive); err != nil || liveRes.RestartRequired {
+		t.Fatalf("agent #1 PutCapabilities after PutModels = (%+v, %v), want restart_required=false", liveRes, err)
+	}
+	if capAgent.plan.CodexProvider == nil || capAgent.plan.CodexProvider.Model != "new-model" {
+		t.Fatalf("agent #1 capability sync after PutModels restored stale Codex model: got %+v, want new-model", capAgent.plan.CodexProvider)
 	}
 	if res, err := cl1.DrainFor(context.Background(), "cap:op_run_1:h1", "op_run_1"); err != nil || !res.Settled || !t3Draining.Load() {
 		t.Fatalf("agent #1 DrainFor: res=%+v err=%v draining=%v", res, err, t3Draining.Load())
@@ -435,9 +477,10 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 	}
 
 	// 2d) Agent #2 必须从 og-init 内存基线恢复能力热同步判定（绝不返回 409 the runtime has not been configured yet）：
-	// 未变更直连凭据时 restart_required=false 且保留 CodexProvider；移除直连凭据时精确报告 restart_required=true（P2 回归）。
+	// 未变更直连凭据与密钥 NO_PROXY 时 restart_required=false 且保留热更新后的 new-model CodexProvider；
+	// 移除直连凭据时精确报告 restart_required=true（P2 回归）。
 	sameCaps := initialCaps
-	sameCaps.Revision = 11
+	sameCaps.Revision = 12
 	sameRes, err := cl2.PutCapabilities(context.Background(), sameCaps)
 	if err != nil {
 		t.Fatalf("restarted agent #2 PutCapabilities (unchanged) must succeed, got: %v", err)
@@ -445,10 +488,10 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 	if sameRes.RestartRequired {
 		t.Fatalf("unchanged capabilities after runtime-agent restart must not require restart: %+v", sameRes)
 	}
-	if capAgent.plan.CodexProvider == nil || capAgent.plan.CodexProvider.Model != "gpt-5" {
-		t.Fatalf("restarted agent #2 must preserve CodexProvider in synced plan, got %+v", capAgent.plan.CodexProvider)
+	if capAgent.plan.CodexProvider == nil || capAgent.plan.CodexProvider.Model != "new-model" {
+		t.Fatalf("restarted agent #2 must preserve updated CodexProvider=new-model in synced plan, got %+v", capAgent.plan.CodexProvider)
 	}
-	removedCaps := Capabilities{Revision: 12}
+	removedCaps := Capabilities{Revision: 13}
 	removedRes, err := cl2.PutCapabilities(context.Background(), removedCaps)
 	if err != nil {
 		t.Fatalf("restarted agent #2 PutCapabilities (removed secret) must succeed, got: %v", err)
@@ -463,6 +506,103 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 	failAgent.undrainRuntime(rec, httptest.NewRequest(http.MethodDelete, "/v1/drain?holder=h1&run_op_id=op_run_1", nil))
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("init.sock failure on undrain must return 502, got %d", rec.Code)
+	}
+}
+
+// TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID 验证旧控制面（如 f9d5b303）省略 run_op_id 启动新版 Runtime 时，
+// og-init 自动生成唯一 boot:* 轮次并通过 GET /v1/status 透出，使新版控制面能够核验排空并隔离跨重启旧请求（D-126 P1 回归）。
+func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
+	var t3Draining atomic.Bool
+	var t3Posts, t3Deletes atomic.Int32
+	t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			t3Posts.Add(1)
+			t3Draining.Store(true)
+			_, _ = io.WriteString(w, `{"draining":true,"settled":true}`)
+		case http.MethodDelete:
+			t3Deletes.Add(1)
+			t3Draining.Store(false)
+			_, _ = io.WriteString(w, `{"draining":false}`)
+		}
+	}))
+	defer t3.Close()
+
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc, err := ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initSrv := &oginit.Server{Runtime: &directRuntime{}, Agent: &drainTestCapAgent{}, Logger: quiet}
+	a, err := New(Config{
+		ForwardAddr: "127.0.0.1:0",
+		ControlAddr: "127.0.0.1:0",
+		RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"),
+		CA:          ca.Certificate(),
+		Init:        directInit{server: initSrv},
+		Logger:      quiet,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = a.Serve(ctx)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	_, ctlAddr := a.Addrs()
+	cl := &Client{
+		Cert: pc,
+		Dial: func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", ctlAddr)
+		},
+	}
+
+	// 1) 模拟 f9d5b303 旧控制面：PUT /v1/config 不带 RunOpID。
+	if err := cl.PutConfig(context.Background(), ConfigRequest{}); err != nil {
+		t.Fatalf("legacy PutConfig without RunOpID: %v", err)
+	}
+	st1, err := cl.Status(context.Background())
+	if err != nil {
+		t.Fatalf("Status after legacy PutConfig: %v", err)
+	}
+	if !strings.HasPrefix(st1.DrainRunID, oginit.BootRunPrefix) {
+		t.Fatalf("expected boot:* DrainRunID from legacy PutConfig, got %q", st1.DrainRunID)
+	}
+	// 携带该 boot:* 围栏执行条件排空与释放必须成功（绝不返回 409）。
+	if res, err := cl.DrainFor(context.Background(), "cap:"+st1.DrainRunID+":1", st1.DrainRunID); err != nil || !res.RuntimeRunning || !res.Settled || !t3Draining.Load() {
+		t.Fatalf("DrainFor with boot:* DrainRunID failed: res=%+v err=%v draining=%v", res, err, t3Draining.Load())
+	}
+	if err := cl.UndrainFor(context.Background(), "cap:"+st1.DrainRunID+":1", st1.DrainRunID); err != nil || t3Draining.Load() || t3Deletes.Load() != 1 {
+		t.Fatalf("UndrainFor with boot:* DrainRunID failed: err=%v draining=%v deletes=%d", err, t3Draining.Load(), t3Deletes.Load())
+	}
+
+	// 2) 再次以旧控制面重启（省略 RunOpID）：生成新的 boot:* 轮次，旧 boot:* 排空必须被 409 拒绝且不触碰新 T3。
+	if err := cl.PutConfig(context.Background(), ConfigRequest{}); err != nil {
+		t.Fatalf("second legacy PutConfig: %v", err)
+	}
+	st2, err := cl.Status(context.Background())
+	if err != nil {
+		t.Fatalf("Status after second legacy PutConfig: %v", err)
+	}
+	if !strings.HasPrefix(st2.DrainRunID, oginit.BootRunPrefix) || st2.DrainRunID == st1.DrainRunID {
+		t.Fatalf("expected fresh boot:* DrainRunID on restart: first=%q second=%q", st1.DrainRunID, st2.DrainRunID)
+	}
+	beforeStalePosts := t3Posts.Load()
+	if _, err := cl.DrainFor(context.Background(), "cap:"+st1.DrainRunID+":late", st1.DrainRunID); !errors.Is(err, ErrStaleRunOp) {
+		t.Fatalf("stale boot:* DrainFor err=%v, want ErrStaleRunOp", err)
+	}
+	if t3Posts.Load() != beforeStalePosts || t3Draining.Load() {
+		t.Fatalf("stale boot:* drain must not touch restarted T3: posts=%d->%d draining=%v", beforeStalePosts, t3Posts.Load(), t3Draining.Load())
 	}
 }
 

@@ -269,7 +269,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			response.Warnings, response.Removed = report.Warnings, report.Removed
 			return response
 		}
-		s.drain.ResetForRun(req.RunOpID)
+		s.drain.StartRun(req.RunOpID)
 		s.setCapabilityBaseline(req.CapabilityBaseline)
 		// T3 刚（重新）启动，已经加载了这份计划；部分失败的计划在重试成功后仍需通知。
 		s.appliedPlan = ""
@@ -314,6 +314,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		// T3 监视设置文件，重新读取后重建对应的 Provider 实例并推送给客户端；不需要重载信号，也不重启 T3。
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			return fail(err)
+		}
+		if len(req.CapabilityBaseline) > 0 {
+			s.setCapabilityBaseline(req.CapabilityBaseline)
 		}
 		s.Logger.Info("model settings updated")
 		return Response{OK: true}
@@ -416,6 +419,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	case OpStatus:
 		st := s.Runtime.Status()
 		st.RestoreProtocol = RestoreProtocolStagedV1
+		st.RunOpID = s.drain.RunOpID()
 		return Response{OK: true, Status: &st}
 	}
 	return fail(errors.New("unknown operation"))

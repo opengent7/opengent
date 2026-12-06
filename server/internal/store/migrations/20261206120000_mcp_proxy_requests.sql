@@ -89,9 +89,19 @@ ALTER TABLE agent_instances ADD COLUMN capability_sync_revision bigint NOT NULL 
 -- runtime_run_op_id 绑定实际启动 T3 进程的操作 ID（op_*），不受 environment_id_rollout 重置为 erun_* 影响；
 -- 无论是新版还是旧版控制面重启实例推进 environment_id_run_op_id 到新的 op_*，触发器都会同步更新 runtime_run_op_id（D-126）。
 ALTER TABLE agent_instances ADD COLUMN runtime_run_op_id text;
-UPDATE agent_instances
-SET runtime_run_op_id = environment_id_run_op_id
-WHERE environment_id_run_op_id LIKE 'op_%';
+-- agent_instances 开启了 FORCE ROW LEVEL SECURITY：在非超级用户表所有者身份执行迁移时必须先在当前事务开启 platform_scope，
+-- 才能回填存量运行实例的 runtime_run_op_id（D-126）。
+-- +goose StatementBegin
+DO $$
+BEGIN
+    PERFORM set_config('app.platform_scope', 'on', true);
+    UPDATE agent_instances
+    SET runtime_run_op_id = environment_id_run_op_id
+    WHERE environment_id_run_op_id LIKE 'op_%'
+      AND runtime_run_op_id IS NULL;
+END;
+$$;
+-- +goose StatementEnd
 
 -- 区分实际 T3 启动操作（op_*）与环境 ID 发布闸门重置（erun_*）：
 -- SetEnvironmentIDRollout("complete") 只把 environment_id_run_op_id 改为 erun_*，不重启 T3，

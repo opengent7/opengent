@@ -7,14 +7,19 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
@@ -200,14 +205,17 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var drainPosts, undrainDeletes atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/activity", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(runtimeagent.Activity{ActiveRuns: 0})
+		_ = json.NewEncoder(w).Encode(runtimeagent.Activity{Known: true, ActiveRuns: 0})
 	})
 	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
+		drainPosts.Add(1)
 		_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: true, RuntimeRunning: false})
 	})
 	mux.HandleFunc("DELETE /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
+		undrainDeletes.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	tlsLis, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
@@ -234,9 +242,13 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 	})
 	curInst.NodeID = pgtype.Text{String: ids.New(ids.Node), Valid: true}
 	notRunningHolder := "cap:op_old_cp_reboot_99:not_running"
-	inUse, drained, relErr := ctrlWithRT.conditionalDrainForCapabilityRestart(ctx, curInst, notRunningHolder)
+	inUse, drained, relErr := ctrlWithRT.conditionalDrainForCapabilityRestart(ctx, curInst, curInst.RuntimeRunOpID.String, notRunningHolder)
 	if !inUse || drained || relErr != nil {
 		t.Fatalf("drain with RuntimeRunning=false must defer restart: inUse=%v drained=%v err=%v", inUse, drained, relErr)
+	}
+	if drainPosts.Load() != 1 || undrainDeletes.Load() != 1 {
+		t.Fatalf("expected stopped-runtime guard to actually exercise POST/DELETE /v1/drain once each, got posts=%d deletes=%d",
+			drainPosts.Load(), undrainDeletes.Load())
 	}
 	var leftover int
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -247,4 +259,204 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 	if leftover != 0 {
 		t.Fatalf("not-running conditional drain must clean up pre-written holder, leftover=%d", leftover)
 	}
+
+	// 6) 早于 environment_id 迁移的存量运行实例（runtime_run_op_id 与 environment_id_run_op_id 均为 NULL）：
+	// 未发生重启时必须允许写入 capability_restart_required_at 与同步版本，保留手动恢复信号；
+	// 一旦 state_changed_at 推进（重启），旧快照必须被丢弃（P2 回归）。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET environment_id_run_op_id = NULL,
+			    runtime_run_op_id = NULL,
+			    delivered_direct_mcp_run_op_id = NULL,
+			    capability_restart_required_at = NULL,
+			    capability_sync_revision = 0
+			WHERE tenant_id = $1 AND id = $2
+		`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var nullBothInst sqlc.AgentInstance
+	if err := db.WithScope(ctx, store.Scope{TenantID: tntID}, func(q *sqlc.Queries) error {
+		var qerr error
+		nullBothInst, qerr = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tntID, ID: instID})
+		return qerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restarted6, applied6, err6 := c.applyCapabilitySyncResult(ctx, nullBothInst, 7, []string{}, []string{}, ConfigOptions{MCPGateway: true}, true)
+	if err6 != nil || restarted6 || !applied6 {
+		t.Fatalf("legacy instance with NULL run IDs must still record restart warning: restarted=%v applied=%v err=%v", restarted6, applied6, err6)
+	}
+	var afterNullBoth sqlc.AgentInstance
+	if err := db.WithScope(ctx, store.Scope{TenantID: tntID}, func(q *sqlc.Queries) error {
+		var qerr error
+		afterNullBoth, qerr = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tntID, ID: instID})
+		return qerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !afterNullBoth.CapabilityRestartRequiredAt.Valid || afterNullBoth.CapabilitySyncRevision != 7 {
+		t.Fatalf("legacy NULL-IDs row missing restart marker or revision: marker=%v rev=%d", afterNullBoth.CapabilityRestartRequiredAt.Valid, afterNullBoth.CapabilitySyncRevision)
+	}
+	// 推进 state_changed_at 后，旧快照不得再清空标记或推进版本。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state_changed_at = state_changed_at + interval '5 seconds' WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, appliedStaleNull, errStaleNull := c.applyCapabilitySyncResult(ctx, nullBothInst, 9, []string{}, []string{}, ConfigOptions{MCPGateway: true}, false)
+	if errStaleNull != nil || appliedStaleNull {
+		t.Fatalf("stale snapshot after state_changed_at advance must be rejected: applied=%v err=%v", appliedStaleNull, errStaleNull)
+	}
+
+	// 7) 混部回归（P1）：旧版控制面（省略 run_op_id）启动真实 v20 Runtime + og-init，数据库记录 op_old_cp_boot_1；
+	// 新版控制面从 GET /v1/status 拿到 boot:* 围栏，条件排空与释放均成功（绝不返回 409 卡死清理重启）。
+	var liveT3Draining atomic.Bool
+	liveT3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/orchestration/shell":
+			_, _ = io.WriteString(w, `{"threads":[]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/opengent/drain":
+			liveT3Draining.Store(true)
+			_, _ = io.WriteString(w, `{"draining":true,"settled":true}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/opengent/drain":
+			liveT3Draining.Store(false)
+			_, _ = io.WriteString(w, `{"draining":false}`)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer liveT3.Close()
+	rtStub := &testDirectOGInitRuntime{}
+	ogSrv := &oginit.Server{Runtime: rtStub, Agent: &testDirectOGInitAgent{}, Logger: logger}
+	ra, err := runtimeagent.New(runtimeagent.Config{
+		ForwardAddr: "127.0.0.1:0",
+		ControlAddr: "127.0.0.1:0",
+		RuntimeAddr: strings.TrimPrefix(liveT3.URL, "http://"),
+		CA:          ca.Certificate(),
+		Init:        testDirectOGInitClient{srv: ogSrv},
+		ProcRoot:    t.TempDir(),
+		Logger:      logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ra.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	raCtx, raCancel := context.WithCancel(context.Background())
+	raDone := make(chan struct{})
+	go func() {
+		defer close(raDone)
+		_ = ra.Serve(raCtx)
+	}()
+	t.Cleanup(func() { raCancel(); <-raDone })
+	_, raCtl := ra.Addrs()
+	raClient := &runtimeagent.Client{
+		Cert: clientCert,
+		Dial: func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", raCtl)
+		},
+	}
+	// 模拟 f9d5b303 旧控制面启动（RunOpID 为空）。
+	if err := raClient.PutConfig(ctx, runtimeagent.ConfigRequest{}); err != nil {
+		t.Fatalf("legacy PutConfig on real runtimeagent: %v", err)
+	}
+	ctrlRealRT := NewController(Options{
+		Logger:       logger,
+		Store:        db,
+		PlatformCert: clientCert,
+		Nodes: &reliabilityNodeControl{
+			dial: func(ctx context.Context) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "tcp", raCtl)
+			},
+		},
+	})
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET environment_id_run_op_id = 'op_old_cp_boot_1', delivered_direct_mcp_run_op_id = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var oldCPInst sqlc.AgentInstance
+	if err := db.WithScope(ctx, store.Scope{TenantID: tntID}, func(q *sqlc.Queries) error {
+		var qerr error
+		oldCPInst, qerr = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tntID, ID: instID})
+		return qerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	oldCPInst.NodeID = pgtype.Text{String: ids.New(ids.Node), Valid: true}
+	opts, ready, err := ctrlRealRT.configOptions(ctx, oldCPInst)
+	if err != nil || !ready || !opts.Undrain || !strings.HasPrefix(opts.DrainRunID, oginit.BootRunPrefix) {
+		t.Fatalf("configOptions on old-CP-booted runtime = (%+v, ready=%v, err=%v), want boot:* DrainRunID", opts, ready, err)
+	}
+	bootDrainID := effectiveDrainRunID(oldCPInst, opts)
+	bootHolder := "cap:" + bootDrainID + ":cleanup"
+	inUseBoot, drainedBoot, relErrBoot := ctrlRealRT.conditionalDrainForCapabilityRestart(ctx, oldCPInst, bootDrainID, bootHolder)
+	if inUseBoot || !drainedBoot || relErrBoot != nil || !liveT3Draining.Load() {
+		t.Fatalf("old-CP-booted runtime conditional drain must succeed with boot:* fence: inUse=%v drained=%v err=%v t3Draining=%v",
+			inUseBoot, drainedBoot, relErrBoot, liveT3Draining.Load())
+	}
+	if err := ctrlRealRT.releaseOrScheduleDrainHolder(ctx, oldCPInst, bootDrainID, bootHolder, ""); err != nil || liveT3Draining.Load() {
+		t.Fatalf("releasing boot:* holder must open T3 gate cleanly: err=%v t3Draining=%v", err, liveT3Draining.Load())
+	}
+}
+
+type testDirectOGInitRuntime struct{ running bool }
+
+func (r *testDirectOGInitRuntime) Start(map[string]string, []oginit.File) error {
+	r.running = true
+	return nil
+}
+func (r *testDirectOGInitRuntime) Stop() { r.running = false }
+func (r *testDirectOGInitRuntime) Status() oginit.Status {
+	return oginit.Status{RuntimeRunning: r.running}
+}
+
+type testDirectOGInitAgent struct{}
+
+func (*testDirectOGInitAgent) SelfCheck(context.Context) ([]oginit.Check, error) { return nil, nil }
+
+func (*testDirectOGInitAgent) WriteFiles(context.Context, []oginit.File) error { return nil }
+
+func (*testDirectOGInitAgent) WriteSecrets(context.Context, []oginit.SecretFile) error { return nil }
+
+func (*testDirectOGInitAgent) SyncCapabilities(context.Context, json.RawMessage) (oginit.CapabilityReport, error) {
+	return oginit.CapabilityReport{}, nil
+}
+
+func (*testDirectOGInitAgent) IssuePairing(context.Context, []string, string) (*oginit.Pairing, error) {
+	return nil, nil
+}
+func (*testDirectOGInitAgent) RevokeSessions(context.Context, string) (int, error) { return 0, nil }
+func (*testDirectOGInitAgent) IssueSession(context.Context, []string, string, string) (string, error) {
+	return "tok-drain", nil
+}
+func (*testDirectOGInitAgent) SignalProviderReload(context.Context, int64) error    { return nil }
+func (*testDirectOGInitAgent) PackVolumes(context.Context, io.Writer, int) error    { return nil }
+func (*testDirectOGInitAgent) UnpackVolumes(context.Context, io.Reader, int) error  { return nil }
+func (*testDirectOGInitAgent) NextScheduledRun(context.Context) (*time.Time, error) { return nil, nil }
+
+func (*testDirectOGInitAgent) InstallACP(context.Context, []oginit.ACPInstall, map[string]string) []oginit.ACPInstallResult {
+	return nil
+}
+
+func (*testDirectOGInitAgent) ScrubSubscriptions(context.Context, bool) ([]string, error) {
+	return nil, nil
+}
+
+type testDirectOGInitClient struct{ srv *oginit.Server }
+
+func (c testDirectOGInitClient) Do(ctx context.Context, req oginit.Request) (*oginit.Response, error) {
+	resp := c.srv.Handle(ctx, req)
+	if !resp.OK {
+		return &resp, errors.New(resp.Error)
+	}
+	return &resp, nil
 }

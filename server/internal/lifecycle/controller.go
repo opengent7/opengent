@@ -23,6 +23,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/notify"
+	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/envid"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -125,6 +126,8 @@ type ConfigOptions struct {
 	MCPGateway bool
 	// Undrain 表示 Runtime Agent 支持 DELETE /v1/drain（解除排空门闸），控制面据此在能力变更自动重启前执行条件排空（D-126）。
 	Undrain bool
+	// DrainRunID 是 Runtime 报告的当前 T3 排空围栏标识（op_* 或旧控制面启动时由 og-init 生成的 boot:*，D-126）。
+	DrainRunID string
 }
 
 // CapabilitySource 返回实例启用的 Skill、MCP 与插件（S2 / D-126，由 service 层实现），按 opts.MCPGateway 裁剪旧版 Runtime 不支持的代理条目。
@@ -1936,11 +1939,11 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	isolation := c.capabilitiesFor(ctx, inst).UserIsolation
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
-		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway, Undrain: st.Undrain}, true, nil
+		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
 	case runtimeagent.CredentialProxyPending:
 		return ConfigOptions{}, false, nil
 	}
-	return ConfigOptions{UserIsolation: isolation, Undrain: st.Undrain}, true, nil
+	return ConfigOptions{UserIsolation: isolation, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
 }
 
 func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -2379,22 +2382,21 @@ func (c *Controller) applyCapabilitySyncResult(
 	if revision == 0 && !preNeedRestart && !inst.CapabilityRestartRequiredAt.Valid && len(skippedGateway) == 0 && len(inst.McpGatewayUnsupportedServers) == 0 {
 		return false, true, nil
 	}
-	runOpID := runtimeRunOpID(inst)
+	drainRunID := effectiveDrainRunID(inst, opts)
 	allowAutoRestart := c.queue != nil && !inst.Pinned && opts.Undrain &&
-		runOpID != "" &&
+		drainRunID != "" &&
 		domain.ModelPlatformRestartAllowed(timePtr(inst.CapabilityPlatformRestartedAt), timeNow())
 	inUse := true
 	drained := false
 	holder := ""
 	var drainReleaseErr error
 	if preNeedRestart && allowAutoRestart {
-		// 绑定当前实际 T3 启动操作 ID（op_*，不受 environment_id_rollout 重置为 erun_* 影响）与本次同步的唯一排空持有者标识，
-		// 并在发出 POST /v1/drain 前预写到 capability_drain_holders，确保并发任务互不干扰，
-		// 且即便 503 与补偿入队同时失败也不会丢失原 holder（D-126）。
-		holder = "cap:" + runOpID + ":" + ids.New(ids.Operation)
+		// 绑定当前实际 T3 排空围栏标识（新控制面启动为 op_*，旧控制面启动为 og-init 生成的 boot:*，均不受 erun_* 重置影响）
+		// 与本次同步的唯一排空持有者标识，并在发出 POST /v1/drain 前预写到 capability_drain_holders（D-126）。
+		holder = "cap:" + drainRunID + ":" + ids.New(ids.Operation)
 		// 网络调用不在数据库行锁事务内进行；先采样活跃度，空闲时条件排空关闭新回合入口并复核最终活跃度。
 		// 只要排空失败、未收敛或复核为忙碌/未知，立即仅释放本任务持有的排空门闸并保留重启标记，绝不中断已开始的回合（D-030 / D-126）。
-		inUse, drained, drainReleaseErr = c.conditionalDrainForCapabilityRestart(ctx, inst, holder)
+		inUse, drained, drainReleaseErr = c.conditionalDrainForCapabilityRestart(ctx, inst, drainRunID, holder)
 	}
 	var pendingOpID string
 	var txApplied bool
@@ -2503,7 +2505,7 @@ func (c *Controller) applyCapabilitySyncResult(
 		if pendingOpID == "" {
 			// 事务未创建重启操作（如并发进入 restarting、版本过期、被固定或已有进行中操作）：仅释放本任务 holder；
 			// 若首次释放投递失败，则保留预写记录并交由可重试任务继续释放（D-126）。
-			if rerr := c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holder, ""); err == nil && rerr != nil {
+			if rerr := c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, drainRunID, holder, ""); err == nil && rerr != nil {
 				err = rerr
 			}
 		} else {
@@ -2515,11 +2517,11 @@ func (c *Controller) applyCapabilitySyncResult(
 				restarted = true
 				err = nil
 			} else if known || isConfirmedPostgresRollback(err) {
-				_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holder, "")
+				_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, drainRunID, holder, "")
 			} else {
 				c.o.Logger.WarnContext(ctx, "capability auto-restart commit outcome unknown; scheduling durable holder reconciliation",
 					"instance_id", inst.ID, "operation_id", pendingOpID, "error", err)
-				_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holder, pendingOpID)
+				_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, drainRunID, holder, pendingOpID)
 			}
 		}
 	}
@@ -2536,11 +2538,10 @@ const staleCapabilityDrainHolderAge = drainCallTimeout + 2*time.Minute
 // conditionalDrainForCapabilityRestart 在发起能力变更自动重启前执行持有者隔离的条件排空：
 // 先快速采样活跃度；空闲时先预写 capability_drain_holders，再调用 POST /v1/drain?holder=... 关闭新回合入口并等待副作用收敛，
 // 随后复核最终活跃度。任何环节发现忙碌、状态未知、排空失败或未收敛时，立即标记待释放并尝试释放本任务 holder（失败时保留预写记录并入队重试，D-126）。
-func (c *Controller) conditionalDrainForCapabilityRestart(ctx context.Context, inst sqlc.AgentInstance, holder string) (inUse, drained bool, releaseErr error) {
+func (c *Controller) conditionalDrainForCapabilityRestart(ctx context.Context, inst sqlc.AgentInstance, runOpID, holder string) (inUse, drained bool, releaseErr error) {
 	if a, aerr := c.Activity(ctx, inst); ActivityInUse(a, aerr) {
 		return true, false, nil
 	}
-	runOpID := runtimeRunOpID(inst)
 	if runOpID == "" {
 		return true, false, nil
 	}
@@ -2557,19 +2558,19 @@ func (c *Controller) conditionalDrainForCapabilityRestart(ctx context.Context, i
 		c.o.Logger.InfoContext(ctx, "defer capability auto-restart: runtime run_op_id changed before drain",
 			"instance_id", inst.ID, "run_op_id", runOpID)
 		if delErr := c.deleteCapabilityDrainHolder(context.WithoutCancel(ctx), inst.TenantID, holder); delErr != nil {
-			return true, false, c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holder, "")
+			return true, false, c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, runOpID, holder, "")
 		}
 		return true, false, nil
 	}
 	if derr != nil || !res.RuntimeRunning || !res.Settled {
 		c.o.Logger.WarnContext(ctx, "defer capability auto-restart: conditional drain did not settle",
 			"instance_id", inst.ID, "error", derr, "runtime_running", res.RuntimeRunning, "settled", res.Settled, "running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
-		return true, false, c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holder, "")
+		return true, false, c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, runOpID, holder, "")
 	}
 	if a, aerr := c.Activity(ctx, inst); ActivityInUse(a, aerr) {
 		c.o.Logger.InfoContext(ctx, "defer capability auto-restart: runtime became active before drain gate closed",
 			"instance_id", inst.ID, "activity_error", aerr, "active_runs", a.ActiveRuns, "pending_approval", a.PendingApprovalSince != nil)
-		return true, false, c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holder, "")
+		return true, false, c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, runOpID, holder, "")
 	}
 	return false, true, nil
 }
@@ -2652,14 +2653,13 @@ func isConfirmedPostgresRollback(err error) bool {
 		code == "P0001"
 }
 
-func (c *Controller) releaseOrScheduleDrainHolder(ctx context.Context, inst sqlc.AgentInstance, holder, restartOpID string) error {
+func (c *Controller) releaseOrScheduleDrainHolder(ctx context.Context, inst sqlc.AgentInstance, runOpID, holder, restartOpID string) error {
 	if holder == "" {
 		return nil
 	}
 	if err := c.markCapabilityDrainHolderReleasing(ctx, inst.TenantID, holder, restartOpID); err != nil {
 		c.o.Logger.WarnContext(ctx, "mark capability drain holder releasing", "instance_id", inst.ID, "error", err)
 	}
-	runOpID := runtimeRunOpID(inst)
 	if restartOpID == "" {
 		if err := c.undrainRuntime(ctx, inst, runOpID, holder); err == nil {
 			_ = c.deleteCapabilityDrainHolder(ctx, inst.TenantID, holder)
@@ -2743,7 +2743,7 @@ func (c *Controller) reconcileCapabilityDrainRelease(ctx context.Context, args C
 		if err != nil {
 			return err
 		}
-		if cur.State != string(domain.StateRunning) || runtimeRunOpID(cur) != args.RunOpID {
+		if cur.State != string(domain.StateRunning) || (!strings.HasPrefix(args.RunOpID, oginit.BootRunPrefix) && runtimeRunOpID(cur) != args.RunOpID) {
 			return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
 		}
 		if args.RestartOpID != "" {
@@ -2838,16 +2838,35 @@ func runtimeRunOpID(inst sqlc.AgentInstance) string {
 	return ""
 }
 
+// effectiveDrainRunID 返回发往 Runtime /v1/drain 的围栏标识（D-126）：
+// 若旧版控制面在混部期间启动了新版 Runtime（未下发 run_op_id），og-init 会为该次 T3 启动生成唯一的 boot:* 标识并通过
+// GET /v1/status 透出，此时优先使用该 boot:* 围栏使旧控制面启动的实例空闲后也能完成一次性凭据清理重启；
+// 其余场景使用绑定实际启动操作的 runtimeRunOpID（op_*）。
+func effectiveDrainRunID(inst sqlc.AgentInstance, opts ConfigOptions) string {
+	if strings.HasPrefix(opts.DrainRunID, oginit.BootRunPrefix) {
+		return opts.DrainRunID
+	}
+	return runtimeRunOpID(inst)
+}
+
 func sameCapabilityRunRound(cur, snap sqlc.AgentInstance) bool {
 	rc, rs := runtimeRunOpID(cur), runtimeRunOpID(snap)
 	if rc != "" || rs != "" {
 		return rc == rs
 	}
-	// 两侧均缺少可信 T3 启动 ID（runtime_run_op_id 为空）时，严禁把不同或未知的 environment_id_run_op_id 视作同一轮次，
-	// 防止未跟踪实例经旧控制面重启后被旧 erun_* 同步响应覆写重启标记与同步版本（D-126）。
-	return cur.EnvironmentIDRunOpID.Valid && snap.EnvironmentIDRunOpID.Valid &&
-		cur.EnvironmentIDRunOpID.String != "" &&
-		cur.EnvironmentIDRunOpID.String == snap.EnvironmentIDRunOpID.String
+	// 两侧均缺少可信 T3 启动 ID（runtime_run_op_id 为空）时：
+	// 若 environment_id_run_op_id 不同（例如旧 erun_* 快照 vs 重启后新行或 NULL），一律丢弃；
+	if cur.EnvironmentIDRunOpID.Valid != snap.EnvironmentIDRunOpID.Valid ||
+		cur.EnvironmentIDRunOpID.String != snap.EnvironmentIDRunOpID.String {
+		return false
+	}
+	if cur.EnvironmentIDRunOpID.Valid && cur.EnvironmentIDRunOpID.String != "" {
+		return true
+	}
+	// 两侧均早于 environment_id 迁移（runtime_run_op_id 与 environment_id_run_op_id 均为空）：
+	// 仅在实例未发生状态变更（state_changed_at 不变）时确认属于同一存活轮次，
+	// 既保留重启警告与手动恢复信号，也拒绝任何跨重启的过期响应（D-126）。
+	return cur.StateChangedAt.Time.Equal(snap.StateChangedAt.Time)
 }
 
 // directMCPDeliveryTracked 报告实例当前的交付快照是否精确绑定到当前 T3 启动轮次（D-126）。

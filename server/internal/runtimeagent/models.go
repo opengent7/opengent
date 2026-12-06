@@ -99,13 +99,31 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
-	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpSyncModels, Files: []oginit.File{*settings}}); err != nil {
+	var (
+		nextBaseline *capabilityBaseline
+		rawBaseline  json.RawMessage
+	)
+	if a.capBaseline != nil {
+		updated := a.capBaseline.withCodexProvider(ex.Plan.CodexProvider)
+		nextBaseline = &updated
+	} else {
+		updated := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, ex.Plan.CodexProvider, a.applied != nil)
+		nextBaseline = &updated
+	}
+	if b, merr := json.Marshal(nextBaseline); merr == nil {
+		rawBaseline = b
+	}
+	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{
+		Op:                 oginit.OpSyncModels,
+		Files:              []oginit.File{*settings},
+		CapabilityBaseline: rawBaseline,
+	}); err != nil {
 		a.cfg.Logger.Warn("sync models", "error", err)
 		writeSyncError(w, err, SyncResult{})
 		return
 	}
-	// Codex 的默认模型随下一次能力同步写入 config.toml；进程环境保持 T3 实际使用的值。
-	a.applied, a.appliedFiles, a.provider, a.trimmedSettings = &next, ex.Files, ex.Plan.CodexProvider, ""
+	// Codex 的默认模型随下一次能力同步写入 config.toml；进程环境保持 T3 实际使用的值，并同步刷新内存与 og-init 中的能力基线。
+	a.applied, a.appliedFiles, a.provider, a.capBaseline, a.trimmedSettings = &next, ex.Files, ex.Plan.CodexProvider, nextBaseline, ""
 	a.cfg.Logger.Info("model list updated", "model_providers", len(providers))
 	writeJSON(w, http.StatusOK, SyncResult{})
 }

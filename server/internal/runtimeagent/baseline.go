@@ -11,21 +11,20 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
-// capabilityBaseline 记录最近一次启动 T3 时的非敏感能力比对基线（所有环境变量值仅保存带随机盐的 SHA-256 摘要，
-// 绝不保存明文密钥，也不落盘），随 OpStartRuntime 存入 og-init 进程内存；
-// 即使 runtime-agent 单独重启而 T3 继续运行，新 runtime-agent 仍能经 OpCapabilityBaseline 恢复完整热同步与重启判定能力（D-126）。
+// capabilityBaseline 记录最近一次启动 T3 时的非敏感能力比对基线（所有环境变量值——包括可能由密钥支持的 NO_PROXY——
+// 仅保存带随机盐的 SHA-256 摘要与布尔回环覆盖标记，绝不包含任何明文密钥，也不落盘），随 OpStartRuntime / OpSyncModels
+// 存入 og-init 进程内存；即使 runtime-agent 单独重启而 T3 继续运行，新 runtime-agent 仍能经 OpCapabilityBaseline
+// 恢复完整热同步与重启判定能力（D-126）。
 type capabilityBaseline struct {
-	Nonce            string                 `json:"nonce"`
-	RunEnvHash       map[string]string      `json:"run_env_hash"`
-	BaseEnvHash      map[string]string      `json:"base_env_hash,omitempty"`
-	BaseNoProxy      string                 `json:"base_no_proxy,omitempty"`
-	BaseNoProxyLower string                 `json:"base_no_proxy_lower,omitempty"`
-	RunNoProxy       string                 `json:"run_no_proxy,omitempty"`
-	PkgEnv           map[string]string      `json:"pkg_env,omitempty"`
-	ModelSubstituted bool                   `json:"model_substituted,omitempty"`
-	CapEnvKeys       []string               `json:"cap_env_keys,omitempty"`
-	CodexProvider    *capsync.CodexProvider `json:"codex_provider,omitempty"`
-	ApplyFinalize    bool                   `json:"apply_finalize,omitempty"`
+	Nonce                 string                 `json:"nonce"`
+	RunEnvHash            map[string]string      `json:"run_env_hash"`
+	BaseEnvHash           map[string]string      `json:"base_env_hash,omitempty"`
+	RunHasLoopbackNoProxy bool                   `json:"run_has_loopback_no_proxy,omitempty"`
+	PkgEnv                map[string]string      `json:"pkg_env,omitempty"`
+	ModelSubstituted      bool                   `json:"model_substituted,omitempty"`
+	CapEnvKeys            []string               `json:"cap_env_keys,omitempty"`
+	CodexProvider         *capsync.CodexProvider `json:"codex_provider,omitempty"`
+	ApplyFinalize         bool                   `json:"apply_finalize,omitempty"`
 }
 
 func newBaselineNonce() string {
@@ -53,10 +52,11 @@ func buildCapabilityBaseline(
 ) capabilityBaseline {
 	nonce := newBaselineNonce()
 	b := capabilityBaseline{
-		Nonce:            nonce,
-		RunEnvHash:       make(map[string]string, len(runEnv)),
-		ModelSubstituted: modelSubstituted,
-		ApplyFinalize:    applyFinalize,
+		Nonce:                 nonce,
+		RunEnvHash:            make(map[string]string, len(runEnv)),
+		RunHasLoopbackNoProxy: hasNoProxyEntry(runEnv["NO_PROXY"], "127.0.0.1") && hasNoProxyEntry(runEnv["NO_PROXY"], "localhost"),
+		ModelSubstituted:      modelSubstituted,
+		ApplyFinalize:         applyFinalize,
 	}
 	for k, v := range runEnv {
 		b.RunEnvHash[k] = hashBaselineValue(nonce, k, v)
@@ -66,10 +66,7 @@ func buildCapabilityBaseline(
 		for k, v := range baseEnv {
 			b.BaseEnvHash[k] = hashBaselineValue(nonce, k, v)
 		}
-		b.BaseNoProxy = baseEnv["NO_PROXY"]
-		b.BaseNoProxyLower = baseEnv["no_proxy"]
 	}
-	b.RunNoProxy = runEnv["NO_PROXY"]
 	if len(pkgEnv) > 0 {
 		b.PkgEnv = maps.Clone(pkgEnv)
 	}
@@ -87,6 +84,17 @@ func buildCapabilityBaseline(
 	return b
 }
 
+func (b capabilityBaseline) withCodexProvider(provider *capsync.CodexProvider) capabilityBaseline {
+	out := b
+	if provider != nil {
+		cp := *provider
+		out.CodexProvider = &cp
+	} else {
+		out.CodexProvider = nil
+	}
+	return out
+}
+
 // capabilityPlanAgainstBaseline 按与启动展开完全一致的优先级基于哈希基线生成热同步计划与所需环境变量值，
 // 避免在 runtime-agent 重启恢复路径中暴露任何明文基线密钥（D-126）。
 func capabilityPlanAgainstBaseline(
@@ -97,12 +105,6 @@ func capabilityPlanAgainstBaseline(
 ) (capsync.Plan, map[string]string, map[string]struct{}) {
 	plan := capsync.Plan{Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills}
 	need := map[string]string{}
-	if b.BaseNoProxy != "" {
-		need["NO_PROXY"] = b.BaseNoProxy
-	}
-	if b.BaseNoProxyLower != "" {
-		need["no_proxy"] = b.BaseNoProxyLower
-	}
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
 		if mcpProxied && name == MCPGatewayAuthEnv {
@@ -206,7 +208,7 @@ func baselineNeedsRestart(b *capabilityBaseline, need map[string]string, newCapK
 			return true
 		}
 	}
-	if mcpProxied && (!hasNoProxyEntry(b.RunNoProxy, "127.0.0.1") || !hasNoProxyEntry(b.RunNoProxy, "localhost")) {
+	if mcpProxied && !b.RunHasLoopbackNoProxy {
 		return true
 	}
 	return false

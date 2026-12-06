@@ -649,6 +649,8 @@ type StatusResponse struct {
 	MCPGateway bool `json:"mcp_gateway,omitempty"`
 	// Undrain 表示本 Runtime Agent 支持 DELETE /v1/drain，用于能力自动重启的条件排空与释放门闸（D-126）。
 	Undrain bool `json:"undrain,omitempty"`
+	// DrainRunID 是当前存活 T3 在 og-init 中绑定的排空围栏 ID（op_* 或旧控制面启动时由 og-init 生成的 boot:*，D-126）。
+	DrainRunID string `json:"drain_run_id,omitempty"`
 	// IDEOptions 表示 POST /v1/ide 接受租户安全策略的 IDE 设置（终端环境、扩展市场，产品负责人 2026-10-24）；旧版不报告，
 	// 设置不是默认值时控制面不打开 IDE。
 	IDEOptions bool `json:"ide_options,omitempty"`
@@ -676,7 +678,7 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 		out.AgentPackages = *pkgs
 	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
-		out.RuntimeRunning, out.Restarts = resp.Status.RuntimeRunning, resp.Status.Restarts
+		out.RuntimeRunning, out.Restarts, out.DrainRunID = resp.Status.RuntimeRunning, resp.Status.Restarts, resp.Status.RunOpID
 		if _, ok := a.cfg.Init.(VolumeStreamer); ok && resp.Status.RestoreProtocol == RestoreProtocolStagedV1 {
 			out.RestoreProtocol = RestoreProtocolStagedV1
 		}

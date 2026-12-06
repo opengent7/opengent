@@ -276,6 +276,8 @@ type Status struct {
 	RestoreProtocol string `json:"restore_protocol,omitempty"`
 	RuntimeRunning  bool   `json:"runtime_running"`
 	Restarts        int    `json:"restarts"`
+	// RunOpID 是当前存活 T3 的排空围栏轮次 ID（新控制面传入的 op_* 或旧控制面启动时由 og-init 生成的 boot:*，D-126）。
+	RunOpID string `json:"run_op_id,omitempty"`
 }
 
 var envKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)

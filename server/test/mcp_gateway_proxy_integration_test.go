@@ -2276,8 +2276,63 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if decoded != 2 {
 		t.Fatalf("expected 2 legacy-decodable mcp_servers rows after down, got %d", decoded)
 	}
-	// 3) 再次 goose Up 验证完整往返。
-	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("goose up after rollback failed: %v", err)
+	// 4) 使用真实的 NOSUPERUSER NOBYPASSRLS 表所有者角色执行 goose Up，验证在 FORCE ROW LEVEL SECURITY 下
+	// 对存量运行实例（environment_id_run_op_id = 'op_pre_mig_owner_1'）正确回填 runtime_run_op_id（P2 回归）。
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE agent_instances SET environment_id_run_op_id = 'op_pre_mig_owner_1' WHERE id = $1`, instID); err != nil {
+		t.Fatal(err)
+	}
+	ownerRole := "mig_owner_" + strings.ToLower(ids.New(ids.Operation)[3:13])
+	if _, err := adminConn.Exec(ctx, `CREATE ROLE `+ownerRole+` LOGIN PASSWORD 'migownerpw' NOSUPERUSER NOBYPASSRLS`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		conn, err := pgx.Connect(cctx, dbURL)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close(cctx) }()
+		_, _ = conn.Exec(cctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, tmpDBName)
+		_, _ = conn.Exec(cctx, `DROP DATABASE IF EXISTS `+tmpDBName)
+		_, _ = conn.Exec(cctx, `DROP ROLE IF EXISTS `+ownerRole)
+	})
+	if _, err := sqlDB.ExecContext(ctx, `
+		DO $$
+		DECLARE r record;
+		BEGIN
+			EXECUTE format('ALTER DATABASE %I OWNER TO %I', current_database(), '`+ownerRole+`');
+			EXECUTE format('ALTER SCHEMA public OWNER TO %I', '`+ownerRole+`');
+			FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+				EXECUTE format('ALTER TABLE public.%I OWNER TO %I', r.tablename, '`+ownerRole+`');
+			END LOOP;
+			FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' LOOP
+				EXECUTE format('ALTER SEQUENCE public.%I OWNER TO %I', r.sequencename, '`+ownerRole+`');
+			END LOOP;
+		END $$;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	ownerU := *u
+	ownerU.User = url.UserPassword(ownerRole, "migownerpw")
+	ownerCfg, err := pgx.ParseConfig(ownerU.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerSQLDB := stdlib.OpenDB(*ownerCfg)
+	defer func() { _ = ownerSQLDB.Close() }()
+	ownerProvider, err := goose.NewProvider(goose.DialectPostgres, ownerSQLDB, os.DirFS("../internal/store/migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ownerProvider.Up(ctx); err != nil {
+		t.Fatalf("goose up as NOSUPERUSER NOBYPASSRLS owner failed: %v", err)
+	}
+	var backfilledRunOp pgtype.Text
+	if err := sqlDB.QueryRowContext(ctx, `SELECT runtime_run_op_id FROM agent_instances WHERE id = $1`, instID).Scan(&backfilledRunOp); err != nil {
+		t.Fatal(err)
+	}
+	if !backfilledRunOp.Valid || backfilledRunOp.String != "op_pre_mig_owner_1" {
+		t.Fatalf("NOSUPERUSER NOBYPASSRLS migration backfill under FORCE RLS failed: got %+v, want op_pre_mig_owner_1", backfilledRunOp)
 	}
 }
