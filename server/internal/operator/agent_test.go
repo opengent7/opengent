@@ -2783,6 +2783,55 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if !aR14.markResultDeliveredInMemory("ins_r14_upgrade", &tunnelv1.OperationResult{OperationId: opR14Up, Ok: true}) {
 		t.Fatal("R14-P2-1: markResultDeliveredInMemory must return true when replacing a previously persisted Pending entry")
 	}
+
+	// 15) 第十五轮 R15-P1 / R15-P2 回归：
+	//   a) R15-P1: N-1 Ensure(opE.1, fence=0, T+5ms) 已记录在 lastResults 中时，跨副本时钟偏差 5ms 的合法 Stop(opS.1, expectedRun=opE, T, fence=10)
+	//      必须放行（不被 checkCachedStop 误拒 ATTEMPT_SUPERSEDED），且当 CR 缺失/返回 STOP_NOT_DISPATCHED 时可正常落盘 ConfigMap。
+	fR15 := newFake()
+	opR15E := makeOp(nowMS+20, 0x81)
+	opR15S := makeOp(nowMS+15, 0x82) // 时钟落后 5ms
+	cmR15 := &recordingResultStore{}
+	aR15 := New(fR15, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aR15.SetResultStore(ctx, cmR15); err != nil {
+		t.Fatal(err)
+	}
+	sR15 := &failingOnceSender{fail: false}
+	aR15.SetSender(sR15)
+	aR15.mu.Lock()
+	aR15.lastResults["ins_r15_skew_n1"] = &trackedOperatorResult{
+		res: &tunnelv1.OperationResult{OperationId: opR15E, Ok: true}, fenceSeq: 0,
+	}
+	aR15.resultOrder = append(aR15.resultOrder, "ins_r15_skew_n1")
+	aR15.mu.Unlock()
+	// CR 已缺失（ErrNotFound -> Ok=true 需落盘 ConfigMap）：合法 Stop 须放行并落盘 Ok=true。
+	aR15.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR15S, InstanceId: "ins_r15_skew_n1", ExpectedRunOpId: opBaseFromAttempt(opR15E),
+		RequireDurableStopAck: true, FenceSeq: 10,
+	}}})
+	aR15.Wait()
+	if st, ok := cmR15.lastSaved.Last["ins_r15_skew_n1"]; !ok || !st.Ok || st.OperationID != opR15S || !st.Durable {
+		t.Fatalf("R15-P1: legitimate skewed Stop targeting N-1 Ensure was not persisted as Ok=true: last=%+v", cmR15.lastSaved.Last)
+	}
+
+	//   b) R15-P2: reconcileSettledStops 非 durable 升级必须保留原有 pendingResults[id].storeHasPending=true，
+	//      避免送达清除后遗留陈旧 ConfigMap Pending 条目。
+	opR15P2 := ids.New(ids.Operation) + ".1"
+	aR15.mu.Lock()
+	aR15.pendingResults["ins_r15_promo_flush"] = &trackedOperatorResult{
+		res:              &tunnelv1.OperationResult{OperationId: opR15P2, Ok: false, ErrorCode: "TIMEOUT"},
+		fenceSeq:         5,
+		storeHasPending:  true,
+		ambiguousStopErr: true,
+	}
+	aR15.resultOrder = append(aR15.resultOrder, "ins_r15_promo_flush")
+	aR15.mu.Unlock()
+	aR15.reconcileSettledStops(ctx, []v1alpha1.AgentInstance{{
+		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r15_promo_flush", Running: false, AttemptID: opR15P2},
+		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: opR15P2},
+	}})
+	if !aR15.markResultDeliveredInMemory("ins_r15_promo_flush", &tunnelv1.OperationResult{OperationId: opR15P2, Ok: true}) {
+		t.Fatal("R15-P2: reconcileSettledStops dropped storeHasPending=true on non-durable promotion")
+	}
 }
 
 type recordingResultStore struct {

@@ -456,7 +456,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		return
 	}
 	if preempt && isStop && opID != "" {
-		if cached, _, staleReason := a.checkCachedStop(instanceID, opID, fenceSeq); cached != nil || staleReason != "" {
+		if cached, _, staleReason := a.checkCachedStop(instanceID, opID, expectedRunOpID, fenceSeq); cached != nil || staleReason != "" {
 			// 已存在确定性结果（Ok=true 或确定性拒收）或已被更高围栏/尝试淘汰的重复/迟到 Stop 将直接短路返回，
 			// 绝不得抢占/取消更新的进行中 Ensure（D-126）。
 			preempt = false
@@ -507,13 +507,13 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		if isStop && opID != "" {
 			// 同一 Stop 尝试编号若已存在确定性结果（Ok=true 或 STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED），
 			// 或已被缓存中更高围栏/更新尝试淘汰（例如 op_R.1 晚于已记录的 op_R.2 STOP_NOT_DISPATCHED 到达，而 CR 仍保持运行未改写），
-			// 绝不再次执行集群 Stop 变更（避免误停已解除排空的存活实例），直接回报权威结果或 STALE_STOP（D-126）。
-			if cached, durable, staleReason := a.checkCachedStop(instanceID, opID, fenceSeq); cached != nil {
-				a.reportOperation(opParentCtx, instanceID, fenceSeq, cached, requireDurableStopAck, !durable, false, false)
+			// 绝不再次执行集群 Stop 变更（避免误停已解除排空的存活实例），直接回报权威结果或 ATTEMPT_SUPERSEDED（D-126）。
+			if cached, durable, staleReason := a.checkCachedStop(instanceID, opID, expectedRunOpID, fenceSeq); cached != nil {
+				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, cached, requireDurableStopAck, !durable, false, false)
 				return
 			} else if staleReason != "" {
 				staleRes := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: staleReason}
-				a.reportOperation(opParentCtx, instanceID, fenceSeq, staleRes, requireDurableStopAck, false, false, false)
+				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, staleRes, requireDurableStopAck, false, false, false)
 				return
 			}
 		}
@@ -539,7 +539,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
 		}
 		ambiguousStopErr := isStop && !res.GetOk() && !isDefinitiveStopRejection(res.GetErrorCode())
-		a.reportOperation(opParentCtx, instanceID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr)
+		a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr)
 	}()
 }
 
@@ -790,6 +790,10 @@ const withdrawSuffix = k8s.WithdrawSuffix
 const statusTimeout = 10 * time.Second
 
 func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr bool) {
+	a.reportOperationWithRun(ctx, instanceID, "", fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr)
+}
+
+func (a *Agent) reportOperationWithRun(ctx context.Context, instanceID, expectedRunOpID string, fenceSeq uint64, res *tunnelv1.OperationResult, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr bool) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
 	if ctx.Err() != nil {
@@ -870,7 +874,7 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 	// 仅对明确的非 CR 支撑 Stop 结果（Ok=true 且无 CR 支撑，或 STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED 确定性拒收）要求发送前落盘 ConfigMap；
 	// 含糊的停机后错误（TIMEOUT/PROVIDER_ERROR）既不占 durable 预算，也不先于 Reconcile 重放，待 CR 收敛后直接升级为 Ok=true（D-126）。
 	needPreSendPersist := requireDurableStopAck && !crBackedStopped && !wasPreempted && !ambiguousStopErr && !alreadyPersistedDurable && a.hasResultStore()
-	recorded, persisted, perr := a.recordResultForReplayOpts(a.leaderContext(), instanceID, fenceSeq, res, needPreSendPersist, wasPreempted, ambiguousStopErr, requireDurableStopAck)
+	recorded, persisted, perr := a.recordResultForReplayWithRun(a.leaderContext(), instanceID, expectedRunOpID, fenceSeq, res, needPreSendPersist, wasPreempted, ambiguousStopErr, requireDurableStopAck)
 	if ctx.Err() != nil || errors.Is(perr, ErrResultStoreFenced) {
 		// 选主已取消或已被新 Leader 围栏接管：绝不降级发送 STATE_PERSIST_ERROR 或 InstanceStatus，避免写死控制面一次性 node_result 槽位（D-126）。
 		a.logger.Warn("suppressing operation report after leader loss or result store fence",
@@ -883,7 +887,7 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 		// 严禁对外发送未落盘且未缓存的 STOP_NOT_DISPATCHED / Ok=true（D-126）。
 		durablyCoveredStale := perr == nil && !res.GetOk() &&
 			(res.GetErrorCode() == provider.CodeStaleStop || res.GetErrorCode() == "ATTEMPT_SUPERSEDED") &&
-			a.isDurablySupersededInStore(instanceID, res.GetOperationId(), fenceSeq)
+			a.isDurablySupersededInStore(instanceID, res.GetOperationId(), expectedRunOpID, fenceSeq)
 		if !durablyCoveredStale {
 			a.logger.Error("persist durable operator stop result failed; downgrading to STATE_PERSIST_ERROR",
 				"operation_id", res.GetOperationId(), "instance_id", instanceID, "persisted", persisted, "error", perr)
@@ -939,10 +943,24 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 	_ = a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: st}})
 }
 
+// isSupersededByExistingResult 判断 incoming (opID, fenceSeq) 是否已被 existing 淘汰：
+// 与 k8s.Cluster.StopWithFence（targetsLiveRun）及 preemptEnsure（targetsEntry）保持一致：
+// 当 incoming 明确瞄准 existing 的运行代次（expectedRunOpID == opBaseFromAttempt(existingOpID) 且非同操作旧尝试）时，
+// 仅在双方均携带非零 fenceSeq 且 incomingFenceSeq < existingFenceSeq 时才视作过期，避免 N-1(fence=0) 跨副本时钟偏差下按 ULID 误拒合法 Stop（D-126）。
+func isSupersededByExistingResult(incomingOpID, expectedRunOpID string, incomingFenceSeq uint64, existingOpID string, existingFenceSeq uint64) bool {
+	if expectedRunOpID != "" && opBaseFromAttempt(existingOpID) == expectedRunOpID && opBaseFromAttempt(incomingOpID) != expectedRunOpID {
+		if incomingFenceSeq > 0 && existingFenceSeq > 0 {
+			return incomingFenceSeq < existingFenceSeq
+		}
+		return false
+	}
+	return k8s.IsSupersededAttempt(incomingOpID, incomingFenceSeq, existingOpID, existingFenceSeq)
+}
+
 // checkCachedStop 在执行 Stop 之前核对内存/ConfigMap 重载缓存：
 //  1. 若存在同一 opID 的确定性结果（Ok=true 或确定性拒收），直接返回该缓存结果；
-//  2. 若缓存中已存在淘汰该 (opID, fenceSeq) 的更高围栏/更新尝试记录，返回 staleReason 以 STALE_STOP 拦下迟到 Stop（D-126）。
-func (a *Agent) checkCachedStop(instanceID, opID string, fenceSeq uint64) (cached *tunnelv1.OperationResult, durable bool, staleReason string) {
+//  2. 若缓存中已存在淘汰该 (opID, fenceSeq) 的更高围栏/更新尝试记录（且并非本 Stop 明确瞄准的 expectedRunOpID），返回 staleReason 以 ATTEMPT_SUPERSEDED 拦下迟到 Stop（D-126）。
+func (a *Agent) checkCachedStop(instanceID, opID, expectedRunOpID string, fenceSeq uint64) (cached *tunnelv1.OperationResult, durable bool, staleReason string) {
 	if instanceID == "" || opID == "" {
 		return nil, false, ""
 	}
@@ -967,7 +985,7 @@ func (a *Agent) checkCachedStop(instanceID, opID string, fenceSeq uint64) (cache
 		if tr == nil || tr.res == nil || tr.res.GetOperationId() == "" || tr.res.GetOperationId() == opID {
 			continue
 		}
-		if k8s.IsSupersededAttempt(opID, fenceSeq, tr.res.GetOperationId(), tr.fenceSeq) {
+		if isSupersededByExistingResult(opID, expectedRunOpID, fenceSeq, tr.res.GetOperationId(), tr.fenceSeq) {
 			return nil, false, fmt.Sprintf("stop %s (fence=%d) superseded by cached %s (fence=%d)",
 				opID, fenceSeq, tr.res.GetOperationId(), tr.fenceSeq)
 		}
@@ -976,8 +994,8 @@ func (a *Agent) checkCachedStop(instanceID, opID string, fenceSeq uint64) (cache
 }
 
 // isDurablySupersededInStore 判断 ConfigMapResultStore 中是否已有已持久落盘的更高围栏/更新尝试记录覆盖该 (opID, fenceSeq)，
-// 用于确认被淘汰的 STALE_STOP 即使在 Operator 重启后仍必然被 checkCachedStop 拒收（D-126）。
-func (a *Agent) isDurablySupersededInStore(instanceID, opID string, fenceSeq uint64) bool {
+// 用于确认被淘汰的 STALE_STOP / ATTEMPT_SUPERSEDED 即使在 Operator 重启后仍必然被 checkCachedStop 拒收（D-126）。
+func (a *Agent) isDurablySupersededInStore(instanceID, opID, expectedRunOpID string, fenceSeq uint64) bool {
 	if instanceID == "" || opID == "" {
 		return false
 	}
@@ -987,7 +1005,7 @@ func (a *Agent) isDurablySupersededInStore(instanceID, opID string, fenceSeq uin
 		if tr == nil || tr.res == nil || !tr.persisted || tr.res.GetOperationId() == "" || tr.res.GetOperationId() == opID {
 			continue
 		}
-		if k8s.IsSupersededAttempt(opID, fenceSeq, tr.res.GetOperationId(), tr.fenceSeq) {
+		if isSupersededByExistingResult(opID, expectedRunOpID, fenceSeq, tr.res.GetOperationId(), tr.fenceSeq) {
 			return true
 		}
 	}
@@ -1028,6 +1046,10 @@ func isStrictlyNewerOperatorOp(incomingOpID string, incomingFenceSeq uint64, exi
 }
 
 func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID string, incomingFenceSeq uint64, incoming *tunnelv1.OperationResult, wasPreempted, isUndelivered bool) bool {
+	return canReplaceOperatorResultForRun(existing, incomingOpID, "", incomingFenceSeq, incoming, wasPreempted, isUndelivered)
+}
+
+func canReplaceOperatorResultForRun(existing *trackedOperatorResult, incomingOpID, expectedRunOpID string, incomingFenceSeq uint64, incoming *tunnelv1.OperationResult, wasPreempted, isUndelivered bool) bool {
 	if existing == nil || existing.res == nil || existing.res.GetOperationId() == "" {
 		return true
 	}
@@ -1042,7 +1064,7 @@ func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID stri
 		}
 		return true
 	}
-	if k8s.IsSupersededAttempt(incomingOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq) {
+	if isSupersededByExistingResult(incomingOpID, expectedRunOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq) {
 		return false
 	}
 	if opBaseFromAttempt(incomingOpID) == opBaseFromAttempt(existing.res.GetOperationId()) {
@@ -1052,14 +1074,19 @@ func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID stri
 	if wasPreempted {
 		return false
 	}
-	// 无围栏 N-1 结果绝不得覆盖带围栏的未送达结果；对已送达带围栏结果须 ULID 严格更新（D-126）。
+	targetsExistingRun := expectedRunOpID != "" && opBaseFromAttempt(existing.res.GetOperationId()) == expectedRunOpID
+	// 无围栏 N-1 结果绝不得覆盖带围栏的未送达结果；对已送达带围栏结果须明确瞄准其运行代次或 ULID 严格更新（D-126）。
 	if incomingFenceSeq == 0 && existing.fenceSeq > 0 {
 		if isUndelivered {
 			return false
 		}
-		return k8s.IsSupersededSameOperation(existing.res.GetOperationId(), incomingOpID)
+		return targetsExistingRun || k8s.IsSupersededSameOperation(existing.res.GetOperationId(), incomingOpID)
 	}
 	if !incoming.GetOk() && isDefinitiveStopRejection(incoming.GetErrorCode()) {
+		if !isUndelivered && targetsExistingRun {
+			// Stop 明确瞄准已送达的运行代次（如 N-1 Ensure 在时钟偏差下早于/晚于本 Stop）：允许记录/持久化其确定性拒收（D-126）。
+			return true
+		}
 		if incomingFenceSeq > 0 && existing.fenceSeq == 0 && !isUndelivered {
 			// 带围栏的确定性拒收（STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED）可替换已送达的同毫秒 N-1 结果，
 			// 但不得覆盖未送达 pendingResults，且仍拒绝早于其 ULID 的迟到请求（D-126）。
@@ -1134,6 +1161,10 @@ func (a *Agent) recordResultForReplay(ctx context.Context, instanceID string, fe
 }
 
 func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted, ambiguousStopErr, requireDurableStopAck bool) (recorded, persisted bool, err error) {
+	return a.recordResultForReplayWithRun(ctx, instanceID, "", fenceSeq, res, persistBeforeSend, wasPreempted, ambiguousStopErr, requireDurableStopAck)
+}
+
+func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, expectedRunOpID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted, ambiguousStopErr, requireDurableStopAck bool) (recorded, persisted bool, err error) {
 	if instanceID == "" || res == nil || res.GetOperationId() == "" {
 		return false, false, nil
 	}
@@ -1144,9 +1175,9 @@ func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string
 		defer a.storeMu.Unlock()
 		if a.resultStore != nil {
 			a.mu.Lock()
-			canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted, true)
+			canPend := canReplaceOperatorResultForRun(a.pendingResults[instanceID], opID, expectedRunOpID, fenceSeq, cp, wasPreempted, true)
 			if canPend && a.pendingResults[instanceID] == nil {
-				canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false)
+				canPend = canReplaceOperatorResultForRun(a.lastResults[instanceID], opID, expectedRunOpID, fenceSeq, cp, wasPreempted, false)
 			}
 			if !canPend {
 				a.mu.Unlock()
@@ -1174,11 +1205,11 @@ func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted, true)
+	canPend := canReplaceOperatorResultForRun(a.pendingResults[instanceID], opID, expectedRunOpID, fenceSeq, cp, wasPreempted, true)
 	if canPend && a.pendingResults[instanceID] == nil {
-		canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false)
+		canPend = canReplaceOperatorResultForRun(a.lastResults[instanceID], opID, expectedRunOpID, fenceSeq, cp, wasPreempted, false)
 	}
-	canLast := canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false) &&
+	canLast := canReplaceOperatorResultForRun(a.lastResults[instanceID], opID, expectedRunOpID, fenceSeq, cp, wasPreempted, false) &&
 		(a.pendingResults[instanceID] == nil || a.pendingResults[instanceID].res.GetOperationId() == opID || canPend)
 	if !canPend && !canLast {
 		return false, false, nil
@@ -1791,9 +1822,14 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 			continue
 		}
 		a.mu.Lock()
+		preserveStoreHasPending := false
+		if cur := a.pendingResults[item.instanceID]; cur != nil {
+			preserveStoreHasPending = cur.storeHasPending || cur.persisted
+		}
 		promoted := &trackedOperatorResult{
-			res:      okRes,
-			fenceSeq: item.fenceSeq,
+			res:             okRes,
+			fenceSeq:        item.fenceSeq,
+			storeHasPending: preserveStoreHasPending,
 		}
 		a.promoteResultOrderLocked(item.instanceID)
 		a.pendingResults[item.instanceID] = promoted
