@@ -2621,7 +2621,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	//   b) R13-P1-2: reconcileSavedSnapshotLocked 必须清除已被 512 KiB 预算省略的 lastResults[id].persisted，
 	//      使后续重复 Stop 不会误判 alreadyPersistedDurable=true 而跳过 ConfigMap 落盘。
 	aR11FailCM.mu.Lock()
-	aR11FailCM.reconcileSavedSnapshotLocked(ResultSnapshot{}, map[string]string{}, "")
+	aR11FailCM.reconcileSavedSnapshotLocked(ResultSnapshot{}, "")
 	evictedLast := aR11FailCM.lastResults["ins_r11_dup_ok"]
 	aR11FailCM.mu.Unlock()
 	if evictedLast == nil || evictedLast.persisted {
@@ -2682,6 +2682,106 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		false, true,
 	) {
 		t.Fatal("R13-P2-2: delayed same-ms STOP_NOT_DISPATCHED overwrote undelivered pendingResults")
+	}
+
+	// 14) 第十四轮 R14-P1-1 / R14-P1-2 / R14-P2-1 回归：
+	//   a) R14-P1-1: op_R.2 STOP_NOT_DISPATCHED(fence=21) 覆盖单槽 lastResults 后，迟到的 op_R.1(fence=20)
+	//      必须被 checkCachedStop 拦下回报 STALE_STOP，绝不再次调用 StopWithFence 杀掉存活实例。
+	fR14 := newFake()
+	opR14E := ids.New(ids.Operation) + ".1"
+	opR14Base := ids.New(ids.Operation)
+	fR14.items["ins_r14_superseded"] = &v1alpha1.AgentInstance{
+		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r14_superseded", Running: true, AttemptID: opR14E},
+		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR14E},
+	}
+	cmR14 := &recordingResultStore{}
+	aR14 := New(fR14, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aR14.SetResultStore(ctx, cmR14); err != nil {
+		t.Fatal(err)
+	}
+	sR14 := &failingOnceSender{fail: false}
+	aR14.SetSender(sR14)
+	aR14.mu.Lock()
+	aR14.lastResults["ins_r14_superseded"] = &trackedOperatorResult{
+		res:             &tunnelv1.OperationResult{OperationId: opR14Base + ".2", Ok: false, ErrorCode: provider.CodeStopNotDispatched},
+		fenceSeq:        21,
+		persisted:       true,
+		durableRequired: true,
+	}
+	aR14.resultOrder = append(aR14.resultOrder, "ins_r14_superseded")
+	aR14.mu.Unlock()
+	aR14.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR14Base + ".1", InstanceId: "ins_r14_superseded", ExpectedRunOpId: opBaseFromAttempt(opR14E),
+		RequireDurableStopAck: true, FenceSeq: 20,
+	}}})
+	aR14.Wait()
+	if !fR14.items["ins_r14_superseded"].Spec.Running {
+		t.Fatal("R14-P1-1: delayed op_R.1 bypassed single-slot cache and stopped live running CR!")
+	}
+	var gotR14Stale bool
+	sR14.mu.Lock()
+	for _, m := range sR14.sent {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opR14Base+".1" && !r.GetOk() && r.GetErrorCode() == "ATTEMPT_SUPERSEDED" {
+			gotR14Stale = true
+		}
+	}
+	sR14.mu.Unlock()
+	if !gotR14Stale {
+		t.Fatal("R14-P1-1: expected ATTEMPT_SUPERSEDED for delayed op_R.1 covered by persisted op_R.2")
+	}
+
+	//   b) R14-P1-2: needPreSendPersist=true 且 !canPend 返回 (false,false,nil) 时（无持久覆盖），
+	//      必须 fail-closed 降级为 STATE_PERSIST_ERROR，绝不对外泄漏未落盘未缓存的 STOP_NOT_DISPATCHED。
+	aR14.mu.Lock()
+	aR14.pendingResults["ins_r14_failclosed"] = &trackedOperatorResult{
+		res: &tunnelv1.OperationResult{OperationId: opSameB, Ok: true}, fenceSeq: 0,
+	}
+	aR14.resultOrder = append(aR14.resultOrder, "ins_r14_failclosed")
+	aR14.mu.Unlock()
+	sR14.mu.Lock()
+	sR14.sent = nil
+	sR14.mu.Unlock()
+	aR14.reportOperation(ctx, "ins_r14_failclosed", 10, &tunnelv1.OperationResult{
+		OperationId: opSameA, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
+	}, true, false, false, false)
+	var gotFailClosed bool
+	sR14.mu.Lock()
+	for _, m := range sR14.sent {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opSameA {
+			if r.GetErrorCode() != "STATE_PERSIST_ERROR" {
+				sR14.mu.Unlock()
+				t.Fatalf("R14-P1-2: unpersisted !canPend durable STOP_NOT_DISPATCHED leaked %+v instead of STATE_PERSIST_ERROR", r)
+			}
+			gotFailClosed = true
+		}
+	}
+	sR14.mu.Unlock()
+	if !gotFailClosed {
+		t.Fatal("R14-P1-2: expected STATE_PERSIST_ERROR on !canPend durable Stop")
+	}
+
+	//   c) R14-P2-1: 已有入盘 Pending(TIMEOUT) 被同 opID Ok=true 替换后，storeHasPending 仍保留，
+	//      送达清除时 markResultDeliveredInMemory 返回 true 触发刷新 ConfigMap，且 reconcileSavedSnapshotLocked 能检测到结果变化漂移。
+	opR14Up := ids.New(ids.Operation) + ".1"
+	aR14.mu.Lock()
+	aR14.pendingResults["ins_r14_upgrade"] = &trackedOperatorResult{
+		res: &tunnelv1.OperationResult{OperationId: opR14Up, Ok: false, ErrorCode: "TIMEOUT"}, persisted: true, storeHasPending: true,
+	}
+	aR14.resultOrder = append(aR14.resultOrder, "ins_r14_upgrade")
+	aR14.mu.Unlock()
+	_, _, _ = aR14.recordResultForReplayOpts(ctx, "ins_r14_upgrade", 1, &tunnelv1.OperationResult{OperationId: opR14Up, Ok: true}, false, false, false, false)
+	aR14.mu.Lock()
+	drifted := aR14.reconcileSavedSnapshotLocked(ResultSnapshot{
+		Pending: map[string]StoredOperatorResult{
+			"ins_r14_upgrade": {OperationID: opR14Up, Ok: false, ErrorCode: "TIMEOUT"},
+		},
+	}, "")
+	aR14.mu.Unlock()
+	if !drifted {
+		t.Fatal("R14-P2-1: reconcileSavedSnapshotLocked failed to detect same-opID TIMEOUT->Ok=true drift")
+	}
+	if !aR14.markResultDeliveredInMemory("ins_r14_upgrade", &tunnelv1.OperationResult{OperationId: opR14Up, Ok: true}) {
+		t.Fatal("R14-P2-1: markResultDeliveredInMemory must return true when replacing a previously persisted Pending entry")
 	}
 }
 
