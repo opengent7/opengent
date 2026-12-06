@@ -1,0 +1,64 @@
+-- 租户级声明式模型网关策略规则（D-127）。全部查询均按 tenant_id 过滤并受 FORCE ROW LEVEL SECURITY 约束。
+
+-- name: ListModelGatewayPolicies :many
+SELECT * FROM model_gateway_policies
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.narg('after_priority')::integer IS NULL
+       OR (priority, id) > (sqlc.narg('after_priority')::integer, sqlc.narg('after_id')::text))
+ORDER BY priority ASC, id ASC
+LIMIT sqlc.arg('page_limit');
+
+-- name: ListEnabledModelGatewayPolicies :many
+SELECT * FROM model_gateway_policies
+WHERE tenant_id = $1 AND enabled = true
+ORDER BY priority ASC, id ASC;
+
+-- name: CountModelGatewayPolicies :one
+SELECT count(*)::bigint FROM model_gateway_policies
+WHERE tenant_id = $1;
+
+-- name: GetModelGatewayPolicy :one
+SELECT * FROM model_gateway_policies
+WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetModelGatewayPolicyForUpdate :one
+SELECT * FROM model_gateway_policies
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE;
+
+-- name: CreateModelGatewayPolicy :one
+INSERT INTO model_gateway_policies (
+    id, tenant_id, name, description, enabled, priority, mode, conditions, actions, created_by
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+)
+RETURNING *;
+
+-- name: UpdateModelGatewayPolicy :one
+UPDATE model_gateway_policies
+SET name        = $3,
+    description = $4,
+    enabled     = $5,
+    priority    = $6,
+    mode        = $7,
+    conditions  = $8,
+    actions     = $9,
+    updated_at  = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING *;
+
+-- name: DeleteModelGatewayPolicy :execrows
+DELETE FROM model_gateway_policies
+WHERE tenant_id = $1 AND id = $2;
+
+-- name: ListExistingProjectIDs :many
+SELECT id FROM projects
+WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);
+
+-- name: ListExistingModelRouteGroupIDs :many
+SELECT id FROM model_route_groups
+WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);
+
+-- name: ListExistingModelGatewayProviderIDs :many
+SELECT id FROM model_gateway_providers
+WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);

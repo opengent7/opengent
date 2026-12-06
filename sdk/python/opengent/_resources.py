@@ -45,6 +45,7 @@ from ._gen.models.create_mcp_connection_request import CreateMcpConnectionReques
 from ._gen.models.create_mcp_server_request import CreateMcpServerRequest
 from ._gen.models.create_model_catalog_entry_request import CreateModelCatalogEntryRequest
 from ._gen.models.create_model_gateway_account_request import CreateModelGatewayAccountRequest
+from ._gen.models.create_model_gateway_policy_request import CreateModelGatewayPolicyRequest
 from ._gen.models.create_model_gateway_provider_request import CreateModelGatewayProviderRequest
 from ._gen.models.create_model_provider_request import CreateModelProviderRequest
 from ._gen.models.create_model_route_group_request import CreateModelRouteGroupRequest
@@ -95,6 +96,8 @@ from ._gen.models.egress_rule_request_input import EgressRuleRequestInput
 from ._gen.models.egress_rule_request_list import EgressRuleRequestList
 from ._gen.models.egress_translation import EgressTranslation
 from ._gen.models.error_body import ErrorBody
+from ._gen.models.evaluate_model_gateway_policies_request import EvaluateModelGatewayPoliciesRequest
+from ._gen.models.evaluate_model_gateway_policies_response import EvaluateModelGatewayPoliciesResponse
 from ._gen.models.fetch_agent_artifacts_request import FetchAgentArtifactsRequest
 from ._gen.models.fetch_model_gateway_upstream_models_request import FetchModelGatewayUpstreamModelsRequest
 from ._gen.models.gateway_ticket import GatewayTicket
@@ -199,6 +202,8 @@ from ._gen.models.model_gateway_platform_plugin import ModelGatewayPlatformPlugi
 from ._gen.models.model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
 from ._gen.models.model_gateway_plugin_dedicated_management_request import ModelGatewayPluginDedicatedManagementRequest
 from ._gen.models.model_gateway_plugin_tenant_default_request import ModelGatewayPluginTenantDefaultRequest
+from ._gen.models.model_gateway_policy import ModelGatewayPolicy
+from ._gen.models.model_gateway_policy_list import ModelGatewayPolicyList
 from ._gen.models.model_gateway_preset_list import ModelGatewayPresetList
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_capabilities import ModelGatewayProviderCapabilities
@@ -340,6 +345,7 @@ from ._gen.models.update_me_request import UpdateMeRequest
 from ._gen.models.update_member_request import UpdateMemberRequest
 from ._gen.models.update_model_catalog_entry_request import UpdateModelCatalogEntryRequest
 from ._gen.models.update_model_gateway_account_request import UpdateModelGatewayAccountRequest
+from ._gen.models.update_model_gateway_policy_request import UpdateModelGatewayPolicyRequest
 from ._gen.models.update_model_gateway_provider_request import UpdateModelGatewayProviderRequest
 from ._gen.models.update_model_provider_request import UpdateModelProviderRequest
 from ._gen.models.update_model_route_group_request import UpdateModelRouteGroupRequest
@@ -1190,6 +1196,30 @@ from ._gen.api.model_gateway_plugins.set_model_gateway_plugin_tenant_default imp
     sync_detailed as _set_model_gateway_plugin_tenant_default_sync,
     asyncio_detailed as _set_model_gateway_plugin_tenant_default_async,
 )
+from ._gen.api.model_gateway_policies.create_model_gateway_policy import (
+    sync_detailed as _create_model_gateway_policy_sync,
+    asyncio_detailed as _create_model_gateway_policy_async,
+)
+from ._gen.api.model_gateway_policies.delete_model_gateway_policy import (
+    sync_detailed as _delete_model_gateway_policy_sync,
+    asyncio_detailed as _delete_model_gateway_policy_async,
+)
+from ._gen.api.model_gateway_policies.evaluate_model_gateway_policies import (
+    sync_detailed as _evaluate_model_gateway_policies_sync,
+    asyncio_detailed as _evaluate_model_gateway_policies_async,
+)
+from ._gen.api.model_gateway_policies.get_model_gateway_policy import (
+    sync_detailed as _get_model_gateway_policy_sync,
+    asyncio_detailed as _get_model_gateway_policy_async,
+)
+from ._gen.api.model_gateway_policies.list_model_gateway_policies import (
+    sync_detailed as _list_model_gateway_policies_sync,
+    asyncio_detailed as _list_model_gateway_policies_async,
+)
+from ._gen.api.model_gateway_policies.update_model_gateway_policy import (
+    sync_detailed as _update_model_gateway_policy_sync,
+    asyncio_detailed as _update_model_gateway_policy_async,
+)
 from ._gen.api.model_providers.create_model_provider import (
     sync_detailed as _create_model_provider_sync,
     asyncio_detailed as _create_model_provider_async,
@@ -1825,6 +1855,7 @@ class _Resources:
         self.members = MembersResource(self)  # type: ignore[arg-type]
         self.model_gateway = ModelGatewayResource(self)  # type: ignore[arg-type]
         self.model_gateway_plugins = ModelGatewayPluginsResource(self)  # type: ignore[arg-type]
+        self.model_gateway_policies = ModelGatewayPoliciesResource(self)  # type: ignore[arg-type]
         self.model_providers = ModelProvidersResource(self)  # type: ignore[arg-type]
         self.model_route_groups = ModelRouteGroupsResource(self)  # type: ignore[arg-type]
         self.model_virtual_keys = ModelVirtualKeysResource(self)  # type: ignore[arg-type]
@@ -4331,6 +4362,75 @@ class ModelGatewayPluginsResource:
         )  # type: ignore[return-value]
 
 
+class ModelGatewayPoliciesResource:
+    """modelGatewayPolicies 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def create(
+        self, *, body: CreateModelGatewayPolicyRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicy:
+        """createModelGatewayPolicy（POST /model-gateway/policies）。"""
+        return _ok(
+            _create_model_gateway_policy_sync(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def delete(self, policy: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteModelGatewayPolicy（DELETE /model-gateway/policies/{policy}）。"""
+        return _ok(
+            _delete_model_gateway_policy_sync(
+                policy, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def evaluate(self, *, body: EvaluateModelGatewayPoliciesRequest) -> EvaluateModelGatewayPoliciesResponse:
+        """evaluateModelGatewayPolicies（POST /model-gateway/policies:evaluate）。"""
+        return _ok(
+            _evaluate_model_gateway_policies_sync(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def get(self, policy: str) -> ModelGatewayPolicy:
+        """getModelGatewayPolicy（GET /model-gateway/policies/{policy}）。"""
+        return _ok(
+            _get_model_gateway_policy_sync(policy, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    def list(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicyList:
+        """listModelGatewayPolicies（GET /model-gateway/policies）。"""
+        return _ok(
+            _list_model_gateway_policies_sync(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update(
+        self, policy: str, *, body: UpdateModelGatewayPolicyRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicy:
+        """updateModelGatewayPolicy（PATCH /model-gateway/policies/{policy}）。"""
+        return _ok(
+            _update_model_gateway_policy_sync(
+                policy,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
 class ModelProvidersResource:
     """modelProviders 命名空间。"""
 
@@ -5890,6 +5990,7 @@ class _AsyncResources:
         self.members = AsyncMembersResource(self)  # type: ignore[arg-type]
         self.model_gateway = AsyncModelGatewayResource(self)  # type: ignore[arg-type]
         self.model_gateway_plugins = AsyncModelGatewayPluginsResource(self)  # type: ignore[arg-type]
+        self.model_gateway_policies = AsyncModelGatewayPoliciesResource(self)  # type: ignore[arg-type]
         self.model_providers = AsyncModelProvidersResource(self)  # type: ignore[arg-type]
         self.model_route_groups = AsyncModelRouteGroupsResource(self)  # type: ignore[arg-type]
         self.model_virtual_keys = AsyncModelVirtualKeysResource(self)  # type: ignore[arg-type]
@@ -8478,6 +8579,77 @@ class AsyncModelGatewayPluginsResource:
         )  # type: ignore[return-value]
 
 
+class AsyncModelGatewayPoliciesResource:
+    """modelGatewayPolicies 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def create(
+        self, *, body: CreateModelGatewayPolicyRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicy:
+        """createModelGatewayPolicy（POST /model-gateway/policies）。"""
+        return _ok(
+            await _create_model_gateway_policy_async(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def delete(self, policy: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteModelGatewayPolicy（DELETE /model-gateway/policies/{policy}）。"""
+        return _ok(
+            await _delete_model_gateway_policy_async(
+                policy, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def evaluate(self, *, body: EvaluateModelGatewayPoliciesRequest) -> EvaluateModelGatewayPoliciesResponse:
+        """evaluateModelGatewayPolicies（POST /model-gateway/policies:evaluate）。"""
+        return _ok(
+            await _evaluate_model_gateway_policies_async(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def get(self, policy: str) -> ModelGatewayPolicy:
+        """getModelGatewayPolicy（GET /model-gateway/policies/{policy}）。"""
+        return _ok(
+            await _get_model_gateway_policy_async(
+                policy, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def list(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicyList:
+        """listModelGatewayPolicies（GET /model-gateway/policies）。"""
+        return _ok(
+            await _list_model_gateway_policies_async(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update(
+        self, policy: str, *, body: UpdateModelGatewayPolicyRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicy:
+        """updateModelGatewayPolicy（PATCH /model-gateway/policies/{policy}）。"""
+        return _ok(
+            await _update_model_gateway_policy_async(
+                policy,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
 class AsyncModelProvidersResource:
     """modelProviders 命名空间。"""
 
@@ -10347,6 +10519,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listModelGatewayPlugins": ("GET", "/model-gateway/plugins"),
     "enableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:enable"),
     "disableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:disable"),
+    "listModelGatewayPolicies": ("GET", "/model-gateway/policies"),
+    "createModelGatewayPolicy": ("POST", "/model-gateway/policies"),
+    "getModelGatewayPolicy": ("GET", "/model-gateway/policies/{policy}"),
+    "updateModelGatewayPolicy": ("PATCH", "/model-gateway/policies/{policy}"),
+    "deleteModelGatewayPolicy": ("DELETE", "/model-gateway/policies/{policy}"),
+    "evaluateModelGatewayPolicies": ("POST", "/model-gateway/policies:evaluate"),
     "listModelVirtualKeys": ("GET", "/model-gateway/virtual-keys"),
     "revokeModelVirtualKey": ("POST", "/model-gateway/virtual-keys/{key}:revoke"),
     "listPlatformModelGatewayPlugins": ("GET", "/platform/model-gateway/plugins"),

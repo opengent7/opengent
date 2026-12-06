@@ -147,6 +147,14 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	out.PIIMasking = policy.ModelGatewayPIIMasking
 	out.ContentRoutingEnabled = policy.ModelGatewayContentRouting
 	out.ContentRouting = strategy.ContentRouting
+	// 租户级声明式策略规则（D-127）：同事务读取，新增、修改、停用与删除对下一次请求立即生效。
+	policyRows, err := q.ListEnabledModelGatewayPolicies(ctx, tid)
+	if err != nil {
+		return out, err
+	}
+	if out.Policies, err = decodeModelGatewayPolicies(policyRows); err != nil {
+		return out, err
+	}
 	usable := map[string]sqlc.ListModelRouteProvidersRow{}
 	skipped := map[string]gateway.SkippedMember{}
 	for _, p := range providers {

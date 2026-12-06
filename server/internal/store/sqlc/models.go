@@ -969,6 +969,21 @@ type ModelGatewayPlugin struct {
 	AllowDedicatedManagement bool
 }
 
+type ModelGatewayPolicy struct {
+	ID          string
+	TenantID    string
+	Name        string
+	Description string
+	Enabled     bool
+	Priority    int32
+	Mode        string
+	Conditions  []byte
+	Actions     []byte
+	CreatedBy   pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type ModelGatewayProbeBucket struct {
 	TenantID    string
 	WindowStart pgtype.Timestamptz

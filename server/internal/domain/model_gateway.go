@@ -23,6 +23,8 @@ const (
 	GatewayPluginNewAPI = "new-api"
 	// GatewayPluginSub2API 标记 Sub2API 外部网关插件。
 	GatewayPluginSub2API = "sub2api"
+	// GatewayPluginLiteLLM 标记 LiteLLM Proxy 外部网关插件（D-127）。
+	GatewayPluginLiteLLM = "litellm"
 
 	// GatewayKindNative 是自有内核（Magpie fork）的供应商配置；GatewayKindExternal 是外部模型网关连接。
 	GatewayKindNative = "native"
@@ -248,10 +250,10 @@ func GatewayPluginKind(pluginKey string) (string, error) {
 	switch pluginKey {
 	case GatewayPluginOpenGent:
 		return GatewayKindNative, nil
-	case GatewayPluginCLIProxyAPI, GatewayPluginNewAPI, GatewayPluginSub2API:
+	case GatewayPluginCLIProxyAPI, GatewayPluginNewAPI, GatewayPluginSub2API, GatewayPluginLiteLLM:
 		return GatewayKindExternal, nil
 	}
-	return "", gatewayErr("plugin_key", "must be opengent, cliproxyapi, new-api or sub2api")
+	return "", gatewayErr("plugin_key", "must be opengent, cliproxyapi, new-api, sub2api or litellm")
 }
 
 // GatewayProviderSpec 是供应商配置或外部连接的全部可校验字段。修改时由调用方先合并当前值与修改，再整体校验。

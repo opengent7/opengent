@@ -1,0 +1,617 @@
+import type { components } from "@opengent/sdk";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
+import { Label } from "~/components/ui/label";
+import { Switch } from "~/components/ui/switch";
+import { Textarea } from "~/components/ui/textarea";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import {
+  type CreateGatewayPolicyRequest,
+  type GatewayPolicy,
+  type GatewayPolicyActions,
+  type GatewayPolicyCallerKind,
+  type GatewayPolicyConditions,
+  type GatewayPolicyEffort,
+  type GatewayPolicyMode,
+  type GatewayProvider,
+  modelGatewayKeys,
+  POLICY_CALLER_KINDS,
+  POLICY_EFFORTS,
+  POLICY_MODES,
+  PROTOCOLS,
+  type Protocol,
+  type RouteGroup,
+} from "~/features/model-gateway/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type Project = components["schemas"]["Project"];
+type TriBool = "any" | "yes" | "no";
+
+type PolicyDialogProps = {
+  tenant: string;
+  policy: GatewayPolicy | null;
+  projects: readonly Project[];
+  providers: readonly GatewayProvider[];
+  routeGroups: readonly RouteGroup[];
+  onClose: () => void;
+};
+
+function toTri(v: boolean | undefined): TriBool {
+  if (v === true) return "yes";
+  if (v === false) return "no";
+  return "any";
+}
+
+function fromTri(v: TriBool): boolean | undefined {
+  if (v === "yes") return true;
+  if (v === "no") return false;
+  return undefined;
+}
+
+/** 租户级声明式模型网关策略编辑器对话框（D-127）。 */
+export function PolicyDialog({
+  tenant,
+  policy,
+  projects,
+  providers,
+  routeGroups,
+  onClose,
+}: PolicyDialogProps) {
+  const { t } = useTranslation(["modelGateway", "common"]);
+  const isEdit = policy !== null;
+
+  const [name, setName] = useState(policy?.name ?? "");
+  const [description, setDescription] = useState(policy?.description ?? "");
+  const [priority, setPriority] = useState(String(policy?.priority ?? 100));
+  const [mode, setMode] = useState<GatewayPolicyMode>(policy?.mode ?? "enforce");
+  const [enabled, setEnabled] = useState(policy?.enabled ?? true);
+
+  // Conditions
+  const [callerKinds, setCallerKinds] = useState<GatewayPolicyCallerKind[]>(
+    policy?.conditions.caller_kinds ?? [],
+  );
+  const [protocols, setProtocols] = useState<Protocol[]>(policy?.conditions.protocols ?? []);
+  const [modelSlugsRaw, setModelSlugsRaw] = useState(
+    (policy?.conditions.model_slugs ?? []).join(", "),
+  );
+  const [projectIds, setProjectIds] = useState<string[]>(policy?.conditions.project_ids ?? []);
+  const [routeGroupIds, setRouteGroupIds] = useState<string[]>(
+    policy?.conditions.route_group_ids ?? [],
+  );
+  const [stream, setStream] = useState<TriBool>(toTri(policy?.conditions.stream));
+  const [requestBytesGt, setRequestBytesGt] = useState(
+    policy?.conditions.request_bytes_gt !== undefined
+      ? String(policy.conditions.request_bytes_gt)
+      : "",
+  );
+  const [startHour, setStartHour] = useState(
+    policy?.conditions.time_window_utc ? String(policy.conditions.time_window_utc.start_hour) : "",
+  );
+  const [endHour, setEndHour] = useState(
+    policy?.conditions.time_window_utc ? String(policy.conditions.time_window_utc.end_hour) : "",
+  );
+  const [hasTools, setHasTools] = useState<TriBool>(toTri(policy?.conditions.has_tools));
+  const [hasImages, setHasImages] = useState<TriBool>(toTri(policy?.conditions.has_images));
+  const [minChars, setMinChars] = useState(
+    policy?.conditions.min_message_chars !== undefined
+      ? String(policy.conditions.min_message_chars)
+      : "",
+  );
+  const [maxChars, setMaxChars] = useState(
+    policy?.conditions.max_message_chars !== undefined
+      ? String(policy.conditions.max_message_chars)
+      : "",
+  );
+
+  // Actions
+  const [actionKind, setActionKind] = useState<"guardrail" | "deny">(
+    policy?.actions.deny ? "deny" : "guardrail",
+  );
+  const [capMaxTokens, setCapMaxTokens] = useState(
+    policy?.actions.cap_max_tokens !== undefined ? String(policy.actions.cap_max_tokens) : "",
+  );
+  const [effort, setEffort] = useState<GatewayPolicyEffort | "">(
+    policy?.actions.set_reasoning_effort ?? "",
+  );
+  const [preferProviderIds, setPreferProviderIds] = useState<string[]>(
+    policy?.actions.prefer_provider_ids ?? [],
+  );
+  const [requirePii, setRequirePii] = useState(Boolean(policy?.actions.require_pii_redaction));
+  const [clientErr, setClientErr] = useState<string | null>(null);
+
+  const mutation = useApiMutation({
+    mutationFn: (payload: CreateGatewayPolicyRequest) =>
+      isEdit
+        ? api.modelGatewayPolicies.update({ path: { policy: policy.id }, body: payload })
+        : api.modelGatewayPolicies.create({ body: payload }),
+    invalidate: [modelGatewayKeys.policies(tenant)],
+    success: () =>
+      t(isEdit ? "modelGateway:policies.toast.updated" : "modelGateway:policies.toast.created"),
+    onSuccess: () => onClose(),
+  });
+
+  const toggleIn = <T extends string>(list: readonly T[], value: T, set: (next: T[]) => void) => {
+    set(list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setClientErr(null);
+
+    const trimmedStart = startHour.trim();
+    const trimmedEnd = endHour.trim();
+    let timeWindow: GatewayPolicyConditions["time_window_utc"] | undefined;
+    if (trimmedStart !== "" || trimmedEnd !== "") {
+      const sh = Number(trimmedStart);
+      const eh = Number(trimmedEnd);
+      if (
+        trimmedStart === "" ||
+        trimmedEnd === "" ||
+        !Number.isInteger(sh) ||
+        !Number.isInteger(eh) ||
+        sh === eh ||
+        sh < 0 ||
+        sh > 23 ||
+        eh < 0 ||
+        eh > 23
+      ) {
+        setClientErr(t("modelGateway:policies.dialog.validationWindow"));
+        return;
+      }
+      timeWindow = { start_hour: sh, end_hour: eh };
+    }
+
+    const modelSlugs = modelSlugsRaw
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const conditions: GatewayPolicyConditions = {};
+    if (callerKinds.length > 0) conditions.caller_kinds = callerKinds;
+    if (protocols.length > 0) conditions.protocols = protocols;
+    if (modelSlugs.length > 0) conditions.model_slugs = modelSlugs;
+    if (projectIds.length > 0) conditions.project_ids = projectIds;
+    if (routeGroupIds.length > 0) conditions.route_group_ids = routeGroupIds;
+    const streamVal = fromTri(stream);
+    if (streamVal !== undefined) conditions.stream = streamVal;
+    if (requestBytesGt.trim() !== "") conditions.request_bytes_gt = Number(requestBytesGt);
+    if (timeWindow) conditions.time_window_utc = timeWindow;
+    const toolsVal = fromTri(hasTools);
+    if (toolsVal !== undefined) conditions.has_tools = toolsVal;
+    const imagesVal = fromTri(hasImages);
+    if (imagesVal !== undefined) conditions.has_images = imagesVal;
+    if (minChars.trim() !== "") conditions.min_message_chars = Number(minChars);
+    if (maxChars.trim() !== "") conditions.max_message_chars = Number(maxChars);
+
+    const actions: GatewayPolicyActions = {};
+    if (actionKind === "deny") {
+      actions.deny = true;
+    } else {
+      if (capMaxTokens.trim() !== "") actions.cap_max_tokens = Number(capMaxTokens);
+      if (effort !== "") actions.set_reasoning_effort = effort;
+      if (preferProviderIds.length > 0) actions.prefer_provider_ids = preferProviderIds;
+      if (requirePii) actions.require_pii_redaction = true;
+      if (
+        actions.cap_max_tokens === undefined &&
+        !actions.set_reasoning_effort &&
+        !actions.prefer_provider_ids?.length &&
+        !actions.require_pii_redaction
+      ) {
+        setClientErr(t("modelGateway:policies.dialog.validationNoAction"));
+        return;
+      }
+    }
+
+    const prio = Number(priority);
+    mutation.mutate({
+      name: name.trim(),
+      description: description.trim(),
+      enabled,
+      priority: Number.isFinite(prio) ? prio : 100,
+      mode,
+      conditions,
+      actions,
+    });
+  };
+
+  const triOptions: { value: TriBool; label: string }[] = [
+    { value: "any", label: t("modelGateway:policies.dialog.triAny") },
+    { value: "yes", label: t("modelGateway:policies.dialog.triYes") },
+    { value: "no", label: t("modelGateway:policies.dialog.triNo") },
+  ];
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            {t(
+              isEdit
+                ? "modelGateway:policies.dialog.editTitle"
+                : "modelGateway:policies.dialog.createTitle",
+            )}
+          </DialogTitle>
+          <DialogDescription>{t("modelGateway:policies.dialog.description")}</DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+          {clientErr ? (
+            <Alert variant="destructive">
+              <AlertDescription>{clientErr}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <Label htmlFor="policy-name">{t("modelGateway:policies.dialog.name")}</Label>
+              <Input
+                id="policy-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t("modelGateway:policies.dialog.namePlaceholder")}
+                required
+                maxLength={80}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <Label htmlFor="policy-desc">{t("modelGateway:policies.dialog.desc")}</Label>
+              <Input
+                id="policy-desc"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={t("modelGateway:policies.dialog.descPlaceholder")}
+                maxLength={256}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="policy-priority">{t("modelGateway:policies.dialog.priority")}</Label>
+              <Input
+                id="policy-priority"
+                type="number"
+                min={0}
+                max={10000}
+                value={priority}
+                onChange={(e) => setPriority(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label>{t("modelGateway:policies.dialog.mode")}</Label>
+              <OptionSelect
+                label={t("modelGateway:policies.dialog.mode")}
+                value={mode}
+                onChange={(v) => setMode(v as GatewayPolicyMode)}
+                options={POLICY_MODES.map((m) => ({
+                  value: m,
+                  label: t(`modelGateway:policies.modes.${m}`),
+                }))}
+              />
+            </div>
+
+            <div className="flex items-center gap-2 sm:col-span-2">
+              <Switch id="policy-enabled" checked={enabled} onCheckedChange={setEnabled} />
+              <Label htmlFor="policy-enabled">{t("modelGateway:policies.dialog.enabled")}</Label>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-4">
+            <h4 className="text-sm font-medium text-foreground">
+              {t("modelGateway:policies.dialog.conditionsHeading")}
+            </h4>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <Label>{t("modelGateway:policies.dialog.callerKinds")}</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {POLICY_CALLER_KINDS.map((ck) => (
+                    <Button
+                      key={ck}
+                      type="button"
+                      size="sm"
+                      variant={callerKinds.includes(ck) ? "default" : "outline"}
+                      onClick={() => toggleIn(callerKinds, ck, setCallerKinds)}
+                    >
+                      {t(`modelGateway:policies.callerKinds.${ck}`)}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <Label>{t("modelGateway:policies.dialog.protocols")}</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {PROTOCOLS.map((pr) => (
+                    <Button
+                      key={pr}
+                      type="button"
+                      size="sm"
+                      variant={protocols.includes(pr) ? "default" : "outline"}
+                      onClick={() => toggleIn(protocols, pr, setProtocols)}
+                    >
+                      {pr}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="policy-models">{t("modelGateway:policies.dialog.modelSlugs")}</Label>
+              <Textarea
+                id="policy-models"
+                rows={2}
+                value={modelSlugsRaw}
+                onChange={(e) => setModelSlugsRaw(e.target.value)}
+                placeholder={t("modelGateway:policies.dialog.modelSlugsPlaceholder")}
+              />
+            </div>
+
+            {projects.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <Label>{t("modelGateway:policies.dialog.projects")}</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {projects.map((p) => (
+                    <Button
+                      key={p.id}
+                      type="button"
+                      size="sm"
+                      variant={projectIds.includes(p.id) ? "default" : "outline"}
+                      onClick={() => toggleIn(projectIds, p.id, setProjectIds)}
+                    >
+                      {p.name}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {routeGroups.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <Label>{t("modelGateway:policies.dialog.routeGroups")}</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {routeGroups.map((rg) => (
+                    <Button
+                      key={rg.id}
+                      type="button"
+                      size="sm"
+                      variant={routeGroupIds.includes(rg.id) ? "default" : "outline"}
+                      onClick={() => toggleIn(routeGroupIds, rg.id, setRouteGroupIds)}
+                    >
+                      {rg.name}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <Label>{t("modelGateway:policies.dialog.stream")}</Label>
+                <OptionSelect
+                  label={t("modelGateway:policies.dialog.stream")}
+                  value={stream}
+                  onChange={(v) => setStream(v as TriBool)}
+                  options={triOptions}
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="policy-bytes">
+                  {t("modelGateway:policies.dialog.requestBytesGt")}
+                </Label>
+                <Input
+                  id="policy-bytes"
+                  type="number"
+                  min={0}
+                  max={104857600}
+                  value={requestBytesGt}
+                  onChange={(e) => setRequestBytesGt(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label>{t("modelGateway:policies.dialog.timeWindow")}</Label>
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={startHour}
+                  onChange={(e) => setStartHour(e.target.value)}
+                  placeholder={t("modelGateway:policies.dialog.startHour")}
+                />
+                <Input
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={endHour}
+                  onChange={(e) => setEndHour(e.target.value)}
+                  placeholder={t("modelGateway:policies.dialog.endHour")}
+                />
+              </div>
+            </div>
+
+            <div className="mt-1 flex flex-col gap-2 border-t border-border pt-3">
+              <p className="text-xs text-muted-foreground">
+                {t("modelGateway:policies.dialog.contentSection")}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label>{t("modelGateway:policies.dialog.hasTools")}</Label>
+                  <OptionSelect
+                    label={t("modelGateway:policies.dialog.hasTools")}
+                    value={hasTools}
+                    onChange={(v) => setHasTools(v as TriBool)}
+                    options={triOptions}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label>{t("modelGateway:policies.dialog.hasImages")}</Label>
+                  <OptionSelect
+                    label={t("modelGateway:policies.dialog.hasImages")}
+                    value={hasImages}
+                    onChange={(v) => setHasImages(v as TriBool)}
+                    options={triOptions}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="policy-min-chars">
+                    {t("modelGateway:policies.dialog.minMessageChars")}
+                  </Label>
+                  <Input
+                    id="policy-min-chars"
+                    type="number"
+                    min={0}
+                    max={10000000}
+                    value={minChars}
+                    onChange={(e) => setMinChars(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="policy-max-chars">
+                    {t("modelGateway:policies.dialog.maxMessageChars")}
+                  </Label>
+                  <Input
+                    id="policy-max-chars"
+                    type="number"
+                    min={0}
+                    max={10000000}
+                    value={maxChars}
+                    onChange={(e) => setMaxChars(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-4">
+            <h4 className="text-sm font-medium text-foreground">
+              {t("modelGateway:policies.dialog.actionsHeading")}
+            </h4>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={actionKind === "guardrail" ? "default" : "outline"}
+                onClick={() => setActionKind("guardrail")}
+              >
+                {t("modelGateway:policies.dialog.actionGuardrail")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={actionKind === "deny" ? "destructive" : "outline"}
+                onClick={() => setActionKind("deny")}
+              >
+                {t("modelGateway:policies.dialog.actionDeny")}
+              </Button>
+            </div>
+
+            {actionKind === "deny" ? (
+              <p className="text-xs text-muted-foreground">
+                {t("modelGateway:policies.dialog.denyHelp")}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="policy-cap">
+                      {t("modelGateway:policies.dialog.capMaxTokens")}
+                    </Label>
+                    <Input
+                      id="policy-cap"
+                      type="number"
+                      min={1}
+                      max={1000000}
+                      value={capMaxTokens}
+                      onChange={(e) => setCapMaxTokens(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label>{t("modelGateway:policies.dialog.setReasoningEffort")}</Label>
+                    <OptionSelect
+                      label={t("modelGateway:policies.dialog.setReasoningEffort")}
+                      value={effort || "__none__"}
+                      onChange={(v) =>
+                        setEffort(v === "__none__" ? "" : (v as GatewayPolicyEffort))
+                      }
+                      options={[
+                        { value: "__none__", label: t("modelGateway:policies.dialog.effortUnset") },
+                        ...POLICY_EFFORTS.map((ef) => ({
+                          value: ef,
+                          label: t(`modelGateway:policies.efforts.${ef}`),
+                        })),
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                {providers.length > 0 ? (
+                  <div className="flex flex-col gap-1.5">
+                    <Label>{t("modelGateway:policies.dialog.preferProviders")}</Label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {providers.map((p) => (
+                        <Button
+                          key={p.id}
+                          type="button"
+                          size="sm"
+                          variant={preferProviderIds.includes(p.id) ? "default" : "outline"}
+                          onClick={() => toggleIn(preferProviderIds, p.id, setPreferProviderIds)}
+                        >
+                          {p.name}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="policy-require-pii"
+                    checked={requirePii}
+                    onCheckedChange={setRequirePii}
+                  />
+                  <Label htmlFor="policy-require-pii">
+                    {t("modelGateway:policies.dialog.requirePii")}
+                  </Label>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              {t("common:actions.cancel")}
+            </Button>
+            <Button type="submit" disabled={mutation.isPending}>
+              {t("common:actions.save")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -22,6 +22,7 @@ import {
   ServerCogIcon,
   ServerIcon,
   SettingsIcon,
+  ShieldCheckIcon,
   ShieldHalfIcon,
   SlidersHorizontalIcon,
   TimerResetIcon,
@@ -53,6 +54,7 @@ export type TenantRoute =
   | "/t/$tenantSlug/config/model-providers"
   | "/t/$tenantSlug/config/model-gateway"
   | "/t/$tenantSlug/config/route-groups"
+  | "/t/$tenantSlug/config/model-gateway-policies"
   | "/t/$tenantSlug/config/model-gateway-plugins"
   | "/t/$tenantSlug/config/model-virtual-keys"
   | "/t/$tenantSlug/config/egress"
@@ -131,6 +133,12 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
             to: "/t/$tenantSlug/config/route-groups",
             icon: RouteIcon,
             action: "model_gateway.manage",
+          },
+          {
+            key: "modelGatewayPolicies",
+            to: "/t/$tenantSlug/config/model-gateway-policies",
+            icon: ShieldCheckIcon,
+            action: "model_gateway_policy.read",
           },
           {
             key: "modelGatewayPlugins",

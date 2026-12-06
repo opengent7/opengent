@@ -16,6 +16,7 @@ const ISSUES: Record<ExternalPluginKey, string[]> = {
     "unknown_model_bad_request",
     "responses_continuation_unsupported",
   ],
+  litellm: ["optional_deployment", "responses_continuation_unsupported"],
   "new-api": [
     "upstream_error_text_logged",
     "messages_stream_missing_stop",

@@ -74,9 +74,11 @@ const PLUGIN_IDS: Record<PluginKey, string> = {
   cliproxyapi: "mgp_00000000000000000000000002",
   "new-api": "mgp_00000000000000000000000003",
   sub2api: "mgp_00000000000000000000000004",
+  litellm: "mgp_00000000000000000000000005",
 };
 const LOCKED: Partial<Record<PluginKey, string>> = {
   cliproxyapi: "v8.0.36",
+  litellm: "v1.72.2",
   "new-api": "v1.0.0-rc.44",
   sub2api: "0.2.16",
 };
@@ -89,6 +91,7 @@ const KNOWN_ISSUES: Record<PluginKey, string[]> = {
     "unknown_model_bad_request",
     "responses_continuation_unsupported",
   ],
+  litellm: ["optional_deployment", "responses_continuation_unsupported"],
   "new-api": [
     "upstream_error_text_logged",
     "messages_stream_missing_stop",
@@ -112,6 +115,10 @@ const TIERS: Record<Exclude<PluginKey, "opengent">, Record<string, Tier>> = {
     "tokens.issue": "dedicated",
     oauth: "dedicated",
   },
+  litellm: {
+    "quota.read": "inference",
+    "pricing.read": "inference",
+  },
   "new-api": {
     "quota.read": "inference",
     "usage.read": "self",
@@ -134,6 +141,7 @@ const TIERS: Record<Exclude<PluginKey, "opengent">, Record<string, Tier>> = {
 };
 const IMPLEMENTED: Record<Exclude<PluginKey, "opengent">, string[]> = {
   cliproxyapi: ["quota.read", "usage.read", "accounts.read", "tokens.issue"],
+  litellm: ["quota.read", "pricing.read"],
   "new-api": [
     "quota.read",
     "usage.read",
@@ -825,6 +833,7 @@ export async function mockModelGateway(
     plugins: {
       opengent: { status: "enabled", status_source: "default", platform_status: "allowed" },
       cliproxyapi: { status: "disabled", status_source: "default", platform_status: "allowed" },
+      litellm: { status: "disabled", status_source: "default", platform_status: "allowed" },
       "new-api": { status: "disabled", status_source: "default", platform_status: "allowed" },
       sub2api: { status: "disabled", status_source: "default", platform_status: "allowed" },
     },

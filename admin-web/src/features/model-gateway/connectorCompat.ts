@@ -25,6 +25,7 @@ export type ConnectorCompat = {
  */
 export const CONNECTOR_COMPAT: Record<ExternalPluginKey, ConnectorCompat> = {
   cliproxyapi: { version: "v8.0.36", selfTier: false, dedicatedTier: true },
+  litellm: { version: "v1.72.2", selfTier: false, dedicatedTier: false },
   "new-api": { version: "v1.0.0-rc.44", selfTier: true, dedicatedTier: true },
   sub2api: { version: "0.2.16", selfTier: false, dedicatedTier: true },
 };

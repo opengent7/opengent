@@ -15,6 +15,7 @@
   "plugins": {
     "opengent": "OpenGent built-in",
     "cliproxyapi": "CLIProxyAPI",
+    "litellm": "LiteLLM Proxy",
     "new-api": "New API",
     "sub2api": "Sub2API"
   },
@@ -715,6 +716,10 @@
         "upstream_error_text_logged": "On upstream errors CLIProxyAPI writes the upstream error text to its own stdout (cannot be turned off). Keep request logging and log files off as recommended.",
         "responses_continuation_unsupported": "CLIProxyAPI calls OpenAI-compatible upstreams with Chat Completions: Responses requests are converted, store and previous_response_id are dropped. Stateful continuation is not available through it; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input."
       },
+      "litellm": {
+        "optional_deployment": "LiteLLM Proxy is deployed independently by the operator. OpenGent connects over HTTP(S) using a tenant-scoped virtual inference key for read-only budget (/key/info) and pricing (/model/info) queries, and never requires a LiteLLM master key.",
+        "responses_continuation_unsupported": "LiteLLM Proxy routes across configured deployments per request and cannot guarantee stateful continuations return to the same upstream. OpenGent records no continuation bindings for this plugin, so continuing a reply gets CONTINUATION_EXPIRED and clients send the full input."
+      },
       "new-api": {
         "upstream_error_text_logged": "On upstream errors New API writes upstream error messages and non-JSON error bodies to its own stdout (cannot be turned off); prompts and answers are not written. DEBUG=false and ERROR_LOG_ENABLED=false are recommended.",
         "responses_continuation_unsupported": "New API passes store and previous_response_id through but picks the channel per request (channel affinity only by prompt_cache_key, for 1 hour; a disabled channel is replaced), so a continuation can reach another upstream account. Stateful continuation is not available through it by default; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input. When the connection's models have a single channel, confirm \"Single upstream account on the backend\" on the connection to enable continuations."
@@ -1239,5 +1244,152 @@
     "tpsValue": "{tps} tok/s",
     "noSpeed": "No samples",
     "noCooldown": "Ready"
+  },
+  "policies": {
+    "subtitle": "Evaluate declarative, bounded, purely in-memory guardrail and routing preference rules before upstream dispatch (zero arbitrary code, zero regex, no prompt logging).",
+    "readOnlyNotice": "Read-only view (auditor role): you can inspect active policies and run the dry-run simulator, but cannot create, edit or delete rules.",
+    "actions": {
+      "create": "New policy",
+      "simulate": "Dry-run simulator",
+      "edit": "Edit",
+      "delete": "Delete"
+    },
+    "modes": {
+      "enforce": "Enforce",
+      "audit_only": "Audit only"
+    },
+    "callerKinds": {
+      "instance": "Instance cert",
+      "virtual_key": "Model API key"
+    },
+    "efforts": {
+      "none": "None",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high",
+      "max": "Max"
+    },
+    "table": {
+      "priority": "Priority",
+      "name": "Policy name",
+      "mode": "Mode",
+      "conditions": "Conditions",
+      "actions": "Actions",
+      "enabled": "Enabled",
+      "ops": "Actions",
+      "allTraffic": "All model gateway traffic",
+      "priorityBadge": "P{priority}"
+    },
+    "summary": {
+      "caller": "Caller: {value}",
+      "projects": "Projects: {count}",
+      "routeGroups": "Route groups: {count}",
+      "models": "Models: {value}",
+      "protocols": "Protocols: {value}",
+      "streamYes": "Streaming only",
+      "streamNo": "Non-streaming only",
+      "bytesGt": "Body > {bytes} B",
+      "windowUtc": "UTC {start}:00–{end}:00",
+      "hasToolsYes": "Has tools",
+      "hasToolsNo": "No tools",
+      "hasImagesYes": "Has images/files",
+      "hasImagesNo": "No images/files",
+      "minChars": "Messages ≥ {count} chars",
+      "maxChars": "Messages ≤ {count} chars",
+      "deny": "Deny (403 POLICY_DENIED)",
+      "capTokens": "Cap output ≤ {tokens}",
+      "effort": "Effort → {effort}",
+      "preferProviders": "Prefer providers: {count}",
+      "requirePii": "Require in-memory PII masking"
+    },
+    "empty": {
+      "title": "No policy rules yet",
+      "description": "Create declarative policies to cap output tokens, deny specific models or UTC windows, prefer providers or force in-memory PII redaction."
+    },
+    "deleteConfirm": {
+      "title": "Delete policy \"{name}\"?",
+      "description": "This takes effect immediately on subsequent model gateway requests and cannot be undone."
+    },
+    "toast": {
+      "created": "Policy rule created",
+      "updated": "Policy rule updated",
+      "deleted": "Policy rule deleted",
+      "toggledOn": "Policy rule enabled",
+      "toggledOff": "Policy rule disabled"
+    },
+    "dialog": {
+      "createTitle": "New policy rule",
+      "editTitle": "Edit policy rule",
+      "description": "Evaluated in memory by ascending priority (lower numbers run first). Changes take effect immediately on the next /m/ request.",
+      "name": "Policy name",
+      "namePlaceholder": "e.g. Cap overnight output tokens",
+      "desc": "Description (optional)",
+      "descPlaceholder": "Briefly explain what this guardrail or routing preference enforces",
+      "priority": "Priority (0–10000, lower runs first)",
+      "mode": "Mode",
+      "enabled": "Enabled immediately",
+      "conditionsHeading": "Conditions (leave empty to match all traffic in this tenant)",
+      "callerKinds": "Caller kind",
+      "protocols": "Client protocol",
+      "modelSlugs": "Model slugs or prefix patterns (comma or newline separated; trailing * only, e.g. claude-*)",
+      "modelSlugsPlaceholder": "claude-*, gpt-4o",
+      "projects": "Limit to projects (empty means all projects)",
+      "routeGroups": "Limit to route groups (empty means all route groups)",
+      "stream": "Streaming filter",
+      "triAny": "Any",
+      "triYes": "Yes",
+      "triNo": "No",
+      "requestBytesGt": "Request body larger than (bytes, optional)",
+      "timeWindow": "UTC time window (hours 0–23, optional; start > end wraps past midnight)",
+      "startHour": "Start hour",
+      "endHour": "End hour",
+      "contentSection": "Ephemeral request-shape signals (only evaluated in memory when tenant content routing is enabled)",
+      "hasTools": "Contains tools",
+      "hasImages": "Contains images or files",
+      "minMessageChars": "Min message chars",
+      "maxMessageChars": "Max message chars",
+      "actionsHeading": "Actions (configure at least one)",
+      "actionKind": "Action type",
+      "actionGuardrail": "Guardrail rewrite / routing preference",
+      "actionDeny": "Deny pre-dispatch (403 POLICY_DENIED)",
+      "denyHelp": "Rejects matching requests before upstream dispatch with fixed code POLICY_DENIED (never echoes prompts). Deny cannot be combined with mutating actions.",
+      "capMaxTokens": "Cap output tokens (cap_max_tokens, 1–1000000)",
+      "setReasoningEffort": "Override reasoning effort (set_reasoning_effort)",
+      "effortUnset": "Do not override",
+      "preferProviders": "Prefer providers (strictly preserves RoomySplit context-window partitioning)",
+      "requirePii": "Require in-memory rule-based PII redaction (mutually exclusive with D-085 continuations)",
+      "validationNoAction": "Configure at least one deny or guardrail/routing action.",
+      "validationWindow": "Provide both UTC start and end hours and ensure they differ."
+    },
+    "simulator": {
+      "title": "Policy dry-run simulator",
+      "description": "Test synthetic request metadata and optional shape signals in memory against active tenant policies without calling any upstream LLM.",
+      "callerKind": "Caller kind",
+      "protocol": "Client protocol",
+      "modelSlug": "Model slug",
+      "modelSlugPlaceholder": "claude-sonnet-4-5",
+      "projectId": "Project (optional)",
+      "routeGroupId": "Route group (optional)",
+      "anyOption": "Any",
+      "stream": "Streaming request",
+      "requestBytes": "Request body size (bytes)",
+      "evaluatedAt": "Simulated UTC timestamp (ISO-8601, blank for now)",
+      "hasTools": "Has tools",
+      "hasImages": "Has images/files",
+      "messageChars": "Message characters",
+      "run": "Run simulation",
+      "resultHeading": "Simulation result",
+      "outcomeDenied": "Denied (403 POLICY_DENIED)",
+      "outcomeAllowed": "Allowed",
+      "deniedBy": "Denied by: {name} ({id})",
+      "contentOn": "Tenant content inspection enabled",
+      "contentOff": "Tenant content inspection disabled",
+      "skippedContent": "Skipped {count} policy rule(s) requiring request-shape inspection (enable content routing in tenant security policy).",
+      "effectiveActions": "Effective merged actions",
+      "noEffectiveActions": "No rewrite actions (dispatched with original request and route-group defaults).",
+      "matchedHeading": "Matched policies (priority order)",
+      "noMatched": "No enabled policies matched this simulated request."
+    }
   }
 }

@@ -47,6 +47,7 @@ const ALL: Action[] = [
   "capabilities.view",
   "config.view",
   "model_gateway.manage",
+  "model_gateway_policy.read",
   "custom_images.view",
   "custom_image.manage",
   "custom_image.approve",
@@ -80,7 +81,7 @@ const cases: { name: string; access: TenantAccess | null; visible: Action[]; man
     {
       name: "auditor",
       access: tenantAccess(me({ role: "auditor" }), tenant, []),
-      visible: ["usage.view", "audit.view"],
+      visible: ["model_gateway_policy.read", "usage.view", "audit.view"],
       manages: [],
     },
     {

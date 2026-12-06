@@ -274,6 +274,7 @@ type API struct {
 	ModelGateway         ModelGatewayService
 	ModelRouteGroups     ModelRouteGroupService
 	ModelGatewayPlugins  ModelGatewayPluginService
+	ModelGatewayPolicies ModelGatewayPolicyService
 	// ModelVirtualKeys 是实例外调用方的模型网关虚拟 Key（P1）。
 	ModelVirtualKeys ModelVirtualKeyService
 	Secrets          SecretService

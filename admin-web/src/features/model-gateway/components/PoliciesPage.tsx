@@ -1,0 +1,406 @@
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { FlaskConicalIcon, PencilIcon, PlusIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { PageHeader } from "~/components/PageHeader";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Switch } from "~/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "~/components/ui/table";
+import { useCan } from "~/features/access/useCan";
+import {
+  allGatewayProvidersQuery,
+  gatewayPoliciesQuery,
+  type GatewayPolicy,
+  modelGatewayKeys,
+  routeGroupsPageQuery,
+} from "~/features/model-gateway/api";
+import { PolicyDialog } from "~/features/model-gateway/components/PolicyDialog";
+import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
+import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
+
+type PoliciesPageProps = { tenant: string; cursor?: string };
+
+/**
+ * 租户级声明式模型网关策略规则页（D-127）：
+ * 租户管理员可新增、编辑、启停、删除策略并运行干跑模拟；审计员以只读模式查看并运行干跑模拟。
+ */
+export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
+  const { t } = useTranslation(["modelGateway", "nav", "common"]);
+  const canRead = useCan("model_gateway_policy.read");
+  const canManage = useCan("model_gateway.manage");
+  const navigate = useNavigate();
+  const setCursor = (c: string | undefined) =>
+    void navigate({ to: ".", search: (prev) => ({ ...prev, cursor: c }), replace: true });
+
+  const [editing, setEditing] = useState<GatewayPolicy | "new" | null>(null);
+  const [deleting, setDeleting] = useState<GatewayPolicy | null>(null);
+  const [simOpen, setSimOpen] = useState(false);
+
+  const query = useQuery({ ...gatewayPoliciesQuery(tenant, cursor), enabled: canRead });
+  const projectsQuery = useQuery({ ...tenantProjectsQuery(tenant), enabled: canRead });
+  const providersQuery = useQuery({ ...allGatewayProvidersQuery(tenant), enabled: canManage });
+  const routeGroupsQuery = useQuery({ ...routeGroupsPageQuery(tenant), enabled: canManage });
+
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "model_gateway_policies", tenant },
+  );
+
+  const toggleMutation = useApiMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      api.modelGatewayPolicies.update({ path: { policy: id }, body: { enabled } }),
+    invalidate: [modelGatewayKeys.policies(tenant)],
+    success: (_, vars) =>
+      t(
+        vars.enabled
+          ? "modelGateway:policies.toast.toggledOn"
+          : "modelGateway:policies.toast.toggledOff",
+      ),
+  });
+
+  const deleteMutation = useApiMutation({
+    mutationFn: (id: string) => api.modelGatewayPolicies.delete({ path: { policy: id } }),
+    invalidate: [modelGatewayKeys.policies(tenant)],
+    success: () => t("modelGateway:policies.toast.deleted"),
+    onSuccess: () => setDeleting(null),
+  });
+
+  if (!canRead) {
+    return (
+      <div className="flex flex-col gap-6">
+        <PageHeader title={t("nav:items.modelGatewayPolicies")} />
+        <Alert>
+          <AlertDescription>{t("modelGateway:gate.description")}</AlertDescription>
+        </Alert>
+      </div>
+    );
+  }
+
+  const projects = projectsQuery.data ?? [];
+  const providers = providersQuery.data ?? [];
+  const routeGroups = routeGroupsQuery.data?.items ?? [];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={t("nav:items.modelGatewayPolicies")}
+        description={t("modelGateway:policies.subtitle")}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => setSimOpen(true)}>
+              <FlaskConicalIcon className="mr-1.5 size-4" />
+              {t("modelGateway:policies.actions.simulate")}
+            </Button>
+            {canManage ? (
+              <Button onClick={() => setEditing("new")}>
+                <PlusIcon className="mr-1.5 size-4" />
+                {t("modelGateway:policies.actions.create")}
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
+
+      {!canManage ? (
+        <Alert>
+          <AlertDescription>{t("modelGateway:policies.readOnlyNotice")}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {query.isPending ? (
+        <div className="flex flex-col gap-3" aria-busy="true" data-testid="policies-loading">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-14" />
+          ))}
+        </div>
+      ) : query.isError ? (
+        <ErrorAlert error={query.error} />
+      ) : query.data.items.length === 0 ? (
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ShieldCheckIcon />
+            </EmptyMedia>
+            <EmptyTitle>{t("modelGateway:policies.empty.title")}</EmptyTitle>
+            <EmptyDescription>{t("modelGateway:policies.empty.description")}</EmptyDescription>
+          </EmptyHeader>
+          {canManage ? (
+            <EmptyContent>
+              <Button onClick={() => setEditing("new")}>
+                <PlusIcon className="mr-1.5 size-4" />
+                {t("modelGateway:policies.actions.create")}
+              </Button>
+            </EmptyContent>
+          ) : null}
+        </Empty>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <div className="rounded-lg border border-border bg-card">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-20">
+                    {t("modelGateway:policies.table.priority")}
+                  </TableHead>
+                  <TableHead>{t("modelGateway:policies.table.name")}</TableHead>
+                  <TableHead className="w-36">{t("modelGateway:policies.table.mode")}</TableHead>
+                  <TableHead>{t("modelGateway:policies.table.conditions")}</TableHead>
+                  <TableHead>{t("modelGateway:policies.table.actions")}</TableHead>
+                  <TableHead className="w-20">{t("modelGateway:policies.table.enabled")}</TableHead>
+                  {canManage ? (
+                    <TableHead className="w-28 text-right">
+                      {t("modelGateway:policies.table.ops")}
+                    </TableHead>
+                  ) : null}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {query.data.items.map((p) => (
+                  <TableRow key={p.id}>
+                    <TableCell className="font-mono text-xs tabular-nums">
+                      <Badge variant="outline">
+                        {t("modelGateway:policies.table.priorityBadge", { priority: p.priority })}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-medium text-foreground">{p.name}</span>
+                        {p.description ? (
+                          <span className="text-xs text-muted-foreground">{p.description}</span>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={p.mode === "enforce" ? "default" : "secondary"}>
+                        {t(`modelGateway:policies.modes.${p.mode}`)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <ConditionPills policy={p} />
+                    </TableCell>
+                    <TableCell>
+                      <ActionPills policy={p} />
+                    </TableCell>
+                    <TableCell>
+                      <Switch
+                        checked={p.enabled}
+                        disabled={!canManage || toggleMutation.isPending}
+                        aria-label={p.name}
+                        onCheckedChange={(checked) =>
+                          toggleMutation.mutate({ id: p.id, enabled: checked })
+                        }
+                      />
+                    </TableCell>
+                    {canManage ? (
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t("modelGateway:policies.actions.edit")}
+                            onClick={() => setEditing(p)}
+                          >
+                            <PencilIcon className="size-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t("modelGateway:policies.actions.delete")}
+                            onClick={() => setDeleting(p)}
+                          >
+                            <Trash2Icon className="size-4 text-destructive" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    ) : null}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+
+          {pagination.hasPrev || pagination.hasNext ? (
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!pagination.hasPrev || query.isFetching}
+                onClick={pagination.onPrev}
+              >
+                {t("common:table.prev")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!pagination.hasNext || query.isFetching}
+                onClick={pagination.onNext}
+              >
+                {t("common:table.next")}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      {editing ? (
+        <PolicyDialog
+          tenant={tenant}
+          policy={editing === "new" ? null : editing}
+          projects={projects}
+          providers={providers}
+          routeGroups={routeGroups}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+
+      {simOpen ? (
+        <PolicySimulatorSheet
+          projects={projects}
+          routeGroups={routeGroups}
+          onClose={() => setSimOpen(false)}
+        />
+      ) : null}
+
+      {deleting ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDeleting(null);
+          }}
+          title={t("modelGateway:policies.deleteConfirm.title", { name: deleting.name })}
+          description={t("modelGateway:policies.deleteConfirm.description")}
+          confirmLabel={t("modelGateway:policies.actions.delete")}
+          destructive
+          onConfirm={async () => {
+            await deleteMutation.mutateAsync(deleting.id);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function ConditionPills({ policy }: { policy: GatewayPolicy }) {
+  const { t } = useTranslation("modelGateway");
+  const c = policy.conditions;
+  const pills: string[] = [];
+  if (c.caller_kinds?.length) {
+    pills.push(
+      t("policies.summary.caller", {
+        value: c.caller_kinds.map((k) => t(`policies.callerKinds.${k}`)).join(", "),
+      }),
+    );
+  }
+  if (c.project_ids?.length) {
+    pills.push(t("policies.summary.projects", { count: c.project_ids.length }));
+  }
+  if (c.route_group_ids?.length) {
+    pills.push(t("policies.summary.routeGroups", { count: c.route_group_ids.length }));
+  }
+  if (c.model_slugs?.length) {
+    pills.push(t("policies.summary.models", { value: c.model_slugs.join(", ") }));
+  }
+  if (c.protocols?.length) {
+    pills.push(t("policies.summary.protocols", { value: c.protocols.join(", ") }));
+  }
+  if (c.stream === true) pills.push(t("policies.summary.streamYes"));
+  if (c.stream === false) pills.push(t("policies.summary.streamNo"));
+  if (c.request_bytes_gt !== undefined) {
+    pills.push(t("policies.summary.bytesGt", { bytes: c.request_bytes_gt }));
+  }
+  if (c.time_window_utc) {
+    pills.push(
+      t("policies.summary.windowUtc", {
+        start: c.time_window_utc.start_hour,
+        end: c.time_window_utc.end_hour,
+      }),
+    );
+  }
+  if (c.has_tools === true) pills.push(t("policies.summary.hasToolsYes"));
+  if (c.has_tools === false) pills.push(t("policies.summary.hasToolsNo"));
+  if (c.has_images === true) pills.push(t("policies.summary.hasImagesYes"));
+  if (c.has_images === false) pills.push(t("policies.summary.hasImagesNo"));
+  if (c.min_message_chars !== undefined) {
+    pills.push(t("policies.summary.minChars", { count: c.min_message_chars }));
+  }
+  if (c.max_message_chars !== undefined) {
+    pills.push(t("policies.summary.maxChars", { count: c.max_message_chars }));
+  }
+
+  if (pills.length === 0) {
+    return <span className="text-xs text-muted-foreground">{t("policies.table.allTraffic")}</span>;
+  }
+  return (
+    <div className="flex flex-wrap gap-1">
+      {pills.map((label) => (
+        <Badge key={label} variant="outline" className="text-xs font-normal">
+          {label}
+        </Badge>
+      ))}
+    </div>
+  );
+}
+
+function ActionPills({ policy }: { policy: GatewayPolicy }) {
+  const { t } = useTranslation("modelGateway");
+  const a = policy.actions;
+  return (
+    <div className="flex flex-wrap gap-1">
+      {a.deny ? (
+        <Badge variant="destructive" className="text-xs font-normal">
+          {t("policies.summary.deny")}
+        </Badge>
+      ) : null}
+      {a.cap_max_tokens !== undefined ? (
+        <Badge variant="secondary" className="text-xs font-normal">
+          {t("policies.summary.capTokens", { tokens: a.cap_max_tokens })}
+        </Badge>
+      ) : null}
+      {a.set_reasoning_effort ? (
+        <Badge variant="secondary" className="text-xs font-normal">
+          {t("policies.summary.effort", {
+            effort: t(`policies.efforts.${a.set_reasoning_effort}`),
+          })}
+        </Badge>
+      ) : null}
+      {a.prefer_provider_ids?.length ? (
+        <Badge variant="secondary" className="text-xs font-normal">
+          {t("policies.summary.preferProviders", { count: a.prefer_provider_ids.length })}
+        </Badge>
+      ) : null}
+      {a.require_pii_redaction ? (
+        <Badge variant="secondary" className="text-xs font-normal">
+          {t("policies.summary.requirePii")}
+        </Badge>
+      ) : null}
+    </div>
+  );
+}

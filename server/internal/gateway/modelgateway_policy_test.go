@@ -1,0 +1,337 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native"
+	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
+	"github.com/opengent7/opengent/server/internal/modelgateway/route"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+)
+
+func metricCounterVal(t *testing.T, reg *prometheus.Registry, name, mode, action string) float64 {
+	t.Helper()
+	fams, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fam := range fams {
+		if fam.GetName() != name {
+			continue
+		}
+		for _, m := range fam.GetMetric() {
+			var gotMode, gotAction string
+			for _, lp := range m.GetLabel() {
+				switch lp.GetName() {
+				case "mode":
+					gotMode = lp.GetValue()
+				case "action":
+					gotAction = lp.GetValue()
+				}
+			}
+			if gotMode == mode && gotAction == action {
+				return m.GetCounter().GetValue()
+			}
+		}
+	}
+	return 0
+}
+
+var _ = (*dto.Metric)(nil)
+
+func TestModelGatewayPolicyEnforceDenyAndAuditOnly(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":4}}`)
+	}))
+	defer up.Close()
+	base, _ := url.Parse(up.URL)
+
+	reg := prometheus.NewRegistry()
+	metrics := NewModelGatewayMetrics(clock.Real{})
+	if err := metrics.Register(reg); err != nil {
+		t.Fatal(err)
+	}
+
+	routes := &phase3Routes{
+		route: ModelRoute{
+			RouteGroupID: "mrg_1", RevisionID: "mrr_1", Strategy: route.StrategyOrder,
+			Members: []route.Member{{
+				ProviderID: "mgw_1", PluginKey: native.PluginKey, Protocol: wire.Anthropic,
+				BackendModel: "claude-5", Weight: 1, Accounts: []string{"mga_a"},
+			}},
+			BaseURLs: map[string]*url.URL{"mgw_1": base},
+			Policies: []domain.ModelGatewayPolicy{{
+				ID: "mgpol_audit", Name: "observe-claude", Enabled: true, Priority: 10, Mode: domain.PolicyModeAuditOnly,
+				Conditions: domain.ModelGatewayPolicyConditions{ModelSlugs: []string{"claude-*"}},
+				Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+			}},
+		},
+		keys: map[string]string{"mga_a": mgKeyA},
+	}
+
+	e := newCredEnv(t, up, false)
+	sink := &fakeUsageSink{events: make(chan ModelRequestEvent, 8)}
+	e.proxy.ModelGateway = &ModelGateway{
+		Routes:      routes,
+		Plugins:     map[string]modelgateway.Plugin{native.PluginKey: native.New(native.Options{Logger: e.proxy.Logger})},
+		Registry:    route.NewRegistry(route.Options{}),
+		PIIRegistry: pii.NewRegistry(16),
+		Metrics:     metrics,
+	}
+	e.proxy.Usage, e.proxy.Clock = sink, clock.Real{}
+
+	reqBody := `{"model":"claude-slug","max_tokens":128,"messages":[{"role":"user","content":"secret prompt must never leak"}]}`
+	// 1. audit_only must allow the request and increment audit_only counter.
+	code, body := mgPost(t, e, "/m/anthropic/v1/messages", reqBody)
+	if code != http.StatusOK {
+		t.Fatalf("audit_only expected 200, got %d: %s", code, body)
+	}
+	if upstreamCalls.Load() != 1 {
+		t.Fatalf("expected 1 upstream call, got %d", upstreamCalls.Load())
+	}
+	_ = nextEvent(t, sink)
+	if v := metricCounterVal(t, reg, "opengent_model_gateway_policy_evaluations_total", "audit_only", "deny"); v != 1 {
+		t.Fatalf("audit_only deny metric=%v want 1", v)
+	}
+
+	// 2. Switch policy to enforce: must reject 403 POLICY_DENIED with zero upstream calls and zero prompt leakage.
+	routes.route.Policies[0].Mode = domain.PolicyModeEnforce
+	code, body = mgPost(t, e, "/m/anthropic/v1/messages", reqBody)
+	if code != http.StatusForbidden || !strings.Contains(body, "POLICY_DENIED") {
+		t.Fatalf("enforce deny expected 403 POLICY_DENIED, got %d: %s", code, body)
+	}
+	if upstreamCalls.Load() != 1 {
+		t.Fatalf("enforce deny must not call upstream, got %d calls", upstreamCalls.Load())
+	}
+	if strings.Contains(body, "secret prompt") || strings.Contains(e.logs.String(), "secret prompt") {
+		t.Fatalf("prompt text leaked into error or logs")
+	}
+	ev := nextEvent(t, sink)
+	if ev.Status != domain.LLMStatusDenied || ev.ErrorClass != domain.LLMErrorDenied {
+		t.Fatalf("unexpected ledger event on policy deny: %+v", ev)
+	}
+	if v := metricCounterVal(t, reg, "opengent_model_gateway_policy_evaluations_total", "enforce", "deny"); v != 1 {
+		t.Fatalf("enforce deny metric=%v want 1", v)
+	}
+}
+
+func TestModelGatewayPolicyCapTokensEffortPreferProviderAndPII(t *testing.T) {
+	var mu sync.Mutex
+	var gotProvider, gotBody string
+	makeSrv := func(name string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			gotProvider = name
+			gotBody = string(raw)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"msg_p","type":"message","role":"assistant","model":"claude-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":20,"output_tokens":5}}`)
+		}))
+	}
+	srvA := makeSrv("mgw_a")
+	defer srvA.Close()
+	srvB := makeSrv("mgw_b")
+	defer srvB.Close()
+	srvSmall := makeSrv("mgw_small")
+	defer srvSmall.Close()
+
+	baseA, _ := url.Parse(srvA.URL)
+	baseB, _ := url.Parse(srvB.URL)
+	baseSmall, _ := url.Parse(srvSmall.URL)
+
+	cap512 := 512
+	routes := &phase3Routes{
+		route: ModelRoute{
+			RouteGroupID: "mrg_1", RevisionID: "mrr_1", Strategy: route.StrategyOrder,
+			Members: []route.Member{
+				{ProviderID: "mgw_a", PluginKey: native.PluginKey, Protocol: wire.Anthropic, BackendModel: "claude-5", Weight: 1, Accounts: []string{"mga_a"}, ContextTokens: 200_000, ReasoningEffort: "low"},
+				{ProviderID: "mgw_b", PluginKey: native.PluginKey, Protocol: wire.Anthropic, BackendModel: "claude-5", Weight: 1, Accounts: []string{"mga_b"}, ContextTokens: 200_000},
+				{ProviderID: "mgw_small", PluginKey: native.PluginKey, Protocol: wire.Anthropic, BackendModel: "claude-5", Weight: 1, Accounts: []string{"mga_s"}, ContextTokens: 10},
+			},
+			BaseURLs: map[string]*url.URL{"mgw_a": baseA, "mgw_b": baseB, "mgw_small": baseSmall},
+			// Tenant global PIIMasking is OFF, policy forces it ON!
+			PIIMasking: false,
+			Policies: []domain.ModelGatewayPolicy{{
+				ID: "mgpol_guard", Name: "guardrail", Enabled: true, Priority: 10, Mode: domain.PolicyModeEnforce,
+				Conditions: domain.ModelGatewayPolicyConditions{Protocols: []string{domain.GatewayProtocolAnthropic}},
+				Actions: domain.ModelGatewayPolicyActions{
+					CapMaxTokens:        &cap512,
+					SetReasoningEffort:  "high",
+					PreferProviderIDs:   []string{"mgw_small", "mgw_b"}, // mgw_small is too small -> must pick mgw_b!
+					RequirePIIRedaction: true,
+				},
+			}},
+		},
+		keys: map[string]string{"mga_a": mgKeyA, "mga_b": mgKeyA, "mga_s": mgKeyA},
+	}
+
+	e := newCredEnv(t, srvA, false)
+	sink := &fakeUsageSink{events: make(chan ModelRequestEvent, 4)}
+	e.proxy.ModelGateway = &ModelGateway{
+		Routes:      routes,
+		Plugins:     map[string]modelgateway.Plugin{native.PluginKey: native.New(native.Options{Logger: e.proxy.Logger})},
+		Registry:    route.NewRegistry(route.Options{}),
+		PIIRegistry: pii.NewRegistry(16),
+	}
+	e.proxy.Usage, e.proxy.Clock = sink, clock.Real{}
+
+	bodyIn := `{"model":"claude-slug","max_tokens":16000,"messages":[{"role":"user","content":"Please contact alice@policy.example about the deployment plan today"}]}`
+	code, resp := mgPost(t, e, "/m/anthropic/v1/messages", bodyIn)
+	if code != http.StatusOK {
+		t.Fatalf("status=%d resp=%s", code, resp)
+	}
+	mu.Lock()
+	prov, sent := gotProvider, gotBody
+	mu.Unlock()
+	if prov != "mgw_b" {
+		t.Fatalf("expected RoomySplit-preserving provider mgw_b, got %q", prov)
+	}
+	if strings.Contains(sent, "alice@policy.example") || !strings.Contains(sent, "__OG_PII_EMAIL_") {
+		t.Fatalf("policy RequirePIIRedaction did not mask email: %s", sent)
+	}
+	var parsed struct {
+		MaxTokens    int `json:"max_tokens"`
+		OutputConfig struct {
+			Effort string `json:"effort"`
+		} `json:"output_config"`
+	}
+	if err := json.Unmarshal([]byte(sent), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.MaxTokens != 512 {
+		t.Fatalf("max_tokens=%d want 512", parsed.MaxTokens)
+	}
+	if parsed.OutputConfig.Effort != "high" {
+		t.Fatalf("effort=%q want high", parsed.OutputConfig.Effort)
+	}
+}
+
+type fakePolicyContinuations struct {
+	route ModelRoute
+}
+
+func (f *fakePolicyContinuations) RecordContinuation(_ context.Context, _ ContinuationCaller, _ ContinuationBinding) error {
+	return nil
+}
+
+func (f *fakePolicyContinuations) LookupContinuation(_ context.Context, _ ContinuationCaller, hash string, _ time.Time) (ContinuationBinding, error) {
+	return ContinuationBinding{
+		ResponseHash: hash,
+		RouteGroupID: f.route.RouteGroupID,
+		RevisionID:   f.route.RevisionID,
+		ProviderID:   "mgw_1",
+		AccountID:    "mga_a",
+	}, nil
+}
+
+func (f *fakePolicyContinuations) ResolveContinuationRoute(_ context.Context, _ Upstream, _ string, _ ContinuationBinding) (ModelRoute, error) {
+	return f.route, nil
+}
+
+func TestModelGatewayPolicyPIIRejectsContinuation(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("upstream must not be called when policy PII conflicts with continuation")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer up.Close()
+	base, _ := url.Parse(up.URL)
+
+	rt := ModelRoute{
+		RouteGroupID: "mrg_1", RevisionID: "mrr_1", Strategy: route.StrategyOrder,
+		Members: []route.Member{{
+			ProviderID: "mgw_1", PluginKey: native.PluginKey, Protocol: wire.Responses,
+			BackendModel: "gpt-5", Weight: 1, Accounts: []string{"mga_a"},
+		}},
+		BaseURLs: map[string]*url.URL{"mgw_1": base},
+		Policies: []domain.ModelGatewayPolicy{{
+			ID: "mgpol_pii", Name: "force-pii", Enabled: true, Priority: 10, Mode: domain.PolicyModeEnforce,
+			Actions: domain.ModelGatewayPolicyActions{RequirePIIRedaction: true},
+		}},
+	}
+	e := newCredEnv(t, up, false)
+	e.proxy.ModelGateway = &ModelGateway{
+		Routes:        &phase3Routes{route: rt, keys: map[string]string{"mga_a": mgKeyA}},
+		Continuations: &fakePolicyContinuations{route: rt},
+		Plugins:       map[string]modelgateway.Plugin{native.PluginKey: native.New(native.Options{Logger: e.proxy.Logger})},
+		Registry:      route.NewRegistry(route.Options{}),
+		PIIRegistry:   pii.NewRegistry(16),
+	}
+	e.proxy.Clock = clock.Real{}
+
+	code, body := mgPost(t, e, "/m/responses/v1/responses", `{"model":"claude-slug","previous_response_id":"resp_abc1234567890","input":"continue"}`)
+	if code != http.StatusBadRequest || !strings.Contains(body, "CONTINUATION_UNSUPPORTED") {
+		t.Fatalf("expected 400 CONTINUATION_UNSUPPORTED, got %d: %s", code, body)
+	}
+}
+
+func TestModelGatewayPolicyContentConditionRequiresTenantOptIn(t *testing.T) {
+	var calls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_c","type":"message","role":"assistant","model":"claude-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}`)
+	}))
+	defer up.Close()
+	base, _ := url.Parse(up.URL)
+
+	hasTools := true
+	routes := &phase3Routes{
+		route: ModelRoute{
+			RouteGroupID: "mrg_1", RevisionID: "mrr_1", Strategy: route.StrategyOrder,
+			Members: []route.Member{{
+				ProviderID: "mgw_1", PluginKey: native.PluginKey, Protocol: wire.Anthropic,
+				BackendModel: "claude-5", Weight: 1, Accounts: []string{"mga_a"},
+			}},
+			BaseURLs:              map[string]*url.URL{"mgw_1": base},
+			ContentRoutingEnabled: false,
+			Policies: []domain.ModelGatewayPolicy{{
+				ID: "mgpol_tools", Name: "deny-tools", Enabled: true, Priority: 10, Mode: domain.PolicyModeEnforce,
+				Conditions: domain.ModelGatewayPolicyConditions{HasTools: &hasTools},
+				Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+			}},
+		},
+		keys: map[string]string{"mga_a": mgKeyA},
+	}
+
+	e := newCredEnv(t, up, false)
+	e.proxy.ModelGateway = &ModelGateway{
+		Routes:   routes,
+		Plugins:  map[string]modelgateway.Plugin{native.PluginKey: native.New(native.Options{Logger: e.proxy.Logger})},
+		Registry: route.NewRegistry(route.Options{}),
+	}
+	e.proxy.Clock = clock.Real{}
+
+	bodyWithTools := `{"model":"claude-slug","max_tokens":32,"tools":[{"name":"shell","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"run"}]}`
+	// Opt-in disabled: content-shape rule must NOT fire.
+	code, _ := mgPost(t, e, "/m/anthropic/v1/messages", bodyWithTools)
+	if code != http.StatusOK || calls.Load() != 1 {
+		t.Fatalf("expected 200 when ContentRoutingEnabled=false, got code=%d calls=%d", code, calls.Load())
+	}
+
+	// Opt-in enabled: content-shape rule MUST deny pre-dispatch.
+	routes.route.ContentRoutingEnabled = true
+	code, resp := mgPost(t, e, "/m/anthropic/v1/messages", bodyWithTools)
+	if code != http.StatusForbidden || !strings.Contains(resp, "POLICY_DENIED") || calls.Load() != 1 {
+		t.Fatalf("expected 403 POLICY_DENIED when ContentRoutingEnabled=true, got code=%d calls=%d body=%s", code, calls.Load(), resp)
+	}
+}

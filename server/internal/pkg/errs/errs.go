@@ -100,6 +100,8 @@ const (
 	CodeContinuationRevoked Code = "CONTINUATION_REVOKED"
 	// CodeContinuationUnsupported 表示模型网关不支持请求使用的有状态会话方式。
 	CodeContinuationUnsupported Code = "CONTINUATION_UNSUPPORTED"
+	// CodePolicyDenied 表示请求被租户级模型网关声明式策略规则在派发前拒绝（D-127）。
+	CodePolicyDenied Code = "POLICY_DENIED"
 
 	// CodeInstanceWakeFailed 表示访问触发的唤醒没有成功（配额不足、项目已归档、节点离线、拉取镜像失败等，需求文档 §7.4）。
 	CodeInstanceWakeFailed Code = "INSTANCE_WAKE_FAILED"
@@ -152,6 +154,7 @@ var statusByCode = map[Code]int{
 	CodeContinuationExpired:               http.StatusBadRequest,
 	CodeContinuationRevoked:               http.StatusForbidden,
 	CodeContinuationUnsupported:           http.StatusBadRequest,
+	CodePolicyDenied:                      http.StatusForbidden,
 
 	// 修改密码时当前密码错误用 400 而不是 401，避免客户端误以为令牌过期而反复刷新。
 	CodeInvalidCredentials:      http.StatusUnauthorized,

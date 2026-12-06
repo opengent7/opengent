@@ -158,7 +158,7 @@ func randomLike(key, existing string) string {
 	case "level", "tenant", "platform":
 		return existing
 	}
-	if i := strings.IndexByte(existing, '_'); i > 0 && i <= 4 && len(existing) > 20 {
+	if i := strings.IndexByte(existing, '_'); i > 0 && i <= 5 && len(existing) > 20 {
 		return ids.New(ids.Kind(existing[:i]))
 	}
 	return "no-such-" + strings.ReplaceAll(key, "_", "-")
@@ -463,6 +463,10 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 		"name": "matrix", "model_slug": "matrix-slug",
 		"members": []any{map[string]any{"provider_id": gw, "backend_model": "claude-matrix", "protocol": "anthropic"}},
 	}, w.adminA, hA)
+	_ = create("policy", "/model-gateway/policies", map[string]any{
+		"name": "matrix-policy", "priority": 100, "mode": "audit_only",
+		"actions": map[string]any{"cap_max_tokens": 4096},
+	}, w.adminA, hA)
 	pub := c.do(http.MethodPost, "/model-route-groups/"+rg+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), hA)
 	expect(t, pub, http.StatusOK, "")
 	revs := c.do(http.MethodGet, "/model-route-groups/"+rg+"/revisions", nil, bearer(w.adminA), hA)
@@ -572,10 +576,11 @@ var projectMemberReadable = map[string]bool{
 	"getSecret": true, "getSkill": true, "listSkillVersions": true, "getMcpServer": true,
 }
 
-// auditorReadable 是审计员另外可以成功调用的接口：租户审计日志、全租户 LLM 用量与远程 MCP 代理元数据审计（只读，需求文档 §3.2、D-126）。
+// auditorReadable 是审计员另外可以成功调用的接口：租户审计日志、全租户 LLM 用量、远程 MCP 代理元数据审计与模型网关策略只读/模拟（需求文档 §3.2、D-126、D-127）。
 var auditorReadable = map[string]bool{
 	"listAuditLogs": true, "getLlmUsageOverview": true, "getLlmUsageReport": true, "exportLlmUsageReport": true, "listLlmUsageRequests": true,
 	"listMcpProxyRequests": true, "listMcpServerRequests": true,
+	"listModelGatewayPolicies": true, "getModelGatewayPolicy": true, "evaluateModelGatewayPolicies": true,
 }
 
 // capabilityEntryOps 是维护 Skill / MCP 条目或访问可见条目的受限操作接口：能看到条目（p1 的成员，条目默认下发）但无权限时 403；

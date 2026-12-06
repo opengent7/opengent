@@ -15,6 +15,7 @@
   "plugins": {
     "opengent": "OpenGent 内置",
     "cliproxyapi": "CLIProxyAPI",
+    "litellm": "LiteLLM Proxy",
     "new-api": "New API",
     "sub2api": "Sub2API"
   },
@@ -715,6 +716,10 @@
         "upstream_error_text_logged": "上游出错时 CLIProxyAPI 会把上游错误文本写到它自己的标准输出（无配置可关）。建议按部署条件关闭请求日志与日志文件。",
         "responses_continuation_unsupported": "CLIProxyAPI 以 Chat Completions 调用 OpenAI 兼容上游：Responses 请求被转换，store 与 previous_response_id 被丢弃。经它不提供有状态 continuation；继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。"
       },
+      "litellm": {
+        "optional_deployment": "LiteLLM Proxy 由运维方独立部署；OpenGent 仅使用租户级虚拟推理 Key 经 HTTP(S) 连接并只读查询本 Key 预算（/key/info）与可见模型单价（/model/info），不持有 LiteLLM master key。",
+        "responses_continuation_unsupported": "LiteLLM Proxy 按每次请求在其配置的模型部署间调度，不保证有状态续接回到原上游实例。OpenGent 不为其回复登记 continuation，继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。"
+      },
       "new-api": {
         "upstream_error_text_logged": "上游出错时 New API 会把上游错误消息与非 JSON 错误体写到它自己的标准输出（无配置可关）；提示词与回答不写入。建议 DEBUG=false、ERROR_LOG_ENABLED=false。",
         "responses_continuation_unsupported": "New API 透传 store 与 previous_response_id，但按请求选择渠道（渠道亲和只按 prompt_cache_key，有效 1 小时；渠道停用后改用其他渠道），继续请求可能到另一个上游账户。经它默认不提供有状态 continuation；继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。连接的模型只有一个渠道时，可以在连接上确认“后端只有一个上游账户”开启续接。"
@@ -1239,5 +1244,152 @@
     "tpsValue": "{tps} tok/s",
     "noSpeed": "暂无测速",
     "noCooldown": "正常可调度"
+  },
+  "policies": {
+    "subtitle": "在模型网关派发上游前按优先级执行纯声明式、纯内存有界规则（零任意代码、零正则，不记录提示词正文）。",
+    "readOnlyNotice": "当前为只读视图（审计员权限）：可以查看生效策略与运行干跑模拟，不能新增、修改或删除规则。",
+    "actions": {
+      "create": "新建策略",
+      "simulate": "干跑模拟",
+      "edit": "编辑",
+      "delete": "删除"
+    },
+    "modes": {
+      "enforce": "生效拦截/改写",
+      "audit_only": "仅观察"
+    },
+    "callerKinds": {
+      "instance": "实例证书",
+      "virtual_key": "模型 API Key"
+    },
+    "efforts": {
+      "none": "关闭（none）",
+      "low": "低（low）",
+      "medium": "中（medium）",
+      "high": "高（high）",
+      "xhigh": "极高（xhigh）",
+      "max": "最高（max）"
+    },
+    "table": {
+      "priority": "优先级",
+      "name": "策略名称",
+      "mode": "模式",
+      "conditions": "匹配条件",
+      "actions": "执行动作",
+      "enabled": "启停",
+      "ops": "操作",
+      "allTraffic": "全部模型网关请求",
+      "priorityBadge": "P{priority}"
+    },
+    "summary": {
+      "caller": "调用方：{value}",
+      "projects": "项目：{count} 个",
+      "routeGroups": "路由组：{count} 个",
+      "models": "模型：{value}",
+      "protocols": "协议：{value}",
+      "streamYes": "仅流式",
+      "streamNo": "仅非流式",
+      "bytesGt": "请求体 > {bytes} B",
+      "windowUtc": "UTC {start}:00–{end}:00",
+      "hasToolsYes": "含工具调用",
+      "hasToolsNo": "不含工具调用",
+      "hasImagesYes": "含图片/文件",
+      "hasImagesNo": "不含图片/文件",
+      "minChars": "消息 ≥ {count} 字符",
+      "maxChars": "消息 ≤ {count} 字符",
+      "deny": "拒绝请求（403 POLICY_DENIED）",
+      "capTokens": "输出上限 ≤ {tokens}",
+      "effort": "推理强度 → {effort}",
+      "preferProviders": "优先连接：{count} 个",
+      "requirePii": "强制纯内存 PII 脱敏"
+    },
+    "empty": {
+      "title": "还没有策略规则",
+      "description": "创建声明式策略以设置输出 Token 上限、按模型/时段拦截、优先路由连接或强制纯内存 PII 脱敏。"
+    },
+    "deleteConfirm": {
+      "title": "删除策略规则“{name}”？",
+      "description": "删除后立即停止对后续模型网关请求生效，且不可撤销。"
+    },
+    "toast": {
+      "created": "已创建策略规则",
+      "updated": "已更新策略规则",
+      "deleted": "已删除策略规则",
+      "toggledOn": "已启用策略规则",
+      "toggledOff": "已停用策略规则"
+    },
+    "dialog": {
+      "createTitle": "新建策略规则",
+      "editTitle": "编辑策略规则",
+      "description": "按优先级升序（数字越小越先匹配）在纯内存中评估，保存后立即对下一次 /m/ 请求生效。",
+      "name": "策略名称",
+      "namePlaceholder": "例如：夜间输出 Token 封顶",
+      "desc": "说明（可选）",
+      "descPlaceholder": "简述该护栏或路由偏好的用途",
+      "priority": "优先级（0–10000，越小越先匹配）",
+      "mode": "执行模式",
+      "enabled": "创建后立即启用",
+      "conditionsHeading": "匹配条件（全部留空则匹配租户内全部流量）",
+      "callerKinds": "调用方类型",
+      "protocols": "客户端协议",
+      "modelSlugs": "模型名或前缀模式（逗号或换行分隔，仅允许尾部 *，如 claude-*）",
+      "modelSlugsPlaceholder": "claude-*, gpt-4o",
+      "projects": "限定项目（不选表示全部项目）",
+      "routeGroups": "限定路由组（不选表示全部路由组）",
+      "stream": "流式筛选",
+      "triAny": "不限",
+      "triYes": "是",
+      "triNo": "否",
+      "requestBytesGt": "请求体大于（字节，可选）",
+      "timeWindow": "UTC 时间窗（整点小时 0–23，可选；开始大于结束表示跨零点）",
+      "startHour": "开始小时",
+      "endHour": "结束小时",
+      "contentSection": "请求结构特征（仅在租户安全策略开启“内容意图路由”时于纯内存评估）",
+      "hasTools": "包含工具定义",
+      "hasImages": "包含图片或文件",
+      "minMessageChars": "最小消息字符数",
+      "maxMessageChars": "最大消息字符数",
+      "actionsHeading": "命中动作（至少配置一项）",
+      "actionKind": "动作类型",
+      "actionGuardrail": "护栏改写 / 路由偏好",
+      "actionDeny": "派发前拒绝（403 POLICY_DENIED）",
+      "denyHelp": "命中后立即拒绝并返回固定错误码 POLICY_DENIED，不调用上游也不回显提示词；拒绝动作不能与改写动作混用。",
+      "capMaxTokens": "封顶输出 Token（cap_max_tokens，1–1000000）",
+      "setReasoningEffort": "覆盖推理强度（set_reasoning_effort）",
+      "effortUnset": "不覆盖",
+      "preferProviders": "优先尝试连接（自动保留 RoomySplit 上下文窗口安全分区）",
+      "requirePii": "强制纯内存规则 PII 脱敏回填（与 D-085 continuation 互斥）",
+      "validationNoAction": "请至少选择一项拒绝或护栏/路由动作。",
+      "validationWindow": "UTC 时间窗的开始小时与结束小时须同时填写且不相同。"
+    },
+    "simulator": {
+      "title": "策略干跑模拟器",
+      "description": "输入合成的请求元数据与可选结构指标，在纯内存中验证当前已启用策略的命中顺序与最终生效动作，绝不调用上游 LLM。",
+      "callerKind": "调用方类型",
+      "protocol": "客户端协议",
+      "modelSlug": "模型名（model_slug）",
+      "modelSlugPlaceholder": "claude-sonnet-4-5",
+      "projectId": "项目（可选）",
+      "routeGroupId": "路由组（可选）",
+      "anyOption": "不指定",
+      "stream": "流式请求（stream）",
+      "requestBytes": "请求体大小（字节）",
+      "evaluatedAt": "模拟 UTC 时间（ISO-8601，留空取当前时间）",
+      "hasTools": "含工具定义（has_tools）",
+      "hasImages": "含图片/文件（has_images）",
+      "messageChars": "消息字符数（message_chars）",
+      "run": "运行模拟",
+      "resultHeading": "模拟结果",
+      "outcomeDenied": "将被拦截（403 POLICY_DENIED）",
+      "outcomeAllowed": "允许放行",
+      "deniedBy": "拦截策略：{name}（{id}）",
+      "contentOn": "租户已开启内容结构特征检测",
+      "contentOff": "租户未开启内容结构特征检测",
+      "skippedContent": "已跳过 {count} 条依赖请求结构特征的策略（需在租户安全策略开启“内容意图路由”）。",
+      "effectiveActions": "合并后生效动作",
+      "noEffectiveActions": "无改写动作（按原请求与路由组默认顺序派发）。",
+      "matchedHeading": "命中的策略（按优先级顺序）",
+      "noMatched": "没有已启用的策略命中该模拟请求。"
+    }
   }
 }

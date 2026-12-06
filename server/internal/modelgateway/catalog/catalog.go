@@ -1,5 +1,5 @@
-// Package catalog 是模型网关的平台插件目录（plan-model-gateway-plugins.md §6.1、§6.2、§8）：随 Gateway 编译注册的四个插件
-// （自有内核 opengent 与外部 connector cliproxyapi / new-api / sub2api），每个插件的 manifest 与它引用的兼容性记录
+// Package catalog 是模型网关的平台插件目录（plan-model-gateway-plugins.md §6.1、§6.2、§8，D-127）：随 Gateway 编译注册的五个插件
+// （自有内核 opengent 与外部 connector cliproxyapi / litellm / new-api / sub2api），每个插件的 manifest 与它引用的兼容性记录
 // （compatibility/<plugin_key>.json：锁定的后端版本、已验证能力与已知情况）。
 //
 // 摘要：manifest（sha256 字段置空）与兼容性记录组成规范 JSON（对象键排序、无多余空白），其 SHA-256 在构建期由
@@ -28,6 +28,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/litellm"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
@@ -154,6 +155,7 @@ func plugins(opt Options) []modelgateway.Plugin {
 	}
 	return []modelgateway.Plugin{
 		cliproxyapi.New(conn(cliproxyapi.PluginKey)),
+		litellm.New(conn(litellm.PluginKey)),
 		newapi.New(conn(newapi.PluginKey)),
 		native.New(native.Options{Client: opt.Client, Clock: opt.Clock, Logger: log(native.PluginKey)}),
 		sub2api.New(conn(sub2api.PluginKey)),

@@ -99,6 +99,7 @@ from .create_model_gateway_account_request_auth_kind import (
 from .create_model_gateway_account_request_status import (
     CreateModelGatewayAccountRequestStatus,
 )
+from .create_model_gateway_policy_request import CreateModelGatewayPolicyRequest
 from .create_model_gateway_provider_request import CreateModelGatewayProviderRequest
 from .create_model_gateway_provider_request_auth_header import (
     CreateModelGatewayProviderRequestAuthHeader,
@@ -251,6 +252,10 @@ from .error_body import ErrorBody
 from .error_body_error import ErrorBodyError
 from .error_body_error_details import ErrorBodyErrorDetails
 from .error_code import ErrorCode
+from .evaluate_model_gateway_policies_request import EvaluateModelGatewayPoliciesRequest
+from .evaluate_model_gateway_policies_response import (
+    EvaluateModelGatewayPoliciesResponse,
+)
 from .export_llm_usage_report_group_by import ExportLlmUsageReportGroupBy
 from .export_usage_report_group_by import ExportUsageReportGroupBy
 from .fetch_agent_artifacts_request import FetchAgentArtifactsRequest
@@ -558,6 +563,16 @@ from .model_gateway_plugin_tenant_default_request import (
 from .model_gateway_plugin_tenant_default_request_tenant_default_status import (
     ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus,
 )
+from .model_gateway_policy import ModelGatewayPolicy
+from .model_gateway_policy_actions import ModelGatewayPolicyActions
+from .model_gateway_policy_caller_kind import ModelGatewayPolicyCallerKind
+from .model_gateway_policy_conditions import ModelGatewayPolicyConditions
+from .model_gateway_policy_effort import ModelGatewayPolicyEffort
+from .model_gateway_policy_list import ModelGatewayPolicyList
+from .model_gateway_policy_match import ModelGatewayPolicyMatch
+from .model_gateway_policy_mode import ModelGatewayPolicyMode
+from .model_gateway_policy_protocol import ModelGatewayPolicyProtocol
+from .model_gateway_policy_time_window_utc import ModelGatewayPolicyTimeWindowUTC
 from .model_gateway_preset import ModelGatewayPreset
 from .model_gateway_preset_auth_header import ModelGatewayPresetAuthHeader
 from .model_gateway_preset_base_api import ModelGatewayPresetBaseApi
@@ -1093,6 +1108,7 @@ from .update_model_gateway_account_request import UpdateModelGatewayAccountReque
 from .update_model_gateway_account_request_status import (
     UpdateModelGatewayAccountRequestStatus,
 )
+from .update_model_gateway_policy_request import UpdateModelGatewayPolicyRequest
 from .update_model_gateway_provider_request import UpdateModelGatewayProviderRequest
 from .update_model_gateway_provider_request_auth_header import (
     UpdateModelGatewayProviderRequestAuthHeader,
@@ -1267,6 +1283,7 @@ __all__ = (
     "CreateModelGatewayAccountRequest",
     "CreateModelGatewayAccountRequestAuthKind",
     "CreateModelGatewayAccountRequestStatus",
+    "CreateModelGatewayPolicyRequest",
     "CreateModelGatewayProviderRequest",
     "CreateModelGatewayProviderRequestAuthHeader",
     "CreateModelGatewayProviderRequestBaseApi",
@@ -1383,6 +1400,8 @@ __all__ = (
     "ErrorBodyError",
     "ErrorBodyErrorDetails",
     "ErrorCode",
+    "EvaluateModelGatewayPoliciesRequest",
+    "EvaluateModelGatewayPoliciesResponse",
     "ExportLlmUsageReportGroupBy",
     "ExportUsageReportGroupBy",
     "FetchAgentArtifactsRequest",
@@ -1638,6 +1657,16 @@ __all__ = (
     "ModelGatewayPluginSource",
     "ModelGatewayPluginTenantDefaultRequest",
     "ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus",
+    "ModelGatewayPolicy",
+    "ModelGatewayPolicyActions",
+    "ModelGatewayPolicyCallerKind",
+    "ModelGatewayPolicyConditions",
+    "ModelGatewayPolicyEffort",
+    "ModelGatewayPolicyList",
+    "ModelGatewayPolicyMatch",
+    "ModelGatewayPolicyMode",
+    "ModelGatewayPolicyProtocol",
+    "ModelGatewayPolicyTimeWindowUTC",
     "ModelGatewayPreset",
     "ModelGatewayPresetAuthHeader",
     "ModelGatewayPresetBaseApi",
@@ -2065,6 +2094,7 @@ __all__ = (
     "UpdateModelCatalogEntryRequestProtocolsItem",
     "UpdateModelGatewayAccountRequest",
     "UpdateModelGatewayAccountRequestStatus",
+    "UpdateModelGatewayPolicyRequest",
     "UpdateModelGatewayProviderRequest",
     "UpdateModelGatewayProviderRequestAuthHeader",
     "UpdateModelGatewayProviderRequestBaseApi",

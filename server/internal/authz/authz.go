@@ -95,6 +95,10 @@ const (
 	AgentManage TenantAction = "agent.manage"
 	// ModelGatewayManage 维护模型网关的自有供应商配置、外部连接、账户与模型目录（plan-model-gateway-plugins.md §5.5）。
 	ModelGatewayManage TenantAction = "model_gateway.manage"
+	// ModelGatewayPolicyRead 读取租户级模型网关声明式策略规则及运行干跑模拟（D-127，租户管理员与审计员只读）。
+	ModelGatewayPolicyRead TenantAction = "model_gateway_policy.read"
+	// ModelGatewayPolicyManage 维护租户级模型网关声明式策略规则（D-127，仅租户管理员）。
+	ModelGatewayPolicyManage TenantAction = "model_gateway_policy.manage"
 	// RouteGroupManage 维护与发布模型网关路由组（§5.5）。项目管理员只读已发布路由组待 §11 确认，确认前只开放租户管理员。
 	RouteGroupManage TenantAction = "model_route_group.manage"
 	// ModelVirtualKeyManage 是查看与吊销本租户全部模型网关虚拟 Key（P1）。
@@ -141,7 +145,9 @@ var tenantRules = map[TenantAction]map[string]bool{
 	UsageRead:             {TenantAdmin: true},
 	ServiceAccountManage:  {TenantAdmin: true},
 	AgentManage:           {TenantAdmin: true},
-	ModelGatewayManage:    {TenantAdmin: true},
+	ModelGatewayManage:       {TenantAdmin: true},
+	ModelGatewayPolicyRead:   {TenantAdmin: true, Auditor: true},
+	ModelGatewayPolicyManage: {TenantAdmin: true},
 	RouteGroupManage:      {TenantAdmin: true},
 	ModelVirtualKeyManage: {TenantAdmin: true},
 	ModelUsageRead:        {TenantAdmin: true, Auditor: true},

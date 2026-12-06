@@ -125,6 +125,7 @@ type Querier interface {
 	// scope: platform 资源池机器上是各使用者租户的实例。
 	// 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
 	CountLiveInstancesOnTarget(ctx context.Context, targetID pgtype.Text) (int64, error)
+	CountModelGatewayPolicies(ctx context.Context, tenantID string) (int64, error)
 	// 项目自用镜像数（项目级配额 custom_images）。
 	CountProjectCustomImages(ctx context.Context, arg CountProjectCustomImagesParams) (int64, error)
 	// 删除项目要求项目内没有实例（已清除的除外，需求文档 §6.8.5）。
@@ -194,6 +195,7 @@ type Querier interface {
 	CreateModelGatewayManagedRef(ctx context.Context, arg CreateModelGatewayManagedRefParams) (ModelGatewayManagedRef, error)
 	// 托管轮换推理 Key（plan-model-gateway-plugins.md §6.1.1，PR E.7）：外部连接的异步操作与托管对象。所有查询都带 tenant_id。
 	CreateModelGatewayOperation(ctx context.Context, arg CreateModelGatewayOperationParams) (ModelGatewayOperation, error)
+	CreateModelGatewayPolicy(ctx context.Context, arg CreateModelGatewayPolicyParams) (ModelGatewayPolicy, error)
 	CreateModelGatewayProvider(ctx context.Context, arg CreateModelGatewayProviderParams) (ModelGatewayProvider, error)
 	// 模型网关用途的租户级 api_key 密钥（只经模型网关接口维护，密钥接口看不到）。
 	CreateModelGatewaySecret(ctx context.Context, arg CreateModelGatewaySecretParams) (Secret, error)
@@ -288,6 +290,7 @@ type Querier interface {
 	// 连接改指向另一个后端（地址或隔离范围变化）或被删除时，明确终止它的 continuation（plan §5.2：不能用原连接 ID 静默指向另一个后端）。
 	DeleteModelContinuationBindingsForProvider(ctx context.Context, arg DeleteModelContinuationBindingsForProviderParams) (int64, error)
 	DeleteModelGatewayAccount(ctx context.Context, arg DeleteModelGatewayAccountParams) (int64, error)
+	DeleteModelGatewayPolicy(ctx context.Context, arg DeleteModelGatewayPolicyParams) (int64, error)
 	DeleteModelGatewayProvider(ctx context.Context, arg DeleteModelGatewayProviderParams) (int64, error)
 	DeleteModelGatewaySecret(ctx context.Context, arg DeleteModelGatewaySecretParams) (int64, error)
 	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
@@ -479,6 +482,8 @@ type Querier interface {
 	GetModelGatewayManagementProbeState(ctx context.Context, arg GetModelGatewayManagementProbeStateParams) (GetModelGatewayManagementProbeStateRow, error)
 	GetModelGatewayOperation(ctx context.Context, arg GetModelGatewayOperationParams) (ModelGatewayOperation, error)
 	GetModelGatewayPlugin(ctx context.Context, id string) (ModelGatewayPlugin, error)
+	GetModelGatewayPolicy(ctx context.Context, arg GetModelGatewayPolicyParams) (ModelGatewayPolicy, error)
+	GetModelGatewayPolicyForUpdate(ctx context.Context, arg GetModelGatewayPolicyForUpdateParams) (ModelGatewayPolicy, error)
 	GetModelGatewayProbeBucketForUpdate(ctx context.Context, tenantID string) (GetModelGatewayProbeBucketForUpdateRow, error)
 	GetModelGatewayProvider(ctx context.Context, arg GetModelGatewayProviderParams) (ModelGatewayProvider, error)
 	GetModelGatewayProviderForUpdate(ctx context.Context, arg GetModelGatewayProviderForUpdateParams) (ModelGatewayProvider, error)
@@ -756,10 +761,14 @@ type Querier interface {
 	ListEgressRules(ctx context.Context, arg ListEgressRulesParams) ([]EgressRule, error)
 	// 若干项目适用的规则（租户级 + 这些项目的项目级），生成节点策略时使用。
 	ListEgressRulesForProjects(ctx context.Context, arg ListEgressRulesForProjectsParams) ([]EgressRule, error)
+	ListEnabledModelGatewayPolicies(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
 	// scope: platform 后台补采按 (tenant_id, id) 游标分批扫描全部租户中仍待确认环境 ID 的运行实例。
 	ListEnvironmentConfirmingInstances(ctx context.Context, arg ListEnvironmentConfirmingInstancesParams) ([]ListEnvironmentConfirmingInstancesRow, error)
 	// 超出保留份数的可用定时快照（最新的 keep 份之外），从最旧的开始删除。
 	ListExcessScheduledSnapshots(ctx context.Context, arg ListExcessScheduledSnapshotsParams) ([]Snapshot, error)
+	ListExistingModelGatewayProviderIDs(ctx context.Context, arg ListExistingModelGatewayProviderIDsParams) ([]string, error)
+	ListExistingModelRouteGroupIDs(ctx context.Context, arg ListExistingModelRouteGroupIDsParams) ([]string, error)
+	ListExistingProjectIDs(ctx context.Context, arg ListExistingProjectIDsParams) ([]string, error)
 	// scope: platform 回收任务扫描到期的归档实例。
 	// 归档保留期已过的实例，以及已清除但回收快照尚未删除干净的实例（平台作用域的系统任务）。
 	ListExpiredArchives(ctx context.Context, now pgtype.Timestamptz) ([]AgentInstance, error)
@@ -842,6 +851,8 @@ type Querier interface {
 	ListModelGatewayAccountSecretIDs(ctx context.Context, arg ListModelGatewayAccountSecretIDsParams) ([]string, error)
 	ListModelGatewayAccounts(ctx context.Context, arg ListModelGatewayAccountsParams) ([]ListModelGatewayAccountsRow, error)
 	ListModelGatewayManagedRefs(ctx context.Context, arg ListModelGatewayManagedRefsParams) ([]ModelGatewayManagedRef, error)
+	// 租户级声明式模型网关策略规则（D-127）。全部查询均按 tenant_id 过滤并受 FORCE ROW LEVEL SECURITY 约束。
+	ListModelGatewayPolicies(ctx context.Context, arg ListModelGatewayPoliciesParams) ([]ModelGatewayPolicy, error)
 	// 连接的操作，最近的在前（游标：created_at、id）。
 	ListModelGatewayProviderOperations(ctx context.Context, arg ListModelGatewayProviderOperationsParams) ([]ModelGatewayOperation, error)
 	// 模型网关：自有供应商配置 / 外部连接、账户与模型目录（M6 L 阶段 1，plan-model-gateway-plugins.md §5.1）。
@@ -1575,6 +1586,7 @@ type Querier interface {
 	// set_limits 为真时整体替换两个调度限制（为空表示使用配置的默认值）。
 	UpdateModelGatewayAccount(ctx context.Context, arg UpdateModelGatewayAccountParams) (ModelGatewayAccount, error)
 	UpdateModelGatewayManagedRef(ctx context.Context, arg UpdateModelGatewayManagedRefParams) (int64, error)
+	UpdateModelGatewayPolicy(ctx context.Context, arg UpdateModelGatewayPolicyParams) (ModelGatewayPolicy, error)
 	// 整体写入合并后的可变字段（service 先合并再校验字段组合）。plugin_key、provider_kind、upstream_provider 不可修改。
 	UpdateModelGatewayProvider(ctx context.Context, arg UpdateModelGatewayProviderParams) (ModelGatewayProvider, error)
 	UpdateModelProvider(ctx context.Context, arg UpdateModelProviderParams) (ModelProvider, error)

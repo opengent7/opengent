@@ -70,6 +70,7 @@ var credentialResponseOperations = map[string]bool{
 	"RotateMyModelKey":                true, // returns the rotated virtual key only once
 	"DetectModelGatewayProtocols":     true, // transient upstream probe: may carry an unsaved api_key and should never be replayed
 	"FetchModelGatewayUpstreamModels": true, // transient upstream fetch: may carry an unsaved api_key and should never be replayed
+	"EvaluateModelGatewayPolicies":    true, // stateless dry-run policy simulator evaluated against live rules and clock
 }
 
 // idempotencyWrites 的 fingerprintKey 是请求指纹的 HMAC 密钥；为空时带 Idempotency-Key 的写请求返回 UNAVAILABLE。

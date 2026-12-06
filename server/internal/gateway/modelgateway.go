@@ -18,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
+	mgpolicy "github.com/opengent7/opengent/server/internal/modelgateway/policy"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -230,6 +231,8 @@ type ModelRoute struct {
 	ContentRouting        *domain.ContentRoutingPolicy
 	// DecisionTarget 是已通过租户/项目/原生连接/目录校验的决策模型目标（未配置或不可用时为 nil）。
 	DecisionTarget *DecisionTarget
+	// Policies 是租户当前启用的声明式模型网关策略规则（D-127，按 priority ASC, id ASC 排序）。
+	Policies []domain.ModelGatewayPolicy
 }
 
 // SkippedMember 是路由时被跳过的成员：连接、插件与原因（domain.GatewayPluginReason*）。
@@ -546,6 +549,47 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported, continuationPhase3ConflictMessage)
 		return
 	}
+	// 租户级声明式策略规则预派发评估（D-127）：纯内存 O(N) 有界计算，不记录提示词或正文。
+	var policyRes mgpolicy.Result
+	if len(rt.Policies) > 0 {
+		pin := mgpolicy.Input{
+			CallerKind:   mc.callerKind(),
+			ProjectID:    caller.ProjectID,
+			RouteGroupID: rt.RouteGroupID,
+			ModelSlug:    meta.Model,
+			Protocol:     string(proto),
+			Stream:       meta.Stream,
+			RequestBytes: bytesIn,
+			NowUTC:       p.now().UTC(),
+		}
+		if !continuation && rt.ContentRoutingEnabled && mgpolicy.AnyNeedsContent(rt.Policies) {
+			f := contentroute.ExtractFeatures(proto, body)
+			pin.ContentAvailable = true
+			pin.HasTools = f.HasTools
+			pin.HasImages = f.HasImages
+			pin.MessageChars = f.MessageChars
+		}
+		policyRes = mgpolicy.Evaluate(rt.Policies, pin)
+		for _, m := range policyRes.Matched {
+			acts := m.Actions.ActionNames()
+			for _, act := range acts {
+				g.Metrics.policyEvaluated(m.Mode, act)
+			}
+			p.Logger.InfoContext(r.Context(), "model gateway policy matched",
+				"tenant_id", caller.TenantID, "route_group_id", rt.RouteGroupID,
+				"policy_id", m.PolicyID, "mode", m.Mode, "actions", acts)
+		}
+		if policyRes.Denied {
+			fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodePolicyDenied,
+				"request denied by tenant model gateway policy")
+			return
+		}
+		if continuation && policyRes.RequirePIIRedaction {
+			// D-122 §3③ / D-127: policy-enforced PII masking is also mutually exclusive with D-085 stateful continuation.
+			fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported, continuationPhase3ConflictMessage)
+			return
+		}
+	}
 	if len(cands) == 0 && len(rt.Skipped) > 0 {
 		// every usable member was skipped because its plugin is disabled for the tenant (or denied by the platform)
 		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorPluginDisabled, errs.CodeModelGatewayPluginDisabled,
@@ -557,16 +601,23 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			"no upstream is available for this model")
 		return
 	}
-	// PII masking (D-122 §3②): purely in memory, skips historical thinking blocks,
+	// PII masking (D-122 §3② / D-127): purely in memory, skips historical thinking blocks,
 	// runs before content routing / decision model so even decision excerpts are masked.
+	effectivePIIMasking := rt.PIIMasking || policyRes.RequirePIIRedaction
 	reqBody := body
 	var piiSess *pii.Session
-	if rt.PIIMasking {
+	if effectivePIIMasking {
 		piiSess = p.piiSession(caller.TenantID)
 		defer piiSess.Clear()
 		if masked, changed := pii.MaskRequestBody(proto, body, piiSess); changed {
 			reqBody = masked
 			defer clear(masked)
+		}
+	}
+	if policyRes.CapMaxTokens != nil {
+		if capped, changed := mgpolicy.CapMaxTokens(proto, reqBody, *policyRes.CapMaxTokens); changed {
+			reqBody = capped
+			defer clear(capped)
 		}
 	}
 
@@ -594,18 +645,30 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	if continuation {
 		// no transparent retry or failover: the bound candidate once (plan §4.4)
 		ordered, budget = cands[:1], 1
-	} else if contentRoutingActive {
-		var routedBody []byte
-		ordered, routedBody, _, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
-		if len(routedBody) > 0 && (len(reqBody) == 0 || &routedBody[0] != &reqBody[0]) {
-			reqBody = routedBody
-			defer clear(routedBody)
+	} else {
+		if contentRoutingActive {
+			var routedBody []byte
+			ordered, routedBody, _, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
+			if len(routedBody) > 0 && (len(reqBody) == 0 || &routedBody[0] != &reqBody[0]) {
+				reqBody = routedBody
+				defer clear(routedBody)
+			}
+		}
+		if policyRes.SetReasoningEffort != "" {
+			if rewritten := contentroute.ApplyReasoningEffort(proto, reqBody, policyRes.SetReasoningEffort); len(rewritten) > 0 && (len(reqBody) == 0 || &rewritten[0] != &reqBody[0]) {
+				reqBody = rewritten
+				defer clear(rewritten)
+			}
+			contentAppliedEffort = true
+		}
+		if len(policyRes.PreferProviderIDs) > 0 {
+			ordered = mgpolicy.PreferProviders(ordered, policyRes.PreferProviderIDs, routePolicy.RequestTokens)
 		}
 	}
 	// a stored Responses reply can be continued later: bind it to the connection, account and revision that produced it
 	// (mutually exclusive with PII masking and per-turn content routing per D-122 §3③)
 	bindable := g.Continuations != nil && proto == wire.Responses && rs.Stored() &&
-		strings.Trim(path, "/") == translate.Path(wire.Responses) && !rt.PIIMasking && !contentRoutingActive
+		strings.Trim(path, "/") == translate.Path(wire.Responses) && !effectivePIIMasking && !contentRoutingActive
 	bindCaller := mc.continuationCaller()
 
 	var (

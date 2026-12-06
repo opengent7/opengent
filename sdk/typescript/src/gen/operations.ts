@@ -860,6 +860,38 @@ export const operations = {
       operationId: "setModelGatewayPluginTenantDefault",
     },
   },
+  modelGatewayPolicies: {
+    create: {
+      method: "post",
+      path: "/model-gateway/policies",
+      operationId: "createModelGatewayPolicy",
+    },
+    delete: {
+      method: "delete",
+      path: "/model-gateway/policies/{policy}",
+      operationId: "deleteModelGatewayPolicy",
+    },
+    evaluate: {
+      method: "post",
+      path: "/model-gateway/policies:evaluate",
+      operationId: "evaluateModelGatewayPolicies",
+    },
+    get: {
+      method: "get",
+      path: "/model-gateway/policies/{policy}",
+      operationId: "getModelGatewayPolicy",
+    },
+    list: {
+      method: "get",
+      path: "/model-gateway/policies",
+      operationId: "listModelGatewayPolicies",
+    },
+    update: {
+      method: "patch",
+      path: "/model-gateway/policies/{policy}",
+      operationId: "updateModelGatewayPolicy",
+    },
+  },
   modelProviders: {
     create: { method: "post", path: "/model-providers", operationId: "createModelProvider" },
     delete: {
