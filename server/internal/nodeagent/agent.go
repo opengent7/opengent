@@ -35,6 +35,16 @@ type Provider interface {
 	ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes int64, err error)
 }
 
+// ensureWithIDProvider 可选由 *docker.Provider 实现，在 Ensure 内直接返回不可变 Container.ID 避免额外 Inspect 竞态（D-126）。
+type ensureWithIDProvider interface {
+	EnsureWithID(ctx context.Context, spec docker.Spec) (string, error)
+}
+
+// containerStopper 可选由 *docker.Provider 实现，支持按已核验的不可变 Container.ID 执行 ContainerStop（D-126）。
+type containerStopper interface {
+	StopContainer(ctx context.Context, instanceID, expectedContainerID string, grace time.Duration) error
+}
+
 // Sender 经隧道发送消息（*tunnel.Agent 满足该接口）。
 type Sender interface {
 	Send(ctx context.Context, msg *tunnelv1.AgentMessage) error
@@ -245,6 +255,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		opID, instanceID, kind, expectedRunOpID string
 		fenceSeq                                uint64
 		requireDurableStopAck                   bool
+		stopGrace                               time.Duration
+		ensuredContainerID                      string
 		run                                     func(ctx context.Context) error
 	)
 	switch m := msg.GetPayload().(type) {
@@ -271,6 +283,14 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			if a.packages != nil && len(packages) > 0 {
 				spec.AgentPackages = a.packages.Prepare(ctx, packages, packageWait)
 			}
+			if ep, ok := a.prov.(ensureWithIDProvider); ok {
+				cid, err := ep.EnsureWithID(ctx, spec)
+				if err != nil {
+					return err
+				}
+				ensuredContainerID = cid
+				return nil
+			}
 			return a.prov.Ensure(ctx, spec)
 		}
 	case *tunnelv1.ControlMessage_Stop:
@@ -278,8 +298,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		opID, instanceID, expectedRunOpID = m.Stop.GetOperationId(), m.Stop.GetInstanceId(), m.Stop.GetExpectedRunOpId()
 		requireDurableStopAck = m.Stop.GetRequireDurableStopAck()
 		fenceSeq = m.Stop.GetFenceSeq()
-		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
-		run = func(ctx context.Context) error { return a.prov.Stop(ctx, instanceID, grace) }
+		stopGrace = time.Duration(m.Stop.GetGraceSeconds()) * time.Second
+		run = func(ctx context.Context) error { return a.prov.Stop(ctx, instanceID, stopGrace) }
 	case *tunnelv1.ControlMessage_Delete:
 		kind = "delete"
 		opID, instanceID, fenceSeq = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), m.Delete.GetFenceSeq()
@@ -329,6 +349,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return
 			}
 		}
+		var verifiedContainerID string
 		if kind == "stop" && a.ops != nil && opID != "" {
 			if prev := a.ops.completedStop(instanceID, opID); prev != nil {
 				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
@@ -343,6 +364,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				})
 				return
 			}
+			_, supportsContainerStop := a.prov.(containerStopper)
 			if expectedRunOpID != "" && (requireDurableStopAck || a.ops.hasRuntimeToken(instanceID)) {
 				tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 				st, serr := a.prov.Status(tokCtx, instanceID)
@@ -357,7 +379,21 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 						})
 						return
 					}
-				} else if requireDurableStopAck && a.ops.hasRuntimeToken(instanceID) && st.State == docker.StateRunning && st.RuntimeToken == "" {
+				} else if st.RuntimeToken != "" {
+					if a.ops.hasRuntimeToken(instanceID) {
+						a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken)
+					} else if requireDurableStopAck {
+						// Provider 上报了具体容器 ID，但 WAL 中缺失对应当前 Ensure 的已记录容器 ID：
+						// 无法区分实机容器是原代次还是同名替换容器，受保护 Stop 必须 fail-closed 拒收（D-126）。
+						a.logger.Warn("protected stop cannot verify container identity: WAL has no recorded container ID for current ensure",
+							"operation_id", opID, "instance_id", instanceID, "expected_run_op_id", expectedRunOpID)
+						a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+							OperationId: opID, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
+							Message: "container identity for current ensure is not recorded in node WAL",
+						})
+						return
+					}
+				} else if requireDurableStopAck && st.State != docker.StateMissing && (a.ops.hasRuntimeToken(instanceID) || supportsContainerStop) {
 					a.logger.Warn("pre-stop container identity token unavailable for protected stop; failing closed without stopping",
 						"operation_id", opID, "instance_id", instanceID)
 					a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
@@ -365,8 +401,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 						Message: "container identity token unavailable before protected stop",
 					})
 					return
-				} else if st.RuntimeToken != "" {
-					a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken)
 				}
 			}
 			if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
@@ -379,6 +413,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					OperationId: opID, Ok: false, ErrorCode: provider.CodeStaleStop, Message: reason,
 				})
 				return
+			}
+			verifiedContainerID = a.ops.runtimeTokenFor(instanceID, expectedRunOpID)
+			if cs, ok := a.prov.(containerStopper); ok && verifiedContainerID != "" {
+				cid := verifiedContainerID
+				run = func(ctx context.Context) error { return cs.StopContainer(ctx, instanceID, cid, stopGrace) }
 			}
 		}
 		if a.ops != nil {
@@ -396,8 +435,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 		}
 		err := run(ctx)
-		if err != nil && kind == "stop" {
-			// Provider 返回含糊错误（如 TIMEOUT）时立即以真实容器状态对账：仅当容器已确认进入停机终态或已不存在（排除 paused/restarting）才升级为成功（D-126）。
+		if err != nil && kind == "stop" && !errors.Is(err, provider.ErrStaleStop) && !errors.Is(err, provider.ErrStopNotDispatched) {
+			// Provider 返回含糊错误（如 TIMEOUT）时立即以真实容器状态对账：仅当容器已确认进入停机终态或已不存在（排除 created/paused/restarting）才升级为成功（D-126）。
 			checkCtx, checkCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 			st, serr := a.prov.Status(checkCtx, instanceID)
 			checkCancel()
@@ -410,11 +449,15 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		if err == nil && msg.GetEnsure() != nil {
 			a.applyEgress(ctx, nil) // 容器有了地址，补写它的出站规则
 			if a.ops != nil && opID != "" {
-				tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
-				if st, serr := a.prov.Status(tokCtx, instanceID); serr == nil && st.RuntimeToken != "" {
-					a.ops.recordRuntimeToken(instanceID, opID, st.RuntimeToken)
+				if ensuredContainerID != "" {
+					a.ops.recordRuntimeToken(instanceID, opID, ensuredContainerID)
+				} else {
+					tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
+					if st, serr := a.prov.Status(tokCtx, instanceID); serr == nil && st.RuntimeToken != "" {
+						a.ops.recordRuntimeToken(instanceID, opID, st.RuntimeToken)
+					}
+					tokCancel()
 				}
-				tokCancel()
 			}
 		}
 		res := &tunnelv1.OperationResult{OperationId: opID, Ok: err == nil}
@@ -486,12 +529,34 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 		return nil
 	}
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
+	seen := make(map[string]struct{}, len(list))
 	for _, s := range list {
+		seen[s.InstanceID] = struct{}{}
 		if a.ops != nil {
 			tagOpID, _ := a.ops.reconcileStopped(s.InstanceID, s.State, s.Detail)
 			s.Detail = annotateStoppedDetail(s.State, s.Detail, tagOpID)
 		}
 		r.Instances = append(r.Instances, statusMsg(s))
+	}
+	if a.ops != nil {
+		// 对 WAL 中存在未决 Stop（PendingStopOpID）但未出现在 Docker List 中的实例逐一 Inspect：
+		// 仅当明确确认容器已不存在（missing）或已进入停机终态（exited/dead）时，将其持久化为对应尝试的成功回执并纳入重放（D-126）。
+		for _, instID := range a.ops.pendingStopInstanceIDs() {
+			if _, ok := seen[instID]; ok {
+				continue
+			}
+			stCtx, stCancel := context.WithTimeout(ctx, statusTimeout)
+			st, serr := a.prov.Status(stCtx, instID)
+			stCancel()
+			if serr != nil {
+				continue
+			}
+			if st.State == docker.StateMissing || isConfirmedStoppedStatus(st.State, st.Detail) {
+				tagOpID, _ := a.ops.reconcileStopped(instID, st.State, st.Detail)
+				st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
+				r.Instances = append(r.Instances, statusMsg(st))
+			}
+		}
 	}
 	a.ReplayResults(ctx, false)
 	return r
@@ -592,6 +657,10 @@ func statusMsg(s docker.Status) *tunnelv1.InstanceStatus {
 
 func errorCode(err error) string {
 	switch {
+	case errors.Is(err, provider.ErrStaleStop):
+		return provider.CodeStaleStop
+	case errors.Is(err, provider.ErrStopNotDispatched):
+		return provider.CodeStopNotDispatched
 	case errors.Is(err, ErrHostFirewallUnhealthy):
 		return "HOST_FIREWALL_UNHEALTHY"
 	case errors.Is(err, docker.ErrNotFound):

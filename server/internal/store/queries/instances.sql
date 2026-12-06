@@ -418,8 +418,9 @@ SET last_ensure_op_id = sqlc.arg('last_ensure_op_id'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: GetInstanceNodeFenceSeq :one
--- 读取同事务内由触发器推进后的实例节点围栏序号，随 Ensure/Stop/Delete 传给节点实现跨副本严格因果排序（D-126）。
-SELECT node_fence_seq FROM agent_instances
+-- 读取同事务内由基线触发器 agent_instances_bump_revision 严格单调递增的 revision 作为节点围栏序号：
+-- 不依赖墙钟、不受多副本时钟偏差影响，且在迁移回滚与再升级期间持续单调存续（D-126）。
+SELECT revision FROM agent_instances
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: AdvanceOperationAwaitAttempt :one

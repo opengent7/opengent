@@ -150,6 +150,8 @@ type opTracker struct {
 	order             []string
 	deletedTombstones map[string]deletedTombstone
 	tombstoneOrder    []string
+	// syncDirFn 在 Rename 后同步父目录，默认使用 syncDirectory；仅测试可注入故障验证落盘失败 fail-closed。
+	syncDirFn func(string) error
 }
 
 func newOpTracker() *opTracker {
@@ -430,18 +432,54 @@ func (t *opTracker) persistLocked() error {
 	if err != nil {
 		return fmt.Errorf("encode node op state: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(t.statePath), 0o700); err != nil {
+	dir := filepath.Dir(t.statePath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("mkdir node op state dir: %w", err)
 	}
 	tmp := t.statePath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // 节点状态目录由服务端配置限定
+	if err != nil {
+		return fmt.Errorf("open node op state temp file: %w", err)
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return fmt.Errorf("write node op state temp file: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("sync node op state temp file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("close node op state temp file: %w", err)
 	}
 	if err := os.Rename(tmp, t.statePath); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("rename node op state: %w", err)
 	}
+	syncDir := t.syncDirFn
+	if syncDir == nil {
+		syncDir = syncDirectory
+	}
+	if err := syncDir(dir); err != nil {
+		return fmt.Errorf("sync node op state dir: %w", err)
+	}
 	return nil
+}
+
+func syncDirectory(dir string) error {
+	d, err := os.Open(dir) //nolint:gosec // 节点状态目录由服务端配置限定
+	if err != nil {
+		return err
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
 }
 
 func maxULIDOpBase(cur string, candidates ...string) string {
@@ -841,6 +879,39 @@ func (t *opTracker) hasRuntimeToken(instanceID string) bool {
 	return rec != nil && rec.LastContainerToken != "" && rec.LastContainerTokenOp != "" && rec.LastContainerTokenOp == rec.LastEnsureOpBase
 }
 
+// runtimeTokenFor 返回 WAL 中绑定于当前 LastEnsureOpBase（且在 expectedRunOpID 非空时匹配之）的不可变容器 ID，
+// 供 Node Agent 在执行 Stop 时传给支持按容器 ID 停机的 Provider，消除按容器名停机的 TOCTOU 竞态（D-126）。
+func (t *opTracker) runtimeTokenFor(instanceID, expectedRunOpID string) string {
+	if instanceID == "" {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rec := t.instances[instanceID]
+	if rec == nil || rec.LastContainerToken == "" || rec.LastContainerTokenOp == "" || rec.LastContainerTokenOp != rec.LastEnsureOpBase {
+		return ""
+	}
+	if expectedRunOpID != "" && rec.LastContainerTokenOp != expectedRunOpID {
+		return ""
+	}
+	return rec.LastContainerToken
+}
+
+// pendingStopInstanceIDs 返回 WAL 中存在尚未确认停机意图（PendingStopOpID 非空）的全部实例 ID（排序稳定），
+// 供全量对账补查已从 Docker List 中消失（missing）的容器，防止重启后未决 Stop 永久卡住（D-126）。
+func (t *opTracker) pendingStopInstanceIDs() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []string
+	for id, rec := range t.instances {
+		if rec != nil && rec.PendingStopOpID != "" {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // recordRuntimeToken 在 Ensure 成功完成后保存与该 Ensure 绑定的容器 ID 实体令牌，
 // 供节点回滚再升级后核对容器是否已被旧版 Agent 重建（D-126）。
 func (t *opTracker) recordRuntimeToken(instanceID, opID, token string) {
@@ -1100,8 +1171,8 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 	return t.persistLocked()
 }
 
-// isConfirmedStoppedStatus 判定容器状态是否已明确进入停机终态，仅此时才允许升级 PendingStopOpID 并签发 [stopped_attempt] 标签（D-126）：
-// 明确排除 paused、restarting、running、removing、unknown 等非停机终态。
+// isConfirmedStoppedStatus 仅对明确的停机终态返回 true（exited、dead，或无 detail 的测试替身 StateStopped）；
+// 严格排除 created、paused、restarting、running、removing、unknown 等非停机终态（D-126）。
 func isConfirmedStoppedStatus(state, detail string) bool {
 	if state != docker.StateStopped {
 		return false
@@ -1115,18 +1186,19 @@ func isConfirmedStoppedStatus(state, detail string) bool {
 		token = token[:idx]
 	}
 	switch token {
-	case "paused", "restarting", "running", "removing", "unknown":
+	case "exited", "dead":
+		return true
+	default:
 		return false
 	}
-	return true
 }
 
 // reconcileStopped 将真实容器状态与持久化的停止意图对账（D-126）：
-// 仅在容器已明确进入停机终态（isConfirmedStoppedStatus，排除 paused / restarting 等非终态）时才推进确认：
+// 仅在容器已明确消失（missing）或进入停机终态（isConfirmedStoppedStatus，严格排除 created / paused / restarting 等非终态）时才推进确认：
 // 优先处理当前有效的 PendingStopOpID（避免旧的 LastStoppedOpID 遮蔽更新的待确认 Stop），
 // 若此前 Stop 返回含糊错误（如 TIMEOUT）或在汇报前节点崩溃重启，则将 PendingStopOpID 升级为已确认停止（写入 LastStoppedOpID、CompletedStops 及待重放 Ok 回执）。
 func (t *opTracker) reconcileStopped(instanceID, state, detail string) (tagOpID string, promoted *tunnelv1.OperationResult) {
-	if instanceID == "" || !isConfirmedStoppedStatus(state, detail) {
+	if instanceID == "" || (state != docker.StateMissing && !isConfirmedStoppedStatus(state, detail)) {
 		return "", nil
 	}
 	t.mu.Lock()
@@ -1207,7 +1279,7 @@ func (t *opTracker) snapshotReplay(includeLast bool) []replayItem {
 }
 
 func annotateStoppedDetail(state, detail, lastStoppedOpID string) string {
-	if state != "stopped" || lastStoppedOpID == "" {
+	if (state != docker.StateStopped && state != docker.StateMissing) || lastStoppedOpID == "" {
 		return detail
 	}
 	return provider.FormatStopAttemptDetail(lastStoppedOpID, detail)

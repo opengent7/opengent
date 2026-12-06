@@ -355,8 +355,19 @@ func (a *Agent) preemptEnsure(instanceID, incomingAttemptID, expectedRunOpID str
 			if expectedRunOpID != "" && hasSep && entryBase != "" && entryBase != expectedRunOpID {
 				continue
 			}
+			// 先校验同操作尝试序号与权威 fenceSeq：旧序号或旧 fenceSeq 绝不可抢占取消较新的 Ensure（D-126）。
+			if k8s.IsOlderSameOperation(incomingAttemptID, entry.attemptID) {
+				continue
+			}
+			if incomingFenceSeq > 0 && entry.fenceSeq > 0 {
+				if incomingFenceSeq < entry.fenceSeq {
+					continue
+				}
+				cancels = append(cancels, entry.cancel)
+				continue
+			}
 			targetsEntry := expectedRunOpID != "" && hasSep && entryBase == expectedRunOpID
-			if targetsEntry || !k8s.IsSupersededAttempt(incomingAttemptID, incomingFenceSeq, entry.attemptID, entry.fenceSeq) {
+			if targetsEntry || !k8s.IsSupersededSameOperation(incomingAttemptID, entry.attemptID) {
 				cancels = append(cancels, entry.cancel)
 			}
 		}

@@ -2276,16 +2276,14 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatalf("failed goose down must preserve capability_drain_holders record: count=%d err=%v", keptHolders, err)
 	}
 
-	// 3) 清理待释放记录前，模拟升级前节点已在 WAL 持久化高水位（合成值 12 与真实触发器序号各一例，v35 P1-4），
-	//    再执行 goose Down -> Up 并验证保留原 WAL 的真实 Node Agent 接受再升级后的第一条合法 Ensure。
+	// 3) 清理待释放记录前，模拟升级前节点已在 WAL 持久化来自 agent_instances.revision 的围栏高水位，
+	//    同时模拟回滚前墙钟快 10 秒、回滚后再升级时墙钟倒退 10 秒（v35 P1-4 + v36 P2-6），
+	//    验证 goose Down -> Up 不丢失或回退 revision 水位，保留原 WAL 的真实 Node Agent 立即接受再升级后的第一条合法 Ensure。
 	instRealSeqID := ids.New(ids.Instance)
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image)
-		VALUES ($1, $2, $3, $4, 'down-inst-real-seq', 'running', 'running', 'standard', 1000, 1073741824, 10737418240, $5, 'img:down')
+		INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, updated_at)
+		VALUES ($1, $2, $3, $4, 'down-inst-real-seq', 'running', 'running', 'standard', 1000, 1073741824, 10737418240, $5, 'img:down', now() + interval '10 seconds')
 	`, instRealSeqID, tntID, projID, userID, rtVerID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE agent_instances SET node_fence_seq = 12 WHERE id = $1`, instID); err != nil {
 		t.Fatal(err)
 	}
 	opPreReal := ids.New(ids.Operation)
@@ -2296,29 +2294,44 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	var preRealSeq int64
-	if err := sqlDB.QueryRowContext(ctx, `SELECT node_fence_seq FROM agent_instances WHERE id = $1`, instRealSeqID).Scan(&preRealSeq); err != nil {
+	if err := sqlDB.QueryRowContext(ctx, `SELECT revision FROM agent_instances WHERE id = $1`, instRealSeqID).Scan(&preRealSeq); err != nil {
 		t.Fatal(err)
 	}
-	if preRealSeq <= 12 {
-		t.Fatalf("expected epoch-seeded preRealSeq > 12, got %d", preRealSeq)
+	if preRealSeq < 2 {
+		t.Fatalf("expected revision bumped by trigger >= 2, got %d", preRealSeq)
 	}
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE operations SET status = 'succeeded' WHERE id = $1`, opPreReal); err != nil {
 		t.Fatal(err)
 	}
-	// 在真实 Node Agent 磁盘 WAL 中写入两个实例的回滚前围栏高水位（12 与 preRealSeq）。
+	// 同时为 instID 也走一次真实的触发器推进并记录其 revision 高水位。
+	opPreInst1 := ids.New(ids.Operation)
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, attempts, actor_type)
+		VALUES ($1, $2, $3, $4, 'start', 'running', 'await_ensure', 1, 'user')
+	`, opPreInst1, tntID, projID, instID); err != nil {
+		t.Fatal(err)
+	}
+	var preInst1Seq int64
+	if err := sqlDB.QueryRowContext(ctx, `SELECT revision FROM agent_instances WHERE id = $1`, instID).Scan(&preInst1Seq); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE operations SET status = 'succeeded' WHERE id = $1`, opPreInst1); err != nil {
+		t.Fatal(err)
+	}
+	// 在真实 Node Agent 磁盘 WAL 中写入两个实例的回滚前围栏高水位。
 	walDir := t.TempDir()
 	fakeDocker := &migNodeFakeDocker{instances: map[string]string{}}
 	agentBefore := nodeagent.New(fakeDocker, "test", discard)
 	agentBefore.SetStateDir(walDir)
 	chBefore := make(chan *tunnelv1.AgentMessage, 16)
 	agentBefore.SetSender(migNodeSink{ch: chBefore})
-	opPre12 := ids.New(ids.Operation)
 	agentBefore.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
-		OperationId: opPre12 + ".1", InstanceId: instID, TenantId: tntID, Image: "img:1", FenceSeq: 12,
+		OperationId: opPreInst1 + ".1", InstanceId: instID, TenantId: tntID, Image: "img:1",
+		FenceSeq: uint64(preInst1Seq), //nolint:gosec // revision >= 2
 	}}})
 	agentBefore.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
 		OperationId: opPreReal + ".1", InstanceId: instRealSeqID, TenantId: tntID, Image: "img:1",
-		FenceSeq: uint64(preRealSeq), //nolint:gosec // preRealSeq > 12 已断言
+		FenceSeq: uint64(preRealSeq), //nolint:gosec // revision >= 2
 	}}})
 	agentBefore.Wait()
 
@@ -2414,8 +2427,12 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if !backfilledRunOp.Valid || backfilledRunOp.String != "op_pre_mig_owner_1" {
 		t.Fatalf("NOSUPERUSER NOBYPASSRLS migration backfill under FORCE RLS failed: got %+v, want op_pre_mig_owner_1", backfilledRunOp)
 	}
-	// 4b) v35 P1-4 回归：goose Down -> Up 再升级后，两个存量实例的第一条合法 Ensure 必须获得严格高于原 WAL 水位的 fence_seq，
+	// 4b) v35 P1-4 + v36 P2-6 回归：模拟回滚期间墙钟倒退 10 秒后执行 goose Up 再升级，
+	// 两个存量实例的第一条合法 Ensure 基于跨回滚存续且与墙钟无关的 agent_instances.revision 严格高于原 WAL 水位，
 	// 保留原磁盘 WAL 的真实 Node Agent 必须立即接受这两条 Ensure（Ok=true），同时继续拦截回滚前旧序号重放。
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE agent_instances SET updated_at = now() - interval '10 seconds' WHERE id = $1`, instRealSeqID); err != nil {
+		t.Fatal(err)
+	}
 	agentAfter := nodeagent.New(fakeDocker, "test", discard)
 	agentAfter.SetStateDir(walDir)
 	chAfter := make(chan *tunnelv1.AgentMessage, 32)
@@ -2426,8 +2443,8 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		oldSeq int64
 		oldOp  string
 	}{
-		{name: "synthetic_12", inst: instID, oldSeq: 12, oldOp: opPre12},
-		{name: "real_trigger_seq", inst: instRealSeqID, oldSeq: preRealSeq, oldOp: opPreReal},
+		{name: "inst1_after_down_up", inst: instID, oldSeq: preInst1Seq, oldOp: opPreInst1},
+		{name: "clock_step_backward_10s", inst: instRealSeqID, oldSeq: preRealSeq, oldOp: opPreReal},
 	} {
 		time.Sleep(2 * time.Millisecond)
 		opPost := ids.New(ids.Operation)
@@ -2438,11 +2455,11 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 			t.Fatalf("%s: insert post-reupgrade op: %v", tc.name, err)
 		}
 		var postSeq int64
-		if err := sqlDB.QueryRowContext(ctx, `SELECT node_fence_seq FROM agent_instances WHERE id = $1`, tc.inst).Scan(&postSeq); err != nil {
+		if err := sqlDB.QueryRowContext(ctx, `SELECT revision FROM agent_instances WHERE id = $1`, tc.inst).Scan(&postSeq); err != nil {
 			t.Fatalf("%s: select postSeq: %v", tc.name, err)
 		}
 		if postSeq <= tc.oldSeq {
-			t.Fatalf("%s: post-reupgrade node_fence_seq=%d must exceed pre-rollback high-water %d", tc.name, postSeq, tc.oldSeq)
+			t.Fatalf("%s: post-reupgrade revision=%d must strictly exceed pre-rollback high-water %d", tc.name, postSeq, tc.oldSeq)
 		}
 		for len(chAfter) > 0 {
 			<-chAfter

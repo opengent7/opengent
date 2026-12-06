@@ -1813,7 +1813,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 			op.WaitingReason, op.WaitingMessage = reason, msg
 		}
 	}
-	if (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) && inst.ActualState == "stopped" {
+	if (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) && (inst.ActualState == "stopped" || inst.ActualState == "missing") {
 		if attemptID, ok := provider.StopAttemptConfirmed(inst.ActualDetail); ok && stopAttemptMatchesOp(attemptID, op) {
 			c.o.Logger.InfoContext(ctx, "stop attempt confirmed via node reconcile tag",
 				"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID)
@@ -2240,7 +2240,7 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 		// 2) Provider 明确确认原沙箱已停 -> 重发幂等 Stop 收敛；
 		// 3) 活体 Runtime 确认仍在运行、已排空且空闲 -> 安全重试 Stop；
 		// 4) 其余情况（忙碌、HTTP 502、不可达且未确认停机）绝不下发 Stop，也绝不提前回写 running 或重开排空门闸（D-126）。
-		if inst.ActualState == "stopped" {
+		if inst.ActualState == "stopped" || inst.ActualState == "missing" {
 			if attemptID, ok := provider.StopAttemptConfirmed(inst.ActualDetail); ok && stopAttemptMatchesOp(attemptID, op) {
 				c.o.Logger.InfoContext(ctx, "stop attempt confirmed via node reconcile tag in phaseStop",
 					"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID)

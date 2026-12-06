@@ -19,6 +19,8 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+
+	"github.com/opengent7/opengent/server/internal/provider"
 )
 
 func testProvider(t *testing.T, h http.Handler, opts Options) *Provider {
@@ -166,7 +168,7 @@ func TestRoutedInstanceUsesNoRestartPolicy(t *testing.T) {
 				_, _ = w.Write([]byte(`{"Id":"new","Warnings":[]}`))
 			}), Options{Egress: &EgressOptions{Routed: true}})
 			p.kernelWithoutIPv6 = tt.kernelWithoutIPv6
-			if err := p.create(context.Background(), Spec{InstanceID: "ins_a", TenantID: "tnt_a", Image: "runtime:test"}, "hash"); err != nil {
+			if _, err := p.create(context.Background(), Spec{InstanceID: "ins_a", TenantID: "tnt_a", Image: "runtime:test"}, "hash"); err != nil {
 				t.Fatal(err)
 			}
 			if restart != "no" {
@@ -870,5 +872,71 @@ func TestListAndStatusOfDoNotTreatPausedOrRestartingAsStopped(t *testing.T) {
 	}
 	if st := statusOf("ins_exited", &container.State{Status: container.StateExited}); st.State != StateStopped {
 		t.Fatalf("statusOf(exited) = %+v, want State=%q", st, StateStopped)
+	}
+}
+
+// TestEnsureWithIDAndStopContainerByImmutableID 覆盖 v36 P1-2：
+//  1. EnsureWithID 直接返回 ContainerCreate 产出的不可变 Container.ID，且启动按该 ID 执行；
+//  2. StopContainer 按不可变 Container.ID 调用 /containers/{id}/stop（而非可变容器名 og-<inst>）；
+//  3. 若原容器 ID 返回 404 但同名容器已被新 ID 替换，StopContainer 返回 provider.ErrStaleStop，绝不把旧停止误报成功或停止替换容器。
+func TestEnsureWithIDAndStopContainerByImmutableID(t *testing.T) {
+	var stopPaths []string
+	var currentID string
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && path == "/networks/og-tnt_1":
+			_, _ = w.Write([]byte(`{"Id":"net1","Name":"og-tnt_1","Internal":false}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/volumes/"):
+			_, _ = w.Write([]byte(`{"Name":"vol"}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/images/"):
+			_, _ = w.Write([]byte(`{"Id":"img1"}`))
+		case r.Method == http.MethodGet && path == "/containers/og-ins_imm/json":
+			if currentID == "" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"message":"no such container"}`))
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"opengent.spec_hash":"other"}},"State":{"Status":"running","Running":true}}`, currentID)
+		case r.Method == http.MethodPost && path == "/containers/create":
+			currentID = "ctr-immutable-b"
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"Id":"ctr-immutable-b"}`))
+		case r.Method == http.MethodPost && path == "/containers/ctr-immutable-b/start":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && strings.HasSuffix(path, "/stop"):
+			stopPaths = append(stopPaths, path)
+			if path == "/containers/"+currentID+"/stop" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"no such container"}`))
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{StopGrace: 5 * time.Second})
+
+	cid, err := p.EnsureWithID(context.Background(), Spec{
+		InstanceID: "ins_imm", TenantID: "tnt_1", Image: "img:1",
+	})
+	if err != nil || cid != "ctr-immutable-b" {
+		t.Fatalf("EnsureWithID = (%q, %v), want (ctr-immutable-b, nil)", cid, err)
+	}
+	if err := p.StopContainer(context.Background(), "ins_imm", cid, 5*time.Second); err != nil {
+		t.Fatalf("StopContainer(ctr-immutable-b): %v", err)
+	}
+	if len(stopPaths) != 1 || stopPaths[0] != "/containers/ctr-immutable-b/stop" {
+		t.Fatalf("stopPaths = %v, want [/containers/ctr-immutable-b/stop]", stopPaths)
+	}
+	// 同名容器被替换为 ctr-immutable-c 后，按旧 ID 停止必须返回 ErrStaleStop 且绝不触碰 ctr-immutable-c！
+	currentID = "ctr-immutable-c"
+	if err := p.StopContainer(context.Background(), "ins_imm", cid, 5*time.Second); !errors.Is(err, provider.ErrStaleStop) {
+		t.Fatalf("StopContainer(old id after replacement) = %v, want ErrStaleStop", err)
+	}
+	if len(stopPaths) != 2 || stopPaths[1] != "/containers/ctr-immutable-b/stop" {
+		t.Fatalf("second StopContainer must target old immutable ID only, got %v", stopPaths)
 	}
 }

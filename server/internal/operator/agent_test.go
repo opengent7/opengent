@@ -1385,7 +1385,7 @@ func TestOperatorStopUsesFenceSeqUnderClockSkew(t *testing.T) {
 	}{
 		{
 			name:           "fenced_cr_clock_skew_accepted",
-			initialAnn:     map[string]string{k8s.AnnotationFenceSeq: "11"},
+			initialAnn:     map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(11, opEnsure+".1")},
 			instName:       "ins_k8s_skew_fenced",
 			stopOp:         opStopSkewed + ".1",
 			stopSeq:        12,
@@ -1405,7 +1405,7 @@ func TestOperatorStopUsesFenceSeqUnderClockSkew(t *testing.T) {
 		},
 		{
 			name:           "older_fence_seq_rejected_despite_newer_clock",
-			initialAnn:     map[string]string{k8s.AnnotationFenceSeq: "11"},
+			initialAnn:     map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(11, opEnsure+".1")},
 			instName:       "ins_k8s_stale_seq",
 			stopOp:         opStopFuture + ".1",
 			stopSeq:        10,
@@ -1470,9 +1470,144 @@ func TestOperatorStopUsesFenceSeqUnderClockSkew(t *testing.T) {
 			if live.Spec.Running != tc.wantRunning {
 				t.Fatalf("live.Spec.Running = %v, want %v", live.Spec.Running, tc.wantRunning)
 			}
-			if tc.wantOK && live.Annotations[k8s.AnnotationFenceSeq] != "12" {
-				t.Fatalf("AnnotationFenceSeq = %q, want 12", live.Annotations[k8s.AnnotationFenceSeq])
+			if tc.wantOK && live.Annotations[k8s.AnnotationFenceSeq] != k8s.FormatFenceSeqAnnotation(12, tc.stopOp) {
+				t.Fatalf("AnnotationFenceSeq = %q, want %q", live.Annotations[k8s.AnnotationFenceSeq], k8s.FormatFenceSeqAnnotation(12, tc.stopOp))
 			}
 		})
+	}
+}
+
+// TestOperatorMixedVersionStaleFenceSeqAndPreemption 覆盖 v36 P1-1 与 P2-4：
+//  1. P1-1: CR 先写入 op.1（带 AnnotationFenceSeq="10@op.1"），随后混部旧控制面把 CR 推进到 op.3（未刷新注解），
+//     迟到的 Delete(op.2, fenceSeq=11) 以及跨操作迟到 Delete(opMid.1, fenceSeq=11 针对 N-1 写入的 opNew.1)
+//     都必须因绑定校验与同操作序号守卫返回 ATTEMPT_SUPERSEDED，绝不删除新一代 CR；
+//  2. P2-4: 当 op.3@33 正在等待启动时，匹配同一运行操作的旧 Stop(op.2@32) 绝不可在核验 CR 前抢占取消 op.3 的 context。
+func TestOperatorMixedVersionStaleFenceSeqAndPreemption(t *testing.T) {
+	sch := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(sch); err != nil {
+		t.Fatal(err)
+	}
+	if err := v1alpha1.AddToScheme(sch); err != nil {
+		t.Fatal(err)
+	}
+	const ns = "default"
+
+	// 1a) 同操作混合版本：Ensure op.1@10 -> N-1 Ensure op.3（遗留旧注解 "10@op.1"）-> 迟到 Delete op.2@11 必须被拒。
+	opSame := ids.New(ids.Operation)
+	instSame := "ins_k8s_mixed_same_op"
+	crSame := &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        instSame,
+			Namespace:   ns,
+			Labels:      map[string]string{k8s.LabelInstance: instSame},
+			Annotations: map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(10, opSame+".1")},
+		},
+		Spec: v1alpha1.AgentInstanceSpec{
+			InstanceID: instSame,
+			Running:    true,
+			AttemptID:  opSame + ".3", // 旧控制面写入 .3，注解仍停留在 10@op.1
+		},
+	}
+	backingSame := fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(crSame).WithObjects(crSame).Build()
+	clusterSame := k8s.NewCluster(backingSame).WithAPIReader(backingSame)
+	aSame := New(clusterSame, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{DurableStopAck: true} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	rSame := &recorder{}
+	aSame.SetSender(rSame)
+	aSame.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
+			OperationId: opSame + ".2", InstanceId: instSame, FenceSeq: 11,
+		}},
+	})
+	aSame.Wait()
+	msgsSame := rSame.take()
+	if len(msgsSame) < 1 || msgsSame[0].GetResult() == nil || msgsSame[0].GetResult().GetOk() || msgsSame[0].GetResult().GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+		t.Fatalf("late Delete(.2@11) after N-1 Ensure(.3 with stale 10@.1) = %+v, want ATTEMPT_SUPERSEDED", msgsSame)
+	}
+	var liveSame v1alpha1.AgentInstance
+	if err := backingSame.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: instSame}, &liveSame); err != nil {
+		t.Fatalf("replacement CR .3 was deleted by stale .2@11: %v", err)
+	}
+
+	// 1b) 跨操作混合版本：CR 原为 opOld.1@10，N-1 推进到 opNew.1（遗留 10@opOld.1），迟到 Delete(opMid.1@11) 必须被拒。
+	opOld := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opMid := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opNew := ids.New(ids.Operation)
+	instCross := "ins_k8s_mixed_cross_op"
+	crCross := &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        instCross,
+			Namespace:   ns,
+			Labels:      map[string]string{k8s.LabelInstance: instCross},
+			Annotations: map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(10, opOld+".1")},
+		},
+		Spec: v1alpha1.AgentInstanceSpec{
+			InstanceID: instCross,
+			Running:    true,
+			AttemptID:  opNew + ".1",
+		},
+	}
+	backingCross := fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(crCross).WithObjects(crCross).Build()
+	clusterCross := k8s.NewCluster(backingCross).WithAPIReader(backingCross)
+	if err := clusterCross.DeleteWithFence(context.Background(), instCross, opMid+".1", 11); !errors.Is(err, k8s.ErrAttemptSuperseded) {
+		t.Fatalf("cross-op late Delete(opMid@11) against N-1 opNew (stale 10@opOld) = %v, want ErrAttemptSuperseded", err)
+	}
+
+	// 2) P2-4: Ensure op.3@33 进行中时，收到同运行操作的旧 Stop(op.2@32) 绝不可取消 Ensure 的 context！
+	fPre := newFake()
+	opPre := ids.New(ids.Operation)
+	started3 := make(chan struct{})
+	release3 := make(chan struct{})
+	var ensure3CtxErr error
+	fPre.waitHook = func(ctx context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		if attempt == opPre+".3" {
+			close(started3)
+			select {
+			case <-ctx.Done():
+				ensure3CtxErr = ctx.Err()
+				return k8s.Result{}, ctx.Err()
+			case <-release3:
+				return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
+			}
+		}
+		return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
+	}
+	aPre, rPre := newAgent(fPre)
+	aPre.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+			OperationId: opPre + ".3", InstanceId: instID, TenantId: "tnt_1", ProjectId: "prj_1",
+			Image: "img:1", Limits: &tunnelv1.Resources{CpuMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 1 << 30},
+			FenceSeq: 33,
+		}},
+	})
+	<-started3
+	aPre.HandleControl(context.Background(), &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId: opPre + ".2", InstanceId: instID, ExpectedRunOpId: opPre, FenceSeq: 32,
+		}},
+	})
+	// 短暂等待确认 stale Stop(.2@32) 未取消 Ensure(.3@33) 的 context，再放行 Ensure(.3@33)。
+	time.Sleep(50 * time.Millisecond)
+	close(release3)
+	aPre.Wait()
+	if ensure3CtxErr != nil {
+		t.Fatalf("stale Stop(.2@32) prematurely canceled newer in-flight Ensure(.3@33): ctx err=%v", ensure3CtxErr)
+	}
+	var got3, got2 *tunnelv1.OperationResult
+	for _, m := range rPre.take() {
+		if res := m.GetResult(); res != nil {
+			if res.GetOperationId() == opPre+".3" {
+				got3 = res
+			} else if res.GetOperationId() == opPre+".2" {
+				got2 = res
+			}
+		}
+	}
+	if got3 == nil || !got3.GetOk() {
+		t.Fatalf("newer Ensure(.3@33) result = %+v, want Ok=true", got3)
+	}
+	if got2 == nil || got2.GetOk() {
+		t.Fatalf("stale Stop(.2@32) result = %+v, want Ok=false", got2)
 	}
 }

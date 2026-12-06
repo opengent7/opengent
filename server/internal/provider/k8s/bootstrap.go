@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"net"
-	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -79,7 +78,7 @@ func clearSupersededLegacyBootstrapEnv(ctx context.Context, c client.Client, nam
 			}
 			return fmt.Errorf("get agent instance %s: %w", instName, err)
 		}
-		if attemptID != "" && IsSupersededAttempt(attemptID, fenceSeq, existing.Spec.AttemptID, fenceSeqOfAnnotations(existing.Annotations)) {
+		if attemptID != "" && IsSupersededAttempt(attemptID, fenceSeq, existing.Spec.AttemptID, fenceSeqForAttempt(existing.Annotations, existing.Spec.AttemptID)) {
 			return fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, existing.Spec.AttemptID)
 		}
 		if len(existing.Spec.BootstrapEnv) == 0 || (attemptID != "" && existing.Spec.AttemptID == attemptID) {
@@ -119,7 +118,7 @@ func checkInstanceAttemptNotSuperseded(ctx context.Context, r client.Reader, nam
 		}
 		return fmt.Errorf("get agent instance %s: %w", instName, err)
 	}
-	if IsSupersededAttempt(attemptID, fenceSeq, existing.Spec.AttemptID, fenceSeqOfAnnotations(existing.Annotations)) {
+	if IsSupersededAttempt(attemptID, fenceSeq, existing.Spec.AttemptID, fenceSeqForAttempt(existing.Annotations, existing.Spec.AttemptID)) {
 		return fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, existing.Spec.AttemptID)
 	}
 	return nil
@@ -162,11 +161,11 @@ func applyBootstrapSecretForAttemptWithOwnerAndFence(
 	if err != nil {
 		return err
 	}
-	if fenceSeq > 0 {
+	if fenceSeq > 0 && attemptID != "" {
 		if desired.Annotations == nil {
 			desired.Annotations = map[string]string{}
 		}
-		desired.Annotations[AnnotationFenceSeq] = strconv.FormatUint(fenceSeq, 10)
+		desired.Annotations[AnnotationFenceSeq] = FormatFenceSeqAnnotation(fenceSeq, attemptID)
 	}
 	if owner != nil {
 		desired.SetOwnerReferences([]metav1.OwnerReference{*owner})
@@ -199,8 +198,9 @@ func applyBootstrapSecretForAttemptWithOwnerAndFence(
 			}
 			return fmt.Errorf("probe bootstrap secret %s/%s: %w", desired.Namespace, desired.Name, err)
 		}
-		curFenceSeq := fenceSeqOfAnnotations(current.Annotations)
-		if existingAttempt := current.Annotations[AnnotationBootstrapAttempt]; IsSupersededAttempt(attemptID, fenceSeq, existingAttempt, curFenceSeq) {
+		existingAttempt := current.Annotations[AnnotationBootstrapAttempt]
+		curFenceSeq := fenceSeqForAttempt(current.Annotations, existingAttempt)
+		if IsSupersededAttempt(attemptID, fenceSeq, existingAttempt, curFenceSeq) {
 			return fmt.Errorf("%w: bootstrap secret %s superseded by %s", ErrAttemptSuperseded, attemptID, existingAttempt)
 		}
 		if err := checkInstanceAttemptNotSuperseded(ctx, r, desired.Namespace, instanceID, attemptID, fenceSeq); err != nil {
@@ -228,12 +228,11 @@ func applyBootstrapSecretForAttemptWithOwnerAndFence(
 				updated.Annotations = map[string]string{}
 			}
 			updated.Annotations[AnnotationBootstrapAttempt] = attemptID
-		}
-		if fenceSeq > curFenceSeq {
-			if updated.Annotations == nil {
-				updated.Annotations = map[string]string{}
+			if fenceSeq > 0 {
+				updated.Annotations[AnnotationFenceSeq] = FormatFenceSeqAnnotation(fenceSeq, attemptID)
+			} else {
+				delete(updated.Annotations, AnnotationFenceSeq)
 			}
-			updated.Annotations[AnnotationFenceSeq] = strconv.FormatUint(fenceSeq, 10)
 		}
 		if owner != nil {
 			updated.SetOwnerReferences([]metav1.OwnerReference{*owner})

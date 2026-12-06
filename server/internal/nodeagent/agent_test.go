@@ -1434,12 +1434,15 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fP4.mu.Unlock()
 
-	// 15) v34 P1-5 + v35 P1-1:
-	//   Ensure A 记录容器 ID 令牌 ctr-A；随后 Ensure B 成功但紧随其后的 Status Inspect 失败，WAL 必须清空旧令牌 ctr-A：
-	//   a) 若 Docker Inspect 在下一次受保护 Stop 到达时仍持续报错，绝不可因为 hasRuntimeToken=false 而跳过校验，
-	//      必须 fail-closed 返回 STOP_NOT_DISPATCHED 且 0 次 Provider.Stop 调用；
-	//   b) 当 Inspect 恢复正常并返回新容器 ctr-B 时，针对 B 的合法受保护 Stop 必须成功停掉容器（绝不误报 STALE_STOP）。
-	fP5 := &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
+	// 15) v34 P1-5 + v35 P1-1 + v36 P1-2:
+	//   a) 生产等价路径（实现 EnsureWithID + StopContainer 的 Provider，如 *docker.Provider）：
+	//      Ensure B 直接从 EnsureWithID 获取并持久化不可变容器 ID ctr-B（即使 post-Ensure Status Inspect 报错亦不丢失）：
+	//      - Inspect 持续报错时受保护 Stop fail-closed 返回 STOP_NOT_DISPATCHED，0 次 Stop；
+	//      - 若同名容器已被替换为 ctr-C，Inspect 恢复后受保护 Stop 返回 STALE_STOP，0 次 Stop；
+	//      - 当容器仍为 ctr-B 时，StopContainer 收到精确不可变容器 ID "ctr-B" 并成功停机；
+	//   b) 退化路径（未实现 EnsureWithID 且 post-Ensure Inspect 失败导致 WAL 缺少 B 的容器 ID）：
+	//      即便后续 Inspect 恢复并返回同名替换容器 ctr-C，受保护 Stop 绝不可停止未知实体，必须 fail-closed 返回 STOP_NOT_DISPATCHED，0 次 Stop！
+	fP5 := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aP5 := New(fP5, "test", quiet)
 	aP5.SetStateDir(t.TempDir())
 	chP5 := make(chan *tunnelv1.AgentMessage, 32)
@@ -1453,7 +1456,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		OperationId: opP5A + ".1", InstanceId: instP5, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
 	}}})
 	aP5.Wait()
-	// Ensure B 期间新容器 ID 变为 ctr-B，但 post-Ensure Status Inspect 持续报错！
+	// Ensure B 期间新容器 ID 变为 ctr-B，但 post-Ensure Status Inspect 持续报错：EnsureWithID 仍直接记录了 ctr-B！
 	fP5.mu.Lock()
 	fP5.tokens[instP5] = "ctr-B"
 	fP5.statusErr = errors.New("persistent docker inspect timeout")
@@ -1465,7 +1468,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chP5) > 0 {
 		<-chP5
 	}
-	// Branch (a): Inspect 持续报错时，受保护 Stop 必须 fail-closed 返回 STOP_NOT_DISPATCHED，0 次 Provider.Stop 调用。
+	// Branch (a1): Inspect 持续报错时，受保护 Stop 必须 fail-closed 返回 STOP_NOT_DISPATCHED，0 次 Stop 调用。
 	aP5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: ids.New(ids.Operation) + ".1", InstanceId: instP5, GraceSeconds: 5,
 		ExpectedRunOpId: opP5B, RequireDurableStopAck: true, FenceSeq: 3,
@@ -1479,7 +1482,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		fP5.mu.Unlock()
 		t.Fatalf("protected Stop with persistent Inspect error must NOT stop container: stopCalls=%d state=%q", fP5.stopCalls, fP5.instances[instP5])
 	}
-	// Branch (b): Inspect 恢复正常并返回新容器 ctr-B：Stop(expected=B) 必须成功，不能被残留的 ctr-A 误淘汰 B！
+	// Branch (a2): Inspect 恢复正常且容器仍为 ctr-B -> StopContainer 收到精确不可变 ID "ctr-B" 并成功停机！
 	fP5.statusErr = nil
 	fP5.mu.Unlock()
 	for len(chP5) > 0 {
@@ -1494,11 +1497,48 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("Stop(expected=B) after Inspect recovered = %+v, want Ok=true", res)
 	}
 	fP5.mu.Lock()
-	if fP5.stopCalls != 1 || fP5.instances[instP5] != docker.StateStopped {
+	if fP5.stopCalls != 1 || fP5.lastStoppedContainerID != "ctr-B" || fP5.instances[instP5] != docker.StateStopped {
 		fP5.mu.Unlock()
-		t.Fatalf("Stop(expected=B) after Inspect recovered: stopCalls=%d state=%q, want (1, stopped)", fP5.stopCalls, fP5.instances[instP5])
+		t.Fatalf("Stop(expected=B) must stop exact immutable ID ctr-B: stopCalls=%d lastCID=%q state=%q",
+			fP5.stopCalls, fP5.lastStoppedContainerID, fP5.instances[instP5])
 	}
 	fP5.mu.Unlock()
+
+	// Branch (b): 未实现 EnsureWithID 的 Provider 在 Ensure B 后 Inspect 失败（WAL 无 B 的容器 ID），
+	// 随后容器被替换为 ctr-C 且 Inspect 恢复返回 ctr-C -> 受保护 Stop(expected=B) 必须 fail-closed 拒收，0 次 Stop！
+	fP5NoID := &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
+	aP5NoID := New(fP5NoID, "test", quiet)
+	aP5NoID.SetStateDir(t.TempDir())
+	chP5NoID := make(chan *tunnelv1.AgentMessage, 32)
+	aP5NoID.SetSender(sink{ch: chP5NoID})
+	instP5NoID := "ins_missing_token_replaced"
+	fP5NoID.tokens[instP5NoID] = "ctr-B"
+	fP5NoID.statusErr = errors.New("inspect failed after ensure B")
+	aP5NoID.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opP5B + ".1", InstanceId: instP5NoID, TenantId: "tnt_1", Image: "img:2", FenceSeq: 1,
+	}}})
+	aP5NoID.Wait()
+	fP5NoID.mu.Lock()
+	fP5NoID.tokens[instP5NoID] = "ctr-C" // 同名容器已被替换为 C！
+	fP5NoID.statusErr = nil
+	fP5NoID.mu.Unlock()
+	for len(chP5NoID) > 0 {
+		<-chP5NoID
+	}
+	aP5NoID.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: ids.New(ids.Operation) + ".1", InstanceId: instP5NoID, GraceSeconds: 5,
+		ExpectedRunOpId: opP5B, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aP5NoID.Wait()
+	if res := next(t, chP5NoID).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("protected Stop with unrecorded WAL token against replacement container C = %+v, want %s", res, provider.CodeStopNotDispatched)
+	}
+	fP5NoID.mu.Lock()
+	if fP5NoID.stopCalls != 0 || fP5NoID.instances[instP5NoID] != docker.StateRunning {
+		fP5NoID.mu.Unlock()
+		t.Fatalf("replacement container C was stopped when WAL lacked B's container ID: stopCalls=%d state=%q", fP5NoID.stopCalls, fP5NoID.instances[instP5NoID])
+	}
+	fP5NoID.mu.Unlock()
 
 	// 16) v34 P1-6: 首次 Stop(.1) 返回 TIMEOUT 且容器仍在运行，绝不可提前淘汰 LastEnsureOpBase；
 	// 控制面按原运行代次重试 Stop(.2) 必须成功停机，绝不返回 STALE_STOP。
@@ -1554,10 +1594,10 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fP6.mu.Unlock()
 
-	// 17) v35 P1-2: 容器处于 paused 或 restarting 非终态时，即便 Provider.List 返回 StateStopped+Detail="paused"/"restarting"，
+	// 17) v35 P1-2 + v36 P2-5: 容器处于 created、paused 或 restarting 非终态时，即便 Provider.List 返回 StateStopped+Detail="created"/"paused"/"restarting"，
 	// Node Agent 的 Reconcile 与对账绝不可升级 PendingStopOpID 或签发 [stopped_attempt] 标签；
 	// 仅当容器真正进入 stopped + exited 时才升级为 Ok:true 并附带标签。
-	for _, transientDetail := range []string{"paused", "restarting"} {
+	for _, transientDetail := range []string{"created", "paused", "restarting"} {
 		fNonTerm := newFake()
 		instNT := "ins_non_terminal_" + transientDetail
 		fNonTerm.instances[instNT] = docker.StateRunning
@@ -1680,6 +1720,96 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if res := next(t, chTomb2).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
 		t.Fatalf("replayed Ensure on newly-evicted deleted instance = %+v, want ATTEMPT_SUPERSEDED", res)
 	}
+
+	// 19) v36 P1-3: 节点重启后，WAL 保留 PendingStopOpID 但目标容器已从 Docker List 中消失（Status 返回 missing）：
+	// Reconcile 必须单独 Inspect 该实例，把明确的 missing 升级为对应尝试的 Ok:true 回执立即重放，并在对账状态上附带 [stopped_attempt] 标签。
+	missDir := t.TempDir()
+	fMiss := newFake()
+	instMiss := "ins_missing_after_pending_stop"
+	aMiss1 := New(fMiss, "test", quiet)
+	aMiss1.SetStateDir(missDir)
+	if err := aMiss1.ops.begin(instMiss, "stop", "op_miss.1", 5); err != nil {
+		t.Fatalf("persist pending stop for missing container: %v", err)
+	}
+	// 容器已消失（不在 fMiss.instances 中，因此 List 返回空且 Status 返回 StateMissing）。
+	aMiss2 := New(fMiss, "test", quiet)
+	aMiss2.SetStateDir(missDir)
+	chMiss := make(chan *tunnelv1.AgentMessage, 16)
+	aMiss2.SetSender(sink{ch: chMiss})
+	repMiss := aMiss2.Reconcile(ctx)
+	if repMiss == nil || len(repMiss.GetInstances()) != 1 {
+		t.Fatalf("Reconcile for missing container with pending stop = %+v, want 1 tagged missing status", repMiss)
+	}
+	missSt := repMiss.GetInstances()[0]
+	if tag, ok := provider.StopAttemptConfirmed(missSt.GetDetail()); missSt.GetState() != docker.StateMissing || !ok || tag != "op_miss.1" {
+		t.Fatalf("missing container reconcile status = %+v, want missing + [stopped_attempt=op_miss.1]", missSt)
+	}
+	if replayedMiss := next(t, chMiss).GetResult(); replayedMiss == nil || !replayedMiss.GetOk() || replayedMiss.GetOperationId() != "op_miss.1" {
+		t.Fatalf("Reconcile replayed result for missing container = %+v, want Ok=true op_miss.1", replayedMiss)
+	}
+	if aMiss2.ops.instances[instMiss].PendingStopOpID != "" {
+		t.Fatalf("PendingStopOpID must be cleared after missing confirmation, got %q", aMiss2.ops.instances[instMiss].PendingStopOpID)
+	}
+
+	// 20) v36 P2-7: WAL 持久化必须在 Rename 前同步临时文件、在 Rename 后同步父目录；父目录 sync 失败时受保护 Stop 必须 fail-closed 拒收，0 次 Provider.Stop。
+	syncDir := t.TempDir()
+	fSync := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aSync := New(fSync, "test", quiet)
+	aSync.SetStateDir(syncDir)
+	chSync := make(chan *tunnelv1.AgentMessage, 16)
+	aSync.SetSender(sink{ch: chSync})
+	instSync := "ins_wal_dir_sync"
+	opSyncEnsure := ids.New(ids.Operation)
+	fSync.tokens[instSync] = "ctr-sync"
+	aSync.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opSyncEnsure + ".1", InstanceId: instSync, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aSync.Wait()
+	for len(chSync) > 0 {
+		<-chSync
+	}
+	var dirSyncCalls int
+	aSync.ops.syncDirFn = func(string) error {
+		dirSyncCalls++
+		return errors.New("injected fsync dir EIO")
+	}
+	aSync.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: ids.New(ids.Operation) + ".1", InstanceId: instSync, GraceSeconds: 5,
+		ExpectedRunOpId: opSyncEnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aSync.Wait()
+	if res := next(t, chSync).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("protected Stop when WAL dir sync fails = %+v, want %s", res, provider.CodeStopNotDispatched)
+	}
+	fSync.mu.Lock()
+	if dirSyncCalls != 1 || fSync.stopCalls != 0 || fSync.instances[instSync] != docker.StateRunning {
+		fSync.mu.Unlock()
+		t.Fatalf("WAL dir sync failure must block Provider.Stop: dirSyncCalls=%d stopCalls=%d state=%q",
+			dirSyncCalls, fSync.stopCalls, fSync.instances[instSync])
+	}
+	fSync.mu.Unlock()
+}
+
+type idAwareFakeProvider struct {
+	*faultyStatusStopFakeProvider
+	lastStoppedContainerID string
+}
+
+func (p *idAwareFakeProvider) EnsureWithID(ctx context.Context, spec docker.Spec) (string, error) {
+	if err := p.Ensure(ctx, spec); err != nil {
+		return "", err
+	}
+	p.mu.Lock()
+	cid := p.tokens[spec.InstanceID]
+	p.mu.Unlock()
+	return cid, nil
+}
+
+func (p *idAwareFakeProvider) StopContainer(ctx context.Context, instanceID, expectedContainerID string, grace time.Duration) error {
+	p.mu.Lock()
+	p.lastStoppedContainerID = expectedContainerID
+	p.mu.Unlock()
+	return p.Stop(ctx, instanceID, grace)
 }
 
 type faultyStatusStopFakeProvider struct {

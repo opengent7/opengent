@@ -425,7 +425,8 @@ type Querier interface {
 	GetInstanceEntryMigration(ctx context.Context, arg GetInstanceEntryMigrationParams) (GetInstanceEntryMigrationRow, error)
 	// 实例所在的节点（节点可能属于平台资源池，M6 R）。
 	GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error)
-	// 读取同事务内由触发器推进后的实例节点围栏序号，随 Ensure/Stop/Delete 传给节点实现跨副本严格因果排序（D-126）。
+	// 读取同事务内由基线触发器 agent_instances_bump_revision 严格单调递增的 revision 作为节点围栏序号：
+	// 不依赖墙钟、不受多副本时钟偏差影响，且在迁移回滚与再升级期间持续单调存续（D-126）。
 	GetInstanceNodeFenceSeq(ctx context.Context, arg GetInstanceNodeFenceSeqParams) (int64, error)
 	GetInstancePlatformEgress(ctx context.Context, arg GetInstancePlatformEgressParams) (InstancePlatformEgress, error)
 	GetInstanceRecovery(ctx context.Context, arg GetInstanceRecoveryParams) (InstanceRecovery, error)
