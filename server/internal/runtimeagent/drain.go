@@ -150,7 +150,20 @@ func (d *drainer) undrain(ctx context.Context, holder string) (released bool, er
 		return false, err
 	}
 	defer unlock()
-	if d.releaseHolder(holder) {
+	d.mu.Lock()
+	stillHeld := false
+	if holder != "" {
+		otherCount := len(d.holders)
+		if _, ok := d.holders[holder]; ok {
+			otherCount--
+		}
+		stillHeld = d.unconditional || otherCount > 0
+		if stillHeld {
+			delete(d.holders, holder)
+		}
+	}
+	d.mu.Unlock()
+	if stillHeld {
 		// 仍有其他条件排空持有者或无条件停止排空在途：仅移除本 holder，保持 T3 处于排空门闸状态。
 		return false, nil
 	}
@@ -177,6 +190,7 @@ func (d *drainer) undrain(ctx context.Context, holder string) (released bool, er
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
 			return false, fmt.Errorf("undrain runtime: HTTP %d", resp.StatusCode)
 		}
+		d.releaseHolder(holder)
 		return true, nil
 	}
 	return false, errors.New("undrain runtime: unauthorized")

@@ -32,6 +32,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
@@ -1166,6 +1167,7 @@ func TestMCPCapabilitySyncOnNodelessSandbox(t *testing.T) {
 func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.Tunnel.CredentialPublicAddr = "credentials.opengent.test:8446"
+		cfg.Lifecycle.Workers = 16
 	})
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
@@ -1229,7 +1231,7 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	// 控制器必须在最终复核时识别忙碌、调用 DELETE /v1/drain 释放门闸、绝不停止实例，并保留 capability_restart_required_at。
 	f.rt.capsRestart.Store(true)
 	f.rt.mu.Lock()
-	f.rt.onDrain = func() { f.rt.activity.Store(&busy) }
+	f.rt.onDrain = func(string) { f.rt.activity.Store(&busy) }
 	f.rt.mu.Unlock()
 	beforePush := f.rt.pushes.Load()
 	beforeConfigs := f.rt.configs.Load()
@@ -1353,13 +1355,149 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		t.Fatalf("after commit rollback restart audit count = %d, want 0", auditCount())
 	}
 
-	// 5) 双能力同步任务并发交错（drain → drain → 提交 OpRestart → 落败任务调用 scoped undrain → node_stop）：
-	// 落败任务只能释放自身 holder，绝不得解除已提交重启的排空门闸（draining 在重启配置完成前绝不落回 false）。
+	// 4b) 首次 scoped undrain 投递返回 503 时，控制器必须保留原启动轮次与 holder 并交给可重试任务
+	// capability_drain_release；即便随后恢复为无需重启（marker=false），后台重试也必须把原 holder 彻底释放，
+	// 最终收敛为 marker=false、draining=false、restart_audits=0。
+	f.rt.activity.Store(&idle)
+	f.rt.capsRestart.Store(true)
+	f.rt.undrainFailures.Store(1)
+	f.rt.mu.Lock()
+	f.rt.onDrain = func(string) { f.rt.activity.Store(&busy) }
+	f.rt.mu.Unlock()
+	before503Push := f.rt.pushes.Load()
+	before503Undrains := f.rt.undrains.Load()
+	traceStart503 := len(f.rt.drainTraceSnapshot())
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "undrain-503-retry"}, bearer(w.adminA), h), http.StatusOK, "")
+	waitSync(before503Push)
+	// 立刻恢复配置回直连模式（使实例不再需要重启，marker=false），模拟 Astra 复现路径：
+	// 即便配置已恢复无需重启、重启标记已清空，原 holder 仍须由 capability_drain_release 后台重试彻底释放。
+	f.rt.mu.Lock()
+	f.rt.onDrain = nil
+	f.rt.mu.Unlock()
+	f.rt.capsRestart.Store(false)
+	beforeClearPush := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{
+		"delivery_mode": "direct",
+		"remote": map[string]any{
+			"url": "https://cond-drain.example.com/mcp", "transport": "streamable_http",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h), http.StatusOK, "")
+	waitSync(beforeClearPush)
+	eventually(t, "durable capability_drain_release retries failed scoped undrain and clears gate", func() bool {
+		return !markerFor() && !f.rt.draining.Load() && f.rt.undrains.Load() > before503Undrains
+	})
+	if auditCount() != 0 {
+		t.Fatalf("undrain-503 recovery must not restart instance, got audits=%d", auditCount())
+	}
+	// 验证失败与重试释放使用的是完全相同的原 holder。
+	var failedHolder, releasedHolder string
+	for _, entry := range f.rt.drainTraceSnapshot()[traceStart503:] {
+		if h, ok := strings.CutPrefix(entry, "undrain_503:"); ok && failedHolder == "" {
+			failedHolder = h
+		}
+		if h, ok := strings.CutPrefix(entry, "undrain:"); ok && releasedHolder == "" {
+			releasedHolder = h
+		}
+	}
+	if failedHolder == "" || failedHolder != releasedHolder {
+		t.Fatalf("capability_drain_release must retry the exact original holder: failed=%q released=%q trace=%v",
+			failedHolder, releasedHolder, f.rt.drainTraceSnapshot()[traceStart503:])
+	}
+
+	// 4c) 在途 COMMIT 行锁对账（P1 回归）：当原重启事务仍持有实例行锁并在延迟触发器中等待提交时，
+	// capability_drain_release 必须通过实例行锁等待该事务真正提交完成后再查 operation，发现已持久化后绝不释放门闸。
+	var runOpID string
+	if err := lp.built.DB.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
+		row, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: w.tenantA, ID: instID})
+		if err != nil {
+			return err
+		}
+		runOpID = row.EnvironmentIDRunOpID.String
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 预先为实例登记一个条件排空 holder，并由独立事务持有实例行锁、写入一条未提交操作，等待 600ms 后再提交。
+	inFlightHolder := "cap:" + runOpID + ":" + ids.New(ids.Operation)
+	inFlightOpID := ids.New(ids.Operation)
+	f.rt.mu.Lock()
+	if f.rt.drainHolders == nil {
+		f.rt.drainHolders = map[string]struct{}{}
+	}
+	f.rt.drainHolders[inFlightHolder] = struct{}{}
+	f.rt.draining.Store(true)
+	f.rt.mu.Unlock()
+	lockHeld := make(chan struct{})
+	commitDone := make(chan error, 1)
+	go func() {
+		commitDone <- lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: w.tenantA, ID: instID}); err != nil {
+				return err
+			}
+			// 写入一条待提交操作（处于 terminal 状态以免阻塞后续第 5 步的真实 OpRestart），模拟在途 COMMIT 尚未可见的窗口。
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type, created_at, finished_at)
+				VALUES ($1, $2, $3, $4, 'restart', 'succeeded', 'done', 'system', now(), now())
+			`, inFlightOpID, w.tenantA, w.p1, instID); err != nil {
+				return err
+			}
+			close(lockHeld)
+			time.Sleep(600 * time.Millisecond)
+			return nil
+		})
+	}()
+	select {
+	case <-lockHeld:
+	case err := <-commitDone:
+		t.Fatalf("in-flight commit helper exited before holding lock: %v", err)
+	}
+	beforeInFlightUndrains := f.rt.undrains.Load()
+	if err := lp.built.Lifecycle.Queue.EnqueueCapabilityDrainRelease(ctx, lifecycle.CapabilityDrainReleaseArgs{
+		TenantID: w.tenantA, InstanceID: instID, RunOpID: runOpID, Holder: inFlightHolder, RestartOpID: inFlightOpID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-commitDone; err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "capability_drain_release waits for in-flight commit and settles without undrain", func() bool {
+		var pending int
+		if err := lp.built.DB.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'capability_drain_release' AND args->>'holder' = $1 AND state NOT IN ('completed', 'discarded', 'cancelled')`, inFlightHolder).Scan(&pending)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return pending == 0
+	})
+	if !f.rt.draining.Load() || f.rt.undrains.Load() != beforeInFlightUndrains {
+		t.Fatalf("in-flight commit reconciliation must NOT release holder after commit persisted: draining=%v undrains=%d/%d",
+			f.rt.draining.Load(), f.rt.undrains.Load(), beforeInFlightUndrains)
+	}
+	// 清理测试注入的模拟 holder，为第 5 步双 worker 测试恢复干净基线。
+	f.rt.mu.Lock()
+	delete(f.rt.drainHolders, inFlightHolder)
+	f.rt.draining.Store(false)
+	f.rt.mu.Unlock()
+
+	// 5) 双能力同步任务并发交错（drain(h1) → drain(h2) → 提交 OpRestart → 落败 worker 在提交后、node_stop 前调用 scoped undrain_held → node_stop → config）：
+	// 落败任务只能释放自身 holder，绝不得解除已提交重启的排空门闸，且 node_stop 时 draining 必须为 true。
+	f.rt.capsRestart.Store(true)
 	var enteredDrain atomic.Int32
 	barrier := make(chan struct{})
 	var barrierOnce sync.Once
+	undrainHeldDone := make(chan struct{})
+	var undrainHeldOnce sync.Once
 	f.rt.mu.Lock()
-	f.rt.onDrain = func() {
+	f.rt.onDrain = func(holder string) {
+		if holder == "" {
+			// 让 OpRestart 的无条件 drainBeforeStop 等待落败 worker 完成 scoped undrain_held，稳定复现最差交错顺序。
+			select {
+			case <-undrainHeldDone:
+			case <-time.After(5 * time.Second):
+			}
+			return
+		}
 		if enteredDrain.Add(1) == 2 {
 			barrierOnce.Do(func() { close(barrier) })
 		} else {
@@ -1375,9 +1513,33 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		f.rt.onDrain = nil
 		f.rt.mu.Unlock()
 		barrierOnce.Do(func() { close(barrier) })
+		undrainHeldOnce.Do(func() { close(undrainHeldDone) })
 	})
 	f.rt.activity.Store(&idle)
-	evStart := len(f.rt.eventSnapshot())
+	f.rt.drainingAtStop.Store(false)
+	var restartCommittedBeforeUndrainHeld atomic.Bool
+	f.rt.mu.Lock()
+	f.rt.onUndrainHeld = func(_ string) {
+		defer undrainHeldOnce.Do(func() { close(undrainHeldDone) })
+		var n int
+		_ = lp.built.DB.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
+			instRow, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: w.tenantA, ID: instID})
+			if err == nil && instRow.State == "restarting" {
+				n = 1
+			}
+			return err
+		})
+		if n == 1 {
+			restartCommittedBeforeUndrainHeld.Store(true)
+		}
+	}
+	f.rt.mu.Unlock()
+	t.Cleanup(func() {
+		f.rt.mu.Lock()
+		f.rt.onUndrainHeld = nil
+		f.rt.mu.Unlock()
+	})
+	traceStartDual := len(f.rt.drainTraceSnapshot())
 	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if err := lp.built.Lifecycle.Queue.EnqueueCapabilitySync(ctx, tx, w.tenantA, instID); err != nil {
 			return err
@@ -1395,25 +1557,63 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	f.rt.capsRestart.Store(false)
 	lp.waitState(t, instID, "running")
 	eventually(t, "restart marker cleared after concurrent auto-restart", func() bool { return !markerFor() })
-	// 验证从首次 drain 到重启 config 之间，排空门闸从未被落败任务错误解除（不得出现未持有的 "undrain"）。
-	evs := f.rt.eventSnapshot()[evStart:]
-	seenDrain, seenHeld, seenConfig := false, false, false
-	for _, ev := range evs {
-		switch ev {
-		case "drain":
-			seenDrain = true
-		case "undrain_held":
-			seenHeld = true
-		case "undrain":
-			if seenDrain && !seenConfig {
-				t.Fatalf("concurrent losing sync worker released active restart drain gate before reboot: events=%v", evs)
+	// 断言完整顺序与两个不同 holder：两个不同 scoped holder 均在 node_stop 前完成排空，
+	// 落败 worker 的 undrain_held 发生在 node_stop 之前且持有者属于这两个 holder 之一，
+	// 从首个 drain 到 config 之间绝不出现真实 undrain，且 node_stop 时门闸保持关闭。
+	trace := f.rt.drainTraceSnapshot()[traceStartDual:]
+	scopedDrains := map[string]int{}
+	undrainHeldIdx := -1
+	undrainHeldHolder := ""
+	firstDrainIdx := -1
+	nodeStopIdx := -1
+	configIdx := -1
+	for i, ev := range trace {
+		switch {
+		case strings.HasPrefix(ev, "drain:"):
+			if firstDrainIdx == -1 {
+				firstDrainIdx = i
 			}
-		case "config":
-			seenConfig = true
+			if h := strings.TrimPrefix(ev, "drain:"); h != "" {
+				if _, seen := scopedDrains[h]; !seen {
+					scopedDrains[h] = i
+				}
+			}
+		case strings.HasPrefix(ev, "undrain_held:"):
+			if undrainHeldIdx == -1 {
+				undrainHeldIdx = i
+				undrainHeldHolder = strings.TrimPrefix(ev, "undrain_held:")
+			}
+		case strings.HasPrefix(ev, "undrain:"):
+			if firstDrainIdx != -1 && configIdx == -1 {
+				t.Fatalf("concurrent losing sync worker released active restart drain gate before reboot: trace=%v", trace)
+			}
+		case ev == "node_stop":
+			if nodeStopIdx == -1 {
+				nodeStopIdx = i
+			}
+		case ev == "config":
+			if configIdx == -1 {
+				configIdx = i
+			}
 		}
 	}
-	if !seenDrain || !seenHeld || !seenConfig {
-		t.Fatalf("expected interleaved drain + undrain_held + config sequence, got events=%v", evs)
+	if len(scopedDrains) < 2 {
+		t.Fatalf("expected 2 distinct scoped drain holders from dual sync workers, got %v in trace=%v", scopedDrains, trace)
+	}
+	if undrainHeldIdx == -1 || nodeStopIdx == -1 || configIdx == -1 {
+		t.Fatalf("incomplete dual-worker trace (undrain_held=%d node_stop=%d config=%d): trace=%v", undrainHeldIdx, nodeStopIdx, configIdx, trace)
+	}
+	if _, ok := scopedDrains[undrainHeldHolder]; !ok {
+		t.Fatalf("undrain_held holder %q not in drained holders %v: trace=%v", undrainHeldHolder, scopedDrains, trace)
+	}
+	if undrainHeldIdx <= scopedDrains[undrainHeldHolder] || undrainHeldIdx >= nodeStopIdx || nodeStopIdx >= configIdx {
+		t.Fatalf("expected scoped drain -> undrain_held -> node_stop -> config ordering: trace=%v", trace)
+	}
+	if !f.rt.drainingAtStop.Load() {
+		t.Fatalf("runtime drain gate MUST be closed when node_stop fires: trace=%v", trace)
+	}
+	if !restartCommittedBeforeUndrainHeld.Load() {
+		t.Fatalf("expected winning restart commit (state=restarting) BEFORE losing worker undrain_held: trace=%v", trace)
 	}
 }
 

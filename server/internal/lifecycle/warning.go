@@ -41,7 +41,7 @@ const (
 const ModelRestartRequiredMessage = "Your organization changed the available models; restart the instance to apply the change."
 
 // CapabilityRestartRequiredMessage 是 capability_restart_required 事件中提示成员重启实例的稳定文案（不含任何密钥或配置细节）。
-const CapabilityRestartRequiredMessage = "Your organization updated MCP, Skill, or plugin credentials; restart the instance to apply the change and remove stale credentials from the process environment."
+const CapabilityRestartRequiredMessage = "Your organization updated MCP, Skill, or plugin environment configuration; restart the instance to apply the updated process environment and clear any stale credentials."
 
 // MCPGatewayUnsupportedMessage 是 mcp_gateway_unsupported 事件中提示升级实例 Runtime 的稳定文案。
 const MCPGatewayUnsupportedMessage = "This instance is running an older Runtime that does not support Gateway-proxied MCP servers; upgrade the instance Runtime to enable them."

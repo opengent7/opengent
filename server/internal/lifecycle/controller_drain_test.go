@@ -232,3 +232,30 @@ func TestDrainSkippedWhenTheRuntimeIsNotRunning(t *testing.T) {
 		})
 	}
 }
+
+func TestIsConfirmedPostgresRollback(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "integrity constraint violation", err: &pgconn.PgError{Code: "23505"}, want: true},
+		{name: "deferred integrity violation", err: &pgconn.PgError{Code: "23000"}, want: true},
+		{name: "data exception", err: &pgconn.PgError{Code: "22P02"}, want: true},
+		{name: "serialization failure", err: &pgconn.PgError{Code: "40001"}, want: true},
+		{name: "transaction integrity rollback", err: &pgconn.PgError{Code: "40002"}, want: true},
+		{name: "deadlock detected", err: &pgconn.PgError{Code: "40P01"}, want: true},
+		{name: "raise exception", err: &pgconn.PgError{Code: "P0001"}, want: true},
+		{name: "statement completion unknown is NOT confirmed rollback", err: &pgconn.PgError{Code: "40003"}, want: false},
+		{name: "connection failure is NOT confirmed rollback", err: &pgconn.PgError{Code: "08006"}, want: false},
+		{name: "admin shutdown is NOT confirmed rollback", err: &pgconn.PgError{Code: "57P01"}, want: false},
+		{name: "generic context canceled is NOT confirmed rollback", err: context.Canceled, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isConfirmedPostgresRollback(tt.err); got != tt.want {
+				t.Fatalf("isConfirmedPostgresRollback(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
+}

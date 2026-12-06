@@ -296,6 +296,45 @@ func (q *Queue) EnqueueCapabilitySync(ctx context.Context, tx pgx.Tx, tenantID, 
 	return nil
 }
 
+// CapabilityDrainReleaseArgs 在能力变更自动重启的条件排空释放失败或提交结果未知时，
+// 持久保留原启动轮次、排空持有者与待核对重启操作 ID，由 River 退避重试直到 Runtime 确认释放、
+// 原重启操作确认提交，或实例退出运行态/进入新启动轮次（D-126）。
+type CapabilityDrainReleaseArgs struct {
+	TenantID    string `json:"tenant_id"`
+	InstanceID  string `json:"instance_id"`
+	RunOpID     string `json:"run_op_id"`
+	Holder      string `json:"holder"`
+	RestartOpID string `json:"restart_op_id,omitempty"`
+}
+
+// Kind 实现 river.JobArgs。
+func (CapabilityDrainReleaseArgs) Kind() string { return "capability_drain_release" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts。
+func (CapabilityDrainReleaseArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		MaxAttempts: 25,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs: true,
+			ByState: []rivertype.JobState{
+				rivertype.JobStateAvailable, rivertype.JobStatePending,
+				rivertype.JobStateRetryable, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+			},
+		},
+	}
+}
+
+// EnqueueCapabilityDrainRelease 放入一次可重试的条件排空持有者释放 / 提交对账任务（D-126）。
+func (q *Queue) EnqueueCapabilityDrainRelease(ctx context.Context, args CapabilityDrainReleaseArgs) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.Insert(ctx, args, nil); err != nil {
+		return fmt.Errorf("enqueue capability drain release: %w", err)
+	}
+	return nil
+}
+
 // EgressSyncArgs 是把出站策略下发到节点的任务（规则变化时立即放入；另每 30 秒周期执行，覆盖规则到期与补发）。
 type EgressSyncArgs struct{}
 
@@ -490,6 +529,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
 	river.AddWorker(ws, &capabilitySyncWorker{c: c})
+	river.AddWorker(ws, &capabilityDrainReleaseWorker{c: c})
 	river.AddWorker(ws, &modelSyncSweepWorker{c: c})
 	river.AddWorker(ws, &modelProviderTestSweepWorker{c: c})
 	river.AddWorker(ws, &modelGatewayOperationWorker{c: c})
@@ -764,6 +804,28 @@ func (w *capabilitySyncWorker) Work(ctx context.Context, job *river.Job[Capabili
 // Timeout 为能力安装与模型同步预留完整调用时间。
 func (w *capabilitySyncWorker) Timeout(*river.Job[CapabilitySyncArgs]) time.Duration {
 	return 15 * time.Minute
+}
+
+type capabilityDrainReleaseWorker struct {
+	river.WorkerDefaults[CapabilityDrainReleaseArgs]
+	c *Controller
+}
+
+// Work 对账未知的重启事务提交结果或重试释放失败的条件排空持有者（D-126）。
+func (w *capabilityDrainReleaseWorker) Work(ctx context.Context, job *river.Job[CapabilityDrainReleaseArgs]) error {
+	return w.c.reconcileCapabilityDrainRelease(ctx, job.Args)
+}
+
+// NextRetry 使用温和的指数退避（500ms 起、上限 30s），快速恢复短暂 503 或行锁等待。
+func (w *capabilityDrainReleaseWorker) NextRetry(job *river.Job[CapabilityDrainReleaseArgs]) time.Time {
+	shift := min(max(job.Attempt-1, 0), 6)
+	delay := min(500*time.Millisecond<<shift, 30*time.Second)
+	return timeNow().Add(delay)
+}
+
+// Timeout 限制单次条件排空释放 / 对账的执行时间。
+func (w *capabilityDrainReleaseWorker) Timeout(*river.Job[CapabilityDrainReleaseArgs]) time.Duration {
+	return time.Minute
 }
 
 type usageRollupWorker struct {

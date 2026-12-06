@@ -160,7 +160,9 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 		}
 	case *tunnelv1.ControlMessage_Stop:
 		if f.rt != nil {
+			f.rt.drainingAtStop.Store(f.rt.draining.Load())
 			f.rt.recordEvent("node_stop")
+			f.rt.recordDrainTrace("node_stop")
 		}
 		f.stopGrace.Store(m.Stop.GraceSeconds)
 		opID, instanceID, state = m.Stop.GetOperationId(), m.Stop.GetInstanceId(), "stopped"
@@ -229,10 +231,14 @@ type fakeRuntime struct {
 	drainUnsettled     atomic.Bool
 	noUndrain          atomic.Bool
 	draining           atomic.Bool
+	drainingAtStop     atomic.Bool
 	undrains           atomic.Int32
+	undrainFailures    atomic.Int32
 	drainHolders       map[string]struct{}
 	drainUnconditional bool
-	onDrain            func()
+	drainTrace         []string
+	onDrain            func(holder string)
+	onUndrainHeld      func(holder string)
 	// snapshotFails 让快照任务失败；jobs 记录最近的快照 / 恢复任务（"snapshot" / "restore" → 快照 ID），lastSnapshot
 	// 是最近一次快照请求。
 	snapshotFails           atomic.Bool
@@ -282,6 +288,18 @@ func (r *fakeRuntime) eventSnapshot() []string {
 	return slices.Clone(r.events)
 }
 
+func (r *fakeRuntime) recordDrainTrace(entry string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.drainTrace = append(r.drainTrace, entry)
+}
+
+func (r *fakeRuntime) drainTraceSnapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.drainTrace)
+}
+
 func (r *fakeRuntime) lastCapabilities() runtimeagent.Capabilities {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -317,6 +335,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.drainUnconditional = false
 		rt.draining.Store(false)
 		rt.events = append(rt.events, "config")
+		rt.drainTrace = append(rt.drainTrace, "config")
 		var result runtimeagent.SyncResult
 		if req.Capabilities != nil && req.Capabilities.ManagedOnly {
 			result.Removed = rt.unmanagedCapabilities
@@ -457,6 +476,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, r *http.Request) {
 		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
 		rt.recordEvent("drain")
+		rt.recordDrainTrace("drain:" + holder)
 		rt.mu.Lock()
 		if holder == "" {
 			rt.drainUnconditional = true
@@ -470,7 +490,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		hook := rt.onDrain
 		rt.mu.Unlock()
 		if hook != nil {
-			hook()
+			hook(holder)
 		}
 		if rt.drainFails.Load() {
 			if holder != "" {
@@ -489,6 +509,12 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			return
 		}
 		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
+		if remaining := rt.undrainFailures.Add(-1); remaining >= 0 {
+			rt.recordEvent("undrain_503")
+			rt.recordDrainTrace("undrain_503:" + holder)
+			http.Error(w, "temporary undrain failure", http.StatusServiceUnavailable)
+			return
+		}
 		rt.mu.Lock()
 		if holder == "" {
 			rt.drainHolders = nil
@@ -503,10 +529,18 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.mu.Unlock()
 		if stillHeld {
 			rt.recordEvent("undrain_held")
+			rt.recordDrainTrace("undrain_held:" + holder)
+			rt.mu.Lock()
+			heldHook := rt.onUndrainHeld
+			rt.mu.Unlock()
+			if heldHook != nil {
+				heldHook(holder)
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		rt.recordEvent("undrain")
+		rt.recordDrainTrace("undrain:" + holder)
 		rt.undrains.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	})
