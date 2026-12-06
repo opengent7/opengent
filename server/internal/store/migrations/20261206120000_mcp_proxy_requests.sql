@@ -87,6 +87,30 @@ ALTER TABLE agent_instances ADD COLUMN delivered_direct_mcp_env_keys text[] NOT 
 ALTER TABLE agent_instances ADD COLUMN mcp_gateway_unsupported_servers text[] NOT NULL DEFAULT '{}';
 ALTER TABLE agent_instances ADD COLUMN capability_sync_revision bigint NOT NULL DEFAULT 0;
 
+-- 区分实际 T3 启动操作（op_*）与环境 ID 发布闸门重置（erun_*）：
+-- SetEnvironmentIDRollout("complete") 只把 environment_id_run_op_id 改为 erun_*，不重启 T3，
+-- 因此 delivered_direct_mcp_run_op_id 保持实际启动操作 op_* 不变；
+-- 若旧版控制面在混部/回滚期间重启实例（推进 environment_id_run_op_id 到新的 op_* 而未更新 delivered_direct_mcp_run_op_id），
+-- 触发器立即清空 delivered_direct_mcp_run_op_id，确保后续即使再执行发布闸门也不会把旧启动轮次误认作当前 T3（D-126）。
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION og_agent_instances_sync_runtime_run_op() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.environment_id_run_op_id IS DISTINCT FROM OLD.environment_id_run_op_id
+       AND NEW.environment_id_run_op_id LIKE 'op_%'
+       AND NEW.delivered_direct_mcp_run_op_id IS NOT DISTINCT FROM OLD.delivered_direct_mcp_run_op_id
+       AND NEW.delivered_direct_mcp_run_op_id IS DISTINCT FROM NEW.environment_id_run_op_id THEN
+        NEW.delivered_direct_mcp_run_op_id := NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER og_agent_instances_sync_runtime_run_op_trg
+BEFORE UPDATE OF environment_id_run_op_id ON agent_instances
+FOR EACH ROW EXECUTE FUNCTION og_agent_instances_sync_runtime_run_op();
+
 -- 能力变更条件排空的预写持有者记录（D-126）：
 -- 在向 Runtime 发出 POST /v1/drain?holder=... 前落库记录 (holder, run_op_id)，提交 OpRestart 时在同一事务中删除；
 -- 决定放弃重启或提交结果未知时标记 release_requested_at（并保留 restart_op_id），仅在确认释放、确认重启提交或实例离开原启动轮次后删除。
@@ -136,6 +160,8 @@ $$;
 -- +goose StatementEnd
 
 DROP TABLE capability_drain_holders;
+DROP TRIGGER IF EXISTS og_agent_instances_sync_runtime_run_op_trg ON agent_instances;
+DROP FUNCTION IF EXISTS og_agent_instances_sync_runtime_run_op();
 ALTER TABLE agent_instances DROP COLUMN capability_sync_revision;
 ALTER TABLE agent_instances DROP COLUMN mcp_gateway_unsupported_servers;
 ALTER TABLE agent_instances DROP COLUMN delivered_direct_mcp_env_keys;

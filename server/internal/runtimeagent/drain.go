@@ -29,20 +29,18 @@ type DrainResult struct {
 }
 
 // drainer 调用 T3 的 /api/opengent/drain。会话由 og-init 以 agent 身份签发（只有 oginit.DrainScopes），失效时重新签发。
-// 支持按 holder 追踪条件排空持有者与无条件停止排空，避免并发能力同步任务互相解除仍在等待重启的排空门闸（D-126）。
+// 当前启动轮次（run_op_id）与排空持有者集合由 og-init 跨 runtime-agent 重启保存（OpDrainState），
+// 既防止并发能力同步任务互相解除仍在等待重启的排空门闸，也防止 runtime-agent 单独重启后丢失活跃持有者或伪造 204（D-126）。
 type drainer struct {
 	init        InitClient
 	runtimeAddr string
 	client      *http.Client
 	timeout     time.Duration
 
-	opOnce        sync.Once
-	opSem         chan struct{}
-	mu            sync.Mutex
-	token         string
-	runOpID       string
-	holders       map[string]struct{}
-	unconditional bool
+	opOnce sync.Once
+	opSem  chan struct{}
+	mu     sync.Mutex
+	token  string
 }
 
 func (d *drainer) acquireOp(ctx context.Context) (func(), error) {
@@ -55,24 +53,22 @@ func (d *drainer) acquireOp(ctx context.Context) (func(), error) {
 	}
 }
 
-func (d *drainer) setRunOpID(runOpID string) {
-	d.mu.Lock()
-	d.holders = nil
-	d.unconditional = false
-	d.runOpID = runOpID
-	d.mu.Unlock()
-}
-
-func (d *drainer) releaseHolder(holder string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if holder == "" {
-		d.holders = nil
-		d.unconditional = false
-		return false
+func (d *drainer) drainState(ctx context.Context, cmd oginit.DrainCommand) (*oginit.Response, error) {
+	if d.init == nil {
+		return nil, errors.New("init client unavailable")
 	}
-	delete(d.holders, holder)
-	return d.unconditional || len(d.holders) > 0
+	resp, err := d.init.Do(ctx, oginit.Request{Op: oginit.OpDrainState, Drain: &cmd})
+	if err != nil {
+		return nil, fmt.Errorf("drain state %s: %w", cmd.Action, err)
+	}
+	if resp == nil || !resp.OK || resp.Drain == nil {
+		msg := "empty response"
+		if resp != nil && resp.Error != "" {
+			msg = resp.Error
+		}
+		return nil, fmt.Errorf("drain state %s: %s", cmd.Action, msg)
+	}
+	return resp, nil
 }
 
 // t3DrainStatus 是 T3 排空接口响应中用到的字段。
@@ -88,35 +84,32 @@ func (d *drainer) drain(ctx context.Context, holder, expectedRunOpID string) (Dr
 		return DrainResult{}, err
 	}
 	defer unlock()
-	d.mu.Lock()
-	if expectedRunOpID != "" && d.runOpID != expectedRunOpID {
-		d.mu.Unlock()
+	stateResp, err := d.drainState(ctx, oginit.DrainCommand{
+		Action:  oginit.DrainAcquire,
+		Holder:  holder,
+		RunOpID: expectedRunOpID,
+	})
+	if err != nil {
+		return DrainResult{}, err
+	}
+	if stateResp.Stale {
 		return DrainResult{}, ErrStaleRunOp
 	}
-	d.mu.Unlock()
-	if d.init != nil {
-		if resp, err := d.init.Do(ctx, oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.Status != nil && !resp.Status.RuntimeRunning {
-			return DrainResult{Settled: true}, nil
-		}
+	if !stateResp.Drain.RuntimeRunning {
+		return DrainResult{Settled: true}, nil
 	}
-	d.mu.Lock()
-	if holder == "" {
-		d.unconditional = true
-	} else {
-		if d.holders == nil {
-			d.holders = map[string]struct{}{}
-		}
-		d.holders[holder] = struct{}{}
-	}
-	d.mu.Unlock()
 
 	rollbackHolder := func() {
 		if holder == "" {
 			return
 		}
-		d.mu.Lock()
-		delete(d.holders, holder)
-		d.mu.Unlock()
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, _ = d.drainState(rctx, oginit.DrainCommand{
+			Action:  oginit.DrainRollback,
+			Holder:  holder,
+			RunOpID: expectedRunOpID,
+		})
 	}
 
 	url := "http://" + d.runtimeAddr + "/api/opengent/drain?timeoutMs=" + strconv.FormatInt(d.timeout.Milliseconds(), 10)
@@ -163,33 +156,22 @@ func (d *drainer) undrain(ctx context.Context, holder, expectedRunOpID string) (
 		return false, err
 	}
 	defer unlock()
-	d.mu.Lock()
-	if expectedRunOpID != "" && d.runOpID != expectedRunOpID {
-		d.mu.Unlock()
+	stateResp, err := d.drainState(ctx, oginit.DrainCommand{
+		Action:  oginit.DrainPrepareRelease,
+		Holder:  holder,
+		RunOpID: expectedRunOpID,
+	})
+	if err != nil {
+		return false, err
+	}
+	if stateResp.Stale {
 		return false, nil
 	}
-	d.mu.Unlock()
-	if d.init != nil {
-		if resp, err := d.init.Do(ctx, oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.Status != nil && !resp.Status.RuntimeRunning {
-			d.releaseHolder(holder)
-			return true, nil
-		}
+	if !stateResp.Drain.RuntimeRunning {
+		return true, nil
 	}
-	d.mu.Lock()
-	stillHeld := false
-	if holder != "" {
-		otherCount := len(d.holders)
-		if _, ok := d.holders[holder]; ok {
-			otherCount--
-		}
-		stillHeld = d.unconditional || otherCount > 0
-		if stillHeld {
-			delete(d.holders, holder)
-		}
-	}
-	d.mu.Unlock()
-	if stillHeld {
-		// 仍有其他条件排空持有者或无条件停止排空在途：仅移除本 holder，保持 T3 处于排空门闸状态。
+	if stateResp.Drain.StillHeld {
+		// 仍有其他条件排空持有者或无条件停止排空在途：og-init 已移除本 holder，保持 T3 处于排空门闸状态。
 		return false, nil
 	}
 	url := "http://" + d.runtimeAddr + "/api/opengent/drain"
@@ -215,7 +197,16 @@ func (d *drainer) undrain(ctx context.Context, holder, expectedRunOpID string) (
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
 			return false, fmt.Errorf("undrain runtime: HTTP %d", resp.StatusCode)
 		}
-		d.releaseHolder(holder)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_, cerr := d.drainState(cctx, oginit.DrainCommand{
+			Action:  oginit.DrainCommitRelease,
+			Holder:  holder,
+			RunOpID: expectedRunOpID,
+		})
+		cancel()
+		if cerr != nil {
+			return false, cerr
+		}
 		return true, nil
 	}
 	return false, errors.New("undrain runtime: unauthorized")

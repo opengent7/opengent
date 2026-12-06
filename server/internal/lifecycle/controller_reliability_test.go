@@ -536,6 +536,15 @@ func TestDirectSecretMCPEnvKeysAndStaleDetection(t *testing.T) {
 	}) {
 		t.Fatal("mismatched run_op_id (post-rollback restart by old worker) must be untracked")
 	}
+	// environment_id_rollout complete 将 environment_id_run_op_id 重置为 erun_* 但不重启 T3：
+	// runtimeRunOpID 必须保持原 op_2 且继续处于已跟踪状态（D-126）。
+	rolloutInst := sqlc.AgentInstance{
+		EnvironmentIDRunOpID:      pgtype.Text{String: "erun_01j9z3k6x8q2w5e7r9t1y3u5i7", Valid: true},
+		DeliveredDirectMcpRunOpID: pgtype.Text{String: "op_2", Valid: true},
+	}
+	if got := runtimeRunOpID(rolloutInst); got != "op_2" || !directMCPDeliveryTracked(rolloutInst) {
+		t.Fatalf("environment_id_rollout erun_* must keep runtimeRunOpID=op_2 and tracked=true, got %q", got)
+	}
 	// 干净旧版实例（tracked=true 且 delivered 为空）即使存在被跳过的 Gateway MCP 也不得触发重启。
 	if hasStaleDirectMCP(true, []string{}, []string{}, true) {
 		t.Fatal("clean tracked legacy instance with no delivered direct MCPs must not report stale direct MCP")

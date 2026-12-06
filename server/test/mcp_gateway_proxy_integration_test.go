@@ -30,7 +30,9 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -1970,6 +1972,149 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	}
 	if staleReleaseJobs != 0 {
 		t.Fatalf("stale round drain refused by Runtime must not leave/enqueue release jobs for %s, got %d", oldRunOpID, staleReleaseJobs)
+	}
+
+	// 7) 完成 environment_id_rollout（将 environment_id_run_op_id 从 op_* 改为 erun_*，不重启 T3）绝不能
+	// 误删存活的排空持有者或令新条件排空向 Runtime 发送 erun_* 收到 409（P2 回归）。
+	// 设置 undrainFailures=2：第 1 次 503 入队，第 2 次 503 在完成 rollout 后放行，确保 River 第 2 次重试
+	// 在 environment_id_run_op_id 已经是 erun_* 时重新执行 reconcileCapabilityDrainRelease 的 DB 校验并释放门闸。
+	f.rt.activity.Store(&idle)
+	f.rt.capsRestart.Store(true)
+	f.rt.undrainFailures.Store(2)
+	var rolloutUndrainCalls atomic.Int32
+	allowRolloutRetry := make(chan struct{})
+	var allowRolloutRetryOnce sync.Once
+	f.rt.mu.Lock()
+	f.rt.onDrain = func(string) { f.rt.activity.Store(&busy) }
+	f.rt.onUndrainEntry = func(string) {
+		if rolloutUndrainCalls.Add(1) == 2 {
+			select {
+			case <-allowRolloutRetry:
+			case <-time.After(10 * time.Second):
+			}
+		}
+	}
+	f.rt.mu.Unlock()
+	t.Cleanup(func() {
+		allowRolloutRetryOnce.Do(func() { close(allowRolloutRetry) })
+		f.rt.mu.Lock()
+		f.rt.onDrain = nil
+		f.rt.onUndrainEntry = nil
+		f.rt.mu.Unlock()
+		_, _ = service.SetEnvironmentIDRollout(context.Background(), lp.built.DB, audit.NewRecorder(clock.Real{}), domain.EnvironmentIDRolloutPending, "test-cleanup")
+	})
+	traceStartRollout := len(f.rt.drainTraceSnapshot())
+	beforeRolloutUndrains := f.rt.undrains.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "rollout-live-drain-holder"}, bearer(w.adminA), h), http.StatusOK, "")
+	var rolloutHolder string
+	eventually(t, "rollout test drain holder fails first DELETE (503) and retry worker parks at barrier", func() bool {
+		if rolloutUndrainCalls.Load() < 2 {
+			return false
+		}
+		for _, entry := range f.rt.drainTraceSnapshot()[traceStartRollout:] {
+			if h, ok := strings.CutPrefix(entry, "undrain_503:"); ok {
+				rolloutHolder = h
+				return true
+			}
+		}
+		return false
+	})
+	// 在排空门闸仍在途且持有者等待释放期间，执行真实 SetEnvironmentIDRollout("complete")，
+	// 将 environment_id_run_op_id 替换为 erun_*，而 T3 进程与 delivered_direct_mcp_run_op_id 保持为 newRunOpID（op_*）。
+	rolloutRes, err := service.SetEnvironmentIDRollout(ctx, lp.built.DB, audit.NewRecorder(clock.Real{}), domain.EnvironmentIDRolloutComplete, "test-rollout")
+	if err != nil {
+		t.Fatalf("SetEnvironmentIDRollout(complete): %v", err)
+	}
+	if rolloutRes.After != domain.EnvironmentIDRolloutComplete {
+		t.Fatalf("unexpected rollout result: %+v", rolloutRes)
+	}
+	var envRunAfterRollout, deliveredRunAfterRollout string
+	if err := lp.built.DB.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
+		row, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: w.tenantA, ID: instID})
+		if err != nil {
+			return err
+		}
+		envRunAfterRollout = row.EnvironmentIDRunOpID.String
+		deliveredRunAfterRollout = row.DeliveredDirectMcpRunOpID.String
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(envRunAfterRollout, string(ids.EnvironmentRun)+"_") || deliveredRunAfterRollout != newRunOpID {
+		t.Fatalf("expected rollout to set erun_* while preserving delivered_direct_mcp_run_op_id=%q, got env=%q delivered=%q",
+			newRunOpID, envRunAfterRollout, deliveredRunAfterRollout)
+	}
+	// 放行第 2 次 DELETE（返回 503），触发 River 在 environment_id_run_op_id=erun_* 状态下启动第 2 次重试：
+	// 必须继续使用 op_* 真正释放 Runtime 门闸（第 3 次 DELETE 到达 Runtime），而非因 erun_* 提前删除记录。
+	allowRolloutRetryOnce.Do(func() { close(allowRolloutRetry) })
+	eventually(t, "rollout does not strand live drain holder: post-rollout retry opens gate and completes", func() bool {
+		var remaining, completed int
+		_ = lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, w.tenantA, instID).Scan(&remaining)
+		})
+		_ = lp.built.DB.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'capability_drain_release' AND args->>'holder' = $1 AND state = 'completed'`, rolloutHolder).Scan(&completed)
+		})
+		return rolloutUndrainCalls.Load() >= 3 && !f.rt.draining.Load() && f.rt.undrains.Load() > beforeRolloutUndrains && remaining == 0 && completed == 1
+	})
+	f.rt.mu.Lock()
+	f.rt.onUndrainEntry = nil
+	f.rt.mu.Unlock()
+	foundRolloutUndrain := false
+	for _, entry := range f.rt.drainTraceSnapshot()[traceStartRollout:] {
+		if entry == "undrain:"+rolloutHolder {
+			foundRolloutUndrain = true
+		}
+	}
+	if !foundRolloutUndrain {
+		t.Fatalf("expected DELETE /v1/drain to reach Runtime for %q after rollout, trace=%v", rolloutHolder, f.rt.drainTraceSnapshot()[traceStartRollout:])
+	}
+
+	// 7b) 在 environment_id_run_op_id 保持为 erun_* 时发起全新条件排空：必须继续向 Runtime 发送 op_*（绝不发 erun_* 收到 409）。
+	f.rt.activity.Store(&idle)
+	f.rt.mu.Lock()
+	f.rt.onDrain = func(string) { f.rt.activity.Store(&busy) }
+	f.rt.mu.Unlock()
+	traceStartPostRollout := len(f.rt.drainTraceSnapshot())
+	beforePostRolloutUndrains := f.rt.undrains.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "post-rollout-fresh-drain"}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "fresh conditional drain after rollout succeeds using op_* (not erun_*)", func() bool {
+		if f.rt.draining.Load() || f.rt.undrains.Load() <= beforePostRolloutUndrains {
+			return false
+		}
+		for _, entry := range f.rt.drainTraceSnapshot()[traceStartPostRollout:] {
+			if strings.HasPrefix(entry, "drain:cap:"+newRunOpID+":") {
+				return true
+			}
+		}
+		return false
+	})
+	for _, entry := range f.rt.drainTraceSnapshot()[traceStartPostRollout:] {
+		if strings.HasPrefix(entry, "drain_stale:") {
+			t.Fatalf("fresh conditional drain after rollout must not hit 409 stale fence: trace=%v", f.rt.drainTraceSnapshot()[traceStartPostRollout:])
+		}
+	}
+
+	// 7c) 验证数据库触发器在旧版控制面推进 environment_id_run_op_id 至新 op_* 时自动清空 delivered_direct_mcp_run_op_id。
+	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET environment_id_run_op_id = 'op_legacy_cp_restart_1' WHERE tenant_id = $1 AND id = $2`, w.tenantA, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var clearedDelivered pgtype.Text
+	if err := lp.built.DB.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
+		row, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: w.tenantA, ID: instID})
+		if err != nil {
+			return err
+		}
+		clearedDelivered = row.DeliveredDirectMcpRunOpID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if clearedDelivered.Valid {
+		t.Fatalf("expected DB trigger to clear delivered_direct_mcp_run_op_id when old control plane advances environment_id_run_op_id to new op_*, got %q", clearedDelivered.String)
 	}
 }
 

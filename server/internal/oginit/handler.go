@@ -78,6 +78,8 @@ type Server struct {
 	// appliedPlan 是 T3 已经加载（启动时）或已通知重载的计划摘要（不含版本），由 applyMu 保护；空表示未知。
 	// 周期补偿同步每 15 分钟推送一次相同内容，摘要不变时不再通知 T3 重建会话。
 	appliedPlan string
+	// drain 在 og-init 进程生命周期内保存当前 T3 的启动轮次与排空持有者集合，跨 runtime-agent 重启存活（D-126）。
+	drain DrainTracker
 }
 
 // Serve 接受连接直到监听关闭。
@@ -192,7 +194,13 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	switch req.Op {
 	case OpStopRuntime:
 		s.Runtime.Stop()
+		s.drain.ResetForRun("")
 		return Response{OK: true}
+	case OpDrainState:
+		if req.Drain == nil {
+			return fail(errors.New("drain command is required"))
+		}
+		return s.drain.Handle(*req.Drain, s.Runtime.Status().RuntimeRunning)
 	case OpStartRuntime:
 		if err := ValidateEnv(req.Env); err != nil {
 			return fail(err)
@@ -225,12 +233,14 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			response.Warnings, response.Removed = report.Warnings, report.Removed
 			return response
 		}
+		s.drain.ResetForRun("")
 		if err := s.Runtime.Start(req.Env, prelaunchFiles(req.Files)); err != nil {
 			s.appliedPlan = ""
 			response := fail(err)
 			response.Warnings, response.Removed = report.Warnings, report.Removed
 			return response
 		}
+		s.drain.ResetForRun(req.RunOpID)
 		// T3 刚（重新）启动，已经加载了这份计划；部分失败的计划在重试成功后仍需通知。
 		s.appliedPlan = ""
 		if applyErr == nil {

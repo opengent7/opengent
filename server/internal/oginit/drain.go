@@ -1,0 +1,105 @@
+package oginit
+
+import "sync"
+
+// DrainTracker 在 og-init 进程生命周期内保存当前 T3 启动轮次（run_op_id）与条件排空持有者集合（D-126）。
+// 因为 og-init 独立监管 runtime-agent 与 T3，把排空状态保存在 og-init 中可确保 runtime-agent 单独重启时
+// 不会丢失存活 T3 的 run_op_id 或已登记的排空持有者，避免错误地以 204 确认未释放的门闸。
+type DrainTracker struct {
+	mu            sync.Mutex
+	runOpID       string
+	holders       map[string]struct{}
+	unconditional bool
+}
+
+// ResetForRun 原子切换当前 T3 启动轮次并清空旧轮次的排空持有者。
+func (t *DrainTracker) ResetForRun(runOpID string) {
+	t.mu.Lock()
+	t.runOpID = runOpID
+	t.holders = nil
+	t.unconditional = false
+	t.mu.Unlock()
+}
+
+// RunOpID 返回最近一次由 start_runtime 绑定的启动操作 ID。
+func (t *DrainTracker) RunOpID() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.runOpID
+}
+
+// Handle 执行一次 drain_state 操作。
+func (t *DrainTracker) Handle(cmd DrainCommand, runtimeRunning bool) Response {
+	if len(cmd.Holder) > 128 || len(cmd.RunOpID) > 128 {
+		return Response{Error: "invalid drain parameter"}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch cmd.Action {
+	case DrainAcquire:
+		if cmd.RunOpID != "" && t.runOpID != cmd.RunOpID {
+			return Response{OK: true, Stale: true, Drain: &DrainState{RuntimeRunning: runtimeRunning, RunOpID: t.runOpID}}
+		}
+		if !runtimeRunning {
+			return Response{OK: true, Drain: &DrainState{RuntimeRunning: false, RunOpID: t.runOpID}}
+		}
+		if cmd.Holder == "" {
+			t.unconditional = true
+		} else {
+			if t.holders == nil {
+				t.holders = map[string]struct{}{}
+			}
+			t.holders[cmd.Holder] = struct{}{}
+		}
+		return Response{OK: true, Drain: &DrainState{RuntimeRunning: true, RunOpID: t.runOpID}}
+	case DrainRollback:
+		if cmd.Holder != "" && (cmd.RunOpID == "" || t.runOpID == cmd.RunOpID) {
+			delete(t.holders, cmd.Holder)
+		}
+		stillHeld := t.unconditional || len(t.holders) > 0
+		return Response{OK: true, Drain: &DrainState{RuntimeRunning: runtimeRunning, StillHeld: stillHeld, RunOpID: t.runOpID}}
+	case DrainPrepareRelease:
+		if !runtimeRunning {
+			t.releaseLocked(cmd.Holder)
+			return Response{OK: true, Drain: &DrainState{RuntimeRunning: false, RunOpID: t.runOpID}}
+		}
+		if cmd.RunOpID != "" {
+			if t.runOpID == "" {
+				// T3 仍在运行但当前启动轮次未知：绝不伪造 204 确认释放，返回可重试错误等待轮次明确。
+				return Response{Error: "runtime drain run_op_id is unknown while runtime is running"}
+			}
+			if t.runOpID != cmd.RunOpID {
+				return Response{OK: true, Stale: true, Drain: &DrainState{RuntimeRunning: true, RunOpID: t.runOpID}}
+			}
+		}
+		stillHeld := false
+		if cmd.Holder != "" {
+			otherCount := len(t.holders)
+			if _, ok := t.holders[cmd.Holder]; ok {
+				otherCount--
+			}
+			stillHeld = t.unconditional || otherCount > 0
+			if stillHeld {
+				delete(t.holders, cmd.Holder)
+			}
+		}
+		return Response{OK: true, Drain: &DrainState{RuntimeRunning: true, StillHeld: stillHeld, RunOpID: t.runOpID}}
+	case DrainCommitRelease:
+		if cmd.RunOpID == "" || t.runOpID == cmd.RunOpID {
+			t.releaseLocked(cmd.Holder)
+		}
+		stillHeld := t.unconditional || len(t.holders) > 0
+		return Response{OK: true, Drain: &DrainState{RuntimeRunning: runtimeRunning, StillHeld: stillHeld, RunOpID: t.runOpID}}
+	default:
+		return Response{Error: "unknown drain action"}
+	}
+}
+
+func (t *DrainTracker) releaseLocked(holder string) {
+	if holder == "" {
+		t.holders = nil
+		t.unconditional = false
+		return
+	}
+	delete(t.holders, holder)
+}

@@ -422,7 +422,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		defer unlockDrain()
 	}
-	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: ex.Env, Files: ex.Files, Secrets: secrets, Capabilities: plan})
+	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, RunOpID: req.RunOpID, Env: ex.Env, Files: ex.Files, Secrets: secrets, Capabilities: plan})
 	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, AgentPackages: pkgStatuses}
 	if resp != nil {
 		res.Warnings = append(res.Warnings, resp.Warnings...)
@@ -437,9 +437,6 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		a.cfg.Logger.Info("skipped stale runtime config", "revision", ex.Plan.Revision)
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})
 		return
-	}
-	if a.drain != nil {
-		a.drain.setRunOpID(req.RunOpID)
 	}
 	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""
