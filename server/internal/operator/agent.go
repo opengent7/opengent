@@ -455,8 +455,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		return
 	}
 	if preempt && isStop && opID != "" {
-		if cached, _, _ := a.cachedDefinitiveStop(instanceID, opID); cached != nil && !cached.GetOk() {
-			// 已记录为确定性拒收（STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED）的重复 Stop 不得抢占进行中的 Ensure（D-126）。
+		if cached, _, _ := a.cachedDefinitiveStop(instanceID, opID); cached != nil {
+			// 已存在确定性结果（Ok=true 或 STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED）的重复 Stop 将直接短路返回，
+			// 绝不得抢占/取消更新的进行中 Ensure（D-126）。
 			preempt = false
 		}
 	}
@@ -802,20 +803,28 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 			existing      *trackedOperatorResult
 			isUndelivered bool
 		)
-		if pr := a.pendingResults[instanceID]; pr != nil && pr.res != nil && pr.res.GetOperationId() == res.GetOperationId() {
+		pr := a.pendingResults[instanceID]
+		lr := a.lastResults[instanceID]
+		if pr != nil && pr.res != nil && pr.res.GetOperationId() == res.GetOperationId() {
 			existing = pr
 			isUndelivered = true
-		} else if lr := a.lastResults[instanceID]; lr != nil && lr.res != nil && lr.res.GetOperationId() == res.GetOperationId() {
+		} else if lr != nil && lr.res != nil && lr.res.GetOperationId() == res.GetOperationId() {
 			existing = lr
 		}
 		if existing != nil && !existing.ambiguousStopErr {
 			sameOutcome := existing.res.GetOk() == res.GetOk() && existing.res.GetErrorCode() == res.GetErrorCode()
+			lastAlsoPersisted := lr != nil && lr.res != nil && !lr.ambiguousStopErr &&
+				lr.res.GetOperationId() == existing.res.GetOperationId() &&
+				lr.res.GetOk() == existing.res.GetOk() &&
+				lr.res.GetErrorCode() == existing.res.GetErrorCode() &&
+				lr.durableRequired && lr.persisted
+			existingPersistedDurable := (existing.durableRequired && existing.persisted) || lastAlsoPersisted
 			if !canReplaceOperatorResult(existing, res.GetOperationId(), fenceSeq, res, wasPreempted, isUndelivered) {
 				res = cloneOperationResult(existing.res)
 				crBackedStopped = !existing.durableRequired
-				alreadyPersistedDurable = existing.durableRequired && existing.persisted
+				alreadyPersistedDurable = existingPersistedDurable
 				ambiguousStopErr = false
-			} else if sameOutcome && existing.durableRequired && existing.persisted {
+			} else if sameOutcome && existingPersistedDurable {
 				crBackedStopped = false
 				alreadyPersistedDurable = true
 				ambiguousStopErr = false
@@ -998,9 +1007,10 @@ func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID stri
 		}
 		return k8s.IsSupersededSameOperation(existing.res.GetOperationId(), incomingOpID)
 	}
-	if !incoming.GetOk() && (incoming.GetErrorCode() == provider.CodeStaleStop || incoming.GetErrorCode() == "ATTEMPT_SUPERSEDED") {
+	if !incoming.GetOk() && isDefinitiveStopRejection(incoming.GetErrorCode()) {
 		if incomingFenceSeq > 0 && existing.fenceSeq == 0 && !isUndelivered {
-			// 带围栏的 STALE_STOP 可替换已送达的同毫秒 N-1 结果，但仍拒绝早于其 ULID 的迟到请求（D-126）。
+			// 带围栏的确定性拒收（STALE_STOP/STOP_NOT_DISPATCHED/ATTEMPT_SUPERSEDED）可替换已送达的同毫秒 N-1 结果，
+			// 但不得覆盖未送达 pendingResults，且仍拒绝早于其 ULID 的迟到请求（D-126）。
 			return !k8s.IsSupersededSameOperation(incomingOpID, existing.res.GetOperationId())
 		}
 		return isStrictlyNewerOperatorOp(incomingOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq)
@@ -1102,7 +1112,7 @@ func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string
 			}
 			a.mu.Lock()
 			a.putResultLocked(instanceID, candidate, true)
-			drifted := a.reconcileSavedPendingLocked(includedPending, instanceID)
+			drifted := a.reconcileSavedSnapshotLocked(snap, includedPending, instanceID)
 			a.mu.Unlock()
 			if drifted {
 				a.convergeStoreLocked(ctx)
@@ -1291,9 +1301,9 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 	return snap, includedPending, nil
 }
 
-// reconcileSavedPendingLocked 在 Save 返回后重新持 a.mu 标记所有已随本次快照落盘的 pending 条目，
-// 并检测在解锁 Save 窗口内是否有条目被并发 markResultDelivered 删除或替换（返回 drifted=true 触发收敛重写，D-126）。
-func (a *Agent) reconcileSavedPendingLocked(includedPending map[string]string, skipDriftID string) bool {
+// reconcileSavedSnapshotLocked 在 Save 返回后重新持 a.mu 同步 pendingResults 与 lastResults 的 persisted 状态
+// （清除被 512 KiB 预算省略/裁剪条目的过期 persisted=true），并检测解锁窗口内的并发投递漂移（返回 drifted=true 触发收敛重写，D-126）。
+func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, includedPending map[string]string, skipDriftID string) bool {
 	drifted := false
 	for id, savedOpID := range includedPending {
 		if id == skipDriftID {
@@ -1305,6 +1315,23 @@ func (a *Agent) reconcileSavedPendingLocked(includedPending map[string]string, s
 			continue
 		}
 		cur.persisted = true
+	}
+	for id, pr := range a.pendingResults {
+		if pr == nil || pr.res == nil {
+			continue
+		}
+		st, ok := snap.Pending[id]
+		pr.persisted = ok && st.OperationID == pr.res.GetOperationId() && st.Ok == pr.res.GetOk() && st.ErrorCode == pr.res.GetErrorCode()
+	}
+	for id, lr := range a.lastResults {
+		if lr == nil || lr.res == nil {
+			continue
+		}
+		stLast, okLast := snap.Last[id]
+		inLast := okLast && stLast.OperationID == lr.res.GetOperationId() && stLast.Ok == lr.res.GetOk() && stLast.ErrorCode == lr.res.GetErrorCode()
+		stPend, okPend := snap.Pending[id]
+		inPend := okPend && stPend.OperationID == lr.res.GetOperationId() && stPend.Ok == lr.res.GetOk() && stPend.ErrorCode == lr.res.GetErrorCode()
+		lr.persisted = inLast || inPend
 	}
 	return drifted
 }
@@ -1326,7 +1353,7 @@ func (a *Agent) convergeStoreLocked(ctx context.Context) {
 			return
 		}
 		a.mu.Lock()
-		drifted := a.reconcileSavedPendingLocked(includedPending, "")
+		drifted := a.reconcileSavedSnapshotLocked(snap, includedPending, "")
 		a.mu.Unlock()
 		if !drifted {
 			return

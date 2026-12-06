@@ -2587,6 +2587,102 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if !gotCachedSND {
 		t.Fatal("R12-3: duplicate Stop did not replay cached STOP_NOT_DISPATCHED")
 	}
+
+	// 13) 第十三轮 R13-P1-1 / R13-P1-2 / R13-P2-1 / R13-P2-2 回归：
+	//   a) R13-P1-1: pendingResults[id].persisted=false 而 lastResults[id] 为同 (opID,Ok,Code) 且 persisted=true 时，
+	//      ConfigMap 503 期间再次收到重复 Stop 不得降级为 STATE_PERSIST_ERROR。
+	aR11FailCM.mu.Lock()
+	aR11FailCM.pendingResults["ins_r11_dup_ok"] = &trackedOperatorResult{
+		res: &tunnelv1.OperationResult{OperationId: opR11Dup, Ok: true}, fenceSeq: 60, persisted: false, durableRequired: true,
+	}
+	aR11FailCM.mu.Unlock()
+	sR11.mu.Lock()
+	sR11.sent = nil
+	sR11.mu.Unlock()
+	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, &tunnelv1.OperationResult{
+		OperationId: opR11Dup, Ok: true,
+	}, true, false, false, false)
+	var gotR13Ok bool
+	sR11.mu.Lock()
+	for _, m := range sR11.sent {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opR11Dup {
+			if !r.GetOk() {
+				sR11.mu.Unlock()
+				t.Fatalf("R13-P1-1: split pending(persisted=false)/last(persisted=true) downgraded to %+v", r)
+			}
+			gotR13Ok = true
+		}
+	}
+	sR11.mu.Unlock()
+	if !gotR13Ok {
+		t.Fatal("R13-P1-1: expected Ok=true emitted when lastResults is durably persisted")
+	}
+
+	//   b) R13-P1-2: reconcileSavedSnapshotLocked 必须清除已被 512 KiB 预算省略的 lastResults[id].persisted，
+	//      使后续重复 Stop 不会误判 alreadyPersistedDurable=true 而跳过 ConfigMap 落盘。
+	aR11FailCM.mu.Lock()
+	aR11FailCM.reconcileSavedSnapshotLocked(ResultSnapshot{}, map[string]string{}, "")
+	evictedLast := aR11FailCM.lastResults["ins_r11_dup_ok"]
+	aR11FailCM.mu.Unlock()
+	if evictedLast == nil || evictedLast.persisted {
+		t.Fatalf("R13-P1-2: reconcileSavedSnapshotLocked failed to clear persisted on evicted Last entry: %+v", evictedLast)
+	}
+
+	//   c) R13-P2-1: 已缓存 Ok=true 的重复 Stop 绝不得抢占/取消更新的进行中 Ensure。
+	fR13P := newFake()
+	r13Entered := make(chan struct{})
+	r13Release := make(chan struct{})
+	var r13Once sync.Once
+	fR13P.waitHook = func(wctx context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		r13Once.Do(func() { close(r13Entered) })
+		select {
+		case <-r13Release:
+			return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
+		case <-wctx.Done():
+			return k8s.Result{}, wctx.Err()
+		}
+	}
+	aR13P := New(fR13P, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aR13P.SetResultStore(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	aR13P.SetSender(&failingOnceSender{fail: false})
+	opR13OldStop := makeOp(nowMS+5, 0x71)
+	opR13NewEns := makeOp(nowMS+5, 0x72) // 同毫秒无围栏 N-1 Ensure
+	aR13P.mu.Lock()
+	aR13P.lastResults["ins_r13_no_preempt_ok"] = &trackedOperatorResult{
+		res: &tunnelv1.OperationResult{OperationId: opR13OldStop, Ok: true}, fenceSeq: 10,
+	}
+	aR13P.resultOrder = append(aR13P.resultOrder, "ins_r13_no_preempt_ok")
+	aR13P.mu.Unlock()
+	aR13P.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opR13NewEns, InstanceId: "ins_r13_no_preempt_ok", TenantId: "tnt_1", ProjectId: "prj_1", Image: "img:1", FenceSeq: 0,
+	}}})
+	<-r13Entered
+	aR13P.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opR13OldStop, InstanceId: "ins_r13_no_preempt_ok", ExpectedRunOpId: "", FenceSeq: 10,
+	}}})
+	time.Sleep(20 * time.Millisecond)
+	aR13P.mu.Lock()
+	for _, entry := range aR13P.ensuring["ins_r13_no_preempt_ok"] {
+		if entry.preempted {
+			aR13P.mu.Unlock()
+			t.Fatal("R13-P2-1: duplicate cached Ok=true Stop preempted newer in-flight Ensure!")
+		}
+	}
+	aR13P.mu.Unlock()
+	close(r13Release)
+	aR13P.Wait()
+
+	//   d) R13-P2-2: 迟到同毫秒 STOP_NOT_DISPATCHED 不得覆盖未送达的 N-1 pendingResults。
+	if canReplaceOperatorResult(
+		&trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opSameB, Ok: true}, fenceSeq: 0},
+		opSameA, 10,
+		&tunnelv1.OperationResult{OperationId: opSameA, Ok: false, ErrorCode: provider.CodeStopNotDispatched},
+		false, true,
+	) {
+		t.Fatal("R13-P2-2: delayed same-ms STOP_NOT_DISPATCHED overwrote undelivered pendingResults")
+	}
 }
 
 type recordingResultStore struct {
