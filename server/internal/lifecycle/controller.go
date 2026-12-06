@@ -1752,26 +1752,30 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				return c.withdrawUnschedulable(ctx, op, retryPhase, op.NodeError)
 			}
 		}
-		if op.Type == OpRestart && op.ActorType == "system" && (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) {
+		if retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke {
 			code := nodeErrorCode(op.NodeError)
-			if code == provider.CodeStopNotDispatched || code == provider.CodeStaleStop || code == "ATTEMPT_SUPERSEDED" {
+			isDefinitiveRejection := code == provider.CodeStopNotDispatched || code == provider.CodeStaleStop || code == "ATTEMPT_SUPERSEDED"
+			if op.Type == OpRestart && op.ActorType == "system" && isDefinitiveRejection {
 				// 仅按当前 op.Attempts 精确清除未决标记：STOP_NOT_DISPATCHED、STALE_STOP 与 ATTEMPT_SUPERSEDED 均在变更前被拒绝；
 				// 若更早一次尝试已处于未决态（unacked_stop_attempt < op.Attempts），绝不因本次被拒绝而抹去更早尝试的不确定性（D-126）。
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, op.Attempts); cerr != nil {
 					return next{}, cerr
 				}
-			} else if (inst.ActualState == "stopped" || inst.ActualState == "missing") &&
+			} else if !isDefinitiveRejection && (inst.ActualState == "stopped" || inst.ActualState == "missing") &&
 				stopAttemptDetailMatchesOp(inst.ActualDetail, op) {
-				// 节点在先回报含糊错误（如 TIMEOUT）后通过停机终态对账确认本次尝试已停机：直接收敛至 stopped() → phaseEnsure（D-126）。
+				// 任意停止阶段（含用户 Stop / Hibernate / Restart 与系统自动重启）在先回报含糊错误（如 TIMEOUT）后，
+				// 若节点通过停机终态对账明确确认该尝试已停机，均应直接收敛至 stopped()，绝不在最后一次重试耗尽时误将已停机实例标为 failed（D-126）。
 				c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via node stopped_attempt tag",
-					"instance_id", inst.ID, "operation_id", op.ID, "node_error", op.NodeError, "actual_detail", inst.ActualDetail)
+					"instance_id", inst.ID, "operation_id", op.ID, "op_type", op.Type, "node_error", op.NodeError, "actual_detail", inst.ActualDetail)
 				return c.stopped(ctx, op, inst)
-			} else if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
-				// 异步 Stop 虽因状态轮询失败等原因回报不确定 error（例如 E2B 接受 /pause 后查状态报错），
-				// 但只读探测已明确确认原沙箱进入暂停/停止终态：直接收敛至 stopped() → phaseEnsure（D-126）。
-				c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via provider inspection: instance confirmed stopped",
-					"instance_id", inst.ID, "operation_id", op.ID, "node_error", op.NodeError)
-				return c.stopped(ctx, op, inst)
+			} else if op.Type == OpRestart && op.ActorType == "system" && !isDefinitiveRejection {
+				if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
+					// 异步 Stop 虽因状态轮询失败等原因回报不确定 error（例如 E2B 接受 /pause 后查状态报错），
+					// 但只读探测已明确确认原沙箱进入暂停/停止终态：直接收敛至 stopped() → phaseEnsure（D-126）。
+					c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via provider inspection: instance confirmed stopped",
+						"instance_id", inst.ID, "operation_id", op.ID, "node_error", op.NodeError)
+					return c.stopped(ctx, op, inst)
+				}
 			}
 		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, op.NodeError)

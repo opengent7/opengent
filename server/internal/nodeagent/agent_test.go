@@ -1789,7 +1789,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("protected Stop when transient WAL dir sync fails (durably restored) = %+v, want %s", res, provider.CodeStopNotDispatched)
 	}
 	fSync.mu.Lock()
-	if dirSyncCalls != 2 || fSync.stopCalls != 0 || fSync.instances[instSync] != docker.StateRunning {
+	if dirSyncCalls != 3 || fSync.stopCalls != 0 || fSync.instances[instSync] != docker.StateRunning {
 		fSync.mu.Unlock()
 		t.Fatalf("transient WAL dir sync failure must restore WAL and block Provider.Stop: dirSyncCalls=%d stopCalls=%d state=%q",
 			dirSyncCalls, fSync.stopCalls, fSync.instances[instSync])
@@ -1850,6 +1850,87 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	if len(chSyncR2) != 0 {
 		t.Fatalf("reconcile after persistent dir sync failure must emit 0 replay acks, got %d", len(chSyncR2))
+	}
+
+	// (20c) v38 P2-5: 主 WAL Rename 后目录同步失败且目录变只读导致恢复写同时失败：
+	//       实时节点回报 STATE_PERSIST_ERROR、0 次 Provider.Stop；.tx 回滚备份仍留盘，
+	//       重启时目录仍只读则锁存 corrupted=true（0 次确认），恢复可写后重启自动回滚旧 WAL（0 次确认）。
+	txFailDir := t.TempDir()
+	t.Cleanup(func() { _ = os.Chmod(txFailDir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
+	fTxFail := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aTxFail := New(fTxFail, "test", quiet)
+	aTxFail.SetStateDir(txFailDir)
+	chTxFail := make(chan *tunnelv1.AgentMessage, 16)
+	aTxFail.SetSender(sink{ch: chTxFail})
+	instTxFail := "ins_tx_restore_fail"
+	opTxEnsure := ids.New(ids.Operation)
+	fTxFail.tokens[instTxFail] = "ctr-tx-fail"
+	aTxFail.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opTxEnsure + ".1", InstanceId: instTxFail, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aTxFail.Wait()
+	for len(chTxFail) > 0 {
+		<-chTxFail
+	}
+	var txSyncCount int
+	aTxFail.ops.syncDirFn = func(dir string) error {
+		txSyncCount++
+		if txSyncCount == 1 {
+			return nil // Phase 1 (.tx 备份同步) 成功
+		}
+		// Phase 2（主 WAL Rename 后）目录同步失败且目录变为只读，令紧随其后的恢复写也失败！
+		_ = os.Chmod(dir, 0o500) //nolint:gosec // 测试注入只读目录故障
+		return errors.New("injected post-rename dir sync EIO with read-only dir")
+	}
+	aTxFail.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: ids.New(ids.Operation) + ".1", InstanceId: instTxFail, GraceSeconds: 5,
+		ExpectedRunOpId: opTxEnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aTxFail.Wait()
+	if res := next(t, chTxFail).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("protected Stop when post-rename sync + restore write both fail = %+v, want STATE_PERSIST_ERROR", res)
+	}
+	fTxFail.mu.Lock()
+	if fTxFail.stopCalls != 0 || fTxFail.instances[instTxFail] != docker.StateRunning {
+		fTxFail.mu.Unlock()
+		t.Fatalf("post-rename sync + restore failure must NOT call Provider.Stop: stopCalls=%d state=%q", fTxFail.stopCalls, fTxFail.instances[instTxFail])
+	}
+	fTxFail.instances[instTxFail] = docker.StateStopped
+	fTxFail.mu.Unlock()
+	// 重启 #1（目录仍为只读 0500）：发现未提交 .tx 且无法恢复，必须锁存 corrupted=true，Reconcile 0 次误确认。
+	aTxRO := New(fTxFail, "test", quiet)
+	aTxRO.SetStateDir(txFailDir)
+	chTxRO := make(chan *tunnelv1.AgentMessage, 8)
+	aTxRO.SetSender(sink{ch: chTxRO})
+	if !aTxRO.ops.corrupted || len(aTxRO.ops.pendingStopInstanceIDs()) != 0 {
+		t.Fatalf("restarted node with uncommitted .tx on read-only dir: corrupted=%v pending=%v, want true & empty",
+			aTxRO.ops.corrupted, aTxRO.ops.pendingStopInstanceIDs())
+	}
+	repTxRO := aTxRO.Reconcile(ctx)
+	if repTxRO == nil || len(repTxRO.GetInstances()) != 1 {
+		t.Fatalf("reconcile on read-only restart = %+v", repTxRO)
+	}
+	if tag, ok := provider.StopAttemptConfirmed(repTxRO.GetInstances()[0].GetDetail()); ok || len(chTxRO) != 0 {
+		t.Fatalf("read-only restart must NOT resurrect undispatched stop: tag=%q acks=%d", tag, len(chTxRO))
+	}
+	// 重启 #2（运维恢复目录写权限 0700）：自动从 .tx 回滚旧 WAL 并清理 .tx，0 次误确认且无 PendingStopOpID。
+	if err := os.Chmod(txFailDir, 0o700); err != nil { //nolint:gosec // 恢复测试临时目录权限
+		t.Fatal(err)
+	}
+	aTxRW := New(fTxFail, "test", quiet)
+	aTxRW.SetStateDir(txFailDir)
+	chTxRW := make(chan *tunnelv1.AgentMessage, 8)
+	aTxRW.SetSender(sink{ch: chTxRW})
+	if aTxRW.ops.corrupted || len(aTxRW.ops.pendingStopInstanceIDs()) != 0 {
+		t.Fatalf("restarted node after .tx rollback on writable dir: corrupted=%v pending=%v, want false & empty",
+			aTxRW.ops.corrupted, aTxRW.ops.pendingStopInstanceIDs())
+	}
+	repTxRW := aTxRW.Reconcile(ctx)
+	if repTxRW == nil || len(repTxRW.GetInstances()) != 1 {
+		t.Fatalf("reconcile after .tx rollback = %+v", repTxRW)
+	}
+	if tag, ok := provider.StopAttemptConfirmed(repTxRW.GetInstances()[0].GetDetail()); ok || len(chTxRW) != 0 {
+		t.Fatalf("writable restart after .tx rollback must NOT certify undispatched stop: tag=%q acks=%d", tag, len(chTxRW))
 	}
 
 	// 21) v37 P1-1: 受保护 Docker Stop 在最终派发点必须具备 expected_run_op_id -> 不可变容器 ID 的精确绑定，
@@ -1995,7 +2076,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if prev := tPrior.completedStop("ins_prior", "op_prior.2"); prev == nil || prev.GetOk() || prev.GetErrorCode() != provider.CodeStopNotDispatched {
 		t.Fatalf("completedStop(.2) = %+v, want cached %s", prev, provider.CodeStopNotDispatched)
 	}
-	tagPrior, promotedPrior := tPrior.reconcileStopped("ins_prior", docker.StateStopped, "exited")
+	tagPrior, promotedPrior := tPrior.reconcileStopped("ins_prior", docker.StateStopped, "exited", "")
 	if tagPrior != "op_prior.1" || promotedPrior == nil || !promotedPrior.GetOk() || promotedPrior.GetOperationId() != "op_prior.1" {
 		t.Fatalf("reconcileStopped must certify preserved .1, got tag=%q promoted=%+v", tagPrior, promotedPrior)
 	}
@@ -2095,6 +2176,358 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if still := aSlowBudget.ops.pendingStopInstanceIDs(); len(still) != 0 {
 		t.Fatalf("next reconcile pass must drain all retained pending stops, remaining=%v", still)
 	}
+
+	// 25) v38 P1-1: 在途 Stop 执行期间（StopContainer 尚未返回），并发 Reconcile 即使观察到 exited 也绝不能抢先确认 Ok=true 或写 LastStoppedOpID；
+	//     随后 StopContainer 返回 ErrStaleStop 时，仅产生一条 STALE_STOP 结果且 LastStoppedOpID 为空。
+	inFlightStarted := make(chan struct{})
+	inFlightRelease := make(chan struct{})
+	fInFlight := &blockingStopProvider{
+		idAwareFakeProvider: &idAwareFakeProvider{
+			faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}},
+		},
+		started: inFlightStarted,
+		release: inFlightRelease,
+		errOut:  fmt.Errorf("%w: container replaced during stop", provider.ErrStaleStop),
+	}
+	aInFlight := New(fInFlight, "test", quiet)
+	chInFlight := make(chan *tunnelv1.AgentMessage, 16)
+	aInFlight.SetSender(sink{ch: chInFlight})
+	instIF := "ins_inflight_stop_guard"
+	opIFEnsure := makeULIDOpAt(nowMS, 0x60)
+	opIFStop := makeULIDOpAt(nowMS+10, 0x61)
+	fInFlight.tokens[instIF] = "ctr-if-1"
+	aInFlight.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opIFEnsure + ".1", InstanceId: instIF, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aInFlight.Wait()
+	for len(chInFlight) > 0 {
+		<-chInFlight
+	}
+	aInFlight.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opIFStop + ".1", InstanceId: instIF, GraceSeconds: 5,
+		ExpectedRunOpId: opIFEnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	<-inFlightStarted
+	fInFlight.mu.Lock()
+	fInFlight.instances[instIF] = docker.StateStopped
+	fInFlight.mu.Unlock()
+	aInFlight.ReconcileGuard().Lock()
+	repIF := aInFlight.Reconcile(ctx)
+	aInFlight.ReconcileGuard().Unlock()
+	if repIF == nil || len(repIF.GetInstances()) != 1 {
+		t.Fatalf("Reconcile during in-flight Stop = %+v", repIF)
+	}
+	if tag, ok := provider.StopAttemptConfirmed(repIF.GetInstances()[0].GetDetail()); ok {
+		t.Fatalf("Reconcile must NOT certify in-flight Stop before Provider returns, got tag=%q", tag)
+	}
+	if len(chInFlight) != 0 {
+		t.Fatalf("Reconcile during in-flight Stop must emit 0 replay results, got %d", len(chInFlight))
+	}
+	close(inFlightRelease)
+	aInFlight.Wait()
+	if res := next(t, chInFlight).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("in-flight Stop after ErrStaleStop = %+v, want %s", res, provider.CodeStaleStop)
+	}
+	if got := aInFlight.ops.instances[instIF].LastStoppedOpID; got != "" {
+		t.Fatalf("LastStoppedOpID after ErrStaleStop = %q, want empty", got)
+	}
+
+	// 26) v38 P1-2: 派发前明确拒收的 Stop（例如瞬态 preflight Status 错误 -> STOP_NOT_DISPATCHED）必须持久缓存到 CompletedStops：
+	//     Status 恢复后重放完全相同的 opID（含 Node Agent 重启后）必须返回缓存的 STOP_NOT_DISPATCHED 且 0 次 Provider.Stop；
+	//     新尝试 .2 则正常执行停机。
+	replayRejDir := t.TempDir()
+	fReplayRej := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aReplayRej := New(fReplayRej, "test", quiet)
+	aReplayRej.SetStateDir(replayRejDir)
+	chReplayRej := make(chan *tunnelv1.AgentMessage, 16)
+	aReplayRej.SetSender(sink{ch: chReplayRej})
+	instRR := "ins_replay_rejected_stop"
+	opRREnsure := makeULIDOpAt(nowMS, 0x70)
+	opRRStop := makeULIDOpAt(nowMS+10, 0x71)
+	fReplayRej.tokens[instRR] = "ctr-rr-1"
+	aReplayRej.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opRREnsure + ".1", InstanceId: instRR, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aReplayRej.Wait()
+	for len(chReplayRej) > 0 {
+		<-chReplayRej
+	}
+	fReplayRej.mu.Lock()
+	fReplayRej.statusErr = errors.New("transient inspect failure")
+	fReplayRej.mu.Unlock()
+	aReplayRej.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opRRStop + ".1", InstanceId: instRR, GraceSeconds: 5,
+		ExpectedRunOpId: opRREnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aReplayRej.Wait()
+	if res := next(t, chReplayRej).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("preflight Status failure Stop = %+v, want %s", res, provider.CodeStopNotDispatched)
+	}
+	for len(chReplayRej) > 0 {
+		<-chReplayRej
+	}
+	// Status 恢复后重放完全相同的 .1（同进程 + 重启后新进程）：均必须直接返回缓存的 STOP_NOT_DISPATCHED 且 0 次 Stop。
+	fReplayRej.mu.Lock()
+	fReplayRej.statusErr = nil
+	fReplayRej.mu.Unlock()
+	aReplayRej.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opRRStop + ".1", InstanceId: instRR, GraceSeconds: 5,
+		ExpectedRunOpId: opRREnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aReplayRej.Wait()
+	if res := next(t, chReplayRej).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("same-process replay of rejected .1 = %+v, want %s", res, provider.CodeStopNotDispatched)
+	}
+	aReplayRej2 := New(fReplayRej, "test", quiet)
+	aReplayRej2.SetStateDir(replayRejDir)
+	chReplayRej2 := make(chan *tunnelv1.AgentMessage, 16)
+	aReplayRej2.SetSender(sink{ch: chReplayRej2})
+	aReplayRej2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opRRStop + ".1", InstanceId: instRR, GraceSeconds: 5,
+		ExpectedRunOpId: opRREnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aReplayRej2.Wait()
+	if res := next(t, chReplayRej2).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("post-restart replay of rejected .1 = %+v, want %s", res, provider.CodeStopNotDispatched)
+	}
+	fReplayRej.mu.Lock()
+	if fReplayRej.stopCalls != 0 || fReplayRej.instances[instRR] != docker.StateRunning {
+		fReplayRej.mu.Unlock()
+		t.Fatalf("replaying rejected .1 must make 0 stop calls: stopCalls=%d state=%q", fReplayRej.stopCalls, fReplayRej.instances[instRR])
+	}
+	fReplayRej.mu.Unlock()
+	for len(chReplayRej2) > 0 {
+		<-chReplayRej2
+	}
+	// 全新尝试 .2 正常执行停机。
+	aReplayRej2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opRRStop + ".2", InstanceId: instRR, GraceSeconds: 5,
+		ExpectedRunOpId: opRREnsure, RequireDurableStopAck: true, FenceSeq: 3,
+	}}})
+	aReplayRej2.Wait()
+	if res := next(t, chReplayRej2).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("fresh attempt .2 after rejected .1 = %+v, want Ok=true", res)
+	}
+
+	// 27) v38 P1-3: 替换容器（ctr-new exited）绝不能在 reportOperation 或 Reconcile 中确认原容器（ctr-old）的 TIMEOUT Stop。
+	fRepl := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aRepl := New(fRepl, "test", quiet)
+	chRepl := make(chan *tunnelv1.AgentMessage, 16)
+	aRepl.SetSender(sink{ch: chRepl})
+	instRepl := "ins_replacement_cannot_confirm"
+	opReplEnsure := makeULIDOpAt(nowMS, 0x80)
+	opReplStop := makeULIDOpAt(nowMS+10, 0x81)
+	fRepl.tokens[instRepl] = "ctr-old"
+	aRepl.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opReplEnsure + ".1", InstanceId: instRepl, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aRepl.Wait()
+	for len(chRepl) > 0 {
+		<-chRepl
+	}
+	fRepl.mu.Lock()
+	fRepl.stopErr = context.DeadlineExceeded
+	fRepl.onStop = func() {
+		// 模拟停机超时期间同名容器已换为 ctr-new 且处于 exited！
+		fRepl.instances[instRepl] = docker.StateStopped
+		fRepl.tokens[instRepl] = "ctr-new"
+	}
+	fRepl.mu.Unlock()
+	aRepl.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opReplStop + ".1", InstanceId: instRepl, GraceSeconds: 5,
+		ExpectedRunOpId: opReplEnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aRepl.Wait()
+	if res := next(t, chRepl).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "TIMEOUT" {
+		t.Fatalf("Stop TIMEOUT with exited replacement ctr-new = %+v, want TIMEOUT", res)
+	}
+	if stMsg := next(t, chRepl).GetStatus(); stMsg == nil {
+		t.Fatal("expected Status message after reportOperation")
+	} else if tag, ok := provider.StopAttemptConfirmed(stMsg.GetDetail()); ok {
+		t.Fatalf("reportOperation must NOT tag exited replacement ctr-new as stopped_attempt, got tag=%q detail=%q", tag, stMsg.GetDetail())
+	}
+	if aRepl.ops.instances[instRepl].LastResult == nil || aRepl.ops.instances[instRepl].LastResult.Ok {
+		t.Fatalf("LastResult must remain TIMEOUT (not promoted to Ok) on replacement ctr-new: %+v", aRepl.ops.instances[instRepl].LastResult)
+	}
+	repRepl := aRepl.Reconcile(ctx)
+	if repRepl == nil || len(repRepl.GetInstances()) != 1 {
+		t.Fatalf("Reconcile with exited replacement ctr-new = %+v", repRepl)
+	}
+	if tag, ok := provider.StopAttemptConfirmed(repRepl.GetInstances()[0].GetDetail()); ok {
+		t.Fatalf("Reconcile must NOT confirm original Stop using replacement ctr-new, got tag=%q", tag)
+	}
+
+	// 28) v38 P1-4:
+	//   a) Post-Provider record() 落盘失败时，绝不对外回报 STALE_STOP（改报 STATE_PERSIST_ERROR 并锁存 corrupted=true）；
+	//   b) 加载 d5f8b65e 旧版 WAL（同时存在 pending_stop_op_id 与 STALE_STOP 的 last_result/pending_result）后，
+	//      启动自动归一化撤回 pending_stop_op_id，Reconcile 观察 missing 绝不升级为 Ok=true。
+	postFailDir := t.TempDir()
+	t.Cleanup(func() { _ = os.Chmod(postFailDir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
+	fPostFail := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aPostFail := New(fPostFail, "test", quiet)
+	aPostFail.SetStateDir(postFailDir)
+	chPostFail := make(chan *tunnelv1.AgentMessage, 16)
+	aPostFail.SetSender(sink{ch: chPostFail})
+	instPF := "ins_post_record_fail"
+	opPFEnsure := makeULIDOpAt(nowMS, 0x90)
+	opPFStop := makeULIDOpAt(nowMS+10, 0x91)
+	fPostFail.tokens[instPF] = "ctr-pf-old"
+	aPostFail.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opPFEnsure + ".1", InstanceId: instPF, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aPostFail.Wait()
+	for len(chPostFail) > 0 {
+		<-chPostFail
+	}
+	fPostFail.mu.Lock()
+	fPostFail.stopErr = fmt.Errorf("%w: replaced by ctr-pf-new", provider.ErrStaleStop)
+	fPostFail.onStop = func() {
+		fPostFail.tokens[instPF] = "ctr-pf-new"
+		fPostFail.instances[instPF] = docker.StateStopped
+		_ = os.Chmod(postFailDir, 0o500) //nolint:gosec // 测试注入只读目录令 record() 落盘失败
+	}
+	fPostFail.mu.Unlock()
+	aPostFail.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opPFStop + ".1", InstanceId: instPF, GraceSeconds: 5,
+		ExpectedRunOpId: opPFEnsure, RequireDurableStopAck: true, FenceSeq: 2,
+	}}})
+	aPostFail.Wait()
+	if res := next(t, chPostFail).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("post-Provider record() failure on STALE_STOP = %+v, want STATE_PERSIST_ERROR", res)
+	}
+	if !aPostFail.ops.corrupted {
+		t.Fatal("post-Provider record() failure on definitive stop rejection must latch corrupted=true")
+	}
+	_ = os.Chmod(postFailDir, 0o700) //nolint:gosec // 恢复测试临时目录权限
+	aPostFailReload := New(fPostFail, "test", quiet)
+	aPostFailReload.SetStateDir(postFailDir)
+	chPostReload := make(chan *tunnelv1.AgentMessage, 8)
+	aPostFailReload.SetSender(sink{ch: chPostReload})
+	repPostReload := aPostFailReload.Reconcile(ctx)
+	if repPostReload == nil || len(repPostReload.GetInstances()) != 1 {
+		t.Fatalf("reconcile after post-record failure restart = %+v", repPostReload)
+	}
+	if tag, ok := provider.StopAttemptConfirmed(repPostReload.GetInstances()[0].GetDetail()); ok || len(chPostReload) != 0 {
+		t.Fatalf("restarted node with exited replacement ctr-pf-new must NOT certify stale stop: tag=%q acks=%d", tag, len(chPostReload))
+	}
+
+	// (28b) 真实 d5f8b65e 格式旧 WAL：pending_stop_op_id 与 STALE_STOP 并存 -> 启动加载即撤回，Reconcile(missing) 绝不发 Ok=true。
+	legacyDir := t.TempDir()
+	legacyWAL := `{
+  "instances": {
+    "ins_legacy_stale": {
+      "max_attempt_by_op": {"op_legacy_stale": 1},
+      "op_order": ["op_legacy_stale"],
+      "max_fence_seq": 2,
+      "last_op_base": "op_legacy_stale",
+      "pending_stop_op_id": "op_legacy_stale.1",
+      "pending_result": {"operation_id": "op_legacy_stale.1", "ok": false, "error_code": "STALE_STOP", "message": "replaced"},
+      "last_result": {"operation_id": "op_legacy_stale.1", "ok": false, "error_code": "STALE_STOP", "message": "replaced"}
+    }
+  },
+  "order": ["ins_legacy_stale"]
+}`
+	if err := os.WriteFile(filepath.Join(legacyDir, opStateFileName), []byte(legacyWAL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aLegacy := New(newFake(), "test", quiet)
+	aLegacy.SetStateDir(legacyDir)
+	chLegacy := make(chan *tunnelv1.AgentMessage, 8)
+	aLegacy.SetSender(sink{ch: chLegacy})
+	if aLegacy.ops.corrupted || aLegacy.ops.instances["ins_legacy_stale"].PendingStopOpID != "" {
+		t.Fatalf("loading d5f8b65e WAL must normalize stale pending stop: corrupted=%v pending=%q",
+			aLegacy.ops.corrupted, aLegacy.ops.instances["ins_legacy_stale"].PendingStopOpID)
+	}
+	repLegacy := aLegacy.Reconcile(ctx)
+	if repLegacy == nil || len(repLegacy.GetInstances()) != 0 {
+		t.Fatalf("Reconcile(missing) on normalized d5f8b65e WAL = %+v, want 0 stopped/missing tags", repLegacy)
+	}
+	if replayed := next(t, chLegacy).GetResult(); replayed == nil || replayed.GetOk() || replayed.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("Reconcile replay on normalized d5f8b65e WAL = %+v, want Ok=false %s", replayed, provider.CodeStaleStop)
+	}
+
+	// 29) v38 P2-8: Reconcile 轮转游标防饿死：前 3 个缺失待确认实例每次超时耗尽共享预算，第 4 个实例在下一轮优先检查并立即确认 missing。
+	fRR := &starvationFakeProvider{
+		fakeProvider: newFake(),
+		hangIDs:      map[string]bool{"ins_rr_1": true, "ins_rr_2": true, "ins_rr_3": true},
+		counts:       map[string]int{},
+	}
+	aRR := New(fRR, "test", quiet)
+	chRR := make(chan *tunnelv1.AgentMessage, 16)
+	aRR.SetSender(sink{ch: chRR})
+	for _, id := range []string{"ins_rr_1", "ins_rr_2", "ins_rr_3", "ins_rr_4"} {
+		if err := aRR.ops.begin(id, "stop", "op_"+id+".1", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Pass 1：前 3 个实例各耗时 35ms（在 110ms 预算内耗尽），ins_rr_4 尚未轮到。
+	fRR.hangDur = 40 * time.Millisecond
+	pass1Ctx, pass1Cancel := context.WithTimeout(ctx, 115*time.Millisecond)
+	_ = aRR.Reconcile(pass1Ctx)
+	pass1Cancel()
+	fRR.mu.Lock()
+	c1, c2, c3, c4Before := fRR.counts["ins_rr_1"], fRR.counts["ins_rr_2"], fRR.counts["ins_rr_3"], fRR.counts["ins_rr_4"]
+	fRR.mu.Unlock()
+	if c1 == 0 || c2 == 0 || c3 == 0 || c4Before != 0 {
+		t.Fatalf("pass 1 expected first 3 inspected and 4th deferred: counts=(%d,%d,%d,%d)", c1, c2, c3, c4Before)
+	}
+	// Pass 2：相同 115ms 预算，轮转游标必须从 ins_rr_4 起步并立即完成 missing 确认与回执重放！
+	pass2Ctx, pass2Cancel := context.WithTimeout(ctx, 115*time.Millisecond)
+	repRR2 := aRR.Reconcile(pass2Ctx)
+	pass2Cancel()
+	fRR.mu.Lock()
+	c4After := fRR.counts["ins_rr_4"]
+	fRR.mu.Unlock()
+	if c4After != 1 {
+		t.Fatalf("pass 2 must inspect ins_rr_4 via round-robin cursor (no starvation), got count=%d", c4After)
+	}
+	if repRR2 == nil || len(repRR2.GetInstances()) != 1 || repRR2.GetInstances()[0].GetInstanceId() != "ins_rr_4" {
+		t.Fatalf("pass 2 reconcile report = %+v, want confirmed ins_rr_4", repRR2)
+	}
+	if aRR.ops.instances["ins_rr_4"].PendingStopOpID != "" {
+		t.Fatalf("ins_rr_4 PendingStopOpID must be cleared after pass 2, got %q", aRR.ops.instances["ins_rr_4"].PendingStopOpID)
+	}
+}
+
+type blockingStopProvider struct {
+	*idAwareFakeProvider
+	started chan struct{}
+	release chan struct{}
+	errOut  error
+}
+
+func (p *blockingStopProvider) StopContainer(_ context.Context, _, expectedContainerID string, _ time.Duration) error {
+	p.mu.Lock()
+	p.stopCalls++
+	p.lastStoppedContainerID = expectedContainerID
+	p.mu.Unlock()
+	close(p.started)
+	<-p.release
+	return p.errOut
+}
+
+type starvationFakeProvider struct {
+	*fakeProvider
+	hangIDs map[string]bool
+	hangDur time.Duration
+	counts  map[string]int
+}
+
+func (p *starvationFakeProvider) Status(ctx context.Context, id string) (docker.Status, error) {
+	p.mu.Lock()
+	p.counts[id]++
+	hang := p.hangIDs[id]
+	dur := p.hangDur
+	p.mu.Unlock()
+	if hang {
+		select {
+		case <-time.After(dur):
+			return docker.Status{}, context.DeadlineExceeded
+		case <-ctx.Done():
+			return docker.Status{}, ctx.Err()
+		}
+	}
+	return p.fakeProvider.Status(ctx, id)
 }
 
 type detailFakeProvider struct {
@@ -2196,6 +2629,7 @@ type faultyStatusStopFakeProvider struct {
 	statusErr error
 	stopErr   error
 	stopCalls int
+	onStop    func()
 }
 
 func (p *faultyStatusStopFakeProvider) Status(ctx context.Context, id string) (docker.Status, error) {
@@ -2214,11 +2648,28 @@ func (p *faultyStatusStopFakeProvider) Status(ctx context.Context, id string) (d
 	return st, nil
 }
 
+func (p *faultyStatusStopFakeProvider) List(ctx context.Context) ([]docker.Status, error) {
+	list, err := p.fakeProvider.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	for i := range list {
+		list[i].RuntimeToken = p.tokens[list[i].InstanceID]
+	}
+	p.mu.Unlock()
+	return list, nil
+}
+
 func (p *faultyStatusStopFakeProvider) Stop(ctx context.Context, id string, grace time.Duration) error {
 	p.mu.Lock()
 	p.stopCalls++
 	serr := p.stopErr
+	hook := p.onStop
 	p.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if serr != nil {
 		return serr
 	}
@@ -2239,4 +2690,17 @@ func (p *tokenFakeProvider) Status(ctx context.Context, id string) (docker.Statu
 	st.RuntimeToken = p.tokens[id]
 	p.mu.Unlock()
 	return st, nil
+}
+
+func (p *tokenFakeProvider) List(ctx context.Context) ([]docker.Status, error) {
+	list, err := p.fakeProvider.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	for i := range list {
+		list[i].RuntimeToken = p.tokens[list[i].InstanceID]
+	}
+	p.mu.Unlock()
+	return list, nil
 }

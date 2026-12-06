@@ -75,7 +75,9 @@ type instanceOpRecord struct {
 	LastOpBase            string                  `json:"last_op_base,omitempty"`
 	PendingStopOpID       string                  `json:"pending_stop_op_id,omitempty"`
 	PriorPendingStopOpIDs []string                `json:"prior_pending_stop_op_ids,omitempty"`
+	PendingStopTokens     map[string]string       `json:"pending_stop_tokens,omitempty"`
 	LastStoppedOpID       string                  `json:"last_stopped_op_id,omitempty"`
+	LastStoppedToken      string                  `json:"last_stopped_token,omitempty"`
 	Deleted               bool                    `json:"deleted,omitempty"`
 	PendingResult         *storedResult           `json:"pending_result,omitempty"`
 	LastResult            *storedResult           `json:"last_result,omitempty"`
@@ -116,6 +118,12 @@ func (r *instanceOpRecord) clone() *instanceOpRecord {
 	if r.PriorPendingStopOpIDs != nil {
 		cp.PriorPendingStopOpIDs = append([]string(nil), r.PriorPendingStopOpIDs...)
 	}
+	if r.PendingStopTokens != nil {
+		cp.PendingStopTokens = make(map[string]string, len(r.PendingStopTokens))
+		for k, v := range r.PendingStopTokens {
+			cp.PendingStopTokens[k] = v
+		}
+	}
 	if r.PendingResult != nil {
 		pr := *r.PendingResult
 		cp.PendingResult = &pr
@@ -140,13 +148,23 @@ type persistedOpState struct {
 	TombstoneOrder    []string                     `json:"tombstone_order,omitempty"`
 }
 
+// walTxBackup 是变更前（begin）两阶段提交在 Rename 主 WAL 之前落盘的回滚记录（node-op-state.json.tx，D-126）：
+// 只有当 begin 完成主 WAL 写入与父目录同步并删除 .tx 后才会调用 Provider 变更容器；
+// 因此重启时若发现残留 .tx，即可确定上次 begin 从未派发至 Provider，自动回滚旧 WAL（回滚失败则锁存 corrupted=true），
+// 彻底杜绝目录同步与恢复写同时失败时重启复活未派发 Stop 的窗口。
+type walTxBackup struct {
+	HadPrev bool            `json:"had_prev"`
+	Prev    json.RawMessage `json:"prev,omitempty"`
+}
+
 // opTracker 按实例维护节点侧操作围栏、变更前操作意图日志与未送达操作结果的持久/内存缓存（D-126）：
 //  1. 拒绝同编号重复 Stop、同一操作的旧尝试乱序 Ensure/Stop/Delete，以及跨 operation 的过期 Ensure/Stop/Delete
 //     （优先按 PostgreSQL 事务单调递增的 per-instance fence_seq 严格定序，兼容回退到毫秒级 ULID、expected_run_op_id、
 //     按 Ensure 绑定的容器 ID 实体令牌及按实例隔离、FIFO 有界淘汰的已删除墓碑）；
-//  2. 在执行 Provider.Stop 之前持久化 PendingStopOpID 意图（写入失败则 fail-closed 拒绝执行 Stop，不留无证据停机窗口）；
-//     且仅在确认容器停机后才淘汰 LastEnsureOpBase，使超时后容器仍在运行时可按原运行代次重试 Stop；
-//  3. Provider 返回含糊错误（如 TIMEOUT）但实际容器已确认进入停机终态（排除 paused/restarting 等非终态）时，
+//  2. 在执行 Provider.Stop 之前以两阶段事务（.tx 备份 → Rename 主 WAL → 同步父目录 → 删除 .tx）持久化 PendingStopOpID 及目标容器 ID，
+//     并在内存 inFlightStops 登记在途 Stop 防止并发 Reconcile 抢先确认尚未被 Provider 拒收的在途 Stop；
+//     且仅在确认原容器实体停机后才淘汰 LastEnsureOpBase，使超时后容器仍在运行时可按原运行代次重试 Stop；
+//  3. Provider 返回含糊错误（如 TIMEOUT）但实际原容器（实体 ID 一致）或已不存在进入停机终态时，
 //     操作收尾与重启后的 Reconcile 均可按 PendingStopOpID 与真实状态对账，升级为成功回执并写入 [stopped_attempt=<op>.<n>] 标签。
 type opTracker struct {
 	mu                sync.Mutex
@@ -157,6 +175,10 @@ type opTracker struct {
 	order             []string
 	deletedTombstones map[string]deletedTombstone
 	tombstoneOrder    []string
+	// inFlightStops 记录当前进程内正在执行 Provider.Stop 的 (instanceID -> opID)，防止并发 Reconcile 抢先确认在途 Stop（D-126）。
+	inFlightStops map[string]string
+	// memRejectedStops 在磁盘不可写或持久化失败时仍在本进程内存拦截同 opID 重放（不替代持久 CompletedStops，D-126）。
+	memRejectedStops map[string]map[string]storedResult
 	// syncDirFn 在 Rename 后同步父目录，默认使用 syncDirectory；仅测试可注入故障验证落盘失败 fail-closed。
 	syncDirFn func(string) error
 }
@@ -165,6 +187,8 @@ func newOpTracker() *opTracker {
 	return &opTracker{
 		instances:         map[string]*instanceOpRecord{},
 		deletedTombstones: map[string]deletedTombstone{},
+		inFlightStops:     map[string]string{},
+		memRejectedStops:  map[string]map[string]storedResult{},
 	}
 }
 
@@ -207,6 +231,14 @@ func (t *opTracker) loadFromDir(dir string) error {
 	t.statePath = p
 	t.mu.Unlock()
 
+	if err := t.recoverUncommittedTx(dir, p); err != nil {
+		t.mu.Lock()
+		t.corrupted = true
+		t.corruptErr = err
+		t.mu.Unlock()
+		return err
+	}
+
 	raw, err := os.ReadFile(p) //nolint:gosec // 节点状态目录由服务端配置限定
 	if os.IsNotExist(err) {
 		return nil
@@ -248,6 +280,10 @@ func (t *opTracker) loadFromDir(dir string) error {
 		t.mu.Unlock()
 		return t.corruptErr
 	}
+	// 兼容升级自旧版 WAL（例如 d5f8b65e 在记录 STALE_STOP 时未同步清除 PendingStopOpID）：
+	// 启动加载时自动将已在 LastResult/PendingResult/CompletedStops 中明确拒收的尝试迁入 CompletedStops 并撤回其 PendingStopOpID，
+	// 防止重启对账把旧 WAL 中的 STALE_STOP 反转成 Ok=true（D-126）。
+	normalized := normalizeLegacyRejectedStops(&st)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.corrupted = false
@@ -262,7 +298,86 @@ func (t *opTracker) loadFromDir(dir string) error {
 	t.order = st.Order
 	t.deletedTombstones = st.DeletedTombstones
 	t.tombstoneOrder = st.TombstoneOrder
+	if normalized {
+		_ = t.persistLocked()
+	}
 	return nil
+}
+
+// recoverUncommittedTx 在启动加载 WAL 前检查是否存在未提交的 .tx 回滚备份：
+// 只要 .tx 存在，说明上次 begin() 在调用 Provider 之前中断或恢复失败，必须先将主 WAL 还原为 .tx 中的旧状态并删除 .tx；
+// 任意步骤失败均返回错误使调用方锁存 corrupted=true，绝不加载未提交的 WAL（D-126）。
+func (t *opTracker) recoverUncommittedTx(dir, statePath string) error {
+	txPath := statePath + ".tx"
+	txRaw, err := os.ReadFile(txPath) //nolint:gosec // 节点状态目录由服务端配置限定
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read uncommitted node op tx %s: %w", txPath, err)
+	}
+	var bk walTxBackup
+	if err := json.Unmarshal(bytes.TrimSpace(txRaw), &bk); err != nil {
+		return fmt.Errorf("decode uncommitted node op tx %s: %w", txPath, err)
+	}
+	if bk.HadPrev {
+		if len(bytes.TrimSpace(bk.Prev)) == 0 {
+			return fmt.Errorf("validate uncommitted node op tx %s: missing previous WAL payload", txPath)
+		}
+		if err := writeAndRenameWALTemp(statePath+".restore.tmp", statePath, bk.Prev); err != nil {
+			return fmt.Errorf("restore previous WAL from uncommitted tx %s: %w", txPath, err)
+		}
+	} else {
+		if err := os.Remove(statePath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove uncommitted WAL %s: %w", statePath, err)
+		}
+	}
+	if err := os.Remove(txPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove uncommitted tx %s: %w", txPath, err)
+	}
+	if err := t.syncDir(dir); err != nil {
+		return fmt.Errorf("sync dir after uncommitted tx recovery %s: %w", dir, err)
+	}
+	return nil
+}
+
+func normalizeLegacyRejectedStops(st *persistedOpState) bool {
+	if st == nil {
+		return false
+	}
+	changed := false
+	for _, rec := range st.Instances {
+		if rec == nil {
+			continue
+		}
+		var rejected []storedResult
+		if rec.LastResult != nil && rec.LastResult.OperationID != "" && !rec.LastResult.Ok && isDefinitiveStopRejection(rec.LastResult.ErrorCode) {
+			rejected = append(rejected, *rec.LastResult)
+		}
+		if rec.PendingResult != nil && rec.PendingResult.OperationID != "" && !rec.PendingResult.Ok && isDefinitiveStopRejection(rec.PendingResult.ErrorCode) {
+			rejected = append(rejected, *rec.PendingResult)
+		}
+		for _, sr := range rec.CompletedStops {
+			if sr.OperationID != "" && !sr.Ok && isDefinitiveStopRejection(sr.ErrorCode) {
+				rejected = append(rejected, sr)
+			}
+		}
+		for _, sr := range rejected {
+			prevPending := rec.PendingStopOpID
+			prevPriorLen := len(rec.PriorPendingStopOpIDs)
+			_, hadCompleted := rec.CompletedStops[sr.OperationID]
+			recordRejectedStopLocked(rec, sr.OperationID, sr)
+			if rec.LastStoppedOpID == sr.OperationID {
+				rec.LastStoppedOpID = ""
+				rec.LastStoppedToken = ""
+				changed = true
+			}
+			if !hadCompleted || rec.PendingStopOpID != prevPending || len(rec.PriorPendingStopOpIDs) != prevPriorLen {
+				changed = true
+			}
+		}
+	}
+	return changed
 }
 
 func tombstoneSortTime(tomb deletedTombstone) uint64 {
@@ -436,6 +551,14 @@ func validateInstanceOpRecord(id string, rec *instanceOpRecord) error {
 		}
 		seenPriorStops[op] = struct{}{}
 	}
+	for op, tok := range rec.PendingStopTokens {
+		if op == "" || tok == "" {
+			return fmt.Errorf("instance %q pending_stop_tokens has empty key or value", id)
+		}
+		if _, inPrior := seenPriorStops[op]; op != rec.PendingStopOpID && !inPrior {
+			return fmt.Errorf("instance %q pending_stop_tokens references non-pending stop %q", id, op)
+		}
+	}
 	if rec.PendingResult != nil && rec.PendingResult.OperationID == "" {
 		return fmt.Errorf("instance %q pending_result has empty operation_id", id)
 	}
@@ -462,10 +585,13 @@ func (t *opTracker) persistLocked() error {
 	return nil
 }
 
-// persistTransactionalLocked 在变更前 WAL（begin）落盘时区分 Rename 前失败与 Rename 后目录同步失败（D-126）：
-//   - Rename 之前失败：旧 WAL 文件从未被改写，返回 pathRestored=true，调用方可安全回滚内存并回报 STOP_NOT_DISPATCHED；
-//   - Rename 之后 syncDir 失败：立即尝试用先前 WAL 字节恢复并再次 syncDir；仅当先前 WAL 被持久恢复后才视为可干净回滚；
-//     若恢复的目录同步或写回失败，则按不确定提交锁存 t.corrupted 并返回包装 errUncertainPersist 的错误（绝不伪装成可安全清除未决标记的未派发）。
+// persistTransactionalLocked 采用两阶段回滚日志（.tx）持久化变更前 WAL（begin，D-126）：
+//  1. 阶段 1：先将先前 WAL 内容写入并同步到 <statePath>.tx 及父目录；此阶段任何失败均未改写主 WAL，可安全回滚内存并回报 STOP_NOT_DISPATCHED；
+//  2. 阶段 2：写入临时文件 fsync → Rename 覆盖主 WAL → 同步父目录；若同步失败则尝试从旧 WAL 恢复并清理 .tx：
+//     - 恢复与父目录同步均成功：先前 WAL 已持久恢复且 .tx 已删除，可安全回滚内存并回报 STOP_NOT_DISPATCHED；
+//     - 恢复写或目录同步失败：保留磁盘上的 .tx 回滚备份，锁存 t.corrupted 并返回包装 errUncertainPersist 的错误；
+//     即使后续节点重启，loadFromDir 也会先看到 .tx 自动回滚旧 WAL（或在磁盘仍不可写时锁存 corrupted=true），绝不复活未派发的 Stop；
+//  3. 阶段 3：删除 .tx 并同步父目录，完成后方允许调用 Provider 执行变更。
 func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) {
 	if t.statePath == "" {
 		return false, nil
@@ -479,20 +605,94 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 	if err != nil {
 		return true, err
 	}
+	txPath := t.statePath + ".tx"
+	bk := walTxBackup{HadPrev: hadPrev}
+	if hadPrev {
+		bk.Prev = json.RawMessage(prevRaw)
+	}
+	txBytes, merr := json.Marshal(bk)
+	if merr != nil {
+		return true, fmt.Errorf("encode node op tx backup: %w", merr)
+	}
+	if werr := writeAndRenameWALTemp(txPath+".tmp", txPath, txBytes); werr != nil {
+		return true, fmt.Errorf("write node op tx backup: %w", werr)
+	}
+	if serr := t.syncDir(dir); serr != nil {
+		// 主 WAL 尚未改写；尽力清理未提交的 .tx 后回滚。若清理或同步同样失败，则 .tx 保留原 WAL 快照且按不确定提交锁存损坏。
+		if rerr := os.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("%w: sync tx backup dir: %v; remove tx backup: %v", errUncertainPersist, serr, rerr)
+			return true, t.corruptErr
+		}
+		if cserr := t.syncDir(dir); cserr != nil {
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("%w: sync tx backup dir: %v; sync tx cleanup: %v", errUncertainPersist, serr, cserr)
+			return true, t.corruptErr
+		}
+		return true, fmt.Errorf("sync node op tx backup dir (previous WAL intact): %w", serr)
+	}
 	if err := writeAndRenameWAL(t.statePath, raw); err != nil {
+		// Rename 主 WAL 失败，主 WAL 仍为旧内容；移除 .tx 并同步父目录。
+		if rerr := os.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("%w: %v; remove tx backup: %v", errUncertainPersist, err, rerr)
+			return true, t.corruptErr
+		}
+		if serr := t.syncDir(dir); serr != nil {
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("%w: %v; sync tx cleanup: %v", errUncertainPersist, err, serr)
+			return true, t.corruptErr
+		}
 		return true, err
 	}
-	syncErr := t.syncDir(dir)
-	if syncErr == nil {
-		return false, nil
+	if syncErr := t.syncDir(dir); syncErr != nil {
+		restoredPath, durablyRestored, restoreErr := t.restoreFromTxLocked(dir, txPath, prevRaw, hadPrev)
+		if durablyRestored {
+			return true, fmt.Errorf("sync node op state dir (previous WAL durably restored): %w", syncErr)
+		}
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("%w: sync dir: %v; restore previous WAL: %v", errUncertainPersist, syncErr, restoreErr)
+		return restoredPath, t.corruptErr
 	}
-	restoredPath, durablyRestored, restoreErr := t.restorePrevWALLocked(dir, prevRaw, hadPrev)
-	if durablyRestored {
-		return true, fmt.Errorf("sync node op state dir (previous WAL durably restored): %w", syncErr)
+	if rerr := os.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
+		restoredPath, durablyRestored, restoreErr := t.restoreFromTxLocked(dir, txPath, prevRaw, hadPrev)
+		if durablyRestored {
+			return true, fmt.Errorf("remove node op tx backup (previous WAL durably restored): %w", rerr)
+		}
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("%w: remove tx backup: %v; restore previous WAL: %v", errUncertainPersist, rerr, restoreErr)
+		return restoredPath, t.corruptErr
 	}
-	t.corrupted = true
-	t.corruptErr = fmt.Errorf("%w: sync dir: %v; restore previous WAL: %v", errUncertainPersist, syncErr, restoreErr)
-	return restoredPath, t.corruptErr
+	if commitSyncErr := t.syncDir(dir); commitSyncErr != nil {
+		restoredPath, durablyRestored, restoreErr := t.restorePrevWALLocked(dir, prevRaw, hadPrev)
+		if durablyRestored {
+			return true, fmt.Errorf("sync node op tx commit dir (previous WAL durably restored): %w", commitSyncErr)
+		}
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("%w: sync tx commit dir: %v; restore previous WAL: %v", errUncertainPersist, commitSyncErr, restoreErr)
+		return restoredPath, t.corruptErr
+	}
+	return false, nil
+}
+
+func (t *opTracker) restoreFromTxLocked(dir, txPath string, prevRaw []byte, hadPrev bool) (pathRestored, durablyRestored bool, err error) {
+	if hadPrev {
+		if werr := writeAndRenameWALTemp(t.statePath+".restore.tmp", t.statePath, prevRaw); werr != nil {
+			// 恢复主 WAL 失败：保留 .tx 以便重启时 recoverUncommittedTx 自动回滚或锁存损坏。
+			return false, false, werr
+		}
+	} else {
+		if rerr := os.Remove(t.statePath); rerr != nil && !os.IsNotExist(rerr) {
+			return false, false, rerr
+		}
+	}
+	if rerr := os.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
+		return true, false, rerr
+	}
+	if serr := t.syncDir(dir); serr != nil {
+		return true, false, serr
+	}
+	return true, true, nil
 }
 
 func (t *opTracker) encodeAndPrepareWAL() ([]byte, string, error) {
@@ -873,9 +1073,15 @@ func recordCompletedStopLocked(rec *instanceOpRecord, opID string, sr storedResu
 		return
 	}
 	putCompletedStopLocked(rec, opID, sr)
+	tok := rec.PendingStopTokens[opID]
+	if tok == "" && rec.LastContainerToken != "" && rec.LastContainerTokenOp != "" && rec.LastContainerTokenOp == rec.LastEnsureOpBase {
+		tok = rec.LastContainerToken
+	}
 	rec.LastStoppedOpID = opID
+	rec.LastStoppedToken = tok
 	rec.PendingStopOpID = ""
 	rec.PriorPendingStopOpIDs = nil
+	rec.PendingStopTokens = nil
 }
 
 func putCompletedStopLocked(rec *instanceOpRecord, opID string, sr storedResult) {
@@ -896,27 +1102,44 @@ func putCompletedStopLocked(rec *instanceOpRecord, opID string, sr storedResult)
 	rec.CompletedStops[opID] = sr
 }
 
-func pushPendingStopLocked(rec *instanceOpRecord, opID string) {
+func pushPendingStopLocked(rec *instanceOpRecord, opID, targetToken string) {
 	if opID == "" {
 		return
 	}
-	if rec.PendingStopOpID == opID {
-		return
-	}
-	if rec.PendingStopOpID != "" {
-		rec.PriorPendingStopOpIDs = removeFromSlice(rec.PriorPendingStopOpIDs, rec.PendingStopOpID)
-		rec.PriorPendingStopOpIDs = append(rec.PriorPendingStopOpIDs, rec.PendingStopOpID)
-		if len(rec.PriorPendingStopOpIDs) > maxStopsPerInstance {
-			rec.PriorPendingStopOpIDs = rec.PriorPendingStopOpIDs[len(rec.PriorPendingStopOpIDs)-maxStopsPerInstance:]
+	if rec.PendingStopOpID != opID {
+		if rec.PendingStopOpID != "" {
+			rec.PriorPendingStopOpIDs = removeFromSlice(rec.PriorPendingStopOpIDs, rec.PendingStopOpID)
+			rec.PriorPendingStopOpIDs = append(rec.PriorPendingStopOpIDs, rec.PendingStopOpID)
+			if len(rec.PriorPendingStopOpIDs) > maxStopsPerInstance {
+				evicted := rec.PriorPendingStopOpIDs[:len(rec.PriorPendingStopOpIDs)-maxStopsPerInstance]
+				for _, old := range evicted {
+					delete(rec.PendingStopTokens, old)
+				}
+				rec.PriorPendingStopOpIDs = rec.PriorPendingStopOpIDs[len(rec.PriorPendingStopOpIDs)-maxStopsPerInstance:]
+			}
 		}
+		rec.PriorPendingStopOpIDs = removeFromSlice(rec.PriorPendingStopOpIDs, opID)
+		rec.PendingStopOpID = opID
 	}
-	rec.PriorPendingStopOpIDs = removeFromSlice(rec.PriorPendingStopOpIDs, opID)
-	rec.PendingStopOpID = opID
+	tok := targetToken
+	if tok == "" && rec.LastContainerToken != "" && rec.LastContainerTokenOp != "" && rec.LastContainerTokenOp == rec.LastEnsureOpBase {
+		tok = rec.LastContainerToken
+	}
+	if tok != "" {
+		if rec.PendingStopTokens == nil {
+			rec.PendingStopTokens = map[string]string{}
+		}
+		rec.PendingStopTokens[opID] = tok
+	}
 }
 
 func retirePendingStopLocked(rec *instanceOpRecord, opID string) {
 	if opID == "" {
 		return
+	}
+	delete(rec.PendingStopTokens, opID)
+	if len(rec.PendingStopTokens) == 0 {
+		rec.PendingStopTokens = nil
 	}
 	rec.PriorPendingStopOpIDs = removeFromSlice(rec.PriorPendingStopOpIDs, opID)
 	if rec.PendingStopOpID == opID {
@@ -944,19 +1167,119 @@ func isDefinitiveStopRejection(code string) bool {
 	return code == provider.CodeStaleStop || code == provider.CodeStopNotDispatched || code == "ATTEMPT_SUPERSEDED"
 }
 
-// completedStop 查询该 Stop 尝试是否已执行完成并返回缓存结果，用于重放时跳过不必要的容器 Inspect。
+// completedStop 查询该 Stop 尝试是否已执行完成或已被明确拒收并返回缓存结果，用于重放时跳过不必要的容器 Inspect 与重复执行（D-126）。
 func (t *opTracker) completedStop(instanceID, opID string) *tunnelv1.OperationResult {
 	if instanceID == "" || opID == "" {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	rec := t.instances[instanceID]
-	if rec == nil {
+	if rec := t.instances[instanceID]; rec != nil {
+		if sr, ok := rec.CompletedStops[opID]; ok {
+			return sr.toProto()
+		}
+	}
+	if m := t.memRejectedStops[instanceID]; m != nil {
+		if sr, ok := m[opID]; ok {
+			return sr.toProto()
+		}
+	}
+	return nil
+}
+
+func (t *opTracker) isCorrupted() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.corrupted
+}
+
+func (t *opTracker) clearInFlightStop(instanceID, opID string) {
+	if instanceID == "" || opID == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.inFlightStops[instanceID] == opID {
+		delete(t.inFlightStops, instanceID)
+	}
+}
+
+func (t *opTracker) rememberMemRejectedStopLocked(instanceID, opID string, sr storedResult) {
+	if instanceID == "" || opID == "" {
+		return
+	}
+	if t.memRejectedStops == nil {
+		t.memRejectedStops = map[string]map[string]storedResult{}
+	}
+	m := t.memRejectedStops[instanceID]
+	if m == nil {
+		m = map[string]storedResult{}
+		t.memRejectedStops[instanceID] = m
+	}
+	if len(m) >= maxStopsPerInstance {
+		for k := range m {
+			delete(m, k)
+			break
+		}
+	}
+	m[opID] = sr
+}
+
+// recordPreDispatchStopRejection 在 Stop 派发前被明确拒收（如预检 Status 失败、缺少容器绑定、过旧围栏或 begin 前置落盘失败）时，
+// 将拒收结果持久化至 CompletedStops[opID]（绝不改写 PendingStopOpID / LastStoppedOpID / MaxFenceSeq），
+// 确保同一 opID 重放时始终返回相同的拒收结论而不再次执行 Provider.Stop（D-126）。
+func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, res *tunnelv1.OperationResult) error {
+	if instanceID == "" || opID == "" || res == nil {
 		return nil
 	}
-	if sr, ok := rec.CompletedStops[opID]; ok {
-		return sr.toProto()
+	sr := toStoredResult(res)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.rememberMemRejectedStopLocked(instanceID, opID, sr)
+	if t.corrupted {
+		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
+	}
+	if t.instances[instanceID] == nil {
+		// 已被已删除墓碑拦截的 STALE_STOP 无需把已淘汰实例重新拉回活跃表（墓碑本身已持久化，重启后仍会拒收）。
+		if _, hasTomb := t.deletedTombstones[instanceID]; hasTomb && res.GetErrorCode() == provider.CodeStaleStop {
+			return nil
+		}
+	}
+	prevRec := t.instances[instanceID].clone()
+	prevOrder := append([]string(nil), t.order...)
+	prevTombOrder := append([]string(nil), t.tombstoneOrder...)
+	rec, mut, err := t.ensureRecordLocked(instanceID)
+	if err != nil {
+		return err
+	}
+	putCompletedStopLocked(rec, opID, sr)
+	if err := t.persistLocked(); err != nil {
+		if mut.created {
+			delete(t.instances, instanceID)
+		} else {
+			t.instances[instanceID] = prevRec
+		}
+		if mut.hadInstTomb {
+			t.deletedTombstones[instanceID] = mut.prevInstTomb
+		}
+		if mut.evictedID != "" {
+			if mut.evictedRec != nil {
+				t.instances[mut.evictedID] = mut.evictedRec
+			}
+			if mut.insertedEvictTomb {
+				if mut.hadEvictedTomb {
+					t.deletedTombstones[mut.evictedID] = mut.prevEvictedTomb
+				} else {
+					delete(t.deletedTombstones, mut.evictedID)
+				}
+			}
+			if mut.poppedTombID != "" {
+				t.deletedTombstones[mut.poppedTombID] = mut.poppedTomb
+			}
+		}
+		t.order = prevOrder
+		t.tombstoneOrder = prevTombOrder
+		return err
 	}
 	return nil
 }
@@ -1062,9 +1385,14 @@ func (t *opTracker) pendingStopInstanceIDs() []string {
 	}
 	var out []string
 	for id, rec := range t.instances {
-		if rec != nil && rec.PendingStopOpID != "" {
-			out = append(out, id)
+		if rec == nil || rec.PendingStopOpID == "" {
+			continue
 		}
+		// 跳过当前进程内正在执行 Provider.Stop 的在途尝试，绝不抢在 Provider 返回前对账确认（D-126）。
+		if t.inFlightStops[id] == rec.PendingStopOpID {
+			continue
+		}
+		out = append(out, id)
 	}
 	sort.Strings(out)
 	return out
@@ -1193,6 +1521,16 @@ func (t *opTracker) checkDelete(instanceID, opID string, fenceSeq uint64) (stale
 // begin 在真正调用 Provider 变更容器之前写入并持久化操作意图（WAL）；
 // 若状态文件已损坏、达容量上限且无已删除可淘汰记录、或持久化失败则完整回滚内存（包括被淘汰的实例记录与墓碑）并返回错误，绝不留下无证据窗口（D-126）。
 func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error {
+	return t.beginInternal(instanceID, kind, opID, fenceSeq, "", false)
+}
+
+// beginForExecution 是 HandleControl 执行 Provider 操作前使用的入口：
+// 除持久化意图与目标容器 ID（targetToken）外，对 Stop 在持久化成功后原子登记 inFlightStops，防止并发 Reconcile 抢先确认在途 Stop（D-126）。
+func (t *opTracker) beginForExecution(instanceID, kind, opID string, fenceSeq uint64, targetToken string) error {
+	return t.beginInternal(instanceID, kind, opID, fenceSeq, targetToken, kind == "stop" && opID != "")
+}
+
+func (t *opTracker) beginInternal(instanceID, kind, opID string, fenceSeq uint64, targetToken string, markInFlight bool) error {
 	if instanceID == "" {
 		return nil
 	}
@@ -1216,16 +1554,18 @@ func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error 
 	advanceLastOpBaseLocked(rec, opID, authoritativeNewer)
 	switch kind {
 	case "stop":
-		// 仅登记待确认停止意图（同时保留此前真正未决的更早尝试），绝不在 Provider.Stop 确认停机前淘汰 LastEnsureOpBase：
+		// 仅登记待确认停止意图与目标容器实体 ID（同时保留此前真正未决的更早尝试），绝不在 Provider.Stop 确认停机前淘汰 LastEnsureOpBase：
 		// 若首次 Stop 超时且容器仍在运行，控制器后续可按原运行代次重试 Stop（D-126）。
 		if opID != "" {
-			pushPendingStopLocked(rec, opID)
+			pushPendingStopLocked(rec, opID, targetToken)
 		}
 	case "ensure":
 		rec.Deleted = false
 		rec.LastStoppedOpID = ""
+		rec.LastStoppedToken = ""
 		rec.PendingStopOpID = ""
 		rec.PriorPendingStopOpIDs = nil
+		rec.PendingStopTokens = nil
 		// 新 Ensure 开始前清除上一次运行采集的容器令牌，避免新 Ensure 成功后单次 Inspect 失败残留旧代次令牌误判（D-126）。
 		rec.LastContainerToken = ""
 		rec.LastContainerTokenOp = ""
@@ -1237,8 +1577,10 @@ func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error 
 		}
 	case "delete":
 		rec.LastStoppedOpID = ""
+		rec.LastStoppedToken = ""
 		rec.PendingStopOpID = ""
 		rec.PriorPendingStopOpIDs = nil
+		rec.PendingStopTokens = nil
 	}
 	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
 		if pathRestored {
@@ -1270,6 +1612,12 @@ func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error 
 		}
 		return err
 	}
+	if markInFlight {
+		if t.inFlightStops == nil {
+			t.inFlightStops = map[string]string{}
+		}
+		t.inFlightStops[instanceID] = opID
+	}
 	return nil
 }
 
@@ -1280,6 +1628,9 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if kind == "stop" && opID != "" && t.inFlightStops[instanceID] == opID {
+		delete(t.inFlightStops, instanceID)
+	}
 	if t.corrupted {
 		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
 	}
@@ -1300,6 +1651,7 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 		rec.LastResult = &lastCopy
 		rec.PendingResult = &pendCopy
 	}
+	isDefRejection := kind == "stop" && !res.GetOk() && isDefinitiveStopRejection(res.GetErrorCode())
 	if res.GetOk() {
 		switch kind {
 		case "stop":
@@ -1312,16 +1664,20 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 		case "ensure":
 			rec.Deleted = false
 			rec.LastStoppedOpID = ""
+			rec.LastStoppedToken = ""
 			rec.PendingStopOpID = ""
 			rec.PriorPendingStopOpIDs = nil
+			rec.PendingStopTokens = nil
 			if base := opBaseOf(opID); base != "" {
 				rec.LastEnsureOpBase = base
 			}
 		case "delete":
 			rec.Deleted = true
 			rec.LastStoppedOpID = ""
+			rec.LastStoppedToken = ""
 			rec.PendingStopOpID = ""
 			rec.PriorPendingStopOpIDs = nil
+			rec.PendingStopTokens = nil
 			rec.LastContainerToken = ""
 			rec.LastContainerTokenOp = ""
 			// 仅跨操作删除成功时淘汰先前运行代次；同一 Rebuild 操作的 Ensure(.1)->Delete(.2)->Ensure(.3)
@@ -1331,12 +1687,21 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 				rec.LastEnsureOpBase = ""
 			}
 		}
-	} else if kind == "stop" && isDefinitiveStopRejection(res.GetErrorCode()) {
+	} else if isDefRejection {
 		// 明确的停机前/实体校验拒收（STALE_STOP / STOP_NOT_DISPATCHED / ATTEMPT_SUPERSEDED）在同一 WAL 写入中
 		// 持久化拒收结果并撤回其匹配的 PendingStopOpID（同时保留此前真正未决的更早尝试），防止后续对账把被拒收的尝试反转成 Ok（D-126）。
 		recordRejectedStopLocked(rec, opID, sr)
+		t.rememberMemRejectedStopLocked(instanceID, opID, sr)
 	}
-	return t.persistLocked()
+	if err := t.persistLocked(); err != nil {
+		if isDefRejection {
+			// 磁盘上可能仍残留未撤回的 PendingStopOpID：锁存损坏并返回错误，由调用方改报 STATE_PERSIST_ERROR 而绝不伪报已落盘的 STALE_STOP（D-126）。
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("persist definitive stop rejection %s failed: %w", opID, err)
+		}
+		return err
+	}
+	return nil
 }
 
 // isConfirmedStoppedStatus 仅对明确的停机终态返回 true（Docker exited/dead、systemd inactive，或无 detail 的测试替身 StateStopped）；
@@ -1362,10 +1727,11 @@ func isConfirmedStoppedStatus(state, detail string) bool {
 }
 
 // reconcileStopped 将真实容器状态与持久化的停止意图对账（D-126）：
-// 仅在容器已明确消失（missing）或进入停机终态（isConfirmedStoppedStatus，严格排除 created / paused / restarting 等非终态）时才推进确认：
-// 优先处理当前有效的 PendingStopOpID（避免旧的 LastStoppedOpID 遮蔽更新的待确认 Stop），
-// 若此前 Stop 返回含糊错误（如 TIMEOUT）或在汇报前节点崩溃重启，则将 PendingStopOpID 升级为已确认停止（写入 LastStoppedOpID、CompletedStops 及待重放 Ok 回执）。
-func (t *opTracker) reconcileStopped(instanceID, state, detail string) (tagOpID string, promoted *tunnelv1.OperationResult) {
+// 仅在容器已明确消失（missing）或进入停机终态（isConfirmedStoppedStatus，且当停止意图绑定了不可变容器 ID 时实机 liveToken 精确匹配）时才推进确认：
+//   - 绝不抢先确认当前进程内仍在执行 Provider.Stop 的在途尝试（inFlightStops）；
+//   - 绝不将已被明确拒收（CompletedStops / LastResult / PendingResult 中的 STALE_STOP 等）的尝试反转成 Ok=true；
+//   - 优先处理当前有效的 PendingStopOpID，确认停机后写入 LastStoppedOpID、CompletedStops 及待重放 Ok 回执。
+func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string) (tagOpID string, promoted *tunnelv1.OperationResult) {
 	if instanceID == "" || (state != docker.StateMissing && !isConfirmedStoppedStatus(state, detail)) {
 		return "", nil
 	}
@@ -1378,8 +1744,26 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail string) (tagOpID 
 	if rec == nil {
 		return "", nil
 	}
-	if rec.PendingStopOpID != "" {
+	for rec.PendingStopOpID != "" {
 		opID := rec.PendingStopOpID
+		if t.inFlightStops[instanceID] == opID {
+			return "", nil
+		}
+		// 纵深防御：若 WAL 中（含历史版本升级）该尝试已记为明确拒收，直接撤回并绝不升级为 Ok=true。
+		if isRecordedDefinitiveRejectionLocked(rec, opID) {
+			retirePendingStopLocked(rec, opID)
+			_ = t.persistLocked()
+			continue
+		}
+		// 若该未决 Stop 绑定了不可变容器实体 ID（PendingStopTokens 或当前 Ensure 令牌），非 missing 状态必须精确匹配实机 liveToken，
+		// 防止同名替换容器（ctr-new exited）错误确认原容器（ctr-old）的 Stop（D-126）。
+		expectedToken := rec.PendingStopTokens[opID]
+		if expectedToken == "" && rec.LastContainerToken != "" && rec.LastContainerTokenOp != "" && rec.LastContainerTokenOp == rec.LastEnsureOpBase {
+			expectedToken = rec.LastContainerToken
+		}
+		if state != docker.StateMissing && expectedToken != "" && liveToken != expectedToken {
+			return "", nil
+		}
 		sr := storedResult{OperationID: opID, Ok: true}
 		recordCompletedStopLocked(rec, opID, sr)
 		if rec.LastEnsureOpBase != "" && opBaseOf(opID) != rec.LastEnsureOpBase {
@@ -1395,9 +1779,28 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail string) (tagOpID 
 		return opID, sr.toProto()
 	}
 	if rec.LastStoppedOpID != "" {
+		if state != docker.StateMissing && rec.LastStoppedToken != "" && liveToken != rec.LastStoppedToken {
+			return "", nil
+		}
 		return rec.LastStoppedOpID, nil
 	}
 	return "", nil
+}
+
+func isRecordedDefinitiveRejectionLocked(rec *instanceOpRecord, opID string) bool {
+	if rec == nil || opID == "" {
+		return false
+	}
+	if sr, ok := rec.CompletedStops[opID]; ok && !sr.Ok && isDefinitiveStopRejection(sr.ErrorCode) {
+		return true
+	}
+	if rec.LastResult != nil && rec.LastResult.OperationID == opID && !rec.LastResult.Ok && isDefinitiveStopRejection(rec.LastResult.ErrorCode) {
+		return true
+	}
+	if rec.PendingResult != nil && rec.PendingResult.OperationID == opID && !rec.PendingResult.Ok && isDefinitiveStopRejection(rec.PendingResult.ErrorCode) {
+		return true
+	}
+	return false
 }
 
 // markDelivered 在 OperationResult 经隧道成功发送后清除 PendingResult（保留 LastResult 供断线重连幂等重放）。

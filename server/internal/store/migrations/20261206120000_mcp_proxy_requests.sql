@@ -197,6 +197,30 @@ CREATE TRIGGER og_operations_sync_last_ensure_op_trg
 AFTER INSERT OR UPDATE OF phase, attempts ON operations
 FOR EACH ROW EXECUTE FUNCTION og_operations_sync_last_ensure_op();
 
+-- 数据库层强制同一次操作尝试（同一 attempts / phase / status）的 node_result 一次性写入（D-126）：
+-- 即使滚动升级期间 N-1 副本执行不含 WHERE o.node_result = '' 的旧版 RecordOperationNodeResult SQL，
+-- 触发器也会静默跳过覆写（返回 NULL，表现为 0 行受影响），防止后续重放覆盖已写入的 STALE_STOP 或成功回执。
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION og_operations_guard_node_result_overwrite() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.node_result <> ''
+       AND NEW.node_result <> ''
+       AND NEW.attempts = OLD.attempts
+       AND NEW.phase = OLD.phase
+       AND NEW.status = OLD.status
+    THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER og_operations_guard_node_result_overwrite_trg
+BEFORE UPDATE OF node_result, node_error ON operations
+FOR EACH ROW EXECUTE FUNCTION og_operations_guard_node_result_overwrite();
+
 -- 防御滚动降级期间 N-1 控制面执行旧版 UpdateNodeOnConnect 重连旧节点（更新了 connected_at 但不写 durable_stop_ack_connected_at）：
 -- 自动将 durable_stop_ack 复位为 false，并在节点断开（connected_at 置空）时同步清除，绝不沿用上一代升级会话的 true（D-126）。
 -- +goose StatementBegin
@@ -278,6 +302,8 @@ DROP TRIGGER IF EXISTS og_target_nodes_sync_durable_stop_ack_trg ON target_nodes
 DROP FUNCTION IF EXISTS og_target_nodes_sync_durable_stop_ack();
 ALTER TABLE target_nodes DROP COLUMN durable_stop_ack_connected_at;
 ALTER TABLE target_nodes DROP COLUMN durable_stop_ack;
+DROP TRIGGER IF EXISTS og_operations_guard_node_result_overwrite_trg ON operations;
+DROP FUNCTION IF EXISTS og_operations_guard_node_result_overwrite();
 DROP TRIGGER IF EXISTS og_operations_sync_last_ensure_op_trg ON operations;
 DROP FUNCTION IF EXISTS og_operations_sync_last_ensure_op();
 DROP TRIGGER IF EXISTS og_agent_instances_sync_runtime_run_op_trg ON agent_instances;

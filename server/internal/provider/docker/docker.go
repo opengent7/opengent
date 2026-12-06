@@ -1322,7 +1322,7 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 		case container.StateRunning, container.StatePaused, container.StateRestarting:
 			st = StateRunning
 		}
-		out = append(out, Status{InstanceID: id, State: st, Detail: string(c.State)})
+		out = append(out, Status{InstanceID: id, State: st, Detail: string(c.State), RuntimeToken: c.ID})
 	}
 	return out, nil
 }

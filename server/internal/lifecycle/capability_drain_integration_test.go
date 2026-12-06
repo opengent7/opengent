@@ -3448,6 +3448,38 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if preservedRes != "error" || !strings.HasPrefix(preservedErr, "STALE_STOP:") {
 		t.Fatalf("recorded STALE_STOP was overwritten: node_result=%q node_error=%q", preservedRes, preservedErr)
 	}
+	// v38 P2-6 滚动升级数据库触发器守卫：模拟 Phase 2（N-1）副本执行不含 WHERE o.node_result = '' 的旧版 RecordOperationNodeResult SQL，
+	// og_operations_guard_node_result_overwrite_trg 必须静默拦截覆写（0 行受影响）并保持已记录的 STALE_STOP。
+	var legacyOverwriteRows int64
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE operations o
+			SET node_result = $1, node_error = $2, updated_at = now()
+			FROM agent_instances i
+			WHERE o.id = $3
+			  AND o.attempts = $4
+			  AND o.status = 'running' AND starts_with(o.phase, 'await_')
+			  AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id = $5
+		`, "ok", "", opStaleClear, 1, nodID)
+		if err != nil {
+			return err
+		}
+		legacyOverwriteRows = tag.RowsAffected()
+		return nil
+	}); err != nil {
+		t.Fatalf("legacy N-1 RecordOperationNodeResult probe: %v", err)
+	}
+	if legacyOverwriteRows != 0 {
+		t.Fatalf("N-1 RecordOperationNodeResult SQL must be blocked by DB trigger, affected=%d want 0", legacyOverwriteRows)
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT node_result, node_error FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opStaleClear).Scan(&preservedRes, &preservedErr)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if preservedRes != "error" || !strings.HasPrefix(preservedErr, "STALE_STOP:") {
+		t.Fatalf("N-1 SQL overwrote STALE_STOP: node_result=%q node_error=%q", preservedRes, preservedErr)
+	}
 	if _, err := ctrl.step(ctx, tntID, opStaleClear); err != nil {
 		t.Fatalf("step STALE_STOP in await_stop: %v", err)
 	}
@@ -3459,6 +3491,50 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	if unackedAfterStale != 0 {
 		t.Fatalf("unacked_stop_attempt after pre-patch STALE_STOP = %d, want 0", unackedAfterStale)
+	}
+
+	// v38 P2-7：用户手动 Stop 在最后一次重试（phase_attempts=MaxAttempts=3）回报含糊 TIMEOUT，
+	// 但节点已通过 actual_state=stopped + [stopped_attempt=<op>.3] 确认该精确尝试停机：
+	// 控制器必须收敛为 operation=succeeded、instance=stopped，绝不能误判为 failed / NODE_OPERATION_FAILED。
+	opUserStopConfirmed := ids.New(ids.Operation)
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running')`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET state = 'stopping', desired_state = 'stopped',
+			    actual_state = 'stopped', actual_detail = $3
+			WHERE tenant_id = $1 AND id = $2
+		`, tntID, instID, provider.FormatStopAttemptDetail(opUserStopConfirmed+".3", "exited")); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, attempts, phase_attempts, node_result, node_error, actor_type)
+			VALUES ($1, $2, $3, $4, 'stop', 'running', 'await_stop', 3, 3, 'error', 'TIMEOUT: deadline exceeded', 'user')
+		`, opUserStopConfirmed, tntID, prjID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opUserStopConfirmed); err != nil {
+		t.Fatalf("step user Stop with TIMEOUT + confirmed attempt tag: %v", err)
+	}
+	var userOpStatus, userOpErrCode, userInstState string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT status, error_code FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opUserStopConfirmed).Scan(&userOpStatus, &userOpErrCode); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT state FROM agent_instances WHERE tenant_id = $1 AND id = $2`, tntID, instID).Scan(&userInstState)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if userOpStatus != OpStatusSucceeded || userOpErrCode != "" || userInstState != string(domain.StateStopped) {
+		t.Fatalf("user Stop after TIMEOUT + exact confirmed tag = (op_status=%q err=%q inst_state=%q), want succeeded / '' / stopped",
+			userOpStatus, userOpErrCode, userInstState)
 	}
 }
 
