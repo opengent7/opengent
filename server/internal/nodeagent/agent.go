@@ -317,6 +317,13 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 		}
 		if kind == "stop" && a.ops != nil && opID != "" {
+			if expectedRunOpID != "" && a.ops.hasRuntimeToken(instanceID) {
+				tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
+				if st, serr := a.prov.Status(tokCtx, instanceID); serr == nil && st.RuntimeToken != "" {
+					a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken)
+				}
+				tokCancel()
+			}
 			if prev, stale, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID); prev != nil {
 				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
 				a.reportOperation(ctx, instanceID, prev)
@@ -357,6 +364,13 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		if err == nil && msg.GetEnsure() != nil {
 			a.applyEgress(ctx, nil) // 容器有了地址，补写它的出站规则
+			if a.ops != nil && opID != "" {
+				tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
+				if st, serr := a.prov.Status(tokCtx, instanceID); serr == nil && st.RuntimeToken != "" {
+					a.ops.recordRuntimeToken(instanceID, opID, st.RuntimeToken)
+				}
+				tokCancel()
+			}
 		}
 		res := &tunnelv1.OperationResult{OperationId: opID, Ok: err == nil}
 		if err != nil {

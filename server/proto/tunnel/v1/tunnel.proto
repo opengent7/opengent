@@ -54,6 +54,9 @@ service TunnelService {
 service NodeControlService {
   // SendControl 把控制消息转发给节点；节点不在本 Gateway 上时返回 UNAVAILABLE。
   rpc SendControl(SendControlRequest) returns (SendControlResponse);
+  // SendControlV2 与 SendControl 相同，但要求 Gateway 严格校验版本化前置条件（如 StopInstance.require_durable_stop_ack）；
+  // 未实现该 RPC 的旧版 Gateway 返回 Unimplemented，防止控制面经旧 Gateway 向降级旧节点投递受保护自动重启 Stop（D-126）。
+  rpc SendControlV2(SendControlRequest) returns (SendControlResponse);
   // Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
   // 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
   rpc Dial(stream DialFrame) returns (stream DataFrame);

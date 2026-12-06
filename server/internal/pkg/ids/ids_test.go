@@ -32,3 +32,14 @@ func TestUnregisteredKindPanics(t *testing.T) {
 	}()
 	New(Kind("zzz"))
 }
+
+func TestNewIsStrictlyMonotonicWithinSameMillisecond(t *testing.T) {
+	prev := New(Operation)
+	for i := range 1000 {
+		cur := New(Operation)
+		if cur <= prev {
+			t.Fatalf("id[%d] = %q <= prev %q (must be strictly monotonic)", i, cur, prev)
+		}
+		prev = cur
+	}
+}

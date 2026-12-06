@@ -151,6 +151,8 @@ type Status struct {
 	InstanceID string
 	State      string
 	Detail     string
+	// RuntimeToken 标识当前运行容器的实体代次（containerID@startedAt），用于节点重启/回滚后识别容器是否被外部或旧版 Agent 重建（D-126）。
+	RuntimeToken string
 }
 
 // Options 是 Provider 配置。
@@ -1249,7 +1251,11 @@ func (p *Provider) Status(ctx context.Context, instanceID string) (Status, error
 	if err != nil {
 		return Status{}, fmt.Errorf("inspect %s: %w", instanceID, err)
 	}
-	return statusOf(instanceID, insp.Container.State), nil
+	st := statusOf(instanceID, insp.Container.State)
+	if insp.Container.ID != "" && insp.Container.State != nil && insp.Container.State.StartedAt != "" {
+		st.RuntimeToken = insp.Container.ID + "@" + insp.Container.State.StartedAt
+	}
+	return st, nil
 }
 
 // List 返回本节点上全部由 OpenGent 管理的实例（按标签），用于启动或重连后的全量对账。

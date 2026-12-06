@@ -1620,36 +1620,37 @@ type TargetK8sCredential struct {
 }
 
 type TargetNode struct {
-	ID                 string
-	TenantID           string
-	TargetID           string
-	Hostname           string
-	AgentVersion       string
-	Os                 string
-	Arch               string
-	Kernel             string
-	FormFactor         string
-	Kvm                bool
-	SandboxRuntimes    []string
-	CgroupVersion      string
-	Capacity           []byte
-	Used               []byte
-	RunningInstances   int32
-	Cordoned           bool
-	Draining           bool
-	LastHeartbeatAt    pgtype.Timestamptz
-	ConnectedAt        pgtype.Timestamptz
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	EgressPolicyHash   string
-	FirewallHealthy    bool
-	FirewallIncidentID string
-	FirewallSequence   int64
-	FirewallStatus     string
-	Cluster            []byte
-	NodeSettingsHash   string
-	External           []byte
-	DurableStopAck     bool
+	ID                        string
+	TenantID                  string
+	TargetID                  string
+	Hostname                  string
+	AgentVersion              string
+	Os                        string
+	Arch                      string
+	Kernel                    string
+	FormFactor                string
+	Kvm                       bool
+	SandboxRuntimes           []string
+	CgroupVersion             string
+	Capacity                  []byte
+	Used                      []byte
+	RunningInstances          int32
+	Cordoned                  bool
+	Draining                  bool
+	LastHeartbeatAt           pgtype.Timestamptz
+	ConnectedAt               pgtype.Timestamptz
+	CreatedAt                 pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+	EgressPolicyHash          string
+	FirewallHealthy           bool
+	FirewallIncidentID        string
+	FirewallSequence          int64
+	FirewallStatus            string
+	Cluster                   []byte
+	NodeSettingsHash          string
+	External                  []byte
+	DurableStopAck            bool
+	DurableStopAckConnectedAt pgtype.Timestamptz
 }
 
 type TargetPoolGrant struct {

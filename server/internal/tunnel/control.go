@@ -53,6 +53,12 @@ var ErrExplicitRejection = errors.New("control message explicitly rejected befor
 
 const nodeOfflineTrailer = "x-opengent-node-offline"
 
+// SendControlV2 与 SendControl 语义一致，但用于携带版本化前置条件（如 StopInstance.require_durable_stop_ack）的请求：
+// 未实现该 RPC 的 N-1 旧版 Gateway 会返回 gRPC Unimplemented，阻止将受保护自动重启 Stop 透传到旧节点（D-126）。
+func (s *ControlServer) SendControlV2(ctx context.Context, req *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
+	return s.SendControl(ctx, req)
+}
+
 // SendControl 转发控制消息。
 func (s *ControlServer) SendControl(ctx context.Context, req *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
 	if err := platformPeer(ctx); err != nil {
@@ -188,18 +194,25 @@ func NewControlClient(address, serverName string, cert tls.Certificate, ca *pki.
 func (c *ControlClient) Close() error { return c.conn.Close() }
 
 // Send 经 Gateway 向节点发送控制消息；节点不在线时返回 ErrNodeOffline。
-// 仅当 Gateway 通过 mTLS 响应 trailer 明确声明节点离线，或明确返回 PermissionDenied 时才附带 ErrExplicitRejection；
-// 传输层断开/Gateway 中途关闭导致的普通 codes.Unavailable 绝不标记为已确认未投递（D-126）。
+// 仅当 Gateway 通过 mTLS 响应 trailer 明确声明节点离线，或明确返回 PermissionDenied / FailedPrecondition / Unimplemented（SendControlV2）时
+// 才附带 ErrExplicitRejection；传输层断开/Gateway 中途关闭导致的普通 codes.Unavailable 绝不标记为已确认未投递（D-126）。
 func (c *ControlClient) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
 	var trailer metadata.MD
-	_, err := c.client.SendControl(ctx, &tunnelv1.SendControlRequest{NodeId: nodeID, Message: msg}, grpc.Trailer(&trailer))
+	req := &tunnelv1.SendControlRequest{NodeId: nodeID, Message: msg}
+	var err error
+	requireV2 := msg.GetStop() != nil && msg.GetStop().GetRequireDurableStopAck()
+	if requireV2 {
+		_, err = c.client.SendControlV2(ctx, req, grpc.Trailer(&trailer))
+	} else {
+		_, err = c.client.SendControl(ctx, req, grpc.Trailer(&trailer))
+	}
 	if status.Code(err) == codes.Unavailable {
 		if slices.Contains(trailer.Get(nodeOfflineTrailer), "1") {
 			return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrNodeOffline, err)
 		}
 		return fmt.Errorf("%w: %w", ErrNodeOffline, err)
 	}
-	if status.Code(err) == codes.FailedPrecondition {
+	if status.Code(err) == codes.FailedPrecondition || (requireV2 && status.Code(err) == codes.Unimplemented) {
 		return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrDurableStopAckRequired, err)
 	}
 	if status.Code(err) == codes.PermissionDenied {

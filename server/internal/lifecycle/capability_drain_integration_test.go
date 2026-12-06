@@ -3111,6 +3111,89 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if got := loadInst(); got.State != "running" || !got.CapabilityRestartRequiredAt.Valid {
 		t.Fatalf("instance after live session rejection defer: state=%q restart_required=%v", got.State, got.CapabilityRestartRequiredAt.Valid)
 	}
+
+	// 2ah) v33 P1-1 (PG18) + P1-3 (PG18) 回归：
+	//   a) N-1 旧版控制面执行 f9d5b303 UpdateNodeOnConnect 重连旧节点（更新 connected_at 但不写 durable_stop_ack_connected_at）：
+	//      PG 触发器 og_target_nodes_sync_durable_stop_ack_trg 必须自动把 target_nodes.durable_stop_ack 复位为 false；
+	//   b) 普通平台空闲重启（RestartIfIdle：无 capability_drain_holders 记录）在 durable_stop_ack=false 的旧节点上执行 Stop 时，
+	//      StopRequest.RequireDurableStopAck 必须为 false（不触发能力清理重启的强制拒收，绝不把健康实例标为 failed）。
+	t1 := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+	t2 := time.Now().UTC().Truncate(time.Microsecond)
+	var durableAfterV34, durableAfterNMinus1 bool
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
+			ID: nodID, Hostname: "nod-1", AgentVersion: "0.2.0", Os: "linux", Arch: "amd64",
+			Kernel: "6.8", FormFactor: "vm", Kvm: false, SandboxRuntimes: []string{"runc"},
+			CgroupVersion: "2", Capacity: []byte(`{}`), ConnectedAt: pgtype.Timestamptz{Time: t1, Valid: true},
+			Cluster: []byte(`{}`), External: []byte(`{}`), DurableStopAck: true,
+		}); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT durable_stop_ack FROM target_nodes WHERE id = $1`, nodID).Scan(&durableAfterV34); err != nil {
+			return err
+		}
+		// 精确执行 f9d5b303 原版 UpdateNodeOnConnect SQL（不含 durable_stop_ack 与 durable_stop_ack_connected_at）：
+		if _, err := tx.Exec(ctx, `
+			UPDATE target_nodes
+			SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
+			    sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12,
+			    cluster = $13, external = $14,
+			    egress_policy_hash = '', node_settings_hash = '', firewall_healthy = false, firewall_status = 'unknown', firewall_sequence = 0,
+			    updated_at = now()
+			WHERE id = $1
+		`, nodID, "nod-1", "0.1.0-nminus1", "linux", "amd64", "6.8", "vm", false, []string{"runc"}, "2", []byte(`{}`), t2, []byte(`{}`), []byte(`{}`)); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT durable_stop_ack FROM target_nodes WHERE id = $1`, nodID).Scan(&durableAfterNMinus1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !durableAfterV34 || durableAfterNMinus1 {
+		t.Fatalf("N-1 UpdateNodeOnConnect trigger must reset durable_stop_ack from true to false: before=%v after=%v",
+			durableAfterV34, durableAfterNMinus1)
+	}
+
+	// b) 普通平台空闲重启（RestartIfIdle，无 capability_drain_holders）在旧节点上必须设 RequireDurableStopAck=false。
+	var idleRestartOpID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET firewall_healthy = true, firewall_status = 'healthy', durable_stop_ack = false WHERE id = $1`, nodID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running', pinned = false, node_id = $3, last_active_at = now() - interval '2 hours' WHERE tenant_id = $1 AND id = $2`, tntID, instID, nodID); err != nil {
+			return err
+		}
+		instRow, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tntID, ID: instID})
+		if err != nil {
+			return err
+		}
+		op, err := RestartIfIdle(ctx, q, tx, queue, instRow, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		if op == nil {
+			return errors.New("expected RestartIfIdle to create restart operation")
+		}
+		idleRestartOpID = op.ID
+		_, err = tx.Exec(ctx, `UPDATE operations SET status = 'running', phase = 'stop' WHERE tenant_id = $1 AND id = $2`, tntID, idleRestartOpID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, idleRestartOpID); err != nil {
+		t.Fatalf("step ordinary RestartIfIdle on legacy node: %v", err)
+	}
+	if prov.getLastStopReq().RequireDurableStopAck {
+		t.Fatal("ordinary platform RestartIfIdle (0 drain holders) MUST set RequireDurableStopAck=false so legacy nodes are not failed")
+	}
+	if got := loadInst(); got.State == "failed" {
+		t.Fatalf("ordinary platform RestartIfIdle on legacy node must NOT mark instance failed, got state=%q", got.State)
+	}
 }
 
 type legacyOpProbeWorker struct {

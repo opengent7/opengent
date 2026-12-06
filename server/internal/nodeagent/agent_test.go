@@ -1059,4 +1059,209 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if err != nil || string(preservedNull) != string(nullPayload) {
 		t.Fatalf("structurally corrupt WAL file was modified or lost: err=%v content=%q", err, string(preservedNull))
 	}
+
+	// 8) v33 P2-8: 顶层为 "null" 的 WAL 绝不可被当成空状态，必须锁存损坏并保留原文件，后续 Stop fail-closed。
+	topNullDir := t.TempDir()
+	topNullPath := filepath.Join(topNullDir, opStateFileName)
+	topNullBytes := []byte("null\n")
+	if err := os.WriteFile(topNullPath, topNullBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fTopNull := newFake()
+	fTopNull.instances["ins_top_null"] = docker.StateRunning
+	aTopNull := New(fTopNull, "test", quiet)
+	aTopNull.SetStateDir(topNullDir)
+	chTopNull := make(chan *tunnelv1.AgentMessage, 16)
+	aTopNull.SetSender(sink{ch: chTopNull})
+	aTopNull.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_top_null.1", InstanceId: "ins_top_null", GraceSeconds: 5, ExpectedRunOpId: "op_wrong",
+	}}})
+	aTopNull.Wait()
+	if res := next(t, chTopNull).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("Stop under top-level null WAL = %+v, want %s", res, provider.CodeStopNotDispatched)
+	}
+	fTopNull.mu.Lock()
+	if fTopNull.instances["ins_top_null"] != docker.StateRunning || len(fTopNull.calls) != 0 {
+		fTopNull.mu.Unlock()
+		t.Fatalf("top-level null WAL must fail closed without stopping container: state=%q calls=%v", fTopNull.instances["ins_top_null"], fTopNull.calls)
+	}
+	fTopNull.mu.Unlock()
+	if afterTopNull, err := os.ReadFile(topNullPath); err != nil || string(afterTopNull) != string(topNullBytes) {
+		t.Fatalf("top-level null WAL was modified or lost: err=%v content=%q", err, string(afterTopNull))
+	}
+
+	// 9) v33 P1-4: 已停止实例带快照在同一节点重建（同一 op ID：Ensure .1 -> Delete .2 -> Ensure .3）：
+	// Delete .2 绝不可把本操作 ID 标为已淘汰，替换容器 Ensure .3 必须成功启动，同时旧 Ensure .1 仍被拒绝。
+	rbDir := t.TempDir()
+	fRB := newFake()
+	aRB := New(fRB, "test", quiet)
+	aRB.SetStateDir(rbDir)
+	chRB := make(chan *tunnelv1.AgentMessage, 32)
+	aRB.SetSender(sink{ch: chRB})
+	opRB := ids.New(ids.Operation)
+	instRB := "ins_rebuild_same_node"
+	aRB.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opRB + ".1", InstanceId: instRB, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	aRB.Wait()
+	aRB.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
+		OperationId: opRB + ".2", InstanceId: instRB,
+	}}})
+	aRB.Wait()
+	for len(chRB) > 0 {
+		<-chRB
+	}
+	aRB.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opRB + ".3", InstanceId: instRB, TenantId: "tnt_1", Image: "img:2",
+	}}})
+	aRB.Wait()
+	if res := next(t, chRB).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("replacement Ensure .3 after same-op Ensure .1 -> Delete .2 = %+v, want Ok=true", res)
+	}
+	fRB.mu.Lock()
+	if fRB.instances[instRB] != docker.StateRunning {
+		fRB.mu.Unlock()
+		t.Fatalf("rebuilt container state = %q, want running", fRB.instances[instRB])
+	}
+	fRB.mu.Unlock()
+	for len(chRB) > 0 {
+		<-chRB
+	}
+	aRB.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opRB + ".1", InstanceId: instRB, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	aRB.Wait()
+	if res := next(t, chRB).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+		t.Fatalf("stale Ensure .1 after rebuild Ensure .3 = %+v, want ATTEMPT_SUPERSEDED", res)
+	}
+
+	// 10) v33 P1-5: 节点回滚 N-1 后旧版 Agent 执行 Ensure B（未写 WAL，磁盘 WAL 仍停在 A），升级回 v34 后：
+	//   a) 无 RuntimeToken 的替身 Provider：控制面发来合法用户 Stop(expected=B)（B > A）必须成功停机；
+	//   b) 带 RuntimeToken 的 Docker Provider：tokA -> tokB 变化时，淘汰旧代次 A（拒绝 stale Stop(expected=A)）且放行合法 Stop(expected=B)。
+	rollDir := t.TempDir()
+	fRoll := &tokenFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
+	instRoll := "ins_rollback_reupgrade"
+	opRollA := ids.New(ids.Operation)
+	opRollB := ids.New(ids.Operation)
+	opRollStale := ids.New(ids.Operation)
+	opRollUserStop := ids.New(ids.Operation)
+	fRoll.tokens[instRoll] = "ctr-A@2026-12-06T10:00:00Z"
+	aRoll1 := New(fRoll, "test", quiet)
+	aRoll1.SetStateDir(rollDir)
+	chRoll1 := make(chan *tunnelv1.AgentMessage, 16)
+	aRoll1.SetSender(sink{ch: chRoll1})
+	aRoll1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opRollA + ".1", InstanceId: instRoll, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	aRoll1.Wait()
+	// 模拟 N-1 Agent 在节点回滚期间启动了新容器代次 B（不更新磁盘 WAL，仅容器 RuntimeToken 变为 ctr-B）。
+	fRoll.mu.Lock()
+	fRoll.instances[instRoll] = docker.StateRunning
+	fRoll.tokens[instRoll] = "ctr-B@2026-12-06T10:05:00Z"
+	fRoll.mu.Unlock()
+	// 重新启动新版 v34 Agent 加载旧 WAL（记录的仍是 A + ctr-A）：
+	aRoll2 := New(fRoll, "test", quiet)
+	aRoll2.SetStateDir(rollDir)
+	chRoll2 := make(chan *tunnelv1.AgentMessage, 16)
+	aRoll2.SetSender(sink{ch: chRoll2})
+	// 携带旧代次 A 的过期 Stop 必须因 RuntimeToken 变化淘汰 A 而被 STALE_STOP 拒绝！
+	aRoll2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opRollStale + ".1", InstanceId: instRoll, GraceSeconds: 5, ExpectedRunOpId: opRollA,
+	}}})
+	aRoll2.Wait()
+	if res := next(t, chRoll2).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("stale Stop(expected=A) after N-1 started container B = %+v, want %s", res, provider.CodeStaleStop)
+	}
+	for len(chRoll2) > 0 {
+		<-chRoll2
+	}
+	// 携带真实运行代次 B 的合法用户 Stop 必须成功停掉容器 B！
+	aRoll2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opRollUserStop + ".1", InstanceId: instRoll, GraceSeconds: 5, ExpectedRunOpId: opRollB,
+	}}})
+	aRoll2.Wait()
+	if res := next(t, chRoll2).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("legitimate user Stop(expected=B) after N-1 rollback/reupgrade = %+v, want Ok=true", res)
+	}
+	fRoll.mu.Lock()
+	if fRoll.instances[instRoll] != docker.StateStopped {
+		fRoll.mu.Unlock()
+		t.Fatalf("container after post-rollback user Stop = %q, want stopped", fRoll.instances[instRoll])
+	}
+	fRoll.mu.Unlock()
+
+	// 11) v33 P2-6: 同一毫秒内（无 Sleep）创建的 A < B < C：Ensure A -> Stop C -> 重载 WAL -> 首次收到迟到 Ensure B 必须被拒绝。
+	sameMsDir := t.TempDir()
+	fSameMs := newFake()
+	instSameMs := "ins_same_ms_fence"
+	msA := ids.New(ids.Operation)
+	msB := ids.New(ids.Operation)
+	msC := ids.New(ids.Operation)
+	aMs1 := New(fSameMs, "test", quiet)
+	aMs1.SetStateDir(sameMsDir)
+	aMs1.SetSender(sink{ch: make(chan *tunnelv1.AgentMessage, 16)})
+	aMs1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: msA + ".1", InstanceId: instSameMs, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	aMs1.Wait()
+	aMs1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: msC + ".1", InstanceId: instSameMs, GraceSeconds: 5, ExpectedRunOpId: msA,
+	}}})
+	aMs1.Wait()
+	aMs2 := New(fSameMs, "test", quiet)
+	aMs2.SetStateDir(sameMsDir)
+	chMs2 := make(chan *tunnelv1.AgentMessage, 16)
+	aMs2.SetSender(sink{ch: chMs2})
+	aMs2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: msB + ".1", InstanceId: instSameMs, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	aMs2.Wait()
+	if res := next(t, chMs2).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+		t.Fatalf("same-ms delayed Ensure B after Stop C = %+v, want ATTEMPT_SUPERSEDED", res)
+	}
+	fSameMs.mu.Lock()
+	if fSameMs.instances[instSameMs] != docker.StateStopped {
+		fSameMs.mu.Unlock()
+		t.Fatalf("container after rejected same-ms Ensure B = %q, want stopped", fSameMs.instances[instSameMs])
+	}
+	fSameMs.mu.Unlock()
+
+	// 12) v33 P2-7: 满载 4096 淘汰已删除实例后（EvictedMaxOpBase 持久化），重载 WAL 再重放该已清除实例的原 Ensure，
+	// 必须命中 EvictedMaxOpBase 水位线并拒绝为 ATTEMPT_SUPERSEDED，绝不重建已删除实例！
+	aEvictedReload := New(fCap, "test", quiet)
+	aEvictedReload.SetStateDir(capDir)
+	chEvicted := make(chan *tunnelv1.AgentMessage, 16)
+	aEvictedReload.SetSender(sink{ch: chEvicted})
+	fCap.mu.Lock()
+	delete(fCap.instances, "ins_cap_0000")
+	fCap.mu.Unlock()
+	aEvictedReload.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opNewGen + ".1", InstanceId: "ins_cap_0000", TenantId: "tnt_1", Image: "img:1",
+	}}})
+	aEvictedReload.Wait()
+	if res := next(t, chEvicted).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+		t.Fatalf("replayed original Ensure on evicted purged instance = %+v, want ATTEMPT_SUPERSEDED", res)
+	}
+	fCap.mu.Lock()
+	if st := fCap.instances["ins_cap_0000"]; st != "" {
+		fCap.mu.Unlock()
+		t.Fatalf("purged instance must NOT be recreated by replayed Ensure, got state=%q", st)
+	}
+	fCap.mu.Unlock()
+}
+
+type tokenFakeProvider struct {
+	*fakeProvider
+	tokens map[string]string
+}
+
+func (p *tokenFakeProvider) Status(ctx context.Context, id string) (docker.Status, error) {
+	st, err := p.fakeProvider.Status(ctx, id)
+	if err != nil {
+		return st, err
+	}
+	p.mu.Lock()
+	st.RuntimeToken = p.tokens[id]
+	p.mu.Unlock()
+	return st, nil
 }

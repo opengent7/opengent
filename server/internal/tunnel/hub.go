@@ -135,12 +135,17 @@ type Hub struct {
 	pending  map[string]*pendingStream
 }
 
+type queuedControl struct {
+	msg  *tunnelv1.ControlMessage
+	done chan error
+}
+
 type session struct {
 	nodeID string
 	// instance 为真表示实例主动隧道：nodeID 是实例 ID，只能打开本实例的数据流、接收数据流与出站策略消息。
 	instance       bool
 	durableStopAck atomic.Bool
-	send           chan *tunnelv1.ControlMessage
+	send           chan queuedControl
 	done           chan struct{}
 	cancel         context.CancelFunc
 }
@@ -195,8 +200,12 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	if s.instance && !instanceControl(msg) {
 		return fmt.Errorf("%w: %w: %T", ErrExplicitRejection, ErrNotPermitted, msg.GetPayload())
 	}
-	if stop := msg.GetStop(); stop != nil && stop.GetRequireDurableStopAck() && !s.durableStopAck.Load() {
-		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrDurableStopAckRequired)
+	requireSyncAck := false
+	if stop := msg.GetStop(); stop != nil && stop.GetRequireDurableStopAck() {
+		if !s.durableStopAck.Load() {
+			return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrDurableStopAckRequired)
+		}
+		requireSyncAck = true
 	}
 	if s.instance && msg.GetEgressPolicy() != nil && h.cfg.Egress != nil {
 		// 规则在 Gateway 上执行，实例不需要也不应看到规则（D-061）。
@@ -208,11 +217,32 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	default:
 	}
+	q := queuedControl{msg: msg}
+	if requireSyncAck {
+		q.done = make(chan error, 1)
+	}
 	select {
-	case s.send <- msg:
-		return nil
+	case s.send <- q:
 	case <-s.done:
 		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if !requireSyncAck {
+		return nil
+	}
+	// 受保护的自动重启 Stop 必须等待写流协程在最终写入边界完成 durable_stop_ack 复核与 stream.Send，
+	// 防止入队后在流写入前会话能力降级导致静默丢弃却向上游回报 nil（D-126）。
+	select {
+	case err := <-q.done:
+		return err
+	case <-s.done:
+		select {
+		case err := <-q.done:
+			return err
+		default:
+			return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
+		}
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -280,7 +310,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		return status.Error(codes.PermissionDenied, "node is not allowed to connect")
 	}
 
-	s := &session{nodeID: nodeID, instance: instance, send: make(chan *tunnelv1.ControlMessage, sendQueueDepth), done: make(chan struct{}), cancel: cancel}
+	s := &session{nodeID: nodeID, instance: instance, send: make(chan queuedControl, sendQueueDepth), done: make(chan struct{}), cancel: cancel}
 	s.durableStopAck.Store(hello.GetNode().GetDurableStopAck())
 	h.mu.Lock()
 	if old, ok := h.sessions[nodeID]; ok {
@@ -293,6 +323,18 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	ownerDone := h.claim(ctx, nodeID, log)
 	defer func() {
 		close(s.done)
+		// 写流循环已退出：排空队列中尚未触碰 stream.Send 的同步请求并明确回报离线拒绝，避免阻塞调用方。
+		for {
+			select {
+			case pending := <-s.send:
+				if pending.done != nil {
+					pending.done <- fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
+				}
+			default:
+				goto drained
+			}
+		}
+	drained:
 		h.mu.Lock()
 		replaced := h.sessions[nodeID] != s
 		if !replaced {
@@ -349,13 +391,20 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	}()
 	for {
 		select {
-		case msg := <-s.send:
-			if stop := msg.GetStop(); stop != nil && stop.GetRequireDurableStopAck() && !s.durableStopAck.Load() {
-				log.WarnContext(ctx, "dropping stop command requiring durable_stop_ack before stream write on downgraded session",
+		case q := <-s.send:
+			if stop := q.msg.GetStop(); stop != nil && stop.GetRequireDurableStopAck() && !s.durableStopAck.Load() {
+				log.WarnContext(ctx, "rejecting stop command requiring durable_stop_ack before stream write on downgraded session",
 					"operation_id", stop.GetOperationId(), "instance_id", stop.GetInstanceId())
+				if q.done != nil {
+					q.done <- fmt.Errorf("%w: %w", ErrExplicitRejection, ErrDurableStopAckRequired)
+				}
 				continue
 			}
-			if err := stream.Send(msg); err != nil {
+			err := stream.Send(q.msg)
+			if q.done != nil {
+				q.done <- err
+			}
+			if err != nil {
 				return err
 			}
 		case err := <-recvErr:

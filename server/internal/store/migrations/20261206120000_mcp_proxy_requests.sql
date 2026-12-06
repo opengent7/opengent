@@ -112,7 +112,9 @@ ALTER TABLE agent_instances ADD COLUMN runtime_run_op_id text;
 -- 与仅在原容器内重新配置 T3 的快照恢复（OpSnapshot -> phaseConfigure）区分，供 Stop 跨操作围栏精确校验容器代次（D-126）。
 ALTER TABLE agent_instances ADD COLUMN last_ensure_op_id text;
 -- durable_stop_ack 标记节点是否已升级支持持久化停止确认回执（重放 OperationResult + [stopped_attempt=<op>.<n>] 标签 + 跨操作 Stop 围栏，D-126）。
+-- durable_stop_ack_connected_at 记录声明该能力的会话连接时间，使 N-1 控制面重连刷新 connected_at 时由触发器自动复位 durable_stop_ack=false。
 ALTER TABLE target_nodes ADD COLUMN durable_stop_ack boolean NOT NULL DEFAULT false;
+ALTER TABLE target_nodes ADD COLUMN durable_stop_ack_connected_at timestamptz;
 -- agent_instances 开启了 FORCE ROW LEVEL SECURITY：在非超级用户表所有者身份执行迁移时必须先在当前事务开启 platform_scope，
 -- 才能回填存量运行实例的 runtime_run_op_id（D-126）。
 -- +goose StatementBegin
@@ -183,6 +185,32 @@ CREATE TRIGGER og_operations_sync_last_ensure_op_trg
 AFTER INSERT OR UPDATE OF phase, attempts ON operations
 FOR EACH ROW EXECUTE FUNCTION og_operations_sync_last_ensure_op();
 
+-- 防御滚动降级期间 N-1 控制面执行旧版 UpdateNodeOnConnect 重连旧节点（更新了 connected_at 但不写 durable_stop_ack_connected_at）：
+-- 自动将 durable_stop_ack 复位为 false，并在节点断开（connected_at 置空）时同步清除，绝不沿用上一代升级会话的 true（D-126）。
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION og_target_nodes_sync_durable_stop_ack() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF OLD.connected_at IS NOT NULL AND NEW.connected_at IS NULL THEN
+            NEW.durable_stop_ack := false;
+            NEW.durable_stop_ack_connected_at := NULL;
+        ELSIF NEW.connected_at IS NOT NULL
+              AND NEW.connected_at IS DISTINCT FROM OLD.connected_at
+              AND NEW.durable_stop_ack_connected_at IS DISTINCT FROM NEW.connected_at THEN
+            NEW.durable_stop_ack := false;
+            NEW.durable_stop_ack_connected_at := NULL;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER og_target_nodes_sync_durable_stop_ack_trg
+BEFORE UPDATE OF connected_at, durable_stop_ack, durable_stop_ack_connected_at ON target_nodes
+FOR EACH ROW EXECUTE FUNCTION og_target_nodes_sync_durable_stop_ack();
+
 -- 能力变更条件排空的预写持有者记录（D-126）：
 -- 在向 Runtime 发出 POST /v1/drain?holder=... 前落库记录 (holder, run_op_id)，提交 OpRestart 时在同一事务中删除；
 -- 决定放弃重启或提交结果未知时标记 release_requested_at（并保留 restart_op_id），仅在确认释放、确认重启提交或实例离开原启动轮次后删除。
@@ -234,6 +262,9 @@ $$;
 -- +goose StatementEnd
 
 DROP TABLE capability_drain_holders;
+DROP TRIGGER IF EXISTS og_target_nodes_sync_durable_stop_ack_trg ON target_nodes;
+DROP FUNCTION IF EXISTS og_target_nodes_sync_durable_stop_ack();
+ALTER TABLE target_nodes DROP COLUMN durable_stop_ack_connected_at;
 ALTER TABLE target_nodes DROP COLUMN durable_stop_ack;
 DROP TRIGGER IF EXISTS og_operations_sync_last_ensure_op_trg ON operations;
 DROP FUNCTION IF EXISTS og_operations_sync_last_ensure_op();

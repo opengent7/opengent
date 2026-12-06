@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -174,12 +175,19 @@ var prefixes = map[Kind]bool{
 	RelayCertRenewal: true, AgentArtifact: true, EnvironmentRun: true,
 }
 
-// New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。
+var (
+	ulidMu      sync.Mutex
+	ulidEntropy = ulid.Monotonic(rand.Reader, 0)
+)
+
+// New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用；同一毫秒内按 ULID 单调递增，避免同毫秒乱序比较歧义（D-126）。
 func New(kind Kind) string {
 	if !prefixes[kind] {
 		panic(fmt.Sprintf("ids: unregistered kind %q", kind))
 	}
-	id := ulid.MustNew(ulid.Timestamp(time.Now()), rand.Reader)
+	ulidMu.Lock()
+	id := ulid.MustNew(ulid.Timestamp(time.Now()), ulidEntropy)
+	ulidMu.Unlock()
 	return string(kind) + "_" + strings.ToLower(id.String())
 }
 

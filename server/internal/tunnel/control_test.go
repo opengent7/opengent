@@ -422,6 +422,62 @@ func TestControlSendEnforcesDurableStopAckOnLiveSession(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("auto Stop was not delivered to upgraded session")
 	}
+
+	// 3) v33 P1-1: 模拟未实现 SendControlV2 的 N-1 旧版 Gateway：
+	//    - 携带 require_durable_stop_ack=true 的 Stop 走 SendControlV2 -> 旧 Gateway 返回 Unimplemented ->
+	//      ControlClient 必须映射为 ErrExplicitRejection + ErrDurableStopAckRequired，且旧 Gateway 收到 0 条 Stop；
+	//    - 普通 Stop（require_durable_stop_ack=false）走 SendControl 仍正常投递。
+	legacyGWCert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyGWLis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyGWSrv := grpc.NewServer(ServerOptions(ServerTLSConfig(legacyGWCert, p.ca))...)
+	legacyHandler := &legacyV1OnlyControlServer{}
+	tunnelv1.RegisterNodeControlServiceServer(legacyGWSrv, legacyHandler)
+	go func() { _ = legacyGWSrv.Serve(legacyGWLis) }()
+	t.Cleanup(legacyGWSrv.Stop)
+
+	legacyGWClient, err := NewControlClient(legacyGWLis.Addr().String(), "localhost", cert, p.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = legacyGWClient.Close() }()
+
+	errLegacyGW := legacyGWClient.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId: "op_auto_v2.1", InstanceId: "ins_1", RequireDurableStopAck: true,
+		}},
+	})
+	if !errors.Is(errLegacyGW, ErrExplicitRejection) || !errors.Is(errLegacyGW, ErrDurableStopAckRequired) {
+		t.Fatalf("Send(require_durable_stop_ack=true) to N-1 Gateway = %v, want ErrExplicitRejection + ErrDurableStopAckRequired", errLegacyGW)
+	}
+	if legacyHandler.v1Calls != 0 {
+		t.Fatalf("N-1 Gateway must receive 0 v1 SendControl calls for require_durable_stop_ack=true, got %d", legacyHandler.v1Calls)
+	}
+	if err := legacyGWClient.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId: "op_user_v1.1", InstanceId: "ins_1", RequireDurableStopAck: false,
+		}},
+	}); err != nil {
+		t.Fatalf("ordinary user Stop to N-1 Gateway failed: %v", err)
+	}
+	if legacyHandler.v1Calls != 1 {
+		t.Fatalf("ordinary user Stop must still use v1 SendControl on N-1 Gateway, got v1Calls=%d", legacyHandler.v1Calls)
+	}
+}
+
+type legacyV1OnlyControlServer struct {
+	tunnelv1.UnimplementedNodeControlServiceServer
+	v1Calls int
+}
+
+func (s *legacyV1OnlyControlServer) SendControl(_ context.Context, _ *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
+	s.v1Calls++
+	return &tunnelv1.SendControlResponse{}, nil
 }
 
 type handlerFunc func(context.Context, *tunnelv1.ControlMessage)

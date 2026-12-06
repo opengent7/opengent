@@ -1276,7 +1276,7 @@ func (q *Queries) GetOperationByIdempotencyKey(ctx context.Context, arg GetOpera
 }
 
 const getPlacedNodeCapacity = `-- name: GetPlacedNodeCapacity :one
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack,
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at,
        CASE WHEN n.tenant_id = app_pool_tenant()
             THEN coalesce((SELECT a.cpu_millis FROM app_pool_node_claimed(n.id, $1::text[]) a), 0)
             ELSE coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
@@ -1313,38 +1313,39 @@ type GetPlacedNodeCapacityParams struct {
 }
 
 type GetPlacedNodeCapacityRow struct {
-	ID                   string
-	TenantID             string
-	TargetID             string
-	Hostname             string
-	AgentVersion         string
-	Os                   string
-	Arch                 string
-	Kernel               string
-	FormFactor           string
-	Kvm                  bool
-	SandboxRuntimes      []string
-	CgroupVersion        string
-	Capacity             []byte
-	Used                 []byte
-	RunningInstances     int32
-	Cordoned             bool
-	Draining             bool
-	LastHeartbeatAt      pgtype.Timestamptz
-	ConnectedAt          pgtype.Timestamptz
-	CreatedAt            pgtype.Timestamptz
-	UpdatedAt            pgtype.Timestamptz
-	EgressPolicyHash     string
-	FirewallHealthy      bool
-	FirewallIncidentID   string
-	FirewallSequence     int64
-	FirewallStatus       string
-	Cluster              []byte
-	NodeSettingsHash     string
-	External             []byte
-	DurableStopAck       bool
-	AllocatedCpuMillis   int64
-	AllocatedMemoryBytes int64
+	ID                        string
+	TenantID                  string
+	TargetID                  string
+	Hostname                  string
+	AgentVersion              string
+	Os                        string
+	Arch                      string
+	Kernel                    string
+	FormFactor                string
+	Kvm                       bool
+	SandboxRuntimes           []string
+	CgroupVersion             string
+	Capacity                  []byte
+	Used                      []byte
+	RunningInstances          int32
+	Cordoned                  bool
+	Draining                  bool
+	LastHeartbeatAt           pgtype.Timestamptz
+	ConnectedAt               pgtype.Timestamptz
+	CreatedAt                 pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+	EgressPolicyHash          string
+	FirewallHealthy           bool
+	FirewallIncidentID        string
+	FirewallSequence          int64
+	FirewallStatus            string
+	Cluster                   []byte
+	NodeSettingsHash          string
+	External                  []byte
+	DurableStopAck            bool
+	DurableStopAckConnectedAt pgtype.Timestamptz
+	AllocatedCpuMillis        int64
+	AllocatedMemoryBytes      int64
 }
 
 // 已放置实例启动或唤醒时读取原节点及其已取得容量的资源之和（原节点可能属于平台资源池，或目标可见范围/规格允许类型后来变更，D-115）。
@@ -1382,6 +1383,7 @@ func (q *Queries) GetPlacedNodeCapacity(ctx context.Context, arg GetPlacedNodeCa
 		&i.NodeSettingsHash,
 		&i.External,
 		&i.DurableStopAck,
+		&i.DurableStopAckConnectedAt,
 		&i.AllocatedCpuMillis,
 		&i.AllocatedMemoryBytes,
 	)
@@ -2305,7 +2307,7 @@ func (q *Queries) ListReclaimCandidates(ctx context.Context, arg ListReclaimCand
 }
 
 const listSchedulableNodes = `-- name: ListSchedulableNodes :many
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack,
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at,
        coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
                  WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY($1::text[])
                    AND NOT EXISTS (
@@ -2344,38 +2346,39 @@ type ListSchedulableNodesParams struct {
 }
 
 type ListSchedulableNodesRow struct {
-	ID                   string
-	TenantID             string
-	TargetID             string
-	Hostname             string
-	AgentVersion         string
-	Os                   string
-	Arch                 string
-	Kernel               string
-	FormFactor           string
-	Kvm                  bool
-	SandboxRuntimes      []string
-	CgroupVersion        string
-	Capacity             []byte
-	Used                 []byte
-	RunningInstances     int32
-	Cordoned             bool
-	Draining             bool
-	LastHeartbeatAt      pgtype.Timestamptz
-	ConnectedAt          pgtype.Timestamptz
-	CreatedAt            pgtype.Timestamptz
-	UpdatedAt            pgtype.Timestamptz
-	EgressPolicyHash     string
-	FirewallHealthy      bool
-	FirewallIncidentID   string
-	FirewallSequence     int64
-	FirewallStatus       string
-	Cluster              []byte
-	NodeSettingsHash     string
-	External             []byte
-	DurableStopAck       bool
-	AllocatedCpuMillis   int64
-	AllocatedMemoryBytes int64
+	ID                        string
+	TenantID                  string
+	TargetID                  string
+	Hostname                  string
+	AgentVersion              string
+	Os                        string
+	Arch                      string
+	Kernel                    string
+	FormFactor                string
+	Kvm                       bool
+	SandboxRuntimes           []string
+	CgroupVersion             string
+	Capacity                  []byte
+	Used                      []byte
+	RunningInstances          int32
+	Cordoned                  bool
+	Draining                  bool
+	LastHeartbeatAt           pgtype.Timestamptz
+	ConnectedAt               pgtype.Timestamptz
+	CreatedAt                 pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+	EgressPolicyHash          string
+	FirewallHealthy           bool
+	FirewallIncidentID        string
+	FirewallSequence          int64
+	FirewallStatus            string
+	Cluster                   []byte
+	NodeSettingsHash          string
+	External                  []byte
+	DurableStopAck            bool
+	DurableStopAckConnectedAt pgtype.Timestamptz
+	AllocatedCpuMillis        int64
+	AllocatedMemoryBytes      int64
 }
 
 // 调度候选：指定目标下的节点及其已取得容量的实例之和（只排除仍在启动前 schedule 阶段争取容量的创建/重试/启动/唤醒操作，
@@ -2420,6 +2423,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 			&i.NodeSettingsHash,
 			&i.External,
 			&i.DurableStopAck,
+			&i.DurableStopAckConnectedAt,
 			&i.AllocatedCpuMillis,
 			&i.AllocatedMemoryBytes,
 		); err != nil {
@@ -2434,7 +2438,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 }
 
 const listSchedulablePoolNodes = `-- name: ListSchedulablePoolNodes :many
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, coalesce(a.cpu_millis, 0)::bigint AS allocated_cpu_millis, coalesce(a.memory_bytes, 0)::bigint AS allocated_memory_bytes
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at, coalesce(a.cpu_millis, 0)::bigint AS allocated_cpu_millis, coalesce(a.memory_bytes, 0)::bigint AS allocated_memory_bytes
 FROM target_nodes n
 CROSS JOIN LATERAL app_pool_node_claimed(n.id, $1::text[]) a
 WHERE n.tenant_id = app_pool_tenant() AND $2::text <> app_pool_tenant()
@@ -2451,38 +2455,39 @@ type ListSchedulablePoolNodesParams struct {
 }
 
 type ListSchedulablePoolNodesRow struct {
-	ID                   string
-	TenantID             string
-	TargetID             string
-	Hostname             string
-	AgentVersion         string
-	Os                   string
-	Arch                 string
-	Kernel               string
-	FormFactor           string
-	Kvm                  bool
-	SandboxRuntimes      []string
-	CgroupVersion        string
-	Capacity             []byte
-	Used                 []byte
-	RunningInstances     int32
-	Cordoned             bool
-	Draining             bool
-	LastHeartbeatAt      pgtype.Timestamptz
-	ConnectedAt          pgtype.Timestamptz
-	CreatedAt            pgtype.Timestamptz
-	UpdatedAt            pgtype.Timestamptz
-	EgressPolicyHash     string
-	FirewallHealthy      bool
-	FirewallIncidentID   string
-	FirewallSequence     int64
-	FirewallStatus       string
-	Cluster              []byte
-	NodeSettingsHash     string
-	External             []byte
-	DurableStopAck       bool
-	AllocatedCpuMillis   int64
-	AllocatedMemoryBytes int64
+	ID                        string
+	TenantID                  string
+	TargetID                  string
+	Hostname                  string
+	AgentVersion              string
+	Os                        string
+	Arch                      string
+	Kernel                    string
+	FormFactor                string
+	Kvm                       bool
+	SandboxRuntimes           []string
+	CgroupVersion             string
+	Capacity                  []byte
+	Used                      []byte
+	RunningInstances          int32
+	Cordoned                  bool
+	Draining                  bool
+	LastHeartbeatAt           pgtype.Timestamptz
+	ConnectedAt               pgtype.Timestamptz
+	CreatedAt                 pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+	EgressPolicyHash          string
+	FirewallHealthy           bool
+	FirewallIncidentID        string
+	FirewallSequence          int64
+	FirewallStatus            string
+	Cluster                   []byte
+	NodeSettingsHash          string
+	External                  []byte
+	DurableStopAck            bool
+	DurableStopAckConnectedAt pgtype.Timestamptz
+	AllocatedCpuMillis        int64
+	AllocatedMemoryBytes      int64
 }
 
 // 调度候选中的平台资源池节点（M6 R）：已取得容量的资源跨租户汇总（app_pool_node_claimed）。target_ids 已按租户的分配过滤；
@@ -2527,6 +2532,7 @@ func (q *Queries) ListSchedulablePoolNodes(ctx context.Context, arg ListSchedula
 			&i.NodeSettingsHash,
 			&i.External,
 			&i.DurableStopAck,
+			&i.DurableStopAckConnectedAt,
 			&i.AllocatedCpuMillis,
 			&i.AllocatedMemoryBytes,
 		); err != nil {

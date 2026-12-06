@@ -1604,11 +1604,13 @@ func (c *Controller) sendStop(ctx context.Context, op sqlc.Operation, inst sqlc.
 }
 
 func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
+	requireDurableStopAck := false
 	if op.Type == OpRestart && op.ActorType == "system" {
 		outcome, n, err := c.verifyAutoCapabilityRestartBeforeStop(ctx, op, inst, sendPhase)
 		if err != nil || outcome == autoRestartVerifyDeferred || outcome == autoRestartVerifyRetry {
 			return n, err
 		}
+		requireDurableStopAck = outcome == autoRestartVerifyReady
 	}
 	grace := c.o.StopGrace
 	if op.StopGraceSeconds.Valid {
@@ -1658,7 +1660,6 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 		// 节点型目标直接从本地实例行读取最近 Ensure 操作 ID 用于跨操作围栏（D-126）。
 		expectedRunID = expectedNodeRunOpID(op, inst)
 	}
-	requireDurableStopAck := op.Type == OpRestart && op.ActorType == "system"
 	stopBudget := stopDispatchBudget(c.stopTimeout(op))
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		return p.Stop(ctx, provider.StopRequest{
