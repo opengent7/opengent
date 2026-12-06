@@ -101,15 +101,19 @@ type McpInput struct {
 // CreateMcpServer 新建 MCP Server（stdio 或直连远程 MCP；Gateway 代理型远程 MCP 须通过专用端点 CreateGatewayMcpServer 创建，
 // 防止滚动升级混部期间旧版控制面静默忽略 delivery_mode 并将代理条目误存为直连模式，D-126）。
 func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (McpView, error) {
-	if (in.DeliveryMode != nil && *in.DeliveryMode == domain.MCPDeliveryGateway) ||
-		(in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway) {
+	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
 		return McpView{}, invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
 	}
-	if in.DeliveryMode != nil && *in.DeliveryMode != "" && *in.DeliveryMode != domain.MCPDeliveryDirect {
-		return McpView{}, invalidArgument("delivery_mode", errors.New("must be direct"))
-	}
-	if in.DeliveryMode != nil && *in.DeliveryMode != "" && in.Kind != "remote" {
-		return McpView{}, invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
+	if in.DeliveryMode != nil {
+		if *in.DeliveryMode == domain.MCPDeliveryGateway {
+			return McpView{}, invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
+		}
+		if *in.DeliveryMode != domain.MCPDeliveryDirect {
+			return McpView{}, invalidArgument("delivery_mode", errors.New("must be direct"))
+		}
+		if in.Kind != "remote" {
+			return McpView{}, invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
+		}
 	}
 	return s.createMcpServer(ctx, in, "createMcpServer")
 }
@@ -245,7 +249,7 @@ func (s *CapabilityService) GetMcpServer(ctx context.Context, id string) (McpVie
 func validateDirectOnlyDeliveryMode(in McpInput) error {
 	if in.DeliveryMode != nil {
 		switch *in.DeliveryMode {
-		case "", domain.MCPDeliveryDirect:
+		case domain.MCPDeliveryDirect:
 		case domain.MCPDeliveryGateway:
 			return invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
 		default:

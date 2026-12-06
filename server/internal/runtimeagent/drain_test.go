@@ -170,3 +170,53 @@ func TestUndrainUsesDrainSessionAndHandlesErrors(t *testing.T) {
 		t.Fatalf("failing undrain status = %d, want 502", failRec.Code)
 	}
 }
+
+func TestDrainHolderIsolationAndUnconditionalLock(t *testing.T) {
+	var posts, deletes atomic.Int32
+	t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			posts.Add(1)
+			_, _ = io.WriteString(w, `{"draining":true,"settled":true}`)
+		case http.MethodDelete:
+			deletes.Add(1)
+			_, _ = io.WriteString(w, `{"draining":false}`)
+		default:
+			http.Error(w, "bad method", http.StatusMethodNotAllowed)
+		}
+	}))
+	defer t3.Close()
+	a := drainAgent(&drainInit{running: true}, t3)
+
+	// 两个并发能力同步任务分别以 h1 / h2 持有条件排空门闸：释放 h2 绝不能解除 T3 排空，直到 h1 也释放。
+	rec1 := httptest.NewRecorder()
+	a.drainRuntime(rec1, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h1", nil))
+	rec2 := httptest.NewRecorder()
+	a.drainRuntime(rec2, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h2", nil))
+	if rec1.Code != http.StatusOK || rec2.Code != http.StatusOK || posts.Load() != 2 {
+		t.Fatalf("scoped drains: %d/%d posts=%d", rec1.Code, rec2.Code, posts.Load())
+	}
+
+	u2 := httptest.NewRecorder()
+	a.undrainRuntime(u2, httptest.NewRequest(http.MethodDelete, "/v1/drain?holder=h2", nil))
+	if u2.Code != http.StatusNoContent || deletes.Load() != 0 {
+		t.Fatalf("releasing non-final holder must keep T3 drained: code=%d deletes=%d", u2.Code, deletes.Load())
+	}
+
+	u1 := httptest.NewRecorder()
+	a.undrainRuntime(u1, httptest.NewRequest(http.MethodDelete, "/v1/drain?holder=h1", nil))
+	if u1.Code != http.StatusNoContent || deletes.Load() != 1 {
+		t.Fatalf("releasing final holder must undrain T3 once: code=%d deletes=%d", u1.Code, deletes.Load())
+	}
+
+	// 一旦无条件停止排空（无 holder）生效，任意条件排空持有者的释放都不得解除 T3 排空。
+	uncond := httptest.NewRecorder()
+	a.drainRuntime(uncond, httptest.NewRequest(http.MethodPost, "/v1/drain", nil))
+	scoped := httptest.NewRecorder()
+	a.drainRuntime(scoped, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h3", nil))
+	u3 := httptest.NewRecorder()
+	a.undrainRuntime(u3, httptest.NewRequest(http.MethodDelete, "/v1/drain?holder=h3", nil))
+	if uncond.Code != http.StatusOK || scoped.Code != http.StatusOK || u3.Code != http.StatusNoContent || deletes.Load() != 1 {
+		t.Fatalf("scoped undrain must not release unconditional stop drain: deletes=%d", deletes.Load())
+	}
+}

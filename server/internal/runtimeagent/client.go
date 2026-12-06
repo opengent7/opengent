@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -222,14 +223,32 @@ func (c *Client) Activity(ctx context.Context) (Activity, error) {
 // Drain 让实例内的 T3 进入排空（拒绝新的 run）并等待在途副作用提交（M3 R6）。返回 settled=false 表示等待超时，
 // T3 仍保持排空；调用方照常停止实例。
 func (c *Client) Drain(ctx context.Context) (DrainResult, error) {
+	return c.DrainFor(ctx, "")
+}
+
+// DrainFor 以指定持有者标识让实例内 T3 进入排空；holder 非空时仅在所有持有者释放且无无条件排空时才解除排空（D-126）。
+func (c *Client) DrainFor(ctx context.Context, holder string) (DrainResult, error) {
+	path := "/v1/drain"
+	if holder != "" {
+		path += "?holder=" + url.QueryEscape(holder)
+	}
 	var out DrainResult
-	err := c.do(ctx, http.MethodPost, "/v1/drain", nil, &out, http.StatusOK)
+	err := c.do(ctx, http.MethodPost, path, nil, &out, http.StatusOK)
 	return out, err
 }
 
-// Undrain 解除实例内 T3 的排空状态，恢复接受新的 run（条件排空放弃重启时释放门闸，D-126）。
+// Undrain 解除实例内 T3 的排空状态，恢复接受新的 run。
 func (c *Client) Undrain(ctx context.Context) error {
-	return c.do(ctx, http.MethodDelete, "/v1/drain", nil, nil, http.StatusNoContent)
+	return c.UndrainFor(ctx, "")
+}
+
+// UndrainFor 释放指定持有者的排空门闸；若仍有其他持有者或无条件停止排空，T3 保持排空状态（D-126）。
+func (c *Client) UndrainFor(ctx context.Context, holder string) error {
+	path := "/v1/drain"
+	if holder != "" {
+		path += "?holder=" + url.QueryEscape(holder)
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil, http.StatusNoContent)
 }
 
 // ErrNoJob 表示 Runtime Agent 没有该类任务的记录（例如容器重启后内存中的任务状态丢失）。

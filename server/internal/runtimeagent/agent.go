@@ -86,11 +86,13 @@ type Agent struct {
 
 	// 最近一次启动 T3 时的环境、非能力基线环境、能力密钥变量集合与 Codex 供应商：同步 Skill / MCP / 插件时不重启 T3，
 	// 按与启动相同的优先级计算有效能力环境变量，据此判断是否新增、变更或移除了能力环境变量。
-	applyMu    sync.Mutex
-	runEnv     map[string]string
-	baseEnv    map[string]string
-	capEnvKeys map[string]struct{}
-	provider   *capsync.CodexProvider
+	applyMu          sync.Mutex
+	runEnv           map[string]string
+	baseEnv          map[string]string
+	pkgEnv           map[string]string
+	modelSubstituted bool
+	capEnvKeys       map[string]struct{}
+	provider         *capsync.CodexProvider
 	// applied 与 appliedFiles 是最近一次启动 T3 的配置（已代换、只含安装成功的 ACP Agent）与展开后的文件，运行中更新模型
 	// 列表（PUT /v1/models）时据此重新展开并判断是否只需改 T3 设置。
 	applied      *ConfigRequest
@@ -393,14 +395,13 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		root = DefaultAgentPackagesRoot
 	}
 	pkgEnv, pkgStatuses := checkAgentPackages(root, binaryPlatform(), req.AgentPackages)
-	maps.Copy(ex.Env, pkgEnv)
 	a.agentPackages.Store(&pkgStatuses)
 	for _, st := range pkgStatuses {
 		if st.State != AgentPackageReady {
 			a.cfg.Logger.Warn("agent package not available; using the CLI in the image", "agent", st.Key, "version", st.Version, "error", st.Error)
 		}
 	}
-	a.processEnv(ex.Env, substituted || mcpProxied)
+	a.finalizeProcessEnv(ex.Env, pkgEnv, substituted || mcpProxied)
 	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
 	for _, s := range req.Secrets {
 		secrets = append(secrets, oginit.SecretFile{Name: s.FileName, Content: s.Value})
@@ -426,7 +427,10 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})
 		return
 	}
-	a.runEnv, a.baseEnv, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, ex.CapEnvKeys, ex.Plan.CodexProvider
+	if a.drain != nil {
+		a.drain.reset()
+	}
+	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
@@ -470,6 +474,11 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 	res := SyncResult{}
 	plan, newCapKeys := capabilityPlan(subCaps, need, func(format string, args ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...)) })
 	plan.CodexProvider = provider
+	if a.applied != nil {
+		// 与启动配置共用同一最终进程环境计算（含 pkgEnv、AgentProxy 与 NO_PROXY 回环追加），
+		// 避免 stdio MCP 提供 NO_PROXY=example.com 等变量在未变更时与启动展开结果不一致而误报重启（D-126）。
+		a.finalizeProcessEnv(need, a.pkgEnv, a.modelSubstituted || mcpProxied)
+	}
 	for k := range newCapKeys {
 		if cur, ok := runEnv[k]; !ok || cur != need[k] {
 			res.RestartRequired = true

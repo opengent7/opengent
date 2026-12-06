@@ -402,6 +402,82 @@ func TestPutCapabilitiesPreservesStartupEnvPrecedence(t *testing.T) {
 	}
 }
 
+func TestPutCapabilitiesNoProxyParityWithAgentProxy(t *testing.T) {
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := New(Config{
+		ForwardAddr: "127.0.0.1:0", ControlAddr: "127.0.0.1:0", RuntimeAddr: "127.0.0.1:1",
+		CA: ca.Certificate(), Version: "test", Logger: quiet, Init: &fakeInit{},
+		AgentProxy: "http://127.0.0.1:3128",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := &Capabilities{
+		Revision: 30,
+		MCP: []MCPPayload{{
+			ID: "mcp_noproxy", Name: "stdio-noproxy", Kind: "stdio", Command: "echo",
+			Env: []MCPValue{{Name: "NO_PROXY", Value: "example.com", Secret: true}},
+		}},
+	}
+	cfgBody, _ := json.Marshal(ConfigRequest{Capabilities: caps})
+	wCfg := httptest.NewRecorder()
+	agent.putConfig(wCfg, httptest.NewRequest(http.MethodPut, "/v1/config", strings.NewReader(string(cfgBody))))
+	if wCfg.Code != http.StatusNoContent && wCfg.Code != http.StatusOK {
+		t.Fatalf("putConfig status = %d, body = %s", wCfg.Code, wCfg.Body.String())
+	}
+	if agent.runEnv["NO_PROXY"] != "example.com,127.0.0.1,localhost" {
+		t.Fatalf("startup NO_PROXY = %q, want example.com,127.0.0.1,localhost", agent.runEnv["NO_PROXY"])
+	}
+
+	// 1) 原样热同步两次：与启动阶段共用同一 finalizeProcessEnv 展开，绝不得误报 restart_required=true。
+	for attempt := 1; attempt <= 2; attempt++ {
+		syncCaps := *caps
+		syncCaps.Revision = int64(30 + attempt)
+		body, _ := json.Marshal(syncCaps)
+		rec := httptest.NewRecorder()
+		agent.putCapabilities(rec, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(body))))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("attempt %d: status=%d body=%s", attempt, rec.Code, rec.Body.String())
+		}
+		var res SyncResult
+		_ = json.Unmarshal(rec.Body.Bytes(), &res)
+		if res.RestartRequired {
+			t.Fatalf("attempt %d: unchanged NO_PROXY under AgentProxy must not request restart", attempt)
+		}
+	}
+
+	// 2) 实际变更 NO_PROXY 值（example.com → other.example.com）必须精确报告 restart_required=true。
+	changed := Capabilities{
+		Revision: 33,
+		MCP: []MCPPayload{{
+			ID: "mcp_noproxy", Name: "stdio-noproxy", Kind: "stdio", Command: "echo",
+			Env: []MCPValue{{Name: "NO_PROXY", Value: "other.example.com", Secret: true}},
+		}},
+	}
+	rawChanged, _ := json.Marshal(changed)
+	recChanged := httptest.NewRecorder()
+	agent.putCapabilities(recChanged, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(rawChanged))))
+	var resChanged SyncResult
+	_ = json.Unmarshal(recChanged.Body.Bytes(), &resChanged)
+	if !resChanged.RestartRequired {
+		t.Fatalf("changed NO_PROXY must request restart")
+	}
+
+	// 3) 移除能力提供的 NO_PROXY 也必须报告 restart_required=true。
+	removed := Capabilities{Revision: 34}
+	rawRemoved, _ := json.Marshal(removed)
+	recRemoved := httptest.NewRecorder()
+	agent.putCapabilities(recRemoved, httptest.NewRequest(http.MethodPut, "/v1/capabilities", strings.NewReader(string(rawRemoved))))
+	var resRemoved SyncResult
+	_ = json.Unmarshal(recRemoved.Body.Bytes(), &resRemoved)
+	if !resRemoved.RestartRequired {
+		t.Fatalf("removed NO_PROXY must request restart")
+	}
+}
+
 type fakeStaleInit struct{}
 
 func (fakeStaleInit) Do(context.Context, oginit.Request) (*oginit.Response, error) {

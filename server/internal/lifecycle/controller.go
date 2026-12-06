@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/riverqueue/river"
 
@@ -2353,12 +2354,19 @@ func (c *Controller) applyCapabilitySyncResult(
 	allowAutoRestart := c.queue != nil && !inst.Pinned && opts.Undrain && domain.ModelPlatformRestartAllowed(timePtr(inst.CapabilityPlatformRestartedAt), timeNow())
 	inUse := true
 	drained := false
+	holder := ""
 	if preNeedRestart && allowAutoRestart {
+		// 绑定当前启动轮次与本次同步的唯一排空持有者标识，确保并发能力同步任务绝不互相解除仍在等待重启的排空门闸（D-126）。
+		holder = "cap:" + inst.EnvironmentIDRunOpID.String + ":" + ids.New(ids.Operation)
 		// 网络调用不在数据库行锁事务内进行；先采样活跃度，空闲时条件排空关闭新回合入口并复核最终活跃度。
-		// 只要排空失败、未收敛或复核为忙碌/未知，立即解除排空并保留重启标记，绝不中断已开始的回合（D-030 / D-126）。
-		inUse, drained = c.conditionalDrainForCapabilityRestart(ctx, inst)
+		// 只要排空失败、未收敛或复核为忙碌/未知，立即仅释放本任务持有的排空门闸并保留重启标记，绝不中断已开始的回合（D-030 / D-126）。
+		inUse, drained = c.conditionalDrainForCapabilityRestart(ctx, inst, holder)
 	}
+	var pendingOpID string
+	var txApplied bool
 	err = c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		pendingOpID = ""
+		txApplied = false
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -2397,7 +2405,7 @@ func (c *Controller) applyCapabilitySyncResult(
 				}
 			}
 		}
-		applied = true
+		txApplied = true
 
 		tracked := directMCPDeliveryTracked(cur)
 		needRestart := runtimeRestartRequired || hasStaleDirectMCP(tracked, cur.DeliveredDirectMcpEnvKeys, curDirectKeys, !opts.MCPGateway)
@@ -2428,7 +2436,7 @@ func (c *Controller) applyCapabilitySyncResult(
 				}
 				c.o.Logger.InfoContext(ctx, "auto-restarting idle instance to apply capability credential changes",
 					"instance_id", cur.ID, "tenant_id", cur.TenantID, "operation_id", op.ID)
-				restarted = true
+				pendingOpID = op.ID
 				return nil
 			}
 			if !errors.Is(opErr, domain.ErrOperationInProgress) && !errors.Is(opErr, domain.ErrInvalidState) {
@@ -2447,41 +2455,82 @@ func (c *Controller) applyCapabilitySyncResult(
 		return c.notifyInstanceOwner(ctx, q, cur, "capability_restart_required", "instance.capability_restart_required",
 			map[string]any{"Instance": cur.Name}, map[string]any{"instance_id": cur.ID})
 	})
+	if err == nil {
+		applied = txApplied
+		restarted = pendingOpID != ""
+	}
 	if drained && !restarted {
-		c.undrainRuntime(context.WithoutCancel(ctx), inst)
+		if pendingOpID == "" {
+			// 事务未创建重启操作（如并发进入 restarting、版本过期、被固定或已有进行中操作）：仅释放本任务 holder。
+			c.undrainRuntime(context.WithoutCancel(ctx), inst, holder)
+		} else {
+			// 事务回调内已创建重启操作但 Commit 返回错误：按操作 ID 核实数据库持久化状态后再决定是否释放门闸（D-126）。
+			persisted, known := c.checkRestartOperationPersisted(context.WithoutCancel(ctx), inst.TenantID, pendingOpID)
+			if persisted {
+				applied = true
+				restarted = true
+				err = nil
+			} else if known || isConfirmedPostgresRollback(err) {
+				c.undrainRuntime(context.WithoutCancel(ctx), inst, holder)
+			} else {
+				c.o.Logger.WarnContext(ctx, "capability auto-restart commit outcome unknown; keeping drain holder until reconciled",
+					"instance_id", inst.ID, "operation_id", pendingOpID, "error", err)
+			}
+		}
 	}
 	return restarted, applied, err
 }
 
-// conditionalDrainForCapabilityRestart 在发起能力变更自动重启前执行条件排空：
-// 先快速采样活跃度；空闲时调用 POST /v1/drain 关闭新回合入口并等待副作用收敛，随后再复核一次最终活跃度。
-// 任何环节发现忙碌、状态未知、排空失败或未收敛时，立即调用 DELETE /v1/drain 释放门闸并放弃本次自动重启（D-126）。
-func (c *Controller) conditionalDrainForCapabilityRestart(ctx context.Context, inst sqlc.AgentInstance) (inUse, drained bool) {
+// conditionalDrainForCapabilityRestart 在发起能力变更自动重启前执行持有者隔离的条件排空：
+// 先快速采样活跃度；空闲时调用 POST /v1/drain?holder=... 关闭新回合入口并等待副作用收敛，随后再复核一次最终活跃度。
+// 任何环节发现忙碌、状态未知、排空失败或未收敛时，仅释放本任务的 holder 并放弃本次自动重启（D-126）。
+func (c *Controller) conditionalDrainForCapabilityRestart(ctx context.Context, inst sqlc.AgentInstance, holder string) (inUse, drained bool) {
 	if a, aerr := c.Activity(ctx, inst); ActivityInUse(a, aerr) {
 		return true, false
 	}
 	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)
-	res, derr := c.agent(inst).Drain(dctx)
+	res, derr := c.agent(inst).DrainFor(dctx, holder)
 	cancel()
 	if derr != nil || !res.Settled {
 		c.o.Logger.WarnContext(ctx, "defer capability auto-restart: conditional drain did not settle",
 			"instance_id", inst.ID, "error", derr, "settled", res.Settled, "running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
-		c.undrainRuntime(context.WithoutCancel(ctx), inst)
+		c.undrainRuntime(context.WithoutCancel(ctx), inst, holder)
 		return true, false
 	}
 	if a, aerr := c.Activity(ctx, inst); ActivityInUse(a, aerr) {
 		c.o.Logger.InfoContext(ctx, "defer capability auto-restart: runtime became active before drain gate closed",
 			"instance_id", inst.ID, "activity_error", aerr, "active_runs", a.ActiveRuns, "pending_approval", a.PendingApprovalSince != nil)
-		c.undrainRuntime(context.WithoutCancel(ctx), inst)
+		c.undrainRuntime(context.WithoutCancel(ctx), inst, holder)
 		return true, false
 	}
 	return false, true
 }
 
-func (c *Controller) undrainRuntime(ctx context.Context, inst sqlc.AgentInstance) {
+func (c *Controller) checkRestartOperationPersisted(ctx context.Context, tenantID, opID string) (persisted, known bool) {
+	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err := c.o.Store.WithScope(qctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		_, err := q.GetOperation(qctx, sqlc.GetOperationParams{TenantID: tenantID, ID: opID})
+		return err
+	})
+	if err == nil {
+		return true, true
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, true
+	}
+	return false, false
+}
+
+func isConfirmedPostgresRollback(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr)
+}
+
+func (c *Controller) undrainRuntime(ctx context.Context, inst sqlc.AgentInstance, holder string) {
 	uctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := c.agent(inst).Undrain(uctx); err != nil {
+	if err := c.agent(inst).UndrainFor(uctx, holder); err != nil {
 		c.o.Logger.WarnContext(ctx, "undrain runtime after deferred capability restart", "instance_id", inst.ID, "error", err)
 		return
 	}

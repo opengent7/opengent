@@ -16,18 +16,24 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -172,6 +178,22 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		"scope": "tenant", "name": "reject-legacy-create-stdio", "kind": "stdio", "delivery_mode": "direct",
 		"stdio": map[string]any{"command": "echo"},
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "reject-legacy-create-empty", "kind": "remote", "delivery_mode": "",
+		"remote": map[string]any{"url": "https://mcp.example.com/mcp", "transport": "streamable_http"},
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "reject-legacy-create-null", "kind": "remote", "delivery_mode": nil,
+		"remote": map[string]any{"url": "https://mcp.example.com/mcp", "transport": "streamable_http"},
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "reject-legacy-create-case-null", "kind": "remote", "DELIVERY_MODE": nil,
+		"remote": map[string]any{"url": "https://mcp.example.com/mcp", "transport": "streamable_http"},
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "reject-legacy-create-nested", "kind": "remote",
+		"remote": map[string]any{"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway"},
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 	// 确认被拒绝的 POST /mcp-servers 请求未持久化任何记录。
 	listAfterReject := c.do(http.MethodGet, "/mcp-servers", nil, bearer(w.adminA), hA)
 	expect(t, listAfterReject, http.StatusOK, "")
@@ -181,6 +203,12 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 			t.Fatalf("rejected POST /mcp-servers persisted row %q", name)
 		}
 	}
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
+		"delivery_mode": "",
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
+		"delivery_mode": nil,
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
 		"delivery_mode": "invalid",
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -1259,14 +1287,256 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		t.Fatalf("runtime without undrain capability must defer auto-restart and retain marker")
 	}
 
-	// 4) 真正空闲且条件排空收敛时，完成自动重启清理并清除重启标记。
+	// 4) 重启事务在 COMMIT 阶段因延迟约束失败而明确回滚：控制器不得把未提交的操作当成已重启，
+	// 必须确认操作未落库后释放本任务的排空门闸，实例保持 running 且 draining=false。
 	f.rt.noUndrain.Store(false)
 	f.rt.activity.Store(&idle)
-	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "clean-idle-restart"}, bearer(w.adminA), h), http.StatusOK, "")
-	eventually(t, "clean idle instance completes capability auto-restart", func() bool {
+	ddlConn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ddlConn.Close(context.Background()) }()
+	if _, err := ddlConn.Exec(ctx, `
+		CREATE OR REPLACE FUNCTION og_test_fail_restart_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.instance_id = '`+instID+`' AND NEW.type = 'restart' THEN
+				RAISE EXCEPTION 'injected deferred commit failure' USING ERRCODE = 'integrity_constraint_violation';
+			END IF;
+			RETURN NEW;
+		END;
+		$$;
+		CREATE CONSTRAINT TRIGGER og_test_fail_restart_commit_trg
+		AFTER INSERT ON operations
+		DEFERRABLE INITIALLY DEFERRED
+		FOR EACH ROW EXECUTE FUNCTION og_test_fail_restart_commit();
+	`); err != nil {
+		t.Fatal(err)
+	}
+	dropDeferredTrigger := func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		conn, cerr := pgx.Connect(cctx, dbURL)
+		if cerr != nil {
+			return
+		}
+		defer func() { _ = conn.Close(cctx) }()
+		_, _ = conn.Exec(cctx, `
+			DROP TRIGGER IF EXISTS og_test_fail_restart_commit_trg ON operations;
+			DROP FUNCTION IF EXISTS og_test_fail_restart_commit();
+		`)
+	}
+	t.Cleanup(dropDeferredTrigger)
+
+	beforeRollbackUndrains := f.rt.undrains.Load()
+	beforeRollbackPush := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "deferred-commit-rollback"}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "deferred commit rollback releases drain gate", func() bool {
+		return f.rt.pushes.Load() > beforeRollbackPush && f.rt.undrains.Load() > beforeRollbackUndrains && !f.rt.draining.Load()
+	})
+	// 切回忙碌后再移除延迟约束触发器，确保 River 对失败任务的重试不会在校验前自动重启实例。
+	f.rt.activity.Store(&busy)
+	dropDeferredTrigger()
+	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE river_job SET state = 'cancelled', finalized_at = now() WHERE kind = 'capability_sync' AND args->>'tenant_id' = $1 AND state IN ('retryable', 'scheduled')`, w.tenantA)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitSync(beforeRollbackPush)
+	if instState := c.do(http.MethodGet, "/instances/"+instID, nil, bearer(w.memberA), h); instState.str("state") != "running" {
+		t.Fatalf("after commit rollback instance must stay running, got %v", instState.body)
+	}
+	if f.rt.draining.Load() {
+		t.Fatalf("after confirmed commit rollback runtime must not remain drained")
+	}
+	if auditCount() != 0 {
+		t.Fatalf("after commit rollback restart audit count = %d, want 0", auditCount())
+	}
+
+	// 5) 双能力同步任务并发交错（drain → drain → 提交 OpRestart → 落败任务调用 scoped undrain → node_stop）：
+	// 落败任务只能释放自身 holder，绝不得解除已提交重启的排空门闸（draining 在重启配置完成前绝不落回 false）。
+	var enteredDrain atomic.Int32
+	barrier := make(chan struct{})
+	var barrierOnce sync.Once
+	f.rt.mu.Lock()
+	f.rt.onDrain = func() {
+		if enteredDrain.Add(1) == 2 {
+			barrierOnce.Do(func() { close(barrier) })
+		} else {
+			select {
+			case <-barrier:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}
+	f.rt.mu.Unlock()
+	t.Cleanup(func() {
+		f.rt.mu.Lock()
+		f.rt.onDrain = nil
+		f.rt.mu.Unlock()
+		barrierOnce.Do(func() { close(barrier) })
+	})
+	f.rt.activity.Store(&idle)
+	evStart := len(f.rt.eventSnapshot())
+	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := lp.built.Lifecycle.Queue.EnqueueCapabilitySync(ctx, tx, w.tenantA, instID); err != nil {
+			return err
+		}
+		return lp.built.Lifecycle.Queue.EnqueueCapabilitySync(ctx, tx, w.tenantA, instID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "dual concurrent capability sync triggers single clean auto-restart", func() bool {
 		return auditCount() == 1 && f.rt.configs.Load() > beforeConfigs
 	})
+	f.rt.mu.Lock()
+	f.rt.onDrain = nil
+	f.rt.mu.Unlock()
 	f.rt.capsRestart.Store(false)
 	lp.waitState(t, instID, "running")
-	eventually(t, "restart marker cleared after clean auto-restart", func() bool { return !markerFor() })
+	eventually(t, "restart marker cleared after concurrent auto-restart", func() bool { return !markerFor() })
+	// 验证从首次 drain 到重启 config 之间，排空门闸从未被落败任务错误解除（不得出现未持有的 "undrain"）。
+	evs := f.rt.eventSnapshot()[evStart:]
+	seenDrain, seenHeld, seenConfig := false, false, false
+	for _, ev := range evs {
+		switch ev {
+		case "drain":
+			seenDrain = true
+		case "undrain_held":
+			seenHeld = true
+		case "undrain":
+			if seenDrain && !seenConfig {
+				t.Fatalf("concurrent losing sync worker released active restart drain gate before reboot: events=%v", evs)
+			}
+		case "config":
+			seenConfig = true
+		}
+	}
+	if !seenDrain || !seenHeld || !seenConfig {
+		t.Fatalf("expected interleaved drain + undrain_held + config sequence, got events=%v", evs)
+	}
+}
+
+func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
+	ctx := context.Background()
+	u, err := url.Parse(dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpDBName := "mcp_down_" + strings.ToLower(ids.New(ids.Operation)[3:15])
+	adminConn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = adminConn.Close(ctx) }()
+	if _, err := adminConn.Exec(ctx, `CREATE DATABASE `+tmpDBName); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		conn, err := pgx.Connect(cctx, dbURL)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close(cctx) }()
+		_, _ = conn.Exec(cctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, tmpDBName)
+		_, _ = conn.Exec(cctx, `DROP DATABASE IF EXISTS `+tmpDBName)
+	})
+	u.Path = "/" + tmpDBName
+	tmpURL := u.String()
+	if err := store.Migrate(ctx, tmpURL, discard); err != nil {
+		t.Fatalf("migrate fresh temp db: %v", err)
+	}
+
+	connCfg, err := pgx.ParseConfig(tmpURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB := stdlib.OpenDB(*connCfg)
+	defer func() { _ = sqlDB.Close() }()
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, os.DirFS("../internal/store/migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 插入租户与一条 gateway_v1 MCP + 一条 direct MCP。
+	planID := ids.New(ids.Plan)
+	tntID := ids.New(ids.Tenant)
+	gwID := ids.New(ids.MCPServer)
+	dirID := ids.New(ids.MCPServer)
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO plans (id, key, name) VALUES ($1, $2, $3)`, planID, "down-plan-"+planID[4:10], "Down Plan"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO tenants (id, slug, name, plan_id) VALUES ($1, $2, $3, $4)`, tntID, "down-"+tntID[4:10], "Down Test", planID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, kind, config)
+		VALUES
+		  ($1, $3, 'tenant', '', 'gw-mcp', 'remote', '{"remote":"gateway_v1","remote_gateway":{"url":"https://gw.example.com/mcp","transport":"streamable_http","delivery_mode":"gateway"}}'::jsonb),
+		  ($2, $3, 'tenant', '', 'direct-mcp', 'remote', '{"remote":{"url":"https://dir.example.com/mcp","transport":"streamable_http"}}'::jsonb)
+	`, gwID, dirID, tntID); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) 存在 gateway_v1 行时，goose Down 必须原子失败，且表与降级保护触发器保持完好。
+	if _, err := provider.Down(ctx); err == nil || !strings.Contains(err.Error(), "gateway-proxied mcp_servers") {
+		t.Fatalf("goose down must refuse rollback while gateway_v1 rows exist, got err=%v", err)
+	}
+	var trgCount int
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger WHERE tgname = 'og_mcp_servers_guard_gateway_downgrade_trg'`).Scan(&trgCount); err != nil || trgCount != 1 {
+		t.Fatalf("failed goose down must preserve downgrade trigger atomically: count=%d err=%v", trgCount, err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `SELECT 1 FROM mcp_proxy_requests LIMIT 1`); err != nil {
+		t.Fatalf("failed goose down must preserve mcp_proxy_requests table: %v", err)
+	}
+
+	// 2) 在新版中显式切回直连后，goose Down 必须成功，且所有存量行均可被旧版解码器解析为对象型 remote。
+	tx, err := sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.allow_mcp_gateway_downgrade', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE mcp_servers SET config = '{"remote":{"url":"https://gw.example.com/mcp","transport":"streamable_http"}}'::jsonb WHERE id = $1`, gwID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Down(ctx); err != nil {
+		t.Fatalf("goose down after converting gateway rows failed: %v", err)
+	}
+	rows, err := sqlDB.QueryContext(ctx, `SELECT config FROM mcp_servers WHERE tenant_id = $1`, tntID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var decoded int
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		// 严格按 f9d5b303 旧版结构体解码，验证不会再导致旧版列表接口 500。
+		var legacy struct {
+			Remote *struct {
+				URL       string `json:"url"`
+				Transport string `json:"transport"`
+			} `json:"remote"`
+		}
+		if err := json.Unmarshal(raw, &legacy); err != nil || legacy.Remote == nil || legacy.Remote.URL == "" {
+			t.Fatalf("remaining mcp_servers row failed legacy f9d5b303 decode: raw=%s err=%v", string(raw), err)
+		}
+		decoded++
+	}
+	if decoded != 2 {
+		t.Fatalf("expected 2 legacy-decodable mcp_servers rows after down, got %d", decoded)
+	}
+	// 3) 再次 goose Up 验证完整往返。
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("goose up after rollback failed: %v", err)
+	}
 }

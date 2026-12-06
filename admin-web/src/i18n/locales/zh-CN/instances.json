@@ -1,6 +1,6 @@
 {
   "capabilityRestartRequiredTitle": "需要重启实例以应用 MCP / 能力凭据变更",
-  "capabilityRestartRequiredDescription": "组织变更了远程 MCP 代理模式或能力凭据，旧的明文凭据仍驻留在当前运行进程环境中；空闲时平台会自动重启清理，也可以立即手动重启。",
+  "capabilityRestartRequiredDescription": "组织变更了远程 MCP 代理模式或能力凭据，旧的明文凭据仍驻留在当前运行进程环境中。请手动重启以立即完成清理（仅当实例未固定、所运行 Runtime 支持条件排空且未触发 24 小时频率上限时，平台才会在空闲后自动重启）。",
   "actions": {
     "start": {
       "label": "启动",

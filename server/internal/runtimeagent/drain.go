@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,14 +29,48 @@ type DrainResult struct {
 }
 
 // drainer 调用 T3 的 /api/opengent/drain。会话由 og-init 以 agent 身份签发（只有 oginit.DrainScopes），失效时重新签发。
+// 支持按 holder 追踪条件排空持有者与无条件停止排空，避免并发能力同步任务互相解除仍在等待重启的排空门闸（D-126）。
 type drainer struct {
 	init        InitClient
 	runtimeAddr string
 	client      *http.Client
 	timeout     time.Duration
 
-	mu    sync.Mutex
-	token string
+	opOnce        sync.Once
+	opSem         chan struct{}
+	mu            sync.Mutex
+	token         string
+	holders       map[string]struct{}
+	unconditional bool
+}
+
+func (d *drainer) acquireOp(ctx context.Context) (func(), error) {
+	d.opOnce.Do(func() { d.opSem = make(chan struct{}, 1) })
+	select {
+	case d.opSem <- struct{}{}:
+		return func() { <-d.opSem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (d *drainer) reset() {
+	d.mu.Lock()
+	d.holders = nil
+	d.unconditional = false
+	d.mu.Unlock()
+}
+
+func (d *drainer) releaseHolder(holder string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if holder == "" {
+		d.holders = nil
+		d.unconditional = false
+		return false
+	}
+	delete(d.holders, holder)
+	return d.unconditional || len(d.holders) > 0
 }
 
 // t3DrainStatus 是 T3 排空接口响应中用到的字段。
@@ -45,20 +80,48 @@ type t3DrainStatus struct {
 	EffectsDue     bool `json:"effectsDue"`
 }
 
-func (d *drainer) drain(ctx context.Context) (DrainResult, error) {
+func (d *drainer) drain(ctx context.Context, holder string) (DrainResult, error) {
+	unlock, err := d.acquireOp(ctx)
+	if err != nil {
+		return DrainResult{}, err
+	}
+	defer unlock()
+	d.mu.Lock()
+	if holder == "" {
+		d.unconditional = true
+	} else {
+		if d.holders == nil {
+			d.holders = map[string]struct{}{}
+		}
+		d.holders[holder] = struct{}{}
+	}
+	d.mu.Unlock()
+
+	rollbackHolder := func() {
+		if holder == "" {
+			return
+		}
+		d.mu.Lock()
+		delete(d.holders, holder)
+		d.mu.Unlock()
+	}
+
 	url := "http://" + d.runtimeAddr + "/api/opengent/drain?timeoutMs=" + strconv.FormatInt(d.timeout.Milliseconds(), 10)
 	for attempt := 0; attempt < 2; attempt++ {
 		token, err := d.sessionToken(ctx, attempt > 0)
 		if err != nil {
+			rollbackHolder()
 			return DrainResult{}, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
 		if err != nil {
+			rollbackHolder()
 			return DrainResult{}, err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := d.client.Do(req)
 		if err != nil {
+			rollbackHolder()
 			return DrainResult{}, fmt.Errorf("drain runtime: %w", err)
 		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -67,32 +130,44 @@ func (d *drainer) drain(ctx context.Context) (DrainResult, error) {
 			continue // 会话过期或被吊销（例如成员撤销了全部会话），重新签发一次
 		}
 		if err != nil || resp.StatusCode != http.StatusOK {
+			rollbackHolder()
 			return DrainResult{}, fmt.Errorf("drain runtime: HTTP %d", resp.StatusCode)
 		}
 		var st t3DrainStatus
 		if err := json.Unmarshal(body, &st); err != nil {
+			rollbackHolder()
 			return DrainResult{}, fmt.Errorf("decode drain status: %w", err)
 		}
 		return DrainResult{Settled: st.Settled, RuntimeRunning: true, RunningEffects: st.RunningEffects, EffectsDue: st.EffectsDue}, nil
 	}
+	rollbackHolder()
 	return DrainResult{}, errors.New("drain runtime: unauthorized")
 }
 
-func (d *drainer) undrain(ctx context.Context) error {
+func (d *drainer) undrain(ctx context.Context, holder string) (released bool, err error) {
+	unlock, err := d.acquireOp(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if d.releaseHolder(holder) {
+		// 仍有其他条件排空持有者或无条件停止排空在途：仅移除本 holder，保持 T3 处于排空门闸状态。
+		return false, nil
+	}
 	url := "http://" + d.runtimeAddr + "/api/opengent/drain"
 	for attempt := 0; attempt < 2; attempt++ {
 		token, err := d.sessionToken(ctx, attempt > 0)
 		if err != nil {
-			return err
+			return false, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
 		if err != nil {
-			return err
+			return false, err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := d.client.Do(req)
 		if err != nil {
-			return fmt.Errorf("undrain runtime: %w", err)
+			return false, fmt.Errorf("undrain runtime: %w", err)
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		_ = resp.Body.Close()
@@ -100,11 +175,11 @@ func (d *drainer) undrain(ctx context.Context) error {
 			continue
 		}
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-			return fmt.Errorf("undrain runtime: HTTP %d", resp.StatusCode)
+			return false, fmt.Errorf("undrain runtime: HTTP %d", resp.StatusCode)
 		}
-		return nil
+		return true, nil
 	}
-	return errors.New("undrain runtime: unauthorized")
+	return false, errors.New("undrain runtime: unauthorized")
 }
 
 func (d *drainer) sessionToken(ctx context.Context, renew bool) (string, error) {
@@ -125,33 +200,47 @@ func (d *drainer) sessionToken(ctx context.Context, renew bool) (string, error) 
 }
 
 // drainRuntime 让 T3 进入排空（拒绝新的 run），等待在途副作用提交后返回（需求文档 §5.3.2 第 2 步，M3 R6）。
-// 控制面在休眠 / 停止前调用，之后才让节点停止容器（SIGTERM）。T3 没有运行时直接返回 settled。
+// 控制面在休眠 / 停止前调用（不带 holder 表示无条件排空），能力变更自动重启则携带唯一 holder 参数，
+// 防止并发任务互相解除仍在等待重启的排空门闸（D-126）。T3 没有运行时直接返回 settled。
 func (a *Agent) drainRuntime(w http.ResponseWriter, r *http.Request) {
-	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp.Status != nil && !resp.Status.RuntimeRunning {
+	holder := strings.TrimSpace(r.URL.Query().Get("holder"))
+	if len(holder) > 128 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid drain holder"})
+		return
+	}
+	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.Status != nil && !resp.Status.RuntimeRunning {
 		writeJSON(w, http.StatusOK, DrainResult{Settled: true})
 		return
 	}
-	res, err := a.drain.drain(r.Context())
+	res, err := a.drain.drain(r.Context(), holder)
 	if err != nil {
 		a.cfg.Logger.Warn("drain runtime", "error", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "drain failed"})
 		return
 	}
-	a.cfg.Logger.Info("runtime drained", "settled", res.Settled, "running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
+	a.cfg.Logger.Info("runtime drained", "settled", res.Settled, "running_effects", res.RunningEffects, "effects_due", res.EffectsDue, "scoped", holder != "")
 	writeJSON(w, http.StatusOK, res)
 }
 
 // undrainRuntime 解除 T3 的排空状态，恢复接收新回合（用于自动能力重启条件排空复核不通过时释放门闸，D-126）。
+// 携带 holder 时仅释放该持有者；若仍有其他条件排空持有者或无条件停止排空，保持 T3 排空并返回 204。
 func (a *Agent) undrainRuntime(w http.ResponseWriter, r *http.Request) {
+	holder := strings.TrimSpace(r.URL.Query().Get("holder"))
+	if len(holder) > 128 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid drain holder"})
+		return
+	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.Status != nil && !resp.Status.RuntimeRunning {
+		a.drain.releaseHolder(holder)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if err := a.drain.undrain(r.Context()); err != nil {
+	released, err := a.drain.undrain(r.Context(), holder)
+	if err != nil {
 		a.cfg.Logger.Warn("undrain runtime", "error", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "undrain failed"})
 		return
 	}
-	a.cfg.Logger.Info("runtime undrained")
+	a.cfg.Logger.Info("runtime undrained", "released", released, "scoped", holder != "")
 	w.WriteHeader(http.StatusNoContent)
 }

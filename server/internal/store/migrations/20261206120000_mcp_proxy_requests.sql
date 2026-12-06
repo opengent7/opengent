@@ -88,6 +88,25 @@ ALTER TABLE agent_instances ADD COLUMN mcp_gateway_unsupported_servers text[] NO
 ALTER TABLE agent_instances ADD COLUMN capability_sync_revision bigint NOT NULL DEFAULT 0;
 
 -- +goose Down
+-- +goose StatementBegin
+DO $$
+DECLARE
+    gateway_count bigint;
+BEGIN
+    PERFORM set_config('app.platform_scope', 'on', true);
+    LOCK TABLE mcp_servers IN SHARE MODE;
+    SELECT count(*) INTO gateway_count
+    FROM mcp_servers
+    WHERE config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text)
+       OR config ? 'remote_gateway';
+    IF gateway_count > 0 THEN
+        RAISE EXCEPTION 'cannot roll back migration 20261206120000_mcp_proxy_requests while % gateway-proxied mcp_servers row(s) exist; delete them or explicitly switch delivery_mode=direct in the newer control plane first', gateway_count
+            USING ERRCODE = 'check_violation';
+    END IF;
+END;
+$$;
+-- +goose StatementEnd
+
 ALTER TABLE agent_instances DROP COLUMN capability_sync_revision;
 ALTER TABLE agent_instances DROP COLUMN mcp_gateway_unsupported_servers;
 ALTER TABLE agent_instances DROP COLUMN delivered_direct_mcp_env_keys;

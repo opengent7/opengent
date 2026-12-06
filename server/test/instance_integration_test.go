@@ -225,12 +225,14 @@ type fakeRuntime struct {
 	legacyPairing atomic.Bool
 	events        []string
 	// drainFails 让 POST /v1/drain 返回 502（排空失败时停止仍要继续；能力条件排空则放弃重启并解除排空）。
-	drainFails     atomic.Bool
-	drainUnsettled atomic.Bool
-	noUndrain      atomic.Bool
-	draining       atomic.Bool
-	undrains       atomic.Int32
-	onDrain        func()
+	drainFails         atomic.Bool
+	drainUnsettled     atomic.Bool
+	noUndrain          atomic.Bool
+	draining           atomic.Bool
+	undrains           atomic.Int32
+	drainHolders       map[string]struct{}
+	drainUnconditional bool
+	onDrain            func()
 	// snapshotFails 让快照任务失败；jobs 记录最近的快照 / 恢复任务（"snapshot" / "restore" → 快照 ID），lastSnapshot
 	// 是最近一次快照请求。
 	snapshotFails           atomic.Bool
@@ -311,6 +313,9 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		rt.mu.Lock()
 		rt.last = req
+		rt.drainHolders = nil
+		rt.drainUnconditional = false
+		rt.draining.Store(false)
 		rt.events = append(rt.events, "config")
 		var result runtimeagent.SyncResult
 		if req.Capabilities != nil && req.Capabilities.ManagedOnly {
@@ -449,28 +454,59 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			},
 		})
 	})
-	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, r *http.Request) {
+		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
 		rt.recordEvent("drain")
-		rt.draining.Store(true)
 		rt.mu.Lock()
+		if holder == "" {
+			rt.drainUnconditional = true
+		} else {
+			if rt.drainHolders == nil {
+				rt.drainHolders = map[string]struct{}{}
+			}
+			rt.drainHolders[holder] = struct{}{}
+		}
+		rt.draining.Store(true)
 		hook := rt.onDrain
 		rt.mu.Unlock()
 		if hook != nil {
 			hook()
 		}
 		if rt.drainFails.Load() {
+			if holder != "" {
+				rt.mu.Lock()
+				delete(rt.drainHolders, holder)
+				rt.mu.Unlock()
+			}
 			http.Error(w, "drain failed", http.StatusBadGateway)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: !rt.drainUnsettled.Load(), RuntimeRunning: true})
 	})
-	mux.HandleFunc("DELETE /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("DELETE /v1/drain", func(w http.ResponseWriter, r *http.Request) {
 		if rt.noUndrain.Load() {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
+		rt.mu.Lock()
+		if holder == "" {
+			rt.drainHolders = nil
+			rt.drainUnconditional = false
+		} else {
+			delete(rt.drainHolders, holder)
+		}
+		stillHeld := rt.drainUnconditional || len(rt.drainHolders) > 0
+		if !stillHeld {
+			rt.draining.Store(false)
+		}
+		rt.mu.Unlock()
+		if stillHeld {
+			rt.recordEvent("undrain_held")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		rt.recordEvent("undrain")
-		rt.draining.Store(false)
 		rt.undrains.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	})

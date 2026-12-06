@@ -36,6 +36,12 @@ func (a *Agent) processEnv(env map[string]string, substituted bool) {
 	}
 }
 
+// finalizeProcessEnv 在能力展开之后应用包环境变量与代理/NO_PROXY 扩展，使启动配置与能力热同步产出完全一致的最终进程环境。
+func (a *Agent) finalizeProcessEnv(env, pkgEnv map[string]string, substituted bool) {
+	maps.Copy(env, pkgEnv)
+	a.processEnv(env, substituted)
+}
+
 // putModels 在运行中更新模型网关的模型列表：以最近一次启动的配置替换网关条目后重新展开；如果只有 T3 设置中的
 // providerInstances 不同（进程环境、其他文件与 Codex 托管供应商不变，默认模型变量除外），经 og-init 合并写入设置文件，
 // T3 重新读取后把新的列表推送给已连接的客户端，不重启 T3、不中断回合。否则（协议增减、端点变化、启动配置不是网关专用）

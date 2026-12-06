@@ -534,7 +534,7 @@ other = "The in-cluster tunnel component may not write the image pull secret og-
 [notification.capability_restart_required.title]
 other = "Restart {{.Instance}} to apply MCP / capability credential changes"
 [notification.capability_restart_required.body]
-other = "Your organization changed remote MCP delivery mode or capability credentials. Instance \"{{.Instance}}\" is currently active; restart it to apply the changes and clear stale credentials from its process environment. The platform will also restart it automatically once idle."
+other = "Your organization changed remote MCP delivery mode or capability credentials. Restart instance \"{{.Instance}}\" manually to apply the changes and clear stale credentials from its process environment. Automatic idle restart only applies to unpinned instances running a Runtime that supports conditional drain (at most once per 24 hours)."
 
 [notification.mcp_gateway_unsupported.title]
 other = "Upgrade Runtime for {{.Instance}} to use Gateway-proxied MCP servers"

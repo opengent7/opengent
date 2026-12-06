@@ -534,7 +534,7 @@ other = "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的
 [notification.capability_restart_required.title]
 other = "实例「{{.Instance}}」需要重启以应用 MCP / 能力凭据变更"
 [notification.capability_restart_required.body]
-other = "组织更新了远程 MCP 代理模式或能力凭据配置。实例「{{.Instance}}」当前仍在运行中，请尽快重启以应用变更并清除旧进程环境中的明文凭据；实例空闲后平台也会自动重启。"
+other = "组织更新了远程 MCP 代理模式或能力凭据配置。请手动重启实例「{{.Instance}}」以立即应用变更并清除旧进程环境中的明文凭据；仅当实例未固定、所运行 Runtime 支持条件排空且未触发 24 小时频率上限时，平台才会在空闲后自动重启。"
 
 [notification.mcp_gateway_unsupported.title]
 other = "实例「{{.Instance}}」的 Runtime 版本暂不支持 Gateway 代理型 MCP"
