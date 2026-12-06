@@ -47,11 +47,18 @@ type StopStateInspector interface {
 	IsStopped(ctx context.Context, inst provider.Instance) (stopped, known bool, err error)
 }
 
+// RunInspector 可选由 Provider 实现，用于只读读取实例当前运行轮次的平台原生标识（D-126）：
+// 控制面在重启派发 Stop 前获取并随 StopRequest.ExpectedRunID 传入，防止跨副本迟到 Stop 停掉已恢复的新运行。
+type RunInspector interface {
+	CurrentRunID(ctx context.Context, inst provider.Instance) (runID string, ok bool, err error)
+}
+
 var (
 	_ Provider           = (*node.Provider)(nil)
 	_ Provider           = (*sandbox.Router)(nil)
 	_ TargetCapabilities = (*sandbox.Router)(nil)
 	_ StopStateInspector = (*sandbox.Router)(nil)
+	_ RunInspector       = (*sandbox.Router)(nil)
 )
 
 const stopStateInspectTimeout = 10 * time.Second
@@ -65,6 +72,17 @@ func (c *Controller) providerConfirmStopped(ctx context.Context, inst sqlc.Agent
 	ictx, cancel := context.WithTimeout(ctx, stopStateInspectTimeout)
 	defer cancel()
 	return insp.IsStopped(ictx, instanceRef(inst))
+}
+
+func (c *Controller) providerCurrentRunID(ctx context.Context, inst sqlc.AgentInstance) (runID string, ok bool, err error) {
+	p := c.providerFor(ctx, inst)
+	insp, supported := p.(RunInspector)
+	if !supported {
+		return "", false, nil
+	}
+	ictx, cancel := context.WithTimeout(ctx, stopStateInspectTimeout)
+	defer cancel()
+	return insp.CurrentRunID(ictx, instanceRef(inst))
 }
 
 // capabilitiesFor 返回实例所在目标的能力：Provider 能按目标回答时用目标的能力；读取目标失败时退回家族能力，并按最严处理
@@ -142,4 +160,28 @@ func (c *Controller) RecordProviderResult(ctx context.Context, attemptID string,
 		})
 		return err
 	})
+}
+
+// IsStopAttemptActive 查询持久化操作状态，确认 attemptID（"<op_id>.<attempt>"）是否仍是当前活跃的 await_stop 尝试（D-126）：
+// 供 sandbox.Router 跨副本 Stop 围栏使用，若其他副本已完成 Stop 并推进至 phaseEnsure 或终态，返回 false 阻止迟到副本停掉已恢复沙箱。
+func (c *Controller) IsStopAttemptActive(ctx context.Context, tenantID, attemptID string) (bool, error) {
+	if c == nil || c.o.Store == nil || tenantID == "" || attemptID == "" {
+		return true, nil
+	}
+	opID, attemptText, ok := strings.Cut(attemptID, ".")
+	attempt, perr := strconv.ParseInt(attemptText, 10, 32)
+	if !ok || perr != nil || !ids.Valid(ids.Operation, opID) {
+		return false, nil
+	}
+	var active bool
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		var qerr error
+		active, qerr = q.IsOperationAwaitStopActive(ctx, sqlc.IsOperationAwaitStopActiveParams{
+			TenantID: tenantID,
+			ID:       opID,
+			Attempts: int32(attempt), //nolint:gosec // ParseInt 限定 32 位
+		})
+		return qerr
+	})
+	return active, err
 }

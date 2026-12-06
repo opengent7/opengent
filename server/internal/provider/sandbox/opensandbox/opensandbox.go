@@ -412,10 +412,19 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	})
 }
 
+// ErrSandboxMissing 表示实例沙箱在重启 Stop 路径中未查到（例如瞬态空列表）：AllowAbsent=false 时绝不按已停止返回 nil（D-126）。
+var ErrSandboxMissing = errors.New("opensandbox: the instance's sandbox was not found")
+
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
-	if err != nil || s == nil {
-		return err
+	if err != nil {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+	}
+	if s == nil {
+		if r.AllowAbsent {
+			return nil
+		}
+		return fmt.Errorf("%w: %w (%s)", provider.ErrStopNotDispatched, ErrSandboxMissing, r.Instance.ID)
 	}
 	switch s.Status.State {
 	case "Paused":
@@ -423,7 +432,20 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 	case "Pausing":
 		return d.wait(ctx, t, s.ID, "Paused")
 	}
+	if r.AllowStop != nil {
+		allow, ferr := r.AllowStop(ctx)
+		if ferr != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ferr)
+		}
+		if !allow {
+			return provider.ErrStaleStop
+		}
+	}
 	if err := d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.ID)+"/pause", nil, nil); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests && ae.Status != http.StatusConflict {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+		}
 		return err
 	}
 	return d.wait(ctx, t, s.ID, "Paused")

@@ -2115,9 +2115,9 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Lock()
 	recoveredAttemptID := lastStopAttemptID
 	mu.Unlock()
-	wantAttemptID := opCrashID + ".1"
+	wantAttemptID := opCrashID + ".2"
 	if stopCalls.Load() != stopsBeforeCrashRecovery+1 || recoveredAttemptID != wantAttemptID {
-		t.Fatalf("crash-before-dispatch recovery must redispatch same AttemptID %q: stops=%d attempt=%q",
+		t.Fatalf("crash-before-dispatch recovery must advance and redispatch new AttemptID %q: stops=%d attempt=%q",
 			wantAttemptID, stopCalls.Load()-stopsBeforeCrashRecovery, recoveredAttemptID)
 	}
 	if err := ctrl.RecordProviderResult(ctx, recoveredAttemptID, nil); err != nil {
@@ -2317,6 +2317,181 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	if raceAckPhase != phaseEnsure {
 		t.Fatalf("after concurrent ok ack must transition to %s, got %q", phaseEnsure, raceAckPhase)
+	}
+
+	// 2u) v29 P1-1 回归（首次 Stop op.1 未获回执，超时恢复递增分配新编号 op.2 补发；
+	// 当 op.2 异步回报 STOP_NOT_DISPATCHED 时，unacked_stop_attempt 必须保持为 1，绝不可清零并在随后排空 502 时重开 T3 门闸）：
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opRaceAckID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	stopErr = nil
+	lastStopAttemptID = ""
+	mu.Unlock()
+	inspectKnown.Store(false)
+	inspectStopped.Store(false)
+	restartedRedispatchReject, appliedRedispatchReject, errRedispatchReject := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 167, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errRedispatchReject != nil || !restartedRedispatchReject || !appliedRedispatchReject {
+		t.Fatalf("redispatch-reject auto-restart submit failed: restarted=%v applied=%v err=%v", restartedRedispatchReject, appliedRedispatchReject, errRedispatchReject)
+	}
+	var opRedispatchID, redispatchHolder string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opRedispatchID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opRedispatchID).Scan(&redispatchHolder)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 首次派发 op.1（无回执）。
+	if err := ctrl.Advance(ctx, tntID, opRedispatchID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("dispatch initial Stop op.1: %v", err)
+	}
+	// 验证跨副本 Stop 围栏 IsStopAttemptActive 在活跃 await_stop 期间为 true。
+	if active, err := ctrl.IsStopAttemptActive(ctx, tntID, opRedispatchID+".1"); err != nil || !active {
+		t.Fatalf("IsStopAttemptActive(op.1) = (%v, %v), want (true, nil)", active, err)
+	}
+	// 超时恢复补发新尝试 op.2。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operations SET phase_started_at = now() - interval '10 minutes' WHERE tenant_id = $1 AND id = $2`, tntID, opRedispatchID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opRedispatchID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("timeout recovery redispatch Stop op.2: %v", err)
+	}
+	mu.Lock()
+	redispatchedAttemptID := lastStopAttemptID
+	mu.Unlock()
+	if redispatchedAttemptID != opRedispatchID+".2" {
+		t.Fatalf("timeout recovery must allocate fresh AttemptID %s.2, got %q", opRedispatchID, redispatchedAttemptID)
+	}
+	// 旧 op.1 在跨副本围栏下立即失效（attempts 已推进至 2）。
+	if active, err := ctrl.IsStopAttemptActive(ctx, tntID, opRedispatchID+".1"); err != nil || active {
+		t.Fatalf("IsStopAttemptActive(stale op.1) = (%v, %v), want (false, nil)", active, err)
+	}
+	// 第二次补发 op.2 异步回报 STOP_NOT_DISPATCHED：绝不可清除首次 op.1 的 unacked_stop_attempt=1！
+	if err := ctrl.RecordProviderResult(ctx, redispatchedAttemptID, fmt.Errorf("%w: second executor offline", provider.ErrStopNotDispatched)); err != nil {
+		t.Fatalf("RecordProviderResult STOP_NOT_DISPATCHED for op.2: %v", err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opRedispatchID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("advance after op.2 STOP_NOT_DISPATCHED must snooze in phaseStop, got err=%v", err)
+	}
+	var unackedAfterRedispatchReject int
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT unacked_stop_attempt FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, redispatchHolder).Scan(&unackedAfterRedispatchReject)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if unackedAfterRedispatchReject != 1 {
+		t.Fatalf("rejected redispatch op.2 MUST NOT clear first attempt unacked_stop_attempt: got %d, want 1", unackedAfterRedispatchReject)
+	}
+	mu.Lock()
+	drainFail502 = true
+	activeRuns = 1
+	mu.Unlock()
+	if err := ctrl.Advance(ctx, tntID, opRedispatchID); !errors.As(err, &snoozeErr) {
+		t.Fatalf("drain 502 after rejected redispatch must stay pending, got err=%v", err)
+	}
+	mu.Lock()
+	drainingAfterRedispatch502 := t3Draining
+	drainFail502 = false
+	mu.Unlock()
+	if loadInst().State != string(domain.StateRestarting) || !drainingAfterRedispatch502 {
+		t.Fatalf("drain 502 after rejected redispatch MUST NOT reopen gate or mark running: state=%s draining=%v",
+			loadInst().State, drainingAfterRedispatch502)
+	}
+
+	// 2v) v29 P1-3 回归（节点实际停机但 OperationResult 丢失且 Provider 无 StopStateInspector）：
+	// 无标签 actual_state='stopped' 不会盲目跳过确认，而节点对账写入与本次 Stop 绑定的 [stopped_attempt=<op>.1] 后必须立即收敛至 phaseEnsure。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, redispatchHolder); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opRedispatchID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', actual_state = 'running', actual_detail = '', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	stopErr = nil
+	lastStopAttemptID = ""
+	mu.Unlock()
+	inspectKnown.Store(false)
+	inspectStopped.Store(false)
+	restartedNodeTag, appliedNodeTag, errNodeTag := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 168, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errNodeTag != nil || !restartedNodeTag || !appliedNodeTag {
+		t.Fatalf("node-tag auto-restart submit failed: restarted=%v applied=%v err=%v", restartedNodeTag, appliedNodeTag, errNodeTag)
+	}
+	var opNodeTagID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opNodeTagID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opNodeTagID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("dispatch Stop for node-tag test: %v", err)
+	}
+	// 容器已停机导致 Runtime 不可达（用 drainFail502 阻止空闲补发），先写入无标签 stopped：仍停在 await_stop。
+	mu.Lock()
+	drainFail502 = true
+	mu.Unlock()
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET phase_started_at = now() - interval '10 minutes' WHERE tenant_id = $1 AND id = $2`, tntID, opNodeTagID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET actual_state = 'stopped', actual_detail = 'Stopped', actual_state_changed_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.Advance(ctx, tntID, opNodeTagID); err != nil && !errors.As(err, &snoozeErr) {
+		t.Fatalf("advance with untagged stopped: %v", err)
+	}
+	var nodeTagPhaseUntagged string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT phase FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opNodeTagID).Scan(&nodeTagPhaseUntagged)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if nodeTagPhaseUntagged != phaseAwaitStop {
+		t.Fatalf("untagged actual_state=stopped must remain in %s, got %q", phaseAwaitStop, nodeTagPhaseUntagged)
+	}
+	// 节点重连对账上报与本次 Stop 绑定的标签 Stopped: [stopped_attempt=<op>.1] -> 立即收敛至 phaseEnsure。
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET actual_state = 'stopped', actual_detail = $3, actual_state_changed_at = now() WHERE tenant_id = $1 AND id = $2`,
+			tntID, instID, provider.FormatStopAttemptDetail(opNodeTagID+".1", ""))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opNodeTagID); err != nil {
+		t.Fatalf("step with attempt-tagged stopped reconcile: %v", err)
+	}
+	var nodeTagPhaseAfter string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT phase FROM operations WHERE tenant_id = $1 AND id = $2`, tntID, opNodeTagID).Scan(&nodeTagPhaseAfter)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if nodeTagPhaseAfter != phaseEnsure {
+		t.Fatalf("attempt-tagged stopped reconcile must converge to %s, got %q", phaseEnsure, nodeTagPhaseAfter)
 	}
 }
 

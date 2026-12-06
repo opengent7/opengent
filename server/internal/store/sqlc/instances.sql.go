@@ -98,6 +98,43 @@ func (q *Queries) AdvanceInstanceDataGeneration(ctx context.Context, arg Advance
 	return i, err
 }
 
+const advanceOperationAwaitAttempt = `-- name: AdvanceOperationAwaitAttempt :one
+UPDATE operations
+SET attempts = GREATEST(attempts, max_dispatched_attempt) + 1,
+    max_dispatched_attempt = GREATEST(attempts, max_dispatched_attempt) + 1,
+    phase_started_at = now(),
+    updated_at = now()
+WHERE tenant_id = $1
+  AND id = $2
+  AND status = 'running'
+  AND phase = $3
+  AND attempts = $4
+  AND node_result = ''
+RETURNING attempts
+`
+
+type AdvanceOperationAwaitAttemptParams struct {
+	TenantID string
+	ID       string
+	Phase    string
+	Attempts int32
+}
+
+// 超时恢复且确认活体 Runtime 仍运行并已排空空闲时，仅当尚未收到回报（node_result = ”）且阶段与序号未变，
+// 原子递增 attempts（同步更新 max_dispatched_attempt）并刷新 phase_started_at，分配全新 AttemptID 补发 Stop，
+// 绝不复用旧 AttemptID（避免后续补发被拒返回 STOP_NOT_DISPATCHED 误清首次未决尝试的 unacked_stop_attempt，D-126）。
+func (q *Queries) AdvanceOperationAwaitAttempt(ctx context.Context, arg AdvanceOperationAwaitAttemptParams) (int32, error) {
+	row := q.db.QueryRow(ctx, advanceOperationAwaitAttempt,
+		arg.TenantID,
+		arg.ID,
+		arg.Phase,
+		arg.Attempts,
+	)
+	var attempts int32
+	err := row.Scan(&attempts)
+	return attempts, err
+}
+
 const archiveInstance = `-- name: ArchiveInstance :one
 UPDATE agent_instances
 SET state = 'archived', node_id = NULL, sandbox_runtime = '', sandbox_image = NULL, sandbox_runtime_version_id = NULL,
@@ -1472,6 +1509,34 @@ func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (I
 		&i.MemberDiskBytes,
 	)
 	return i, err
+}
+
+const isOperationAwaitStopActive = `-- name: IsOperationAwaitStopActive :one
+SELECT EXISTS (
+    SELECT 1
+    FROM operations
+    WHERE tenant_id = $1
+      AND id = $2
+      AND status = 'running'
+      AND phase IN ('await_stop', 'await_stop_pending_revoke')
+      AND attempts = $3
+      AND node_result = ''
+) AS active
+`
+
+type IsOperationAwaitStopActiveParams struct {
+	TenantID string
+	ID       string
+	Attempts int32
+}
+
+// 跨副本沙箱 Stop 围栏查询：仅当该 (op_id, attempt) 仍处于运行中的 await_stop 阶段且未写入 node_result 时返回 true；
+// 若其他副本已完成 Stop 并推进至 phaseEnsure 或终态，返回 false 阻止迟到副本再次暂停已恢复的沙箱（D-126）。
+func (q *Queries) IsOperationAwaitStopActive(ctx context.Context, arg IsOperationAwaitStopActiveParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isOperationAwaitStopActive, arg.TenantID, arg.ID, arg.Attempts)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
 }
 
 const listExpiredArchives = `-- name: ListExpiredArchives :many
@@ -4692,39 +4757,6 @@ type TouchInstanceActivityParams struct {
 func (q *Queries) TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error {
 	_, err := q.db.Exec(ctx, touchInstanceActivity, arg.At, arg.TenantID, arg.ID)
 	return err
-}
-
-const touchOperationPhaseStartedAt = `-- name: TouchOperationPhaseStartedAt :execrows
-UPDATE operations
-SET phase_started_at = now(), updated_at = now()
-WHERE tenant_id = $1
-  AND id = $2
-  AND status = 'running'
-  AND phase = $3
-  AND attempts = $4
-  AND node_result = ''
-`
-
-type TouchOperationPhaseStartedAtParams struct {
-	TenantID string
-	ID       string
-	Phase    string
-	Attempts int32
-}
-
-// 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，返回受影响行数：
-// 若探测期间并发到达 node_result 或阶段/序号已推进，返回 0 行，调用方绝不补发重复 Stop（D-126）。
-func (q *Queries) TouchOperationPhaseStartedAt(ctx context.Context, arg TouchOperationPhaseStartedAtParams) (int64, error) {
-	result, err := q.db.Exec(ctx, touchOperationPhaseStartedAt,
-		arg.TenantID,
-		arg.ID,
-		arg.Phase,
-		arg.Attempts,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const transferInstance = `-- name: TransferInstance :one

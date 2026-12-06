@@ -692,3 +692,101 @@ func TestPutConfigRotatesRunOpIDAndClientMapsStaleDrain(t *testing.T) {
 		t.Fatalf("matching UndrainFor: err=%v deletes=%d", err, deletes.Load())
 	}
 }
+
+// TestDrainReverifyFailurePreservesExistingHolder 覆盖 v29 P1-2：
+// A、B 均已成功取得同一轮次的排空权后，A 再次复核遇到 T3 返回 503 时绝不可通过回滚删除 A 先前已持有的门闸；
+// 随后释放 B 时 T3 仍须保持排空（0 次 DELETE），直到 A 也释放才发出 1 次 DELETE。
+func TestDrainReverifyFailurePreservesExistingHolder(t *testing.T) {
+	var failPost atomic.Bool
+	var deletes atomic.Int32
+	t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			if failPost.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = io.WriteString(w, `{"draining":true,"settled":true}`)
+		case http.MethodDelete:
+			deletes.Add(1)
+			_, _ = io.WriteString(w, `{"draining":false}`)
+		}
+	}))
+	defer t3.Close()
+
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc, err := ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initSrv := &oginit.Server{Runtime: &directRuntime{}, Agent: &drainTestCapAgent{}, Logger: quiet}
+	a, err := New(Config{
+		ForwardAddr: "127.0.0.1:0",
+		ControlAddr: "127.0.0.1:0",
+		RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"),
+		CA:          ca.Certificate(),
+		Init:        directInit{server: initSrv},
+		Logger:      quiet,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = a.Serve(ctx)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	_, ctlAddr := a.Addrs()
+	cl := &Client{
+		Cert: pc,
+		Dial: func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", ctlAddr)
+		},
+	}
+
+	if err := cl.PutConfig(context.Background(), ConfigRequest{RunOpID: "op_hold_1"}); err != nil {
+		t.Fatalf("PutConfig: %v", err)
+	}
+	// A 和 B 先后成功取得同一轮次的排空权。
+	if _, err := cl.DrainFor(context.Background(), "holder-a", "op_hold_1"); err != nil {
+		t.Fatalf("holder-a initial DrainFor: %v", err)
+	}
+	if _, err := cl.DrainFor(context.Background(), "holder-b", "op_hold_1"); err != nil {
+		t.Fatalf("holder-b initial DrainFor: %v", err)
+	}
+	// A 复核时 T3 返回 503：必须报错但绝不可删除 A 先前已持有的记录。
+	failPost.Store(true)
+	if _, err := cl.DrainFor(context.Background(), "holder-a", "op_hold_1"); err == nil {
+		t.Fatal("holder-a reverify under 503 must return error")
+	}
+	// 同时验证全新持有者 C 在 503 失败时仍会正确回滚（不会泄漏持有权）。
+	if _, err := cl.DrainFor(context.Background(), "holder-c-fresh", "op_hold_1"); err == nil {
+		t.Fatal("holder-c-fresh initial drain under 503 must return error")
+	}
+	failPost.Store(false)
+
+	// 释放 B：A 仍持有门闸，绝不可向 T3 发出 DELETE。
+	if err := cl.UndrainFor(context.Background(), "holder-b", "op_hold_1"); err != nil {
+		t.Fatalf("holder-b UndrainFor: %v", err)
+	}
+	if got := deletes.Load(); got != 0 {
+		t.Fatalf("releasing holder-b while holder-a still holds gate sent %d DELETEs to T3, want 0", got)
+	}
+
+	// 释放 A：由于 holder-c-fresh 已正确回滚，此时无其他持有者，应正好发出 1 次 DELETE。
+	if err := cl.UndrainFor(context.Background(), "holder-a", "op_hold_1"); err != nil {
+		t.Fatalf("holder-a UndrainFor: %v", err)
+	}
+	if got := deletes.Load(); got != 1 {
+		t.Fatalf("releasing last holder-a sent %d DELETEs to T3, want 1", got)
+	}
+}

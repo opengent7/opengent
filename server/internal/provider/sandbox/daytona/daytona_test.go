@@ -306,8 +306,18 @@ func TestStopIsIdempotent(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()
 	inst := provider.Instance{ID: "ins_01ABC"}
-	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}), "no sandbox: already stopped")
+	err := d.Stop(ctx, tgt, provider.StopRequest{Instance: inst})
+	require.ErrorIs(t, err, daytona.ErrSandboxMissing, "restart Stop (AllowAbsent=false) must not treat missing sandbox as stopped")
+	require.ErrorIs(t, err, provider.ErrStopNotDispatched)
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst, AllowAbsent: true}), "no sandbox with AllowAbsent=true: already stopped")
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_01ABC")))
+	err = d.Stop(ctx, tgt, provider.StopRequest{
+		AttemptID: "op_stale.1",
+		Instance:  inst,
+		AllowStop: func(context.Context) (bool, error) { return false, nil },
+	})
+	require.ErrorIs(t, err, provider.ErrStaleStop)
+	assert.Equal(t, "started", f.ByName("og-01abc").State, "stale AllowStop fence must not stop running sandbox")
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
 	assert.Equal(t, "stopped", f.ByName("og-01abc").State)

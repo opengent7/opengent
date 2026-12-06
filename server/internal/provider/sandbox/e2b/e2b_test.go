@@ -1026,10 +1026,58 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	f.mu.Unlock()
 	err = d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_hidden_many.1", Instance: inst})
 	require.ErrorIs(t, err, ErrSandboxMissing, "persistent empty listing with AllowAbsent=false must NOT return false nil success")
+	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "pre-pause missing sandbox error must carry ErrStopNotDispatched (v29 P2)")
 	f.mu.Lock()
 	f.hiddenLists = 0
 	f.mu.Unlock()
 	for _, s := range f.sandboxes {
 		assert.Equal(t, "running", s.state)
+	}
+
+	// v29 P2 回归：空列表复查期间上下文取消也未发出 /pause，必须携带 ErrStopNotDispatched 且保留 context.Canceled。
+	f.mu.Lock()
+	f.hiddenLists = missingPolls + 5
+	f.mu.Unlock()
+	cctx, ccancel := context.WithTimeout(ctx, 2*d.interval())
+	err = d.Stop(cctx, tgt, provider.StopRequest{AttemptID: "op_hidden_cancel.1", Instance: inst})
+	ccancel()
+	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "ctx cancellation during pre-pause re-poll must carry ErrStopNotDispatched")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	f.mu.Lock()
+	f.hiddenLists = 0
+	f.mu.Unlock()
+
+	// v29 P1-4 回归：两个独立 E2B Driver 对象连接同一后端，Driver A 完成 Stop + Ensure（startedAt 推进）后，
+	// Driver B 携带原轮次 ExpectedRunID 的迟到 Stop 必须返回 ErrStaleStop，绝不能暂停已恢复的沙箱。
+	f.mu.Lock()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	f.now = func() time.Time { return now }
+	for _, s := range f.sandboxes {
+		s.started = now
+	}
+	f.mu.Unlock()
+	runBeforeStop, ok, err := d.CurrentRunID(ctx, tgt, inst)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_cross.1", Instance: inst, ExpectedRunID: runBeforeStop}))
+	f.mu.Lock()
+	now = now.Add(5 * time.Second)
+	f.mu.Unlock()
+	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
+	drvB := &Driver{HTTP: d.HTTP, PollInterval: d.PollInterval, Resolve: d.Resolve}
+	err = drvB.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_cross.1", Instance: inst, ExpectedRunID: runBeforeStop})
+	require.ErrorIs(t, err, provider.ErrStaleStop, "second driver carrying prior ExpectedRunID must reject late Stop")
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state, "resumed sandbox must remain running after stale second-driver Stop")
+	}
+	// 同时验证跨副本 AllowStop 围栏返回 false 时同样拒绝暂停（即使无 ExpectedRunID）。
+	err = drvB.Stop(ctx, tgt, provider.StopRequest{
+		AttemptID: "op_cross_fence.1",
+		Instance:  inst,
+		AllowStop: func(context.Context) (bool, error) { return false, nil },
+	})
+	require.ErrorIs(t, err, provider.ErrStaleStop)
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state, "AllowStop=false must prevent pausing resumed sandbox")
 	}
 }

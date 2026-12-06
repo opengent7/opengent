@@ -860,6 +860,9 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 		Report: func(ctx context.Context, attemptID string, err error) error {
 			return c.RecordProviderResult(ctx, attemptID, err)
 		},
+		VerifyStopAttempt: func(ctx context.Context, inst provider.Instance, attemptID string) (bool, error) {
+			return c.IsStopAttemptActive(ctx, inst.TenantID, attemptID)
+		},
 		Logger: logger.With("component", "sandbox"),
 		// 与控制器等待启动的上限一致：首次在 E2B 目标上启动某个 Runtime 版本时要先构建模板（接入时已预先构建默认版本）。
 		Timeout: cfg.Lifecycle.EnsureTimeout,

@@ -411,17 +411,36 @@ SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2,
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
--- name: TouchOperationPhaseStartedAt :execrows
--- 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，返回受影响行数：
--- 若探测期间并发到达 node_result 或阶段/序号已推进，返回 0 行，调用方绝不补发重复 Stop（D-126）。
+-- name: AdvanceOperationAwaitAttempt :one
+-- 超时恢复且确认活体 Runtime 仍运行并已排空空闲时，仅当尚未收到回报（node_result = ''）且阶段与序号未变，
+-- 原子递增 attempts（同步更新 max_dispatched_attempt）并刷新 phase_started_at，分配全新 AttemptID 补发 Stop，
+-- 绝不复用旧 AttemptID（避免后续补发被拒返回 STOP_NOT_DISPATCHED 误清首次未决尝试的 unacked_stop_attempt，D-126）。
 UPDATE operations
-SET phase_started_at = now(), updated_at = now()
+SET attempts = GREATEST(attempts, max_dispatched_attempt) + 1,
+    max_dispatched_attempt = GREATEST(attempts, max_dispatched_attempt) + 1,
+    phase_started_at = now(),
+    updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND id = sqlc.arg('id')
   AND status = 'running'
   AND phase = sqlc.arg('phase')
   AND attempts = sqlc.arg('attempts')
-  AND node_result = '';
+  AND node_result = ''
+RETURNING attempts;
+
+-- name: IsOperationAwaitStopActive :one
+-- 跨副本沙箱 Stop 围栏查询：仅当该 (op_id, attempt) 仍处于运行中的 await_stop 阶段且未写入 node_result 时返回 true；
+-- 若其他副本已完成 Stop 并推进至 phaseEnsure 或终态，返回 false 阻止迟到副本再次暂停已恢复的沙箱（D-126）。
+SELECT EXISTS (
+    SELECT 1
+    FROM operations
+    WHERE tenant_id = sqlc.arg('tenant_id')
+      AND id = sqlc.arg('id')
+      AND status = 'running'
+      AND phase IN ('await_stop', 'await_stop_pending_revoke')
+      AND attempts = sqlc.arg('attempts')
+      AND node_result = ''
+) AS active;
 
 -- name: WithdrawOperation :one
 -- 取消等待调度或等待调度超时未确认撤回时转入停止阶段：保留单调递增序号，重置 phase_attempts 并持久记录 withdraw_reason / withdraw_message。

@@ -171,6 +171,9 @@ type DrainState struct {
 	RuntimeRunning bool   `json:"runtime_running"`
 	StillHeld      bool   `json:"still_held,omitempty"`
 	RunOpID        string `json:"run_op_id,omitempty"`
+	// AlreadyHeld 在 DrainAcquire 返回时表示调用方在本次请求前已持有该轮次的排空权；
+	// 复核失败时绝不能用 DrainRollback 撤销先前已持有的门闸（D-126）。
+	AlreadyHeld bool `json:"already_held,omitempty"`
 }
 
 // snapshotFormatRaw 是未压缩 tar 流的快照格式（snapshot.FormatV2）。

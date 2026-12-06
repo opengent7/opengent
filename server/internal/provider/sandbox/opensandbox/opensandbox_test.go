@@ -248,8 +248,11 @@ func TestDriverLifecycle(t *testing.T) {
 	if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance, Rebuild: true}); err != nil {
 		t.Fatalf("delete of a missing sandbox: %v", err)
 	}
-	if err := d.Stop(ctx, tgt, provider.StopRequest{Instance: req.Instance}); err != nil {
-		t.Fatalf("stop of a missing sandbox: %v", err)
+	if err := d.Stop(ctx, tgt, provider.StopRequest{Instance: req.Instance}); !errors.Is(err, ErrSandboxMissing) || !errors.Is(err, provider.ErrStopNotDispatched) {
+		t.Fatalf("restart Stop (AllowAbsent=false) of missing sandbox = %v, want ErrSandboxMissing + ErrStopNotDispatched", err)
+	}
+	if err := d.Stop(ctx, tgt, provider.StopRequest{Instance: req.Instance, AllowAbsent: true}); err != nil {
+		t.Fatalf("stop of a missing sandbox with AllowAbsent=true: %v", err)
 	}
 }
 

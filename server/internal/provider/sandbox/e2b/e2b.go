@@ -114,6 +114,7 @@ var (
 	_ sandbox.SessionLimiter     = (*Driver)(nil)
 	_ sandbox.TemplateRemover    = (*Driver)(nil)
 	_ sandbox.StopStateInspector = (*Driver)(nil)
+	_ sandbox.RunInspector       = (*Driver)(nil)
 )
 
 // PlatformEgressEnabled 实现 sandbox.EgressApplier：按部署开关。
@@ -497,6 +498,13 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	})
 }
 
+func sandboxRunID(s *listed) string {
+	if s == nil || s.SandboxID == "" || s.StartedAt.IsZero() {
+		return ""
+	}
+	return s.SandboxID + "@" + s.StartedAt.UTC().Format(time.RFC3339Nano)
+}
+
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {
@@ -506,12 +514,12 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 		for range missingPolls {
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("e2b: confirm sandbox %s absent before stop: %w", r.Instance.ID, ctx.Err())
+				return fmt.Errorf("%w: e2b: confirm sandbox %s absent before stop: %w", provider.ErrStopNotDispatched, r.Instance.ID, ctx.Err())
 			case <-time.After(d.interval()):
 			}
 			s, err = d.find(ctx, t, r.Instance.ID)
 			if err != nil {
-				return err
+				return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
 			}
 			if s != nil {
 				break
@@ -521,12 +529,27 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 			if r.AllowAbsent {
 				return nil
 			}
-			return fmt.Errorf("%w (%s)", ErrSandboxMissing, r.Instance.ID)
+			return fmt.Errorf("%w: %w (%s)", provider.ErrStopNotDispatched, ErrSandboxMissing, r.Instance.ID)
 		}
 	}
 	if s.State == "paused" {
 		return nil
 	}
+	if r.ExpectedRunID != "" {
+		if cur := sandboxRunID(s); cur != "" && cur != r.ExpectedRunID {
+			return fmt.Errorf("%w: e2b sandbox %s moved to run %s (expected %s)", provider.ErrStaleStop, r.Instance.ID, cur, r.ExpectedRunID)
+		}
+	}
+	if r.AllowStop != nil {
+		allow, ferr := r.AllowStop(ctx)
+		if ferr != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ferr)
+		}
+		if !allow {
+			return provider.ErrStaleStop
+		}
+	}
+	targetStartedAt := s.StartedAt
 	err = d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/pause", nil, nil)
 	// Perplexity SPACE 有时在暂停（suspend）已经提交、旧 Pod 还在回收时返回 503（M7-2 实测"sandbox changed before
 	// suspended pod retirement"），暂停随后完成：与 409 一样等待进入 paused（由调用方 ctx 限时）；这期间沙箱可能短暂
@@ -542,7 +565,20 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 	if unavailable(err) {
 		missing = missingPolls
 	}
-	return d.waitState(ctx, t, r.Instance.ID, "paused", missing)
+	return d.waitStateSince(ctx, t, r.Instance.ID, "paused", missing, targetStartedAt)
+}
+
+// CurrentRunID 实现 sandbox.RunInspector：返回运行中沙箱的 sandboxID@startedAt 作为运行轮次标识（D-126）。
+func (d *Driver) CurrentRunID(ctx context.Context, t sandbox.Target, inst provider.Instance) (runID string, ok bool, err error) {
+	s, err := d.find(ctx, t, inst.ID)
+	if err != nil {
+		return "", false, err
+	}
+	if s == nil || s.State != "running" {
+		return "", false, nil
+	}
+	id := sandboxRunID(s)
+	return id, id != "", nil
 }
 
 // IsStopped 实现 sandbox.StopStateInspector：只读确认原沙箱是否明确进入 paused 终态（D-126）。
@@ -571,6 +607,10 @@ func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.
 const missingPolls = 30
 
 func (d *Driver) waitState(ctx context.Context, t sandbox.Target, instanceID, want string, missing int) error {
+	return d.waitStateSince(ctx, t, instanceID, want, missing, time.Time{})
+}
+
+func (d *Driver) waitStateSince(ctx context.Context, t sandbox.Target, instanceID, want string, missing int, stopStartedAt time.Time) error {
 	for {
 		s, err := d.find(ctx, t, instanceID)
 		if err != nil {
@@ -582,6 +622,9 @@ func (d *Driver) waitState(ctx context.Context, t sandbox.Target, instanceID, wa
 		if s == nil {
 			missing--
 		} else if s.State == want {
+			return nil
+		} else if want == "paused" && s.State == "running" && !stopStartedAt.IsZero() && s.StartedAt.After(stopStartedAt) {
+			// 目标轮次已完成暂停并由后续 Ensure 恢复进入新轮次（startedAt 推进），直接结束旧 Stop 轮询（D-126）。
 			return nil
 		}
 		select {

@@ -164,6 +164,13 @@ type StopStateInspector interface {
 	IsStopped(ctx context.Context, t Target, inst provider.Instance) (stopped, known bool, err error)
 }
 
+// RunInspector 可选由沙箱驱动实现，用于只读读取实例当前运行轮次的平台原生标识（D-126）：
+// 例如 E2B 返回 sandboxID@startedAt、Vercel 返回 CurrentSessionID。
+// 控制器在派发重启 Stop 前记录该标识并随 StopRequest.ExpectedRunID 传入，防止迟到的 Stop 跨副本误停随后已恢复的新运行。
+type RunInspector interface {
+	CurrentRunID(ctx context.Context, t Target, inst provider.Instance) (runID string, ok bool, err error)
+}
+
 // Limits 由单个沙箱有资源上限的驱动实现（M7-1，例如 Daytona 4 vCPU / 8 GiB / 10 GiB）：调度器不把超出上限的规格放到该
 // 驱动的目标（domain.PickSandboxTarget）。0 表示该项不限。
 type Limits interface {
@@ -343,6 +350,9 @@ type Router struct {
 	Egress func(ctx context.Context, inst provider.Instance, t Target, spec provider.EgressSpec, platformAddrs []string) (*provider.NativeEgress, error)
 	// EgressApplied 记录随 Ensure 成功下发的策略（M7-6；同步任务据此判断是否需要更新）。
 	EgressApplied func(ctx context.Context, inst provider.Instance, t Target, policy provider.NativeEgress) error
+	// VerifyStopAttempt 是跨副本 Stop 围栏回调（D-126）：在后台协程真正向外部沙箱平台发送 /pause 或 /stop 前，
+	// 查询持久化操作状态确认该 attemptID 仍处于活跃 await_stop 且未回报结果；返回 false 时拒绝执行并返 ErrStaleStop。
+	VerifyStopAttempt func(ctx context.Context, inst provider.Instance, attemptID string) (bool, error)
 
 	stopGate AttemptGate
 }
@@ -481,7 +491,23 @@ func ensureAndDeliver(ctx context.Context, d Driver, t Target, req provider.Ensu
 
 // Stop 实现 lifecycle.Provider：异步暂停沙箱。dispatch 在启动后台协程前返回的同步错误可确定未向平台发单，标记 ErrStopNotDispatched（D-126）。
 func (r *Router) Stop(ctx context.Context, req provider.StopRequest) error {
+	if req.AllowStop == nil && r.VerifyStopAttempt != nil && req.AttemptID != "" {
+		verify := r.VerifyStopAttempt
+		inst, attemptID := req.Instance, req.AttemptID
+		req.AllowStop = func(fctx context.Context) (bool, error) {
+			return verify(fctx, inst, attemptID)
+		}
+	}
 	if err := r.dispatch(ctx, req.Instance, req.AttemptID, "stop", func(ctx context.Context, d Driver, t Target) error {
+		if req.AllowStop != nil {
+			allow, ferr := req.AllowStop(ctx)
+			if ferr != nil {
+				return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ferr)
+			}
+			if !allow {
+				return provider.ErrStaleStop
+			}
+		}
 		return d.Stop(ctx, t, req)
 	}); err != nil {
 		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
@@ -578,6 +604,26 @@ func (r *Router) IsStopped(ctx context.Context, inst provider.Instance) (stopped
 		return false, false, RedactError(err, t.APIKey)
 	}
 	return stopped, known, nil
+}
+
+// CurrentRunID 实现 lifecycle.RunInspector：只读查询驱动当前运行轮次的平台原生标识（D-126）。
+func (r *Router) CurrentRunID(ctx context.Context, inst provider.Instance) (runID string, ok bool, err error) {
+	if inst.TargetID == "" {
+		return "", false, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return "", false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
+	}
+	ri, supported := r.Drivers[t.Driver].(RunInspector)
+	if !supported {
+		return "", false, nil
+	}
+	runID, ok, err = ri.CurrentRunID(ctx, t, inst)
+	if err != nil {
+		return "", false, RedactError(err, t.APIKey)
+	}
+	return runID, ok, nil
 }
 
 // Redact 把 s 中出现的凭据替换为 [redacted]。沙箱平台可能在错误应答中回显请求里的 API Key、引导令牌或仓库凭据，这些文本

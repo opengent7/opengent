@@ -24,6 +24,10 @@ type Querier interface {
 	AdvanceInstanceDataGeneration(ctx context.Context, arg AdvanceInstanceDataGenerationParams) (AgentInstance, error)
 	// 与恢复操作在同一事务内推进；连续稳定运行后由实际状态上报清零。
 	AdvanceNodeRecoveryBackoff(ctx context.Context, arg AdvanceNodeRecoveryBackoffParams) error
+	// 超时恢复且确认活体 Runtime 仍运行并已排空空闲时，仅当尚未收到回报（node_result = ''）且阶段与序号未变，
+	// 原子递增 attempts（同步更新 max_dispatched_attempt）并刷新 phase_started_at，分配全新 AttemptID 补发 Stop，
+	// 绝不复用旧 AttemptID（避免后续补发被拒返回 STOP_NOT_DISPATCHED 误清首次未决尝试的 unacked_stop_attempt，D-126）。
+	AdvanceOperationAwaitAttempt(ctx context.Context, arg AdvanceOperationAwaitAttemptParams) (int32, error)
 	// 摘要是否仍被任何制品记录引用（任何状态）。
 	AgentArtifactObjectReferenced(ctx context.Context, digest string) (bool, error)
 	// 在当前事务内显式放行把 gateway_v1 远程 MCP 配置切回直连模式（配合数据库触发器防御旧版副本静默覆盖，D-126）。
@@ -656,6 +660,9 @@ type Querier interface {
 	// 启动、唤醒、重试已放置实例前读取。FOR SHARE 与排空事务的 UPDATE 串行化，
 	// 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。实例可能放在平台资源池的节点上（M6 R）。
 	IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) (bool, error)
+	// 跨副本沙箱 Stop 围栏查询：仅当该 (op_id, attempt) 仍处于运行中的 await_stop 阶段且未写入 node_result 时返回 true；
+	// 若其他副本已完成 Stop 并推进至 phaseEnsure 或终态，返回 false 阻止迟到副本再次暂停已恢复的沙箱（D-126）。
+	IsOperationAwaitStopActive(ctx context.Context, arg IsOperationAwaitStopActiveParams) (bool, error)
 	// 供应商分组的显示名：模型网关连接或单连接模型供应商（代换路径）的名称，只限本租户。不含外部账户标识。
 	LLMUsageProviderLabels(ctx context.Context, arg LLMUsageProviderLabelsParams) ([]LLMUsageProviderLabelsRow, error)
 	// LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，费用统一为 USD。
@@ -1540,9 +1547,6 @@ type Querier interface {
 	TouchModelGatewayBackendCostsSynced(ctx context.Context, arg TouchModelGatewayBackendCostsSyncedParams) error
 	// 最近使用时间（异步、节流）：只在比已记录的值晚至少 interval 秒时写入。
 	TouchModelVirtualKey(ctx context.Context, arg TouchModelVirtualKeyParams) error
-	// 刷新当前等待阶段的计时起点而不改变 phase、attempts 或已到达的 node_result，返回受影响行数：
-	// 若探测期间并发到达 node_result 或阶段/序号已推进，返回 0 行，调用方绝不补发重复 Stop（D-126）。
-	TouchOperationPhaseStartedAt(ctx context.Context, arg TouchOperationPhaseStartedAtParams) (int64, error)
 	TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRuntimeRolloutInstanceParams) error
 	// 自定义镜像在目标 Runtime 上还没有可用构建：记为 waiting_image（不设置待生效版本，不计入失败率）。
 	TrackWaitingRuntimeRolloutInstance(ctx context.Context, arg TrackWaitingRuntimeRolloutInstanceParams) error

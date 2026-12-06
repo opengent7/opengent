@@ -16,6 +16,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -418,4 +419,140 @@ func mustParse(t *testing.T, der []byte) *x509.Certificate {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// TestNodeAgentRejectsDuplicateAndStaleStopAfterEnsure 覆盖 v29 P1-4：
+//  1. 按 Stop(.1) → Ensure(.2) → Stop(.1) 交付时，迟到的重复 Stop(.1) 绝不再次停掉已恢复的容器；
+//  2. 乱序交付 Ensure(.2) → Stop(.1) 时，旧尝试 Stop(.1) 直接返回 STALE_STOP 且不调用 Provider.Stop；
+//  3. 节点状态目录重启重载后，仍拒绝迟到的旧 Stop(.1)。
+func TestNodeAgentRejectsDuplicateAndStaleStopAfterEnsure(t *testing.T) {
+	f := newFake()
+	stateDir := t.TempDir()
+	a := New(f, "test", quiet)
+	a.SetStateDir(stateDir)
+	ch := make(chan *tunnelv1.AgentMessage, 32)
+	a.SetSender(sink{ch: ch})
+
+	ctx := context.Background()
+	instID := "ins_fence_1"
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: "op_boot.1", InstanceId: instID, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	a.Wait()
+
+	// Stop(op_r1.1) -> Ensure(op_r1.2) -> duplicate Stop(op_r1.1)
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_r1.1", InstanceId: instID, GraceSeconds: 5,
+	}}})
+	a.Wait()
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: "op_r1.2", InstanceId: instID, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	a.Wait()
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_r1.1", InstanceId: instID, GraceSeconds: 5,
+	}}})
+	a.Wait()
+
+	f.mu.Lock()
+	state1 := f.instances[instID]
+	stopCalls1 := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "stop:"+instID+":") {
+			stopCalls1++
+		}
+	}
+	f.mu.Unlock()
+	if state1 != docker.StateRunning || stopCalls1 != 1 {
+		t.Fatalf("after Stop(.1)->Ensure(.2)->Stop(.1): state=%q stopCalls=%d, want running and 1", state1, stopCalls1)
+	}
+
+	// 乱序 Ensure(op_r2.2) -> delayed Stop(op_r2.1)
+	for len(ch) > 0 {
+		<-ch
+	}
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: "op_r2.2", InstanceId: instID, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	a.Wait()
+	for len(ch) > 0 {
+		<-ch
+	}
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_r2.1", InstanceId: instID, GraceSeconds: 5,
+	}}})
+	a.Wait()
+	resMsg := next(t, ch)
+	if res := resMsg.GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("out-of-order stale Stop result = %+v, want error %s", res, provider.CodeStaleStop)
+	}
+	f.mu.Lock()
+	state2 := f.instances[instID]
+	stopCalls2 := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "stop:"+instID+":") {
+			stopCalls2++
+		}
+	}
+	f.mu.Unlock()
+	if state2 != docker.StateRunning || stopCalls2 != 1 {
+		t.Fatalf("after Ensure(.2)->Stop(.1): state=%q stopCalls=%d, want running and 1", state2, stopCalls2)
+	}
+
+	// Node Agent 重启重载状态目录后，迟到的 op_r1.1 仍被拒绝。
+	a2 := New(f, "test", quiet)
+	a2.SetStateDir(stateDir)
+	a2.SetSender(sink{ch: ch})
+	a2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_r1.1", InstanceId: instID, GraceSeconds: 5,
+	}}})
+	a2.Wait()
+	f.mu.Lock()
+	state3 := f.instances[instID]
+	f.mu.Unlock()
+	if state3 != docker.StateRunning {
+		t.Fatalf("restarted node agent must still reject duplicate Stop(.1): state=%q, want running", state3)
+	}
+}
+
+// TestNodeAgentReplaysLostStopResultAndTagsReconcileOnReconnect 覆盖 v29 P1-3：
+// 断线期间完成的 Stop 不会永久丢失回执：重连对账会重放未送达的 OperationResult，
+// 并在 ReconcileReport 的已停止实例 detail 中写入与本次 Stop 绑定的 [stopped_attempt=<op>.<n>] 标签。
+func TestNodeAgentReplaysLostStopResultAndTagsReconcileOnReconnect(t *testing.T) {
+	f := newFake()
+	stateDir := t.TempDir()
+	a := New(f, "test", quiet)
+	a.SetStateDir(stateDir)
+
+	ctx := context.Background()
+	instID := "ins_replay_1"
+	f.mu.Lock()
+	f.instances[instID] = docker.StateRunning
+	f.mu.Unlock()
+
+	// 隧道断线（sender=nil）期间完成 Stop(op_lost.1)。
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_lost.1", InstanceId: instID, GraceSeconds: 5,
+	}}})
+	a.Wait()
+
+	// 模拟 Node Agent 重启后重连：从 stateDir 恢复待重放结果与停止确认标签。
+	a2 := New(f, "test", quiet)
+	a2.SetStateDir(stateDir)
+	ch := make(chan *tunnelv1.AgentMessage, 16)
+	a2.SetSender(sink{ch: ch})
+
+	rep := a2.Reconcile(ctx)
+	if rep == nil || len(rep.GetInstances()) != 1 {
+		t.Fatalf("Reconcile report = %+v, want 1 instance", rep)
+	}
+	gotInst := rep.GetInstances()[0]
+	attemptID, ok := provider.StopAttemptConfirmed(gotInst.GetDetail())
+	if gotInst.GetState() != docker.StateStopped || !ok || attemptID != "op_lost.1" {
+		t.Fatalf("reconcile stopped instance = %+v, want stopped with [stopped_attempt=op_lost.1]", gotInst)
+	}
+	replayed := next(t, ch)
+	if res := replayed.GetResult(); res == nil || !res.GetOk() || res.GetOperationId() != "op_lost.1" {
+		t.Fatalf("replayed result on reconnect = %+v, want ok for op_lost.1", res)
+	}
 }

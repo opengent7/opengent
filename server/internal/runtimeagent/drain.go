@@ -100,7 +100,9 @@ func (d *drainer) drain(ctx context.Context, holder, expectedRunOpID string) (Dr
 	}
 
 	rollbackHolder := func() {
-		if holder == "" {
+		// 仅撤销本次新登记的持有者；若调用方在此前已持有该轮次排空权（AlreadyHeld），
+		// 复核遇到 503 等错误绝不可删除原有持有记录，避免其他持有者释放后提前打开 T3 门闸（D-126）。
+		if holder == "" || stateResp.Drain.AlreadyHeld {
 			return
 		}
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

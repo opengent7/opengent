@@ -4,6 +4,7 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -132,6 +133,39 @@ const CodeStopNotDispatched = "STOP_NOT_DISPATCHED"
 // 仅携带该哨兵的错误才允许自动能力重启清除 unacked_stop_attempt 并在后续安全延期，超时/断连/轮询报错等不确定错误绝不携带该哨兵（D-126）。
 var ErrStopNotDispatched = errors.New(CodeStopNotDispatched + ": stop command was not dispatched")
 
+// CodeStaleStop 是迟到的 Stop 指令在执行前被运行轮次或跨副本操作围栏拒绝时的错误前缀（D-126）。
+const CodeStaleStop = "STALE_STOP"
+
+// ErrStaleStop 表示该次 Stop 已过期（实例已进入更新的运行轮次或操作已推进过该次 await_stop），驱动未向外部平台下发停止动作（D-126）。
+var ErrStaleStop = errors.New(CodeStaleStop + ": stop command superseded by newer run or operation state")
+
+// FormatStopAttemptDetail 在节点/对账上报的实例实际状态说明中写入与本次 Stop 尝试绑定的停止确认标签（D-126）：
+// 当 OperationResult 因断线丢失时，控制面可据此确认容器确实在本次 Stop 中停止，绝不盲信未绑定的过期 stopped 观测。
+func FormatStopAttemptDetail(attemptID, detail string) string {
+	if attemptID == "" {
+		return detail
+	}
+	tag := "Stopped: [stopped_attempt=" + attemptID + "]"
+	if detail == "" {
+		return tag
+	}
+	return tag + " " + detail
+}
+
+// StopAttemptConfirmed 解析节点对账上报的实际状态说明中与本次 Stop 绑定的确认标签（"Stopped: [stopped_attempt=<op>.<n>]"，D-126）。
+func StopAttemptConfirmed(detail string) (attemptID string, ok bool) {
+	const prefix = "Stopped: [stopped_attempt="
+	rest, hasPrefix := strings.CutPrefix(detail, prefix)
+	if !hasPrefix {
+		return "", false
+	}
+	id, _, hasClose := strings.Cut(rest, "]")
+	if !hasClose || id == "" {
+		return "", false
+	}
+	return id, true
+}
+
 // Instance 标识一个实例及其所在位置。NodeID 只对有节点的目标有意义（见 Capabilities.Nodes）。
 type Instance struct {
 	ID        string
@@ -248,6 +282,12 @@ type StopRequest struct {
 	// AllowAbsent 允许在连续复查确认外部平台确实没有该实例的沙箱后按已停止处理（仅用于停止/休眠/撤回；
 	// 重启与默认零值路径为 false，防止暂态空列表产生虚假的 Stop 成功回报，D-126）。
 	AllowAbsent bool
+	// ExpectedRunID 是派发 Stop 前观测到的平台原生运行标识（例如 E2B 的 sandboxID@startedAt、Vercel 的 CurrentSessionID）；
+	// 非空且驱动在执行停止前读到实例已切换至更新的运行标识时，拒绝下发停止并返回 ErrStaleStop，防止迟到 Stop 停掉已恢复的新运行（D-126）。
+	ExpectedRunID string
+	// AllowStop 是跨副本/持久化操作围栏（可选，由 sandbox.Router 经控制面 PostgreSQL 注入）：
+	// 驱动在向外部平台发出变更类 /pause 或 /stop 请求前调用，返回 false 时直接返回 ErrStaleStop 不触碰沙箱（D-126）。
+	AllowStop func(ctx context.Context) (bool, error)
 }
 
 // DeleteRequest 删除实例的计算资源与持久数据。

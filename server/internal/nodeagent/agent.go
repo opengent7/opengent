@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -82,6 +83,43 @@ type Agent struct {
 
 	// packages 是 Agent 制品的节点缓存（PRD §9.7）；为空时忽略 Ensure 中的制品，实例使用镜像中的 CLI。
 	packages *PackageCache
+
+	// ops 维护实例级操作围栏、停止确认标签与断线重连待重放结果（D-126）。
+	ops *opTracker
+}
+
+// SetStateDir 启用节点操作围栏与待重放结果的本地持久化（跨 Node Agent 重启保留，D-126）。
+func (a *Agent) SetStateDir(dir string) {
+	if a.ops == nil {
+		a.ops = newOpTracker()
+	}
+	if err := a.ops.loadFromDir(dir); err != nil {
+		a.logger.Warn("load node op state", "dir", dir, "error", err)
+	}
+}
+
+// OnConnected 在隧道重连成功后异步重放未送达与最近完成的操作结果（D-126）。
+func (a *Agent) OnConnected() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		a.ReplayResults(ctx, true)
+	}()
+}
+
+// ReplayResults 经当前隧道重放待确认的操作结果；includeLast 为真时同时幂等重放各实例最近一次完成结果（防止半开连接丢包，D-126）。
+func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
+	if a.ops == nil {
+		return
+	}
+	for _, item := range a.ops.snapshotReplay(includeLast) {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: item.res}}); err == nil {
+			a.ops.markDelivered(item.instanceID, item.res.GetOperationId())
+		}
+	}
 }
 
 // SetPackageCache 启用 Agent 制品的节点缓存。
@@ -172,7 +210,7 @@ func (a *Agent) renderEgress(ctx context.Context, p *tunnelv1.EgressPolicy, forc
 
 // New 创建 Agent。
 func New(prov Provider, version string, logger *slog.Logger) *Agent {
-	return &Agent{prov: prov, version: version, logger: logger, locks: map[string]*sync.Mutex{}}
+	return &Agent{prov: prov, version: version, logger: logger, locks: map[string]*sync.Mutex{}, ops: newOpTracker()}
 }
 
 // SetSender 设置回报结果用的发送方（隧道 Agent 创建后注入）。
@@ -204,11 +242,12 @@ func (a *Agent) lock(instanceID string) *sync.Mutex {
 // 结果在重连后的对账中体现。
 func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlMessage) {
 	var (
-		opID, instanceID string
-		run              func(ctx context.Context) error
+		opID, instanceID, kind string
+		run                    func(ctx context.Context) error
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
+		kind = "ensure"
 		e := m.Ensure
 		opID, instanceID = e.GetOperationId(), e.GetInstanceId()
 		spec := docker.Spec{
@@ -233,10 +272,12 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			return a.prov.Ensure(ctx, spec)
 		}
 	case *tunnelv1.ControlMessage_Stop:
+		kind = "stop"
 		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
 		run = func(ctx context.Context) error { return a.prov.Stop(ctx, instanceID, grace) }
 	case *tunnelv1.ControlMessage_Delete:
+		kind = "delete"
 		opID, instanceID = m.Delete.GetOperationId(), m.Delete.GetInstanceId()
 		keep := m.Delete.GetKeepVolume()
 		run = func(ctx context.Context) error { return a.prov.Delete(ctx, instanceID, keep) }
@@ -266,6 +307,22 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		defer l.Unlock()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), operationTimeout)
 		defer cancel()
+		if kind == "stop" && a.ops != nil && opID != "" {
+			if prev, stale, reason := a.ops.checkStop(instanceID, opID); prev != nil {
+				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
+				a.reportOperation(ctx, instanceID, prev)
+				return
+			} else if stale {
+				a.logger.Warn("rejecting stale stop operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
+				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					OperationId: opID, Ok: false, ErrorCode: provider.CodeStaleStop, Message: reason,
+				})
+				return
+			}
+		}
+		if kind == "ensure" && a.ops != nil {
+			a.ops.clearStopped(instanceID)
+		}
 		err := run(ctx)
 		if err == nil && msg.GetEnsure() != nil {
 			a.applyEgress(ctx, nil) // 容器有了地址，补写它的出站规则
@@ -274,6 +331,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		if err != nil {
 			res.ErrorCode, res.Message = errorCode(err), err.Error()
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
+		}
+		if a.ops != nil {
+			a.ops.record(instanceID, kind, opID, res)
 		}
 		a.reportOperation(ctx, instanceID, res)
 	}()
@@ -286,31 +346,44 @@ const statusTimeout = 10 * time.Second
 func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tunnelv1.OperationResult) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
-	a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}})
+	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil && a.ops != nil {
+		a.ops.markDelivered(instanceID, res.GetOperationId())
+	}
 	statusCtx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
 	if st, err := a.prov.Status(statusCtx, instanceID); err == nil {
+		if a.ops != nil {
+			st.Detail = annotateStoppedDetail(st.State, st.Detail, a.ops.lastStoppedOp(instanceID))
+		}
 		a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusMsg(st)}})
 	}
 }
 
-// send 尽力发送；未连接时丢弃，重连后的全量对账会补齐实例状态。
+// send 尽力发送；未连接时丢弃，重连后的全量对账与结果重放会补齐状态与操作回执。
 func (a *Agent) send(msg *tunnelv1.AgentMessage) {
+	_ = a.sendWithErr(context.Background(), msg)
+}
+
+func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) error {
 	a.mu.Lock()
 	s := a.sender
 	a.mu.Unlock()
 	if s == nil {
-		return
+		return errors.New("node sender is not connected")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	if err := s.Send(ctx, msg); err != nil {
-		a.logger.Debug("message not delivered; reconcile will catch up", "error", err)
+		a.logger.Debug("message not delivered; reconcile/replay will catch up", "error", err)
+		return err
 	}
+	return nil
 }
 
-// Reconcile 返回本节点全部实例的实际状态（以容器标签为准，需求文档 §8.4.3）。
+// Reconcile 返回本节点全部实例的实际状态（以容器标签为准，需求文档 §8.4.3），
+// 同时重放任何此前断线未送达的 OperationResult，并在已停止实例说明中附带本次 Stop 确认标签（D-126）。
 func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
+	a.ReplayResults(ctx, false)
 	listCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
 	defer cancel()
 	list, err := a.prov.List(listCtx)
@@ -320,6 +393,9 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 	}
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
 	for _, s := range list {
+		if a.ops != nil {
+			s.Detail = annotateStoppedDetail(s.State, s.Detail, a.ops.lastStoppedOp(s.InstanceID))
+		}
 		r.Instances = append(r.Instances, statusMsg(s))
 	}
 	return r

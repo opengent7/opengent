@@ -688,18 +688,43 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	s, err := d.get(ctx, t, r.Instance.ID)
-	if err != nil || s == nil {
-		return err
+	if err != nil {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+	}
+	if s == nil {
+		if r.AllowAbsent {
+			return nil
+		}
+		return fmt.Errorf("%w: %w (%s)", provider.ErrStopNotDispatched, ErrSandboxMissing, r.Instance.ID)
 	}
 	if s.State != stateDestroying && !slices.Contains(stable, s.State) {
-		if s, err = d.waitStable(ctx, t, r.Instance.ID); err != nil || s == nil {
-			return err
+		if s, err = d.waitStable(ctx, t, r.Instance.ID); err != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+		}
+		if s == nil {
+			if r.AllowAbsent {
+				return nil
+			}
+			return fmt.Errorf("%w: %w (%s)", provider.ErrStopNotDispatched, ErrSandboxMissing, r.Instance.ID)
 		}
 	}
 	if s.State != stateStarted && s.State != statePaused {
 		return nil
 	}
+	if r.AllowStop != nil {
+		allow, ferr := r.AllowStop(ctx)
+		if ferr != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ferr)
+		}
+		if !allow {
+			return provider.ErrStaleStop
+		}
+	}
 	if err := d.do(ctx, t, http.MethodPost, "/sandbox/"+url.PathEscape(s.ID)+"/stop", nil, nil); err != nil && !statusIs(err, http.StatusConflict) {
+		var ae *APIError
+		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+		}
 		return err
 	}
 	_, err = d.waitStable(ctx, t, r.Instance.ID, stateStopped, stateArchived, stateError, stateBuildFail)

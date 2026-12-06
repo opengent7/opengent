@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1595,12 +1596,17 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 	}); err != nil {
 		return next{}, fmt.Errorf("pin stop grace: %w", err)
 	}
+	var expectedRunID string
+	if op.Type == OpRestart {
+		expectedRunID, _, _ = c.providerCurrentRunID(ctx, inst)
+	}
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		return p.Stop(ctx, provider.StopRequest{
-			AttemptID:   attemptID,
-			Instance:    instanceRef(inst),
-			Grace:       time.Duration(seconds.Int32) * time.Second,
-			AllowAbsent: op.Type != OpRestart,
+			AttemptID:     attemptID,
+			Instance:      instanceRef(inst),
+			Grace:         time.Duration(seconds.Int32) * time.Second,
+			AllowAbsent:   op.Type != OpRestart,
+			ExpectedRunID: expectedRunID,
 		})
 	})
 }
@@ -1725,6 +1731,13 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 			op.WaitingReason, op.WaitingMessage = reason, msg
 		}
 	}
+	if (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) && inst.ActualState == "stopped" {
+		if attemptID, ok := provider.StopAttemptConfirmed(inst.ActualDetail); ok && stopAttemptMatchesOp(attemptID, op) {
+			c.o.Logger.InfoContext(ctx, "stop attempt confirmed via node reconcile tag",
+				"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID)
+			return c.stopped(ctx, op, inst)
+		}
+	}
 	if timeNow().Sub(op.PhaseStartedAt.Time) > timeout {
 		if retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure {
 			if why, ok := provider.WaitingForScheduling(inst.ActualDetail); ok || op.WaitingReason == WaitingUnschedulable {
@@ -1784,24 +1797,40 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 						if op.StopGraceSeconds.Valid {
 							grace = time.Duration(op.StopGraceSeconds.Int32) * time.Second
 						}
-						attemptID := nodeOpID(op, op.Attempts)
-						var touched int64
+						expectedRunID, _, _ := c.providerCurrentRunID(ctx, inst)
+						var (
+							newAttempt int32
+							advanced   bool
+						)
 						if terr := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-							var err error
-							touched, err = q.TouchOperationPhaseStartedAt(ctx, sqlc.TouchOperationPhaseStartedAtParams{
+							n, err := q.AdvanceOperationAwaitAttempt(ctx, sqlc.AdvanceOperationAwaitAttemptParams{
 								TenantID: op.TenantID, ID: op.ID, Phase: op.Phase, Attempts: op.Attempts,
 							})
-							return err
+							if errors.Is(err, pgx.ErrNoRows) {
+								return nil
+							}
+							if err != nil {
+								return err
+							}
+							newAttempt = n
+							advanced = true
+							return nil
 						}); terr != nil {
-							return next{}, fmt.Errorf("touch await phase for %s: %w", op.ID, terr)
+							return next{}, fmt.Errorf("advance await stop attempt for %s: %w", op.ID, terr)
 						}
-						if touched == 0 {
+						if !advanced {
 							// 探测期间已并发抵达 node_result 或阶段/序号已推进：绝不补发重复 Stop，立即重新读取最新状态推进（D-126）。
 							return proceed, nil
 						}
+						// 分配全新的 AttemptID（op.<newAttempt>）补发 Stop，而 holder.unacked_stop_attempt 保持原首次尝试编号不变：
+						// 即使本次补发后续返回 STOP_NOT_DISPATCHED，也绝不会清除更早一次未决 Stop 的标记（D-126）。
+						attemptID := nodeOpID(op, newAttempt)
 						sctx, scancel := context.WithTimeout(ctx, 10*time.Second)
 						rerr := c.providerFor(ctx, inst).Stop(sctx, provider.StopRequest{
-							AttemptID: attemptID, Instance: instanceRef(inst), Grace: grace,
+							AttemptID:     attemptID,
+							Instance:      instanceRef(inst),
+							Grace:         grace,
+							ExpectedRunID: expectedRunID,
 						})
 						scancel()
 						if rerr != nil {
@@ -1828,6 +1857,15 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 func nodeErrorCode(detail string) string {
 	code, _, _ := strings.Cut(detail, ":")
 	return strings.TrimSpace(code)
+}
+
+func stopAttemptMatchesOp(attemptID string, op sqlc.Operation) bool {
+	opID, attemptStr, ok := strings.Cut(attemptID, ".")
+	if !ok || opID != op.ID {
+		return false
+	}
+	n, err := strconv.ParseInt(attemptStr, 10, 32)
+	return err == nil && n > 0 && int32(n) <= op.Attempts
 }
 
 // retryOrFail 在本阶段尝试次数未用完时退避后重新发送，否则使操作失败。
@@ -1994,9 +2032,18 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 	}
 	if holderRow.UnackedStopAttempt > 0 {
 		// 存在结果尚不确定的已派发 Stop（例如异步回报了不确定 error 后回到 phaseStop）：
-		// 1) Provider 明确确认原沙箱已停 -> 重发幂等 Stop 收敛；
-		// 2) 活体 Runtime 确认仍在运行、已排空且空闲 -> 安全重试 Stop；
-		// 3) 其余情况（忙碌、HTTP 502、不可达且未确认停机）绝不下发 Stop，也绝不提前回写 running 或重开排空门闸（D-126）。
+		// 1) 节点对账已带本次 Stop 尝试确认标签（Stopped: [stopped_attempt=<op>.<n>]）-> 直接收敛至 stopped()；
+		// 2) Provider 明确确认原沙箱已停 -> 重发幂等 Stop 收敛；
+		// 3) 活体 Runtime 确认仍在运行、已排空且空闲 -> 安全重试 Stop；
+		// 4) 其余情况（忙碌、HTTP 502、不可达且未确认停机）绝不下发 Stop，也绝不提前回写 running 或重开排空门闸（D-126）。
+		if inst.ActualState == "stopped" {
+			if attemptID, ok := provider.StopAttemptConfirmed(inst.ActualDetail); ok && stopAttemptMatchesOp(attemptID, op) {
+				c.o.Logger.InfoContext(ctx, "stop attempt confirmed via node reconcile tag in phaseStop",
+					"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID)
+				n, serr := c.stopped(ctx, op, inst)
+				return autoRestartVerifyRetry, n, serr
+			}
+		}
 		stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
 		if inspErr == nil && known && stopped {
 			c.o.Logger.WarnContext(ctx, "proceeding with idempotent stop retry: provider confirmed instance stopped after unacked stop attempt",

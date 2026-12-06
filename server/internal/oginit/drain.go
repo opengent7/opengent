@@ -79,15 +79,18 @@ func (t *DrainTracker) Handle(cmd DrainCommand, runtimeRunning bool) Response {
 		if !runtimeRunning {
 			return Response{OK: true, Drain: &DrainState{RuntimeRunning: false, RunOpID: t.runOpID}}
 		}
+		alreadyHeld := false
 		if cmd.Holder == "" {
+			alreadyHeld = t.unconditional
 			t.unconditional = true
 		} else {
 			if t.holders == nil {
 				t.holders = map[string]struct{}{}
 			}
+			_, alreadyHeld = t.holders[cmd.Holder]
 			t.holders[cmd.Holder] = struct{}{}
 		}
-		return Response{OK: true, Drain: &DrainState{RuntimeRunning: true, RunOpID: t.runOpID}}
+		return Response{OK: true, Drain: &DrainState{RuntimeRunning: true, RunOpID: t.runOpID, AlreadyHeld: alreadyHeld}}
 	case DrainRollback:
 		if cmd.Holder != "" && (cmd.RunOpID == "" || t.runOpID == cmd.RunOpID) {
 			delete(t.holders, cmd.Holder)

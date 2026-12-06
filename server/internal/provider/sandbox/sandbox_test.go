@@ -670,3 +670,52 @@ func TestRouterStopDeduplicatesAttemptID(t *testing.T) {
 		t.Fatalf("driver Stop called %d times after distinct AttemptID, want 2", got)
 	}
 }
+
+func TestRouterVerifyStopAttemptBlocksStaleReplica(t *testing.T) {
+	drv := &countingStopDriver{}
+	var active bool
+	makeRouter := func() (*Router, chan error) {
+		results := make(chan error, 4)
+		return &Router{
+			Drivers: map[string]Driver{"cnt": drv},
+			Lookup: func(context.Context, string, string) (Target, error) {
+				return Target{ID: "tgt_1", Driver: "cnt"}, nil
+			},
+			Report: func(_ context.Context, _ string, err error) error {
+				results <- err
+				return nil
+			},
+			VerifyStopAttempt: func(context.Context, provider.Instance, string) (bool, error) {
+				return active, nil
+			},
+			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}, results
+	}
+	replicaA, resA := makeRouter()
+	replicaB, resB := makeRouter()
+	req := provider.StopRequest{
+		AttemptID: "op_cross.1",
+		Instance:  provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"},
+	}
+	active = true
+	if err := replicaA.Stop(context.Background(), req); err != nil {
+		t.Fatalf("replicaA.Stop: %v", err)
+	}
+	if err := <-resA; err != nil {
+		t.Fatalf("replicaA result: %v", err)
+	}
+	if got := drv.count(); got != 1 {
+		t.Fatalf("replicaA Stop count = %d, want 1", got)
+	}
+	// Replica A completed Stop + Ensure -> operation is no longer in await_stop attempt 1.
+	active = false
+	if err := replicaB.Stop(context.Background(), req); err != nil {
+		t.Fatalf("replicaB.Stop: %v", err)
+	}
+	if err := <-resB; !errors.Is(err, provider.ErrStaleStop) {
+		t.Fatalf("replicaB stale Stop result = %v, want ErrStaleStop", err)
+	}
+	if got := drv.count(); got != 1 {
+		t.Fatalf("stale replicaB must NOT invoke driver Stop: calls = %d, want 1", got)
+	}
+}
