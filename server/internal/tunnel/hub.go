@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -38,6 +39,9 @@ var ErrNotPermitted = errors.New("not permitted on an instance tunnel")
 
 // ErrNodeRemoved 表示节点已被移除。NodeHandler 返回它时 Hub 立即结束该节点的会话，节点之后的重连也会被拒绝。
 var ErrNodeRemoved = errors.New("node has been removed")
+
+// ErrDurableStopAckRequired 表示目标节点在线会话未声明支持 durable_stop_ack，Gateway 在投递前拒绝转发自动重启 Stop（D-126）。
+var ErrDurableStopAckRequired = errors.New("node session does not advertise durable_stop_ack")
 
 const (
 	helloTimeout      = 10 * time.Second
@@ -134,10 +138,11 @@ type Hub struct {
 type session struct {
 	nodeID string
 	// instance 为真表示实例主动隧道：nodeID 是实例 ID，只能打开本实例的数据流、接收数据流与出站策略消息。
-	instance bool
-	send     chan *tunnelv1.ControlMessage
-	done     chan struct{}
-	cancel   context.CancelFunc
+	instance       bool
+	durableStopAck atomic.Bool
+	send           chan *tunnelv1.ControlMessage
+	done           chan struct{}
+	cancel         context.CancelFunc
 }
 
 type pendingStream struct {
@@ -189,6 +194,9 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	}
 	if s.instance && !instanceControl(msg) {
 		return fmt.Errorf("%w: %w: %T", ErrExplicitRejection, ErrNotPermitted, msg.GetPayload())
+	}
+	if stop := msg.GetStop(); stop != nil && stop.GetRequireDurableStopAck() && !s.durableStopAck.Load() {
+		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrDurableStopAckRequired)
 	}
 	if s.instance && msg.GetEgressPolicy() != nil && h.cfg.Egress != nil {
 		// 规则在 Gateway 上执行，实例不需要也不应看到规则（D-061）。
@@ -273,6 +281,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	}
 
 	s := &session{nodeID: nodeID, instance: instance, send: make(chan *tunnelv1.ControlMessage, sendQueueDepth), done: make(chan struct{}), cancel: cancel}
+	s.durableStopAck.Store(hello.GetNode().GetDurableStopAck())
 	h.mu.Lock()
 	if old, ok := h.sessions[nodeID]; ok {
 		// 同一节点重连时旧连接可能尚未被检测到断开：以新连接为准。
@@ -327,6 +336,9 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 					return
 				}
 			}
+			if ni := msg.GetNodeInfo(); ni != nil {
+				s.durableStopAck.Store(ni.GetDurableStopAck())
+			}
 			if err := ev.message(ctx, nodeID, msg); errors.Is(err, ErrNodeRemoved) {
 				recvErr <- status.Error(codes.PermissionDenied, "node has been removed")
 				return
@@ -338,6 +350,11 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	for {
 		select {
 		case msg := <-s.send:
+			if stop := msg.GetStop(); stop != nil && stop.GetRequireDurableStopAck() && !s.durableStopAck.Load() {
+				log.WarnContext(ctx, "dropping stop command requiring durable_stop_ack before stream write on downgraded session",
+					"operation_id", stop.GetOperationId(), "instance_id", stop.GetInstanceId())
+				continue
+			}
 			if err := stream.Send(msg); err != nil {
 				return err
 			}

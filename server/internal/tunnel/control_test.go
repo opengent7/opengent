@@ -303,3 +303,127 @@ func TestControlClientSendExplicitRejectionVsTransportDrop(t *testing.T) {
 		t.Fatalf("transport drop after delivery MUST NOT be classified as ErrExplicitRejection: %v", errDrop)
 	}
 }
+
+// TestControlSendEnforcesDurableStopAckOnLiveSession 覆盖 v32 P1-2：
+// 当 StopInstance 携带 require_durable_stop_ack=true 且目标在线节点会话未声明 durable_stop_ack=true 时，
+// Gateway / Hub 必须在写入流之前明确拒绝并返回 ErrExplicitRejection + ErrDurableStopAckRequired（FailedPrecondition），
+// 绝不把 Stop 投递给降级旧节点；而普通 Stop（require_durable_stop_ack=false）与声明 durable_stop_ack=true 的节点会话均可正常投递。
+func TestControlSendEnforcesDurableStopAckOnLiveSession(t *testing.T) {
+	p := startPlatform(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// 1) 连入未声明 DurableStopAck 的旧版节点会话。
+	legacyInfo := &tunnelv1.NodeInfo{Hostname: "legacy-node", AgentVersion: "0.1.0-old", DurableStopAck: false}
+	e, err := Enroll(ctx, p.enrollAddr, "localhost", p.fp, "good-token", legacyInfo)
+	if err != nil {
+		t.Fatalf("enroll legacy node: %v", err)
+	}
+	received := make(chan *tunnelv1.ControlMessage, 8)
+	legacyAgent := NewAgent(AgentConfig{
+		Address: p.hubAddr, ServerName: "localhost", CA: e.CA, Certs: NewMemoryCertStore(e.Cert),
+		Node:      func() *tunnelv1.NodeInfo { return legacyInfo },
+		Heartbeat: func() *tunnelv1.Heartbeat { return &tunnelv1.Heartbeat{} },
+		Handler:   handlerFunc(func(_ context.Context, m *tunnelv1.ControlMessage) { received <- m }),
+		Backoff:   Backoff{Initial: 20 * time.Millisecond, Max: 100 * time.Millisecond},
+		Logger:    quiet,
+	})
+	actx, acancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { _ = legacyAgent.Run(actx); close(done) }()
+	t.Cleanup(func() { acancel(); <-done })
+	deadline := time.Now().Add(5 * time.Second)
+	for !p.hub.Connected(e.NodeID) {
+		if time.Now().After(deadline) {
+			t.Fatal("legacy node did not connect to hub")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	ctrlAddr := p.serveControl()
+	cert, err := p.ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewControlClient(ctrlAddr, "localhost", cert, p.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+
+	// 自动重启 Stop（require_durable_stop_ack=true）必须被 Gateway 明确拒绝且 0 条消息到达节点。
+	errReq := client.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId: "op_auto.1", InstanceId: "ins_1", RequireDurableStopAck: true,
+		}},
+	})
+	if !errors.Is(errReq, ErrExplicitRejection) || !errors.Is(errReq, ErrDurableStopAckRequired) {
+		t.Fatalf("Send(require_durable_stop_ack=true) to legacy session = %v, want ErrExplicitRejection + ErrDurableStopAckRequired", errReq)
+	}
+	select {
+	case m := <-received:
+		t.Fatalf("downgraded legacy session must NOT receive rejected Stop, got %+v", m)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	// 普通用户 Stop（require_durable_stop_ack=false）照常放行。
+	if err := client.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId: "op_user.1", InstanceId: "ins_1", RequireDurableStopAck: false,
+		}},
+	}); err != nil {
+		t.Fatalf("ordinary user Stop to legacy session failed: %v", err)
+	}
+	select {
+	case m := <-received:
+		if m.GetStop().GetOperationId() != "op_user.1" {
+			t.Fatalf("unexpected message delivered: %+v", m)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("ordinary user Stop was not delivered to legacy session")
+	}
+
+	// 2) 节点升级并以 DurableStopAck=true 重连同一 NodeID：此时 require_durable_stop_ack=true 必须成功投递。
+	acancel()
+	<-done
+	upgradedInfo := &tunnelv1.NodeInfo{Hostname: "upgraded-node", AgentVersion: "0.2.0", DurableStopAck: true}
+	upgradedAgent := NewAgent(AgentConfig{
+		Address: p.hubAddr, ServerName: "localhost", CA: e.CA, Certs: NewMemoryCertStore(e.Cert),
+		Node:      func() *tunnelv1.NodeInfo { return upgradedInfo },
+		Heartbeat: func() *tunnelv1.Heartbeat { return &tunnelv1.Heartbeat{} },
+		Handler:   handlerFunc(func(_ context.Context, m *tunnelv1.ControlMessage) { received <- m }),
+		Backoff:   Backoff{Initial: 20 * time.Millisecond, Max: 100 * time.Millisecond},
+		Logger:    quiet,
+	})
+	uCtx, uCancel := context.WithCancel(ctx)
+	uDone := make(chan struct{})
+	go func() { _ = upgradedAgent.Run(uCtx); close(uDone) }()
+	t.Cleanup(func() { uCancel(); <-uDone })
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		err = client.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+				OperationId: "op_auto.2", InstanceId: "ins_1", RequireDurableStopAck: true,
+			}},
+		})
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Send(require_durable_stop_ack=true) to upgraded session failed: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	select {
+	case m := <-received:
+		if m.GetStop().GetOperationId() != "op_auto.2" {
+			t.Fatalf("unexpected message delivered to upgraded session: %+v", m)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("auto Stop was not delivered to upgraded session")
+	}
+}
+
+type handlerFunc func(context.Context, *tunnelv1.ControlMessage)
+
+func (f handlerFunc) HandleControl(ctx context.Context, m *tunnelv1.ControlMessage) { f(ctx, m) }

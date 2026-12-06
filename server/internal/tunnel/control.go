@@ -71,6 +71,9 @@ func (s *ControlServer) SendControl(ctx context.Context, req *tunnelv1.SendContr
 			}
 			return nil, status.Error(codes.Unavailable, ErrNodeOffline.Error())
 		}
+		if errors.Is(err, ErrDurableStopAckRequired) {
+			return nil, status.Error(codes.FailedPrecondition, ErrDurableStopAckRequired.Error())
+		}
 		if errors.Is(err, ErrNotPermitted) {
 			return nil, status.Error(codes.PermissionDenied, err.Error())
 		}
@@ -195,6 +198,9 @@ func (c *ControlClient) Send(ctx context.Context, nodeID string, msg *tunnelv1.C
 			return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrNodeOffline, err)
 		}
 		return fmt.Errorf("%w: %w", ErrNodeOffline, err)
+	}
+	if status.Code(err) == codes.FailedPrecondition {
+		return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrDurableStopAckRequired, err)
 	}
 	if status.Code(err) == codes.PermissionDenied {
 		return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrNotPermitted, err)

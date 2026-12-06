@@ -3580,8 +3580,11 @@ type StopInstance struct {
 	// 期望停止的实例运行轮次操作 ID（即启动当前运行容器的 Ensure 操作 ID，D-126）；
 	// 非空且节点侧最近一次已执行的 Ensure 操作 ID 与其不一致时，节点拒绝执行旧 Stop 并返回 STALE_STOP。
 	ExpectedRunOpId string `protobuf:"bytes,4,opt,name=expected_run_op_id,json=expectedRunOpId,proto3" json:"expected_run_op_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// 为真时，Gateway / Hub 在向当前在线会话投递 Stop 前必须校验该会话声明 durable_stop_ack=true；
+	// 若目标会话未声明（例如滚动降级到旧版 Node Agent），Gateway 必须在投递前明确拒绝（FailedPrecondition），绝不发往旧节点（D-126）。
+	RequireDurableStopAck bool `protobuf:"varint,5,opt,name=require_durable_stop_ack,json=requireDurableStopAck,proto3" json:"require_durable_stop_ack,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *StopInstance) Reset() {
@@ -3640,6 +3643,13 @@ func (x *StopInstance) GetExpectedRunOpId() string {
 		return x.ExpectedRunOpId
 	}
 	return ""
+}
+
+func (x *StopInstance) GetRequireDurableStopAck() bool {
+	if x != nil {
+		return x.RequireDurableStopAck
+	}
+	return false
 }
 
 type DeleteInstance struct {
@@ -4229,13 +4239,14 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x1a\n" +
 	"\busername\x18\x03 \x01(\tR\busername\x12\x1a\n" +
-	"\bpassword\x18\x04 \x01(\tR\bpassword\"\xa4\x01\n" +
+	"\bpassword\x18\x04 \x01(\tR\bpassword\"\xdd\x01\n" +
 	"\fStopInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12#\n" +
 	"\rgrace_seconds\x18\x03 \x01(\x05R\fgraceSeconds\x12+\n" +
-	"\x12expected_run_op_id\x18\x04 \x01(\tR\x0fexpectedRunOpId\"u\n" +
+	"\x12expected_run_op_id\x18\x04 \x01(\tR\x0fexpectedRunOpId\x127\n" +
+	"\x18require_durable_stop_ack\x18\x05 \x01(\bR\x15requireDurableStopAck\"u\n" +
 	"\x0eDeleteInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +

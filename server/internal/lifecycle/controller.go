@@ -1398,6 +1398,32 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, updated.Attempts); cerr != nil {
 					return next{}, cerr
 				}
+				if errors.Is(err, tunnel.ErrDurableStopAckRequired) {
+					var (
+						holderRow sqlc.CapabilityDrainHolder
+						hasHolder bool
+					)
+					if herr := c.o.Store.WithScope(ctx, store.Scope{TenantID: op.TenantID}, func(q *sqlc.Queries) error {
+						row, qerr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
+							TenantID: op.TenantID, RestartOpID: op.ID,
+						})
+						if errors.Is(qerr, pgx.ErrNoRows) {
+							return nil
+						}
+						if qerr != nil {
+							return qerr
+						}
+						holderRow = row
+						hasHolder = true
+						return nil
+					}); herr == nil && hasHolder && holderRow.UnackedStopAttempt == 0 {
+						outcome, n, derr := c.deferAutoCapabilityRestart(ctx, updated, inst, holderRow, false,
+							"deferred automatic capability restart because the live node session does not advertise durable_stop_ack")
+						if derr != nil || outcome == autoRestartVerifyDeferred {
+							return n, derr
+						}
+					}
+				}
 				return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 			}
 			// 同步错误不确定（例如 Gateway 已转发 Stop 给节点但 RPC 回执超时）：保留 await_stop 阶段与 unacked_stop_attempt，
@@ -1632,15 +1658,17 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 		// 节点型目标直接从本地实例行读取最近 Ensure 操作 ID 用于跨操作围栏（D-126）。
 		expectedRunID = expectedNodeRunOpID(op, inst)
 	}
+	requireDurableStopAck := op.Type == OpRestart && op.ActorType == "system"
 	stopBudget := stopDispatchBudget(c.stopTimeout(op))
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		return p.Stop(ctx, provider.StopRequest{
-			AttemptID:     attemptID,
-			Instance:      instanceRef(inst),
-			Grace:         time.Duration(seconds.Int32) * time.Second,
-			AllowAbsent:   op.Type != OpRestart,
-			ExpectedRunID: expectedRunID,
-			Timeout:       stopBudget,
+			AttemptID:             attemptID,
+			Instance:              instanceRef(inst),
+			Grace:                 time.Duration(seconds.Int32) * time.Second,
+			AllowAbsent:           op.Type != OpRestart,
+			ExpectedRunID:         expectedRunID,
+			Timeout:               stopBudget,
+			RequireDurableStopAck: requireDurableStopAck,
 		})
 	})
 }
@@ -1881,11 +1909,12 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 						stopBudget := stopDispatchBudget(c.stopTimeout(op))
 						sctx, scancel := context.WithTimeout(ctx, 10*time.Second)
 						rerr := c.providerFor(ctx, inst).Stop(sctx, provider.StopRequest{
-							AttemptID:     attemptID,
-							Instance:      instanceRef(inst),
-							Grace:         grace,
-							ExpectedRunID: expectedRunID,
-							Timeout:       stopBudget,
+							AttemptID:             attemptID,
+							Instance:              instanceRef(inst),
+							Grace:                 grace,
+							ExpectedRunID:         expectedRunID,
+							Timeout:               stopBudget,
+							RequireDurableStopAck: true,
 						})
 						scancel()
 						if rerr != nil {
@@ -2214,6 +2243,14 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 			"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt,
 			"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr, "drain_error", derr)
 		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
+	}
+
+	// 首次派发 Stop 前再次核验目标仍具备服务端代次隔离/持久确认能力（防御排队后节点滚动降级为 durable_stop_ack=false 或无代次围栏的沙箱，D-126）。
+	if !c.providerStopGenerationFenced(ctx, inst) {
+		c.o.Logger.InfoContext(ctx, "defer capability auto-restart before first stop: target does not advertise generation-fenced stop",
+			"instance_id", inst.ID, "operation_id", op.ID, "node_id", inst.NodeID.String)
+		return c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, false,
+			"deferred automatic capability restart because the target no longer supports generation-fenced stop")
 	}
 
 	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)
@@ -3089,8 +3126,8 @@ func (c *Controller) applyCapabilitySyncResult(
 		return false, true, nil
 	}
 	drainRunID := effectiveDrainRunID(inst, opts)
-	nodeReady := !inst.NodeID.Valid || c.nodeSupportsDurableStopAck(ctx, inst)
-	allowAutoRestart := c.queue != nil && !inst.Pinned && opts.Undrain && nodeReady &&
+	stopFenced := c.providerStopGenerationFenced(ctx, inst)
+	allowAutoRestart := c.queue != nil && !inst.Pinned && opts.Undrain && stopFenced &&
 		drainRunID != "" &&
 		domain.ModelPlatformRestartAllowed(timePtr(inst.CapabilityPlatformRestartedAt), timeNow())
 	inUse := true

@@ -866,31 +866,90 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("corrupted WAL file was modified or lost: err=%v content=%q", err, string(afterBytes))
 	}
 
-	// 4) P2-3: 4096 实例满载时第 4097 个实例 WAL 持久化失败必须恢复被淘汰的第 0 号实例记录
-	tr := newOpTracker()
-	for i := range maxTrackedInstances {
-		id := fmt.Sprintf("ins_cap_%04d", i)
-		if err := tr.begin(id, "ensure", "op_boot.1"); err != nil {
-			t.Fatalf("seed instance %d: %v", i, err)
-		}
+	// 4) v32 P1-4 + v31 P2-3:
+	//   a) 4096 个存活（未删除）实例满载时，第 4097 个实例必须 fail-closed 拒绝淘汰任何存活实例；
+	//      WAL 重载后第 0 号实例围栏记录完好，携带旧代次的过期 Stop 仍被 STALE_STOP 拒绝且容器保持 running；
+	//   b) 仅当存在已删除（Deleted=true 且无待重放结果）实例时才允许淘汰；淘汰期间若 WAL 持久化失败，必须完整恢复被淘汰的记录。
+	capDir := t.TempDir()
+	fCap := newFake()
+	aCap := New(fCap, "test", quiet)
+	aCap.SetStateDir(capDir)
+	chCap := make(chan *tunnelv1.AgentMessage, 32)
+	aCap.SetSender(sink{ch: chCap})
+	opOldGen := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opNewGen := ids.New(ids.Operation)
+	fCap.instances["ins_cap_0000"] = docker.StateRunning
+	if err := aCap.ops.begin("ins_cap_0000", "ensure", opNewGen+".1"); err != nil {
+		t.Fatalf("seed live instance 0: %v", err)
 	}
+	for i := 1; i < maxTrackedInstances; i++ {
+		id := fmt.Sprintf("ins_cap_%04d", i)
+		aCap.ops.instances[id] = &instanceOpRecord{
+			LastEnsureOpBase: opNewGen,
+			LastOpBase:       opNewGen,
+			MaxAttemptByOp:   map[string]int64{opNewGen: 1},
+			OpOrder:          []string{opNewGen},
+		}
+		aCap.ops.order = append(aCap.ops.order, id)
+	}
+	if err := aCap.ops.persistLocked(); err != nil {
+		t.Fatalf("persist 4096 live instances: %v", err)
+	}
+	if err := aCap.ops.begin("ins_cap_4096", "ensure", opNewGen+".1"); !errors.Is(err, errOpTrackerCapacityExceeded) {
+		t.Fatalf("4097th insert with 4096 live instances must fail closed with capacity error, got %v", err)
+	}
+	// 重载 WAL 后验证第 0 号存活实例未被淘汰，仍拒绝旧代次 Stop。
+	aCapReload := New(fCap, "test", quiet)
+	aCapReload.SetStateDir(capDir)
+	chCapReload := make(chan *tunnelv1.AgentMessage, 16)
+	aCapReload.SetSender(sink{ch: chCapReload})
+	aCapReload.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opOldGen + ".1", InstanceId: "ins_cap_0000", GraceSeconds: 5, ExpectedRunOpId: opOldGen,
+	}}})
+	aCapReload.Wait()
+	if res := next(t, chCapReload).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("stale Stop on live instance 0 after 4097th attempt + WAL reload = %+v, want %s", res, provider.CodeStaleStop)
+	}
+	fCap.mu.Lock()
+	if fCap.instances["ins_cap_0000"] != docker.StateRunning {
+		fCap.mu.Unlock()
+		t.Fatalf("live instance 0 must remain running after capacity pressure + stale Stop, got %q", fCap.instances["ins_cap_0000"])
+	}
+	fCap.mu.Unlock()
+
+	// 标记 ins_cap_0000 已删除且结果已投递：WAL 写入失败时淘汰必须完整回滚恢复 ins_cap_0000；WAL 可写时则成功淘汰已删除的 ins_cap_0000。
+	aCapReload.ops.instances["ins_cap_0000"].Deleted = true
+	aCapReload.ops.instances["ins_cap_0000"].PendingResult = nil
+	aCapReload.ops.instances["ins_cap_0000"].PendingStopOpID = ""
 	blocker := filepath.Join(t.TempDir(), "file-not-dir")
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tr.statePath = filepath.Join(blocker, opStateFileName)
-	if err := tr.begin("ins_cap_4096", "stop", "op_overflow.1"); err == nil {
-		t.Fatal("expected persist failure on 4097th instance")
+	origPath := aCapReload.ops.statePath
+	aCapReload.ops.statePath = filepath.Join(blocker, opStateFileName)
+	if err := aCapReload.ops.begin("ins_cap_4096", "stop", opNewGen+".2"); err == nil {
+		t.Fatal("expected persist failure on 4097th instance evicting deleted slot")
 	}
-	if len(tr.instances) != maxTrackedInstances || len(tr.order) != maxTrackedInstances {
+	if len(aCapReload.ops.instances) != maxTrackedInstances || len(aCapReload.ops.order) != maxTrackedInstances {
 		t.Fatalf("tracker sizes after failed eviction rollback = (%d, %d), want (%d, %d)",
-			len(tr.instances), len(tr.order), maxTrackedInstances, maxTrackedInstances)
+			len(aCapReload.ops.instances), len(aCapReload.ops.order), maxTrackedInstances, maxTrackedInstances)
 	}
-	if tr.instances["ins_cap_0000"] == nil || tr.instances["ins_cap_0000"].LastEnsureOpBase != "op_boot" {
-		t.Fatalf("evicted instance ins_cap_0000 was not restored on WAL failure: %+v", tr.instances["ins_cap_0000"])
+	if aCapReload.ops.instances["ins_cap_0000"] == nil || aCapReload.ops.instances["ins_cap_0000"].LastEnsureOpBase != opNewGen {
+		t.Fatalf("evicted deleted instance ins_cap_0000 was not restored on WAL failure: %+v", aCapReload.ops.instances["ins_cap_0000"])
 	}
-	if _, exists := tr.instances["ins_cap_4096"]; exists {
+	if _, exists := aCapReload.ops.instances["ins_cap_4096"]; exists {
 		t.Fatal("failed 4097th instance must not remain in tracker map")
+	}
+	aCapReload.ops.statePath = origPath
+	if err := aCapReload.ops.begin("ins_cap_4096", "ensure", opNewGen+".2"); err != nil {
+		t.Fatalf("4097th insert with deleted slot available should succeed, got %v", err)
+	}
+	if _, stillPresent := aCapReload.ops.instances["ins_cap_0000"]; stillPresent {
+		t.Fatal("deleted ins_cap_0000 should have been evicted to admit ins_cap_4096")
+	}
+	if aCapReload.ops.instances["ins_cap_0001"] == nil {
+		t.Fatal("live ins_cap_0001 must remain tracked after evicting deleted ins_cap_0000")
 	}
 
 	// 5) P2-4: 已确认 .3（LastStoppedOpID=op.3）后再写入待确认 .4（PendingStopOpID=op.4）并重启，
@@ -924,5 +983,80 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	replayed4 := next(t, chRec).GetResult()
 	if replayed4 == nil || !replayed4.GetOk() || replayed4.GetOperationId() != "op_seq.4" {
 		t.Fatalf("Reconcile replayed result = %+v, want Ok=true for op_seq.4", replayed4)
+	}
+
+	// 6) v32 P1-5: 按顺序创建 A < B < C；节点执行 Ensure A -> Stop C -> 重载 WAL -> 首次收到迟到的 Ensure B，
+	// 必须与更新的 Stop C（LastStoppedOpID / LastOpBase）比对并拒绝为 ATTEMPT_SUPERSEDED，容器保持 stopped。
+	orderDir := t.TempDir()
+	fOrd := newFake()
+	instOrd := "ins_delayed_ensure_after_stop"
+	opA := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opB := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opC := ids.New(ids.Operation)
+	aOrd1 := New(fOrd, "test", quiet)
+	aOrd1.SetStateDir(orderDir)
+	chOrd1 := make(chan *tunnelv1.AgentMessage, 16)
+	aOrd1.SetSender(sink{ch: chOrd1})
+	aOrd1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opA + ".1", InstanceId: instOrd, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	aOrd1.Wait()
+	aOrd1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opC + ".1", InstanceId: instOrd, GraceSeconds: 5, ExpectedRunOpId: opA,
+	}}})
+	aOrd1.Wait()
+	// 重载 WAL 后首次投递早于 Stop C 的 Ensure B：绝不可重启容器！
+	aOrd2 := New(fOrd, "test", quiet)
+	aOrd2.SetStateDir(orderDir)
+	chOrd2 := make(chan *tunnelv1.AgentMessage, 16)
+	aOrd2.SetSender(sink{ch: chOrd2})
+	aOrd2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opB + ".1", InstanceId: instOrd, TenantId: "tnt_1", Image: "img:1",
+	}}})
+	aOrd2.Wait()
+	resDelayedB := next(t, chOrd2).GetResult()
+	if resDelayedB == nil || resDelayedB.GetOk() || resDelayedB.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+		t.Fatalf("first delivery of pre-Stop Ensure B after acknowledged Stop C = %+v, want ATTEMPT_SUPERSEDED", resDelayedB)
+	}
+	fOrd.mu.Lock()
+	if fOrd.instances[instOrd] != docker.StateStopped {
+		fOrd.mu.Unlock()
+		t.Fatalf("instance after rejected delayed Ensure B = %q, want stopped", fOrd.instances[instOrd])
+	}
+	fOrd.mu.Unlock()
+
+	// 7) v32 P2-1: 语法合法但结构损坏的 WAL（含 null 实例记录）必须在加载阶段报错锁存损坏并保留原文件，
+	// 随后 Stop 必须 fail-closed 返回 STOP_NOT_DISPATCHED 且绝不 panic 或停掉容器。
+	nullDir := t.TempDir()
+	nullPath := filepath.Join(nullDir, opStateFileName)
+	nullPayload := []byte(`{"instances":{"ins_null_rec":null},"order":["ins_null_rec"]}`)
+	if err := os.WriteFile(nullPath, nullPayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fNull := newFake()
+	fNull.instances["ins_null_rec"] = docker.StateRunning
+	aNull := New(fNull, "test", quiet)
+	aNull.SetStateDir(nullDir)
+	chNull := make(chan *tunnelv1.AgentMessage, 16)
+	aNull.SetSender(sink{ch: chNull})
+	aNull.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: "op_null.1", InstanceId: "ins_null_rec", GraceSeconds: 5,
+	}}})
+	aNull.Wait()
+	resNull := next(t, chNull).GetResult()
+	if resNull == nil || resNull.GetOk() || resNull.GetErrorCode() != provider.CodeStopNotDispatched {
+		t.Fatalf("Stop under structurally corrupt null-record WAL = %+v, want %s", resNull, provider.CodeStopNotDispatched)
+	}
+	fNull.mu.Lock()
+	if fNull.instances["ins_null_rec"] != docker.StateRunning || len(fNull.calls) != 0 {
+		fNull.mu.Unlock()
+		t.Fatalf("structurally corrupt WAL must fail closed without panic or stopping container: state=%q calls=%v", fNull.instances["ins_null_rec"], fNull.calls)
+	}
+	fNull.mu.Unlock()
+	preservedNull, err := os.ReadFile(nullPath)
+	if err != nil || string(preservedNull) != string(nullPayload) {
+		t.Fatalf("structurally corrupt WAL file was modified or lost: err=%v content=%q", err, string(preservedNull))
 	}
 }

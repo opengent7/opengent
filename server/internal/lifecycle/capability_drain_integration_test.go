@@ -35,6 +35,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tunnel"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -2774,10 +2775,10 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	prov.setRunInspector(nil)
 
-	// 2ad) v31 P1-3 + P1-4 回归（非代次隔离沙箱 StopGenerationFenced=false 模拟 E2B/Daytona/OpenSandbox）：
-	//   - 首笔 Stop 超时未决时，即使 Runtime 仍空闲、IsStopped 返回 running，await_stop 与 phaseStop 均绝不叠加派发 Stop #2；
-	//   - 收到 E2B 独立错误 ErrPauseSupersededRun 时保留 unacked_stop_attempt=1（绝不按 pre-mutation 清除或释放门闸）；
-	//   - 一旦只读 IsStopped 确认 paused，直接收敛到 stopped() -> phaseEnsure 且不额外发 Stop。
+	// 2ad) v32 P1-3 + v31 P1-4 回归（非代次隔离沙箱 StopGenerationFenced=false 模拟 E2B/Daytona/OpenSandbox）：
+	//   - 新入口 applyCapabilitySyncResult 绝不为非代次隔离沙箱排空或自动重启（避免崩溃前派发卡死与延迟 /pause 冲突），只标记 capability_restart_required_at；
+	//   - 若存在历史遗留的 unacked_stop_attempt=1（例如旧版本遗留或中途降级）并收到 E2B 独立错误 ErrPauseSupersededRun，
+	//     仍保留 unacked_stop_attempt=1、绝不叠加 Stop #2，待只读 IsStopped 确认 paused 后直接收敛至 phaseEnsure。
 	prov.stopGenerationFenced.Store(false)
 	inspectKnown.Store(true)
 	inspectStopped.Store(false)
@@ -2800,9 +2801,30 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	restartsBeforeUnfenced := countRestarts()
 	restartedUnfenced, appliedUnfenced, errUnfenced := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 201, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errUnfenced != nil || !restartedUnfenced || !appliedUnfenced {
-		t.Fatalf("unfenced sandbox auto-restart submit failed: restarted=%v applied=%v err=%v", restartedUnfenced, appliedUnfenced, errUnfenced)
+	if errUnfenced != nil || restartedUnfenced || !appliedUnfenced {
+		t.Fatalf("non-generation-fenced sandbox must NOT auto-restart: restarted=%v applied=%v err=%v", restartedUnfenced, appliedUnfenced, errUnfenced)
+	}
+	if countRestarts() != restartsBeforeUnfenced {
+		t.Fatalf("non-generation-fenced sandbox must create 0 restart operations, got %d", countRestarts()-restartsBeforeUnfenced)
+	}
+	if got := loadInst(); got.State != "running" || !got.CapabilityRestartRequiredAt.Valid {
+		t.Fatalf("non-generation-fenced sandbox must remain running with capability_restart_required_at set: state=%q restart_required=%v",
+			got.State, got.CapabilityRestartRequiredAt.Valid)
+	}
+	mu.Lock()
+	drainingUnfenced := t3Draining
+	mu.Unlock()
+	if drainingUnfenced {
+		t.Fatal("non-generation-fenced sandbox must NOT drain T3")
+	}
+	// 验证在代次隔离沙箱（如 Vercel，StopGenerationFenced=true）上创建后若中途失去代次围栏并遗留 unacked=1，
+	// 收到 ErrPauseSupersededRun 仍保持 unacked_stop_attempt=1、拒绝叠加 Stop #2，并在 IsStopped=paused 后直接收敛。
+	prov.stopGenerationFenced.Store(true)
+	restartedFenced, appliedFenced, errFenced := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 202, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errFenced != nil || !restartedFenced || !appliedFenced {
+		t.Fatalf("generation-fenced sandbox auto-restart submit failed: restarted=%v applied=%v err=%v", restartedFenced, appliedFenced, errFenced)
 	}
 	var opUnfencedID, unfencedHolder string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -2815,12 +2837,13 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	stopsBeforeUnfenced := stopCalls.Load()
 	if err := ctrl.Advance(ctx, tntID, opUnfencedID); err != nil && !errors.As(err, &snoozeErr) {
-		t.Fatalf("dispatch Stop #1 on unfenced sandbox: %v", err)
+		t.Fatalf("dispatch Stop #1 on fenced sandbox: %v", err)
 	}
 	if stopCalls.Load() != stopsBeforeUnfenced+1 {
-		t.Fatalf("expected 1 Stop call on unfenced sandbox, got %d", stopCalls.Load()-stopsBeforeUnfenced)
+		t.Fatalf("expected 1 Stop call on fenced sandbox, got %d", stopCalls.Load()-stopsBeforeUnfenced)
 	}
-	// 模拟 Stop #1 超过 StopTimeout 但 IsStopped 仍报 running、T3 仍空闲：非代次隔离沙箱绝不可叠加 Stop #2！
+	// 切换为非代次隔离状态以验证遗留 unacked=1 下的 ErrPauseSupersededRun 与防叠发保底路径。
+	prov.stopGenerationFenced.Store(false)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operations SET phase_started_at = now() - interval '1 hour' WHERE tenant_id = $1 AND id = $2`, tntID, opUnfencedID)
 		return err
@@ -2828,13 +2851,11 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := ctrl.Advance(ctx, tntID, opUnfencedID); !errors.As(err, &snoozeErr) {
-		t.Fatalf("timed-out await_stop on unfenced sandbox must keep waiting, got err=%v", err)
+		t.Fatalf("timed-out await_stop with lost generation fence must keep waiting, got err=%v", err)
 	}
 	if stopCalls.Load() != stopsBeforeUnfenced+1 {
 		t.Fatalf("non-generation-fenced sandbox MUST NOT stack Stop #2 on timeout: stops=%d", stopCalls.Load()-stopsBeforeUnfenced)
 	}
-	// 汇报 E2B 独立错误 ErrPauseSupersededRun（此时 IsStopped 暂不可知）：
-	// 必须保留 unacked_stop_attempt=1、留在 phaseStop、不释放门闸、且在 phaseStop 中继续拒绝叠加 Stop #2。
 	inspectKnown.Store(false)
 	inspectStopped.Store(false)
 	if err := ctrl.RecordProviderResult(ctx, opUnfencedID+".1", fmt.Errorf("%w (%s: sb2@new)", e2b.ErrPauseSupersededRun, instID)); err != nil {
@@ -2856,18 +2877,10 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if unackedAfterSuperseded != 1 || phaseAfterSuperseded != phaseStop {
 		t.Fatalf("ErrPauseSupersededRun must keep unacked_stop_attempt=1 and phase=%q, got (%d, %q)", phaseStop, unackedAfterSuperseded, phaseAfterSuperseded)
 	}
-	// 在 phaseStop 中即使重试推进，非代次隔离沙箱仍拒绝叠加 Stop #2。
-	if err := ctrl.Advance(ctx, tntID, opUnfencedID); !errors.As(err, &snoozeErr) {
-		t.Fatalf("phaseStop on unfenced sandbox with unacked=1 must snooze, got err=%v", err)
-	}
-	if stopCalls.Load() != stopsBeforeUnfenced+1 {
-		t.Fatalf("phaseStop on unfenced sandbox MUST NOT stack Stop #2: stops=%d", stopCalls.Load()-stopsBeforeUnfenced)
-	}
-	// 一旦只读 IsStopped 确认 paused，直接收敛至 phaseEnsure 并清空持有者，全程保持 1 次 Stop。
 	inspectKnown.Store(true)
 	inspectStopped.Store(true)
 	if _, err := ctrl.step(ctx, tntID, opUnfencedID); err != nil {
-		t.Fatalf("step unfenced sandbox after IsStopped=paused: %v", err)
+		t.Fatalf("step sandbox after IsStopped=paused: %v", err)
 	}
 	var convergedPhase string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -2876,11 +2889,12 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if convergedPhase != phaseEnsure || stopCalls.Load() != stopsBeforeUnfenced+1 {
-		t.Fatalf("unfenced sandbox after paused must converge to %q with 1 total Stop, got phase=%q stops=%d",
+		t.Fatalf("sandbox after paused must converge to %q with 1 total Stop, got phase=%q stops=%d",
 			phaseEnsure, convergedPhase, stopCalls.Load()-stopsBeforeUnfenced)
 	}
 	inspectKnown.Store(false)
 	inspectStopped.Store(false)
+	prov.stopGenerationFenced.Store(true)
 
 	// 2ae) v31 P1-6 回归（滚动升级混跑旧版 Node Agent：target_nodes.durable_stop_ack = false 时，
 	// 绝不向旧节点调度自动能力重启，而是保留 capability_restart_required_at 提示）。
@@ -2906,7 +2920,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		})
 	})
 	restartsBeforeLegacyNode := countRestarts()
-	restartedLegacyNode, appliedLegacyNode, errLegacyNode := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 202, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	restartedLegacyNode, appliedLegacyNode, errLegacyNode := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 203, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
 	if errLegacyNode != nil || restartedLegacyNode || !appliedLegacyNode {
 		t.Fatalf("legacy node (durable_stop_ack=false) must NOT auto-restart: restarted=%v applied=%v err=%v",
 			restartedLegacyNode, appliedLegacyNode, errLegacyNode)
@@ -2917,6 +2931,185 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if got := loadInst(); !got.CapabilityRestartRequiredAt.Valid || got.State != "running" {
 		t.Fatalf("legacy node instance must stay running with capability_restart_required_at set: state=%q restart_required=%v",
 			got.State, got.CapabilityRestartRequiredAt.Valid)
+	}
+
+	// 2af) v32 P1-1 回归（滚动升级混跑 N-1 worker 仅执行旧版 BeginOperationCommand 启动代次 B，未调用 SetInstanceLastEnsureOpID）：
+	// PostgreSQL 触发器 og_operations_sync_last_ensure_op_trg 必须在同事务内自动将 agent_instances.last_ensure_op_id 推进到 B，
+	// 随后新版用户 OpStop 携带 ExpectedRunID=B，被真实 nodeagent.Agent 正常接受（绝不因残留旧代次 A 报 STALE_STOP）。
+	opGenA := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opGenB := ids.New(ids.Operation)
+	time.Sleep(2 * time.Millisecond)
+	opStopAfterNMinus1 := ids.New(ids.Operation)
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET durable_stop_ack = true WHERE id = $1`, nodID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running', node_id = $3, last_ensure_op_id = $4 WHERE tenant_id = $1 AND id = $2`, tntID, instID, nodID, opGenA); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type) VALUES ($1, $2, $3, $4, 'start', 'running', 'ensure', 'user')`, opGenB, tntID, prjID, instID); err != nil {
+			return err
+		}
+		// 精确执行 N-1（f9d5b303）原版 BeginOperationCommand SQL（不触碰 agent_instances 表）：
+		_, err := tx.Exec(ctx, `
+			UPDATE operations
+			SET phase = 'await_ensure', status = 'running', worker_version = 2,
+			    attempts = attempts + 1, phase_attempts = phase_attempts + 1,
+			    max_dispatched_attempt = GREATEST(max_dispatched_attempt, attempts + 1),
+			    ensure_dispatched = true, node_result = '', node_error = '',
+			    phase_started_at = now(), updated_at = now()
+			WHERE tenant_id = $1 AND id = $2
+		`, tntID, opGenB)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadInst(); !got.LastEnsureOpID.Valid || got.LastEnsureOpID.String != opGenB {
+		t.Fatalf("N-1 BeginOperationCommand trigger must advance last_ensure_op_id to %q, got %+v", opGenB, got.LastEnsureOpID)
+	}
+	nodeFakeB := &integrationFakeDocker{instances: map[string]string{}}
+	realNodeB := nodeagent.New(nodeFakeB, "test", logger)
+	realNodeB.SetStateDir(t.TempDir())
+	nodeChB := make(chan *tunnelv1.AgentMessage, 16)
+	realNodeB.SetSender(integrationNodeSink{ch: nodeChB})
+	realNodeB.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opGenA + ".1", InstanceId: instID, TenantId: tntID, Image: "img:1",
+	}}})
+	realNodeB.Wait()
+	realNodeB.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opGenB + ".1", InstanceId: instID, TenantId: tntID, Image: "img:1",
+	}}})
+	realNodeB.Wait()
+	for len(nodeChB) > 0 {
+		<-nodeChB
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND id = $2`, tntID, opGenB); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'stopping', desired_state = 'stopped' WHERE tenant_id = $1 AND id = $2`, tntID, instID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type) VALUES ($1, $2, $3, $4, 'stop', 'running', 'stop', 'user')`, opStopAfterNMinus1, tntID, prjID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.step(ctx, tntID, opStopAfterNMinus1); err != nil {
+		t.Fatalf("step user OpStop after N-1 Ensure B: %v", err)
+	}
+	gotStopB := prov.getLastStopReq()
+	if gotStopB.ExpectedRunID != opGenB {
+		t.Fatalf("user OpStop after N-1 Ensure B sent ExpectedRunID=%q, want %q", gotStopB.ExpectedRunID, opGenB)
+	}
+	realNodeB.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: gotStopB.AttemptID, InstanceId: instID, GraceSeconds: 5, ExpectedRunOpId: gotStopB.ExpectedRunID,
+	}}})
+	realNodeB.Wait()
+	if res := (<-nodeChB).GetResult(); res == nil || !res.GetOk() {
+		t.Fatalf("real nodeagent rejected user Stop after N-1 Ensure B: %+v", res)
+	}
+	if nodeFakeB.stateOf(instID) != docker.StateStopped {
+		t.Fatalf("container state after post-N-1 Stop = %q, want stopped", nodeFakeB.stateOf(instID))
+	}
+
+	// 2ag) v32 P1-2 回归（自动重启排队后、首次派发前节点降级 durable_stop_ack=false；以及 Gateway 在线会话实时拒收）：
+	//   a) 节点在排入自动重启后、首次派发前把 target_nodes.durable_stop_ack 降为 false -> verifyAutoCapabilityRestartBeforeStop 立即延期并解除排空，0 次 Stop；
+	//   b) 即使 PG 短暂仍为 true，但 Gateway 在线会话返回 ErrStopNotDispatched + ErrDurableStopAckRequired -> c.send 立即清空 unacked_stop_attempt、延期并解除排空。
+	mu.Lock()
+	activeRuns = 0
+	t3Draining = false
+	drainFail502 = false
+	stopErr = nil
+	mu.Unlock()
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET durable_stop_ack = true WHERE id = $1`, nodID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, tntID, instID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running', node_id = $3, capability_platform_restarted_at = NULL, capability_restart_required_at = NULL, capability_sync_revision = 0, runtime_run_op_id = $4, environment_id_run_op_id = $4 WHERE tenant_id = $1 AND id = $2`, tntID, instID, nodID, runOpID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restartedDowngrade, appliedDowngrade, errDowngrade := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 204, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errDowngrade != nil || !restartedDowngrade || !appliedDowngrade {
+		t.Fatalf("schedule auto-restart before node downgrade failed: restarted=%v applied=%v err=%v", restartedDowngrade, appliedDowngrade, errDowngrade)
+	}
+	var opDowngradeID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opDowngradeID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE target_nodes SET durable_stop_ack = false WHERE id = $1`, nodID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopsBeforeDowngrade := stopCalls.Load()
+	if err := ctrl.Advance(ctx, tntID, opDowngradeID); err != nil {
+		t.Fatalf("Advance after node downgraded before first dispatch: %v", err)
+	}
+	if stopCalls.Load() != stopsBeforeDowngrade {
+		t.Fatalf("downgraded node before first dispatch MUST receive 0 Stop calls, got %d", stopCalls.Load()-stopsBeforeDowngrade)
+	}
+	if got := loadInst(); got.State != "running" || !got.CapabilityRestartRequiredAt.Valid {
+		t.Fatalf("instance after pre-dispatch downgrade defer: state=%q restart_required=%v", got.State, got.CapabilityRestartRequiredAt.Valid)
+	}
+	mu.Lock()
+	drainingAfterPreDowngrade := t3Draining
+	mu.Unlock()
+	if drainingAfterPreDowngrade {
+		t.Fatal("pre-dispatch downgrade defer must undrain T3")
+	}
+
+	// b) PG 仍为 true 但 Gateway 在线会话已降级返回 ErrStopNotDispatched + ErrDurableStopAckRequired：
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET durable_stop_ack = true WHERE id = $1`, nodID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running', capability_platform_restarted_at = NULL, capability_restart_required_at = NULL, capability_sync_revision = 0 WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restartedSessionRej, appliedSessionRej, errSessionRej := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 205, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+	if errSessionRej != nil || !restartedSessionRej || !appliedSessionRej {
+		t.Fatalf("schedule auto-restart for live session rejection test failed: restarted=%v applied=%v err=%v", restartedSessionRej, appliedSessionRej, errSessionRej)
+	}
+	var opSessionRejID string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opSessionRejID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	stopErr = fmt.Errorf("%w: %w: %w", provider.ErrStopNotDispatched, tunnel.ErrExplicitRejection, tunnel.ErrDurableStopAckRequired)
+	mu.Unlock()
+	if err := ctrl.Advance(ctx, tntID, opSessionRejID); err != nil {
+		t.Fatalf("Advance under live Gateway ErrDurableStopAckRequired rejection: %v", err)
+	}
+	mu.Lock()
+	stopErr = nil
+	drainingAfterSessionRej := t3Draining
+	mu.Unlock()
+	if !prov.getLastStopReq().RequireDurableStopAck {
+		t.Fatal("automatic capability restart StopRequest MUST set RequireDurableStopAck=true")
+	}
+	if drainingAfterSessionRej {
+		t.Fatal("live Gateway ErrDurableStopAckRequired rejection must immediately undrain T3")
+	}
+	if got := loadInst(); got.State != "running" || !got.CapabilityRestartRequiredAt.Valid {
+		t.Fatalf("instance after live session rejection defer: state=%q restart_required=%v", got.State, got.CapabilityRestartRequiredAt.Valid)
 	}
 }
 

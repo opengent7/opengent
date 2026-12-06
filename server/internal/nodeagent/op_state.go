@@ -2,6 +2,7 @@ package nodeagent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
+
+var errOpTrackerCapacityExceeded = errors.New("node op state tracker reached maxTrackedInstances with no deleted instance eligible for eviction")
 
 const (
 	maxTrackedInstances = 4096
@@ -60,8 +63,10 @@ type instanceOpRecord struct {
 	RetiredEnsureOps map[string]bool         `json:"retired_ensure_ops,omitempty"`
 	RetiredOrder     []string                `json:"retired_order,omitempty"`
 	LastEnsureOpBase string                  `json:"last_ensure_op_base,omitempty"`
+	LastOpBase       string                  `json:"last_op_base,omitempty"`
 	PendingStopOpID  string                  `json:"pending_stop_op_id,omitempty"`
 	LastStoppedOpID  string                  `json:"last_stopped_op_id,omitempty"`
+	Deleted          bool                    `json:"deleted,omitempty"`
 	PendingResult    *storedResult           `json:"pending_result,omitempty"`
 	LastResult       *storedResult           `json:"last_result,omitempty"`
 }
@@ -192,6 +197,14 @@ func (t *opTracker) loadFromDir(dir string) error {
 		t.mu.Unlock()
 		return t.corruptErr
 	}
+	if err := validatePersistedOpState(&st); err != nil {
+		// 语法合法但结构损坏（例如实例记录为 null、order 与 instances 不一致等）：同样锁存损坏并保留原文件（D-126）。
+		t.mu.Lock()
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("validate node op state %s: %w", p, err)
+		t.mu.Unlock()
+		return t.corruptErr
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.corrupted = false
@@ -201,6 +214,105 @@ func (t *opTracker) loadFromDir(dir string) error {
 	}
 	t.instances = st.Instances
 	t.order = st.Order
+	return nil
+}
+
+func validatePersistedOpState(st *persistedOpState) error {
+	if st == nil {
+		return errors.New("nil persisted op state")
+	}
+	if len(st.Instances) > maxTrackedInstances {
+		return fmt.Errorf("tracked instances count %d exceeds limit %d", len(st.Instances), maxTrackedInstances)
+	}
+	if len(st.Order) != len(st.Instances) {
+		return fmt.Errorf("order length %d does not match instances length %d", len(st.Order), len(st.Instances))
+	}
+	seenOrder := make(map[string]struct{}, len(st.Order))
+	for _, id := range st.Order {
+		if id == "" {
+			return errors.New("order contains empty instance id")
+		}
+		if _, dup := seenOrder[id]; dup {
+			return fmt.Errorf("order contains duplicate instance id %q", id)
+		}
+		seenOrder[id] = struct{}{}
+		rec, ok := st.Instances[id]
+		if !ok || rec == nil {
+			return fmt.Errorf("order references missing or nil record for instance %q", id)
+		}
+	}
+	for id, rec := range st.Instances {
+		if id == "" {
+			return errors.New("instances contains empty key")
+		}
+		if rec == nil {
+			return fmt.Errorf("instance %q has nil record", id)
+		}
+		if _, inOrder := seenOrder[id]; !inOrder {
+			return fmt.Errorf("instance %q missing from order", id)
+		}
+		if err := validateInstanceOpRecord(id, rec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateInstanceOpRecord(id string, rec *instanceOpRecord) error {
+	if len(rec.OpOrder) != len(rec.MaxAttemptByOp) {
+		return fmt.Errorf("instance %q op_order length %d != max_attempt_by_op length %d", id, len(rec.OpOrder), len(rec.MaxAttemptByOp))
+	}
+	seenOps := make(map[string]struct{}, len(rec.OpOrder))
+	for _, op := range rec.OpOrder {
+		if op == "" {
+			return fmt.Errorf("instance %q op_order contains empty key", id)
+		}
+		if _, dup := seenOps[op]; dup {
+			return fmt.Errorf("instance %q op_order contains duplicate %q", id, op)
+		}
+		seenOps[op] = struct{}{}
+		if attempt, ok := rec.MaxAttemptByOp[op]; !ok || attempt <= 0 {
+			return fmt.Errorf("instance %q op %q has invalid max attempt %d", id, op, attempt)
+		}
+	}
+	if len(rec.StopOrder) != len(rec.CompletedStops) {
+		return fmt.Errorf("instance %q stop_order length %d != completed_stops length %d", id, len(rec.StopOrder), len(rec.CompletedStops))
+	}
+	seenStops := make(map[string]struct{}, len(rec.StopOrder))
+	for _, op := range rec.StopOrder {
+		if op == "" {
+			return fmt.Errorf("instance %q stop_order contains empty key", id)
+		}
+		if _, dup := seenStops[op]; dup {
+			return fmt.Errorf("instance %q stop_order contains duplicate %q", id, op)
+		}
+		seenStops[op] = struct{}{}
+		if sr, ok := rec.CompletedStops[op]; !ok || sr.OperationID == "" {
+			return fmt.Errorf("instance %q completed_stops[%q] is invalid", id, op)
+		}
+	}
+	if len(rec.RetiredOrder) != len(rec.RetiredEnsureOps) {
+		return fmt.Errorf("instance %q retired_order length %d != retired_ensure_ops length %d", id, len(rec.RetiredOrder), len(rec.RetiredEnsureOps))
+	}
+	seenRetired := make(map[string]struct{}, len(rec.RetiredOrder))
+	for _, op := range rec.RetiredOrder {
+		if op == "" {
+			return fmt.Errorf("instance %q retired_order contains empty key", id)
+		}
+		if _, dup := seenRetired[op]; dup {
+			return fmt.Errorf("instance %q retired_order contains duplicate %q", id, op)
+		}
+		seenRetired[op] = struct{}{}
+		if !rec.RetiredEnsureOps[op] {
+			return fmt.Errorf("instance %q retired_ensure_ops[%q] is false or missing", id, op)
+		}
+	}
+	if rec.PendingResult != nil && rec.PendingResult.OperationID == "" {
+		return fmt.Errorf("instance %q pending_result has empty operation_id", id)
+	}
+	if rec.LastResult != nil && rec.LastResult.OperationID == "" {
+		return fmt.Errorf("instance %q last_result has empty operation_id", id)
+	}
 	return nil
 }
 
@@ -226,23 +338,75 @@ func (t *opTracker) persistLocked() error {
 	return nil
 }
 
-func (t *opTracker) ensureRecordLocked(instanceID string) (rec *instanceOpRecord, created bool, evictedID string, evictedRec *instanceOpRecord) {
+func (t *opTracker) ensureRecordLocked(instanceID string) (rec *instanceOpRecord, created bool, evictedID string, evictedRec *instanceOpRecord, err error) {
 	if t.instances == nil {
 		t.instances = map[string]*instanceOpRecord{}
 	}
-	if cur, ok := t.instances[instanceID]; ok {
-		return cur, false, "", nil
+	if cur, ok := t.instances[instanceID]; ok && cur != nil {
+		return cur, false, "", nil, nil
 	}
 	if len(t.order) >= maxTrackedInstances {
-		evictedID = t.order[0]
-		t.order = t.order[1:]
-		evictedRec = t.instances[evictedID]
+		// 仅允许淘汰已删除且无待重放/未决停机记录的实例，绝不淘汰仍在运行或仍存在的实例围栏记录（D-126）。
+		evictIdx := -1
+		for i, id := range t.order {
+			r := t.instances[id]
+			if r == nil || (r.Deleted && r.PendingStopOpID == "" && r.PendingResult == nil) {
+				evictIdx = i
+				evictedID = id
+				evictedRec = r
+				break
+			}
+		}
+		if evictIdx < 0 {
+			return nil, false, "", nil, errOpTrackerCapacityExceeded
+		}
+		t.order = append(t.order[:evictIdx], t.order[evictIdx+1:]...)
 		delete(t.instances, evictedID)
 	}
 	rec = &instanceOpRecord{}
 	t.instances[instanceID] = rec
 	t.order = append(t.order, instanceID)
-	return rec, true, evictedID, evictedRec
+	return rec, true, evictedID, evictedRec, nil
+}
+
+func advanceLastOpBaseLocked(rec *instanceOpRecord, opID string) {
+	base := opBaseOf(opID)
+	if base == "" {
+		return
+	}
+	if rec.LastOpBase == "" || rec.LastOpBase == base {
+		rec.LastOpBase = base
+		return
+	}
+	if newTS, ok1 := parseOpULIDTime(base); ok1 {
+		if curTS, ok2 := parseOpULIDTime(rec.LastOpBase); ok2 {
+			if newTS >= curTS {
+				rec.LastOpBase = base
+			}
+			return
+		}
+	}
+	rec.LastOpBase = base
+}
+
+func predatesReferenceOp(incomingBase string, refs ...string) (string, bool) {
+	if incomingBase == "" {
+		return "", false
+	}
+	incomingTS, ok := parseOpULIDTime(incomingBase)
+	if !ok {
+		return "", false
+	}
+	for _, ref := range refs {
+		refBase := opBaseOf(ref)
+		if refBase == "" || refBase == incomingBase {
+			continue
+		}
+		if refTS, ok2 := parseOpULIDTime(refBase); ok2 && incomingTS < refTS {
+			return refBase, true
+		}
+	}
+	return "", false
 }
 
 func recordMaxAttemptLocked(rec *instanceOpRecord, opID string) {
@@ -324,38 +488,27 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string) (prev *t
 			return nil, true, fmt.Sprintf("stop attempt %s superseded by attempt %s.%d", opID, base, maxAttempt)
 		}
 	}
+	stopBase := opBaseOf(opID)
+	if ref, stale := predatesReferenceOp(stopBase, rec.LastEnsureOpBase, rec.LastStoppedOpID, rec.PendingStopOpID, rec.LastOpBase); stale {
+		return nil, true, fmt.Sprintf("stop %s predates newer operation %s", opID, ref)
+	}
 	if rec.LastEnsureOpBase != "" {
-		stopBase := opBaseOf(opID)
 		if expectedRunOpID != "" && rec.LastEnsureOpBase != expectedRunOpID {
 			// 允许同一操作的撤回/回滚停止（Ensure 未送达节点、容器此前已停且当前 op 未被更新 Ensure 淘汰）：
 			// 推进 MaxAttemptByOp 后还可拦截迟到的同操作旧 Ensure；其余跨操作不匹配一律按 STALE_STOP 拒绝。
 			sameOpRollback := stopBase != "" && expectedRunOpID == stopBase &&
 				!rec.RetiredEnsureOps[stopBase] &&
 				(rec.LastStoppedOpID != "" || rec.PendingStopOpID != "")
-			if sameOpRollback {
-				if stopTS, ok1 := parseOpULIDTime(stopBase); ok1 {
-					if ensureTS, ok2 := parseOpULIDTime(rec.LastEnsureOpBase); ok2 && stopTS < ensureTS {
-						sameOpRollback = false
-					}
-				}
-			}
 			if !sameOpRollback {
 				return nil, true, fmt.Sprintf("stop %s expected run %s, but instance is on run %s", opID, expectedRunOpID, rec.LastEnsureOpBase)
-			}
-		}
-		if expectedRunOpID == "" && stopBase != "" && stopBase != rec.LastEnsureOpBase {
-			if stopTS, ok1 := parseOpULIDTime(stopBase); ok1 {
-				if ensureTS, ok2 := parseOpULIDTime(rec.LastEnsureOpBase); ok2 && stopTS < ensureTS {
-					return nil, true, fmt.Sprintf("stop %s predates newer ensure run %s", opID, rec.LastEnsureOpBase)
-				}
 			}
 		}
 	}
 	return nil, false, ""
 }
 
-// checkEnsure 在执行 Ensure 前校验该 opID 是否已被同操作的更高序号或跨操作的更新 Stop/Ensure 淘汰，
-// 防止迟到的旧 Ensure 覆写 LastEnsureOpBase 进而放行过期 Stop 或重启已停止容器（D-126）。
+// checkEnsure 在执行 Ensure 前校验该 opID 是否已被同操作的更高序号、已淘汰运行，或早于节点已接受的更新操作（Ensure/Stop/Delete），
+// 防止迟到的旧 Ensure 覆写 LastEnsureOpBase 进而放行过期 Stop 或在已确认 Stop 之后重启容器（D-126）。
 func (t *opTracker) checkEnsure(instanceID, opID string) (stale bool, reason string) {
 	if instanceID == "" || opID == "" {
 		return false, ""
@@ -376,18 +529,14 @@ func (t *opTracker) checkEnsure(instanceID, opID string) (stale bool, reason str
 	if ensureBase != "" && rec.RetiredEnsureOps[ensureBase] {
 		return true, fmt.Sprintf("ensure %s superseded by newer run state %s", opID, rec.LastEnsureOpBase)
 	}
-	if rec.LastEnsureOpBase != "" && ensureBase != "" && ensureBase != rec.LastEnsureOpBase {
-		if ensureTS, ok1 := parseOpULIDTime(ensureBase); ok1 {
-			if lastTS, ok2 := parseOpULIDTime(rec.LastEnsureOpBase); ok2 && ensureTS < lastTS {
-				return true, fmt.Sprintf("ensure %s predates newer ensure run %s", opID, rec.LastEnsureOpBase)
-			}
-		}
+	if ref, predates := predatesReferenceOp(ensureBase, rec.LastEnsureOpBase, rec.LastStoppedOpID, rec.PendingStopOpID, rec.LastOpBase); predates {
+		return true, fmt.Sprintf("ensure %s predates newer operation %s", opID, ref)
 	}
 	return false, ""
 }
 
 // begin 在真正调用 Provider 变更容器之前写入并持久化操作意图（WAL）；
-// 若状态文件已损坏或持久化失败则完整回滚内存（包括被淘汰的实例记录）并返回错误，绝不留下无证据窗口（D-126）。
+// 若状态文件已损坏、达容量上限且无已删除可淘汰记录、或持久化失败则完整回滚内存（包括被淘汰的实例记录）并返回错误，绝不留下无证据窗口（D-126）。
 func (t *opTracker) begin(instanceID, kind, opID string) error {
 	if instanceID == "" {
 		return nil
@@ -399,8 +548,12 @@ func (t *opTracker) begin(instanceID, kind, opID string) error {
 	}
 	prevRec := t.instances[instanceID].clone()
 	prevOrder := append([]string(nil), t.order...)
-	rec, created, evictedID, evictedRec := t.ensureRecordLocked(instanceID)
+	rec, created, evictedID, evictedRec, err := t.ensureRecordLocked(instanceID)
+	if err != nil {
+		return err
+	}
 	recordMaxAttemptLocked(rec, opID)
+	advanceLastOpBaseLocked(rec, opID)
 	switch kind {
 	case "stop":
 		if opID != "" {
@@ -410,6 +563,7 @@ func (t *opTracker) begin(instanceID, kind, opID string) error {
 			}
 		}
 	case "ensure":
+		rec.Deleted = false
 		rec.LastStoppedOpID = ""
 		rec.PendingStopOpID = ""
 		if base := opBaseOf(opID); base != "" {
@@ -450,8 +604,12 @@ func (t *opTracker) record(instanceID, kind, opID string, res *tunnelv1.Operatio
 	if t.corrupted {
 		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
 	}
-	rec, _, _, _ := t.ensureRecordLocked(instanceID)
+	rec, _, _, _, err := t.ensureRecordLocked(instanceID)
+	if err != nil {
+		return err
+	}
 	recordMaxAttemptLocked(rec, opID)
+	advanceLastOpBaseLocked(rec, opID)
 	sr := toStoredResult(res)
 	if opID != "" {
 		lastCopy := sr
@@ -464,12 +622,14 @@ func (t *opTracker) record(instanceID, kind, opID string, res *tunnelv1.Operatio
 		case "stop":
 			recordCompletedStopLocked(rec, opID, sr)
 		case "ensure":
+			rec.Deleted = false
 			rec.LastStoppedOpID = ""
 			rec.PendingStopOpID = ""
 			if base := opBaseOf(opID); base != "" {
 				rec.LastEnsureOpBase = base
 			}
 		case "delete":
+			rec.Deleted = true
 			rec.LastStoppedOpID = ""
 			rec.PendingStopOpID = ""
 		}

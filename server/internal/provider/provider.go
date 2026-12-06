@@ -291,6 +291,8 @@ type StopRequest struct {
 	// Timeout 限制本次异步 Stop 执行上下文的上限（由控制面按严格小于 stopTimeout(op) 的预算填入）；
 	// 确保旧 Stop 的 HTTP 请求在控制面超时恢复或进入 Ensure 前已经到期取消（D-126）。
 	Timeout time.Duration
+	// RequireDurableStopAck 要求 Gateway / Hub 仅向声明 durable_stop_ack=true 的在线节点会话投递 Stop（D-126）。
+	RequireDurableStopAck bool
 }
 
 // DeleteRequest 删除实例的计算资源与持久数据。

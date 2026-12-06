@@ -505,6 +505,9 @@ message StopInstance {
   // 期望停止的实例运行轮次操作 ID（即启动当前运行容器的 Ensure 操作 ID，D-126）；
   // 非空且节点侧最近一次已执行的 Ensure 操作 ID 与其不一致时，节点拒绝执行旧 Stop 并返回 STALE_STOP。
   string expected_run_op_id = 4;
+  // 为真时，Gateway / Hub 在向当前在线会话投递 Stop 前必须校验该会话声明 durable_stop_ack=true；
+  // 若目标会话未声明（例如滚动降级到旧版 Node Agent），Gateway 必须在投递前明确拒绝（FailedPrecondition），绝不发往旧节点（D-126）。
+  bool require_durable_stop_ack = 5;
 }
 
 message DeleteInstance {

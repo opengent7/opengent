@@ -1142,7 +1142,8 @@ func TestMCPCapabilitySyncOnNodelessSandbox(t *testing.T) {
 		t.Fatal("nodeless sandbox instance must be connected over instance tunnel")
 	}
 
-	// 从直连切换为 Gateway 代理（经专用 /mcp-proxy/servers/{id} 端点）：无节点沙箱必须收到能力热同步并触发一次自动重启清理旧凭据。
+	// 1) 非代次隔离的无节点沙箱（StopGenerationFenced=false，模拟 OpenSandbox / E2B / Daytona）：
+	// 收到能力热同步并立即移除活跃配置中的直连条目，但绝不自动排空/重启，而是标记 capability_restart_required_at。
 	rt.capsRestart.Store(true)
 	beforePushes := rt.pushes.Load()
 	beforeConfigs := rt.configs.Load()
@@ -1152,10 +1153,29 @@ func TestMCPCapabilitySyncOnNodelessSandbox(t *testing.T) {
 			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), h), http.StatusOK, "")
-	eventually(t, "nodeless sandbox receives capability hot-sync", func() bool {
+	eventually(t, "unfenced nodeless sandbox receives capability hot-sync", func() bool {
 		return rt.pushes.Load() > beforePushes
 	})
-	eventually(t, "nodeless sandbox auto-restarts to purge direct credentials", func() bool {
+	eventually(t, "unfenced nodeless sandbox marks capability_restart_required_at without auto-restart", func() bool {
+		g := c.do(http.MethodGet, "/instances/"+instID, nil, bearer(w.adminA), h)
+		return g.status == http.StatusOK && g.str("capability_restart_required_at") != ""
+	})
+	if auditCount(t, "restartInstanceForCapabilityChange", instID, "success") != 0 || rt.configs.Load() != beforeConfigs {
+		t.Fatalf("non-generation-fenced sandbox must NOT auto-restart (audits=%d configs=%d->%d)",
+			auditCount(t, "restartInstanceForCapabilityChange", instID, "success"), beforeConfigs, rt.configs.Load())
+	}
+
+	// 2) 具备服务端代次隔离的无节点沙箱（StopGenerationFenced=true，模拟 Vercel sessionID 停机）：
+	// 下一次能力同步触发一次自动重启清理旧进程环境凭据并清空标记。
+	platform.mu.Lock()
+	platform.stopGenerationFenced = true
+	platform.mu.Unlock()
+	beforePushes2 := rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "trigger-fenced-restart"}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "fenced nodeless sandbox receives second capability hot-sync", func() bool {
+		return rt.pushes.Load() > beforePushes2
+	})
+	eventually(t, "fenced nodeless sandbox auto-restarts to purge direct credentials", func() bool {
 		return auditCount(t, "restartInstanceForCapabilityChange", instID, "success") == 1 &&
 			rt.configs.Load() > beforeConfigs
 	})

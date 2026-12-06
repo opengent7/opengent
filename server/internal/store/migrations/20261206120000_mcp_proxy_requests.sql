@@ -158,6 +158,31 @@ CREATE TRIGGER og_agent_instances_sync_runtime_run_op_trg
 BEFORE INSERT OR UPDATE OF environment_id_run_op_id, delivered_direct_mcp_run_op_id ON agent_instances
 FOR EACH ROW EXECUTE FUNCTION og_agent_instances_sync_runtime_run_op();
 
+-- 无论由新版还是滚动升级期间的 N-1 旧版控制面执行 BeginOperationCommand 派发 Ensure，
+-- 触发器均在同事务内同步推进 agent_instances.last_ensure_op_id，避免旧版启动新容器后遗留过期的容器代次（D-126）。
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION og_operations_sync_last_ensure_op() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.phase IN ('await_ensure', 'await_snapshot_ensure')
+       AND (TG_OP = 'INSERT'
+            OR OLD.phase IS DISTINCT FROM NEW.phase
+            OR OLD.attempts IS DISTINCT FROM NEW.attempts) THEN
+        UPDATE agent_instances
+        SET last_ensure_op_id = NEW.id
+        WHERE tenant_id = NEW.tenant_id
+          AND id = NEW.instance_id
+          AND last_ensure_op_id IS DISTINCT FROM NEW.id;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER og_operations_sync_last_ensure_op_trg
+AFTER INSERT OR UPDATE OF phase, attempts ON operations
+FOR EACH ROW EXECUTE FUNCTION og_operations_sync_last_ensure_op();
+
 -- 能力变更条件排空的预写持有者记录（D-126）：
 -- 在向 Runtime 发出 POST /v1/drain?holder=... 前落库记录 (holder, run_op_id)，提交 OpRestart 时在同一事务中删除；
 -- 决定放弃重启或提交结果未知时标记 release_requested_at（并保留 restart_op_id），仅在确认释放、确认重启提交或实例离开原启动轮次后删除。
@@ -210,6 +235,8 @@ $$;
 
 DROP TABLE capability_drain_holders;
 ALTER TABLE target_nodes DROP COLUMN durable_stop_ack;
+DROP TRIGGER IF EXISTS og_operations_sync_last_ensure_op_trg ON operations;
+DROP FUNCTION IF EXISTS og_operations_sync_last_ensure_op();
 DROP TRIGGER IF EXISTS og_agent_instances_sync_runtime_run_op_trg ON agent_instances;
 DROP FUNCTION IF EXISTS og_agent_instances_sync_runtime_run_op();
 ALTER TABLE agent_instances DROP COLUMN last_ensure_op_id;
