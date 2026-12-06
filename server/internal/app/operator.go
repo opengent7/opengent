@@ -164,7 +164,7 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 	agent.SetScheduleTimeout(t.opts.ScheduleTimeout)
 	if err := agent.SetResultStore(ctx, operator.NewConfigMapResultStore(
 		t.mgr.GetClient(), t.mgr.GetAPIReader(), t.opts.Namespace, operator.DefaultResultStoreConfigMap,
-	)); err != nil {
+	).WithLeaderContext(ctx)); err != nil {
 		return fmt.Errorf("load operator pending results: %w", err)
 	}
 	proxyIP := func(ctx context.Context) string { return t.egress.ProxyIP(ctx, t.mgr.GetAPIReader()) }

@@ -376,6 +376,26 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				})
 				return
 			}
+			if prevOpID, prevToken, doneSame := a.ops.alreadyCompletedSameStop(instanceID, opID, expectedRunOpID); doneSame {
+				// 同一 Stop 操作的更早尝试（如 op.1）已成功停机且其间未经任何 Ensure/Delete；
+				// 复核实机确实已消失或处于原实体停机终态后直接幂等回报 Ok=true，避免被自身淘汰的 LastEnsureOpBase 误拒（D-126）。
+				chkCtx, chkCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
+				st, serr := a.prov.Status(chkCtx, instanceID)
+				chkCancel()
+				if serr == nil && (st.State == docker.StateMissing || (isConfirmedStoppedStatus(st.State, st.Detail) && (prevToken == "" || st.RuntimeToken == prevToken))) {
+					a.logger.Info("confirming retried stop operation already completed by earlier attempt",
+						"operation_id", opID, "prior_attempt_id", prevOpID, "instance_id", instanceID)
+					res := &tunnelv1.OperationResult{OperationId: opID, Ok: true}
+					if perr := a.ops.record(instanceID, "stop", opID, fenceSeq, res); perr != nil && requireDurableStopAck {
+						res = &tunnelv1.OperationResult{
+							OperationId: opID, Ok: false, ErrorCode: "STATE_PERSIST_ERROR",
+							Message: fmt.Sprintf("failed to persist idempotent stop confirmation (%s): %v", opID, perr),
+						}
+					}
+					a.reportOperation(ctx, instanceID, res)
+					return
+				}
+			}
 			if requireDurableStopAck && expectedRunOpID == "" {
 				a.logger.Warn("rejecting protected stop without expected_run_op_id on node", "operation_id", opID, "instance_id", instanceID)
 				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched, "protected stop requires expected_run_op_id", true)

@@ -1742,14 +1742,14 @@ type failingResultStore struct {
 	inner   ResultStore
 }
 
-func (s *failingResultStore) Load(ctx context.Context) (map[string]StoredOperatorResult, error) {
+func (s *failingResultStore) Load(ctx context.Context) (ResultSnapshot, error) {
 	if s.inner == nil {
-		return map[string]StoredOperatorResult{}, nil
+		return ResultSnapshot{}, nil
 	}
 	return s.inner.Load(ctx)
 }
 
-func (s *failingResultStore) Save(ctx context.Context, pending map[string]StoredOperatorResult) error {
+func (s *failingResultStore) Save(ctx context.Context, snap ResultSnapshot) error {
 	s.mu.Lock()
 	err := s.failErr
 	s.mu.Unlock()
@@ -1759,19 +1759,19 @@ func (s *failingResultStore) Save(ctx context.Context, pending map[string]Stored
 	if s.inner == nil {
 		return nil
 	}
-	return s.inner.Save(ctx, pending)
+	return s.inner.Save(ctx, snap)
 }
 
-// TestOperatorReplayEvictionOrderingAndDurableConfigMapStore 覆盖第二轮线程 2 的 3 项 Operator 发现：
-//  1. T2-P1-1：达到 4096 槽位上限时按 MRU 淘汰已送达条目，绝不淘汰未送达的 pendingResults；
-//  2. T2-P1-2：被抢占的旧 Ensure 在 Stop 记录 pendingResults 之后返回错误时，绝不覆盖更新的 Stop 回执；
-//  3. T2-P1-3：ConfigMapResultStore 在发送前持久化非 CR 支撑的 ErrNotFound / STALE_STOP 回执，
-//     Operator Pod 重启 / 选主切换后新 Agent 加载 ConfigMap 自动重放；ConfigMap 写入失败时 fail-closed 降级为 STATE_PERSIST_ERROR。
+// TestOperatorReplayEvictionOrderingAndDurableConfigMapStore 覆盖第二/三轮线程 2 的全部 Operator 发现：
+//  1. T2-P1-1：达到 4096 槽位上限时按 MRU 循环淘汰全部超额已送达条目，绝不淘汰未送达的 pendingResults；
+//  2. T2-P1-2 & R3-1：被抢占的旧 Ensure 绝不覆盖更新的 Stop 回执；而严格更新（更高 fenceSeq）的 STALE_STOP 必须能替换过旧的未送达 pendingResults；
+//  3. T2-P1-3 & R3-2/3/4：ConfigMapResultStore 在发送前持久化非 CR 支撑的 ErrNotFound / STALE_STOP 回执（含已送达后的 durable Last 防半开连接丢包），
+//     单调 epoch 围栏阻断失主旧 Leader 覆写新 Leader 数据，512 KiB 字节预算优先保障 durable Stop 不被非 durable 错误风暴挤垮，写入失败时降级 STATE_PERSIST_ERROR。
 func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	ctx := context.Background()
 
-	// 1) T2-P1-1: 填满 4096 个已送达实例，将 ins_0001 标记为未送达 pendingResults，再写入第 4097 个实例：
-	//    ins_0001 必须保留在 pendingResults 中不被淘汰。
+	// 1) T2-P1-1 & R3-4: 填满 4096 个已送达实例，标记 ins_0000 为未送达，再写入新实例不淘汰 ins_0000；
+	//    同时验证当 pendingResults 短暂超额（>4096）并在送达后插入新实例时，resultOrder 经循环淘汰回落至上限以内。
 	fEv := newFake()
 	aEv := New(fEv, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	opInit := ids.New(ids.Operation)
@@ -1793,13 +1793,30 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if !found0 {
 		t.Fatalf("eviction dropped undelivered pendingResults for ins_0000; replays=%d", len(replays))
 	}
+	// 制造超额（4100 个活跃 pending）后全部送达，再插入 1 个新实例，resultOrder 必须缩回 <= 4096。
+	for i := 0; i < 4; i++ {
+		id := fmt.Sprintf("ins_over_%d", i)
+		aEv.mu.Lock()
+		aEv.resultOrder = append(aEv.resultOrder, id)
+		aEv.lastResults[id] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}, fenceSeq: 1}
+		aEv.mu.Unlock()
+	}
+	aEv.markResultDelivered("ins_0000", opPend+".1")
+	aEv.markResultDelivered("ins_4096", opPend+".1")
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_shrink_trigger", 4, &tunnelv1.OperationResult{OperationId: opPend + ".1", Ok: true}, false, false)
+	aEv.mu.Lock()
+	orderLen := len(aEv.resultOrder)
+	aEv.mu.Unlock()
+	if orderLen > maxTrackedOperatorResults {
+		t.Fatalf("resultOrder did not shrink back after overshoot: len=%d > %d", orderLen, maxTrackedOperatorResults)
+	}
 
-	// 2) T2-P1-2: 被抢占的旧 Ensure(op1.1) 在 Stop(op2.1) 已登记 pendingResults 后结束，绝不覆写 op2.1。
+	// 2) T2-P1-2 & R3-1: 被抢占的旧 Ensure 绝不覆写 Stop；而严格更新（fenceSeq=11 > 10）的 STALE_STOP 必须替换过旧的未送达 pendingResults。
 	op1 := ids.New(ids.Operation) + ".1"
 	op2 := ids.New(ids.Operation) + ".1"
+	op3 := ids.New(ids.Operation) + ".1"
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 10, &tunnelv1.OperationResult{OperationId: op2, Ok: true}, false, false)
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 9, &tunnelv1.OperationResult{OperationId: op1, Ok: false, ErrorCode: "PROVIDER_ERROR"}, false, true)
-	// 即使同毫秒无 fenceSeq（fence=0），被抢占的 Ensure 仍不得覆写 Stop 的 pendingResults / lastResults。
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 0, &tunnelv1.OperationResult{OperationId: op1, Ok: false, ErrorCode: "PROVIDER_ERROR"}, false, true)
 	aEv.mu.Lock()
 	gotPend := aEv.pendingResults["ins_preempt_order"]
@@ -1808,19 +1825,42 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if gotPend == nil || gotPend.res.GetOperationId() != op2 || gotLast == nil || gotLast.res.GetOperationId() != op2 {
 		t.Fatalf("preempted Ensure overwrote Stop result: pending=%+v last=%+v, want %s", gotPend, gotLast, op2)
 	}
+	// R3-1: 严格更新的 STALE_STOP (fenceSeq=11 > 10) 必须替换掉已过时的未送达 op2 (fenceSeq=10)。
+	recStale, _, err := aEv.recordResultForReplay(ctx, "ins_preempt_order", 11, &tunnelv1.OperationResult{
+		OperationId: op3, Ok: false, ErrorCode: provider.CodeStaleStop, Message: "moved to newer run",
+	}, false, false)
+	if err != nil || !recStale {
+		t.Fatalf("strictly newer STALE_STOP (fence=11 > 10) must replace obsolete pendingResults: recorded=%v err=%v", recStale, err)
+	}
+	aEv.mu.Lock()
+	gotPend3 := aEv.pendingResults["ins_preempt_order"]
+	aEv.mu.Unlock()
+	if gotPend3 == nil || gotPend3.res.GetOperationId() != op3 || gotPend3.res.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("pendingResults after strictly newer STALE_STOP = %+v, want %s STALE_STOP", gotPend3, op3)
+	}
 
-	// 3) T2-P1-3: ConfigMapResultStore 跨 Operator 重启持久化 ErrNotFound / STALE_STOP；写入失败时降级 STATE_PERSIST_ERROR。
+	// 3) T2-P1-3 & R3-2/3/4: ConfigMapResultStore 跨 Operator 重启持久化 Pending + Last、单调 epoch 防旧 Leader 覆写、512 KiB 预算裁剪与失败降级。
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	cmStore := NewConfigMapResultStore(k8sClient, k8sClient, "opengent-system", DefaultResultStoreConfigMap)
+	pod1Ctx, cancelPod1 := context.WithCancel(ctx)
+	defer cancelPod1()
+	cmStore1 := NewConfigMapResultStore(k8sClient, k8sClient, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(pod1Ctx)
 
 	fPod1 := newFake()
 	aPod1 := New(fPod1, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aPod1.SetResultStore(ctx, cmStore); err != nil {
+	if err := aPod1.SetResultStore(pod1Ctx, cmStore1); err != nil {
 		t.Fatal(err)
+	}
+	// 注入大量非 durable 待送达长消息（超过 1 MiB 原始文本），验证字节预算裁剪后仍可成功持久化受保护 Stop（R3-4）。
+	bigMsg := strings.Repeat("k8s-unschedulable-event-", 80)
+	for i := 0; i < 400; i++ {
+		id := fmt.Sprintf("ins_noise_%04d", i)
+		_, _, _ = aPod1.recordResultForReplay(pod1Ctx, id, 1, &tunnelv1.OperationResult{
+			OperationId: opInit + ".1", Ok: false, ErrorCode: "UNSCHEDULABLE", Message: bigMsg,
+		}, false, false)
 	}
 	// 模拟隧道断开时执行受保护 Stop（CR 不存在 -> Ok=true）与受保护 Stop（CR 在更新运行代次 -> STALE_STOP）。
 	sDown := &failingOnceSender{fail: true}
@@ -1835,19 +1875,29 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	fPod1.mu.Unlock()
 	opCMMiss := ids.New(ids.Operation) + ".1"
 	opCMStale := ids.New(ids.Operation) + ".1"
-	aPod1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+	aPod1.HandleControl(pod1Ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opCMMiss, InstanceId: "ins_cm_missing", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true, FenceSeq: 11,
 	}}})
-	aPod1.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+	aPod1.HandleControl(pod1Ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opCMStale, InstanceId: "ins_cm_stale", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true, FenceSeq: 12,
 	}}})
 	aPod1.Wait()
 
-	// 模拟 Operator Pod 崩溃重启 / 选主切换到全新实例 aPod2：共享同一个 Kubernetes ConfigMap。
+	// 模拟选主切换到新 Leader Pod2（独立 ConfigMapResultStore 实例，Load 原子递增 epoch=2）。
+	cmStore2 := NewConfigMapResultStore(k8sClient, k8sClient, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
 	aPod2 := New(fPod1, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aPod2.SetResultStore(ctx, cmStore); err != nil {
+	if err := aPod2.SetResultStore(ctx, cmStore2); err != nil {
 		t.Fatal(err)
 	}
+	// R3-2: 旧 Leader Pod1 即使 leaderCtx 尚未取消，其陈旧 epoch=1 写入必须被 ErrResultStoreFenced 立即拦截！
+	if ferr := cmStore1.Save(ctx, ResultSnapshot{Pending: map[string]StoredOperatorResult{}}); !errors.Is(ferr, ErrResultStoreFenced) {
+		t.Fatalf("deposed leader Save with stale epoch = %v, want ErrResultStoreFenced", ferr)
+	}
+	cancelPod1()
+	if cerr := cmStore1.Save(ctx, ResultSnapshot{}); !errors.Is(cerr, context.Canceled) {
+		t.Fatalf("canceled leader Save = %v, want context.Canceled", cerr)
+	}
+
 	sUp := &failingOnceSender{fail: false}
 	aPod2.SetSender(sUp)
 	_ = aPod2.Reconcile(ctx)
@@ -1869,13 +1919,35 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if gotCMStale == nil || gotCMStale.GetOk() || gotCMStale.GetErrorCode() != provider.CodeStaleStop {
 		t.Fatalf("new leader Operator failed to replay persisted STALE_STOP from ConfigMap: %+v", gotCMStale)
 	}
-	// 送达后 ConfigMap 必须已清空。
-	remaining, err := cmStore.Load(ctx)
-	if err != nil {
+
+	// R3-3: 送达后 Pending 清空但 durable Last 保留在 ConfigMap 中；若先前发送落入半开 TCP 连接且 Pod2 紧接着重启为 Pod3，
+	// Pod3 加载 ConfigMap 后 OnConnected() 仍必须通过 Last 幂等重放这两条 durable Stop 回执！
+	cmStore3 := NewConfigMapResultStore(k8sClient, k8sClient, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
+	aPod3 := New(fPod1, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := aPod3.SetResultStore(ctx, cmStore3); err != nil {
 		t.Fatal(err)
 	}
-	if len(remaining) != 0 {
-		t.Fatalf("ConfigMapResultStore should be empty after delivery, got %+v", remaining)
+	if len(aPod3.snapshotReplay(false)) != 0 {
+		t.Fatalf("delivered entries should be cleared from Pending on Pod3, got %+v", aPod3.snapshotReplay(false))
+	}
+	sPod3 := &failingOnceSender{fail: false}
+	aPod3.SetSender(sPod3)
+	aPod3.OnConnected()
+	aPod3.Wait()
+	var gotLastMiss, gotLastStale *tunnelv1.OperationResult
+	sPod3.mu.Lock()
+	for _, m := range sPod3.sent {
+		if r := m.GetResult(); r != nil {
+			if r.GetOperationId() == opCMMiss {
+				gotLastMiss = r
+			} else if r.GetOperationId() == opCMStale {
+				gotLastStale = r
+			}
+		}
+	}
+	sPod3.mu.Unlock()
+	if gotLastMiss == nil || !gotLastMiss.GetOk() || gotLastStale == nil || gotLastStale.GetErrorCode() != provider.CodeStaleStop {
+		t.Fatalf("Pod3 OnConnected failed to replay durable Last results after half-open TCP failover: miss=%+v stale=%+v", gotLastMiss, gotLastStale)
 	}
 
 	// ConfigMap Save 失败时，受保护的非 CR 支撑 Stop 必须 fail-closed 降级回报 STATE_PERSIST_ERROR。

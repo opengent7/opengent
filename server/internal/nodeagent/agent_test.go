@@ -1789,7 +1789,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("protected Stop when transient WAL dir sync fails (durably restored) = %+v, want %s", res, provider.CodeStopNotDispatched)
 	}
 	fSync.mu.Lock()
-	if dirSyncCalls != 6 || fSync.stopCalls != 0 || fSync.instances[instSync] != docker.StateRunning {
+	if dirSyncCalls != 5 || fSync.stopCalls != 0 || fSync.instances[instSync] != docker.StateRunning {
 		fSync.mu.Unlock()
 		t.Fatalf("transient WAL dir sync failure must restore WAL and block Provider.Stop: dirSyncCalls=%d stopCalls=%d state=%q",
 			dirSyncCalls, fSync.stopCalls, fSync.instances[instSync])
@@ -2724,9 +2724,8 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("unprotected Stop for run B must NOT bind stale ctr-old-A; want confirmed tag %s.1, got detail=%q", opUBStop, repUB.GetInstances()[0].GetDetail())
 	}
 
-	// 33) 第二轮 T1-P1-1：阶段 3 原子 Rename .tx -> {"committed":true} 后 syncDir 失败时，
-	//     先回滚 .tx 为 committed=false（或极端情况下截断为 0 字节）再恢复主 WAL；即使所有后续恢复也失败，
-	//     同机重启绝不能从页缓存误读 {"committed":true} 复活未提交的 PendingStopOpID。
+	// 33) 第三轮 T1-P1-1：阶段 3 采用单字节 WriteAt('1', 0)+f.Sync() 提交（绝不 O_TRUNC 或 Rename 毁坏回滚备份）；
+	//     当阶段 3 失败且后续恢复 syncDir 也失败时，.tx 保留完整 "0\n"+JSON 回滚备份（绝非 0 字节砖块、绝不复活未提交 PendingStopOpID）。
 	txStage3Dir := t.TempDir()
 	fStg3 := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aStg3 := New(fStg3, "test", quiet)
@@ -2747,12 +2746,23 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	stg3Syncs := 0
 	aStg3.ops.syncDirFn = func(string) error {
 		stg3Syncs++
-		// 第 1 次 syncDir（写 .tx committed=false）与第 2 次 syncDir（写主 WAL）成功；
-		// 从第 3 次（阶段 3 提交 {"committed":true} 后的 syncDir）起持续失败。
+		// 第 1 次 syncDir（写 .tx "0\n"+JSON）与第 2 次 syncDir（写主 WAL）成功；
+		// 恢复阶段（第 3 次起）syncDir 失败。
 		if stg3Syncs >= 3 {
-			return errors.New("injected stage-3 syncDir EIO")
+			return errors.New("injected restore syncDir EIO")
 		}
 		return nil
+	}
+	aStg3.ops.commitTxFn = func(txPath string) error {
+		// 模拟阶段 3 WriteAt('1', 0) 后 f.Sync() 失败并原地写回 '0'：.tx 完整保留 "0\n"+JSON。
+		f, err := os.OpenFile(txPath, os.O_WRONLY, 0o600) //nolint:gosec // 测试目录
+		if err != nil {
+			return err
+		}
+		_, _ = f.WriteAt([]byte{'1'}, 0)
+		_, _ = f.WriteAt([]byte{'0'}, 0)
+		_ = f.Close()
+		return errors.New("injected stage-3 f.Sync EIO")
 	}
 	aStg3.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opStg3Stop + ".1", InstanceId: instStg3, GraceSeconds: 5,
@@ -2760,16 +2770,16 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aStg3.Wait()
 	if res := next(t, chStg3).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "STATE_PERSIST_ERROR" {
-		t.Fatalf("stage-3 commit syncDir failure = %+v, want STATE_PERSIST_ERROR", res)
+		t.Fatalf("stage-3 commit failure = %+v, want STATE_PERSIST_ERROR", res)
 	}
 	if !aStg3.ops.isCorrupted() {
-		t.Fatal("stage-3 syncDir failure with un-synced restore must latch corrupted=true")
+		t.Fatal("stage-3 failure with un-synced restore must latch corrupted=true")
 	}
-	// 同机重启：.tx 已被回滚为 committed=false，recoverUncommittedTx 必须干净恢复至 Ensure 状态且不含未提交的 PendingStopOpID！
+	// 同机重启：.tx 保留完整 "0\n"+JSON 回滚备份，recoverUncommittedTx 必须干净恢复至 Ensure 状态且不含未提交的 PendingStopOpID！
 	aStg3Restart := New(fStg3, "test", quiet)
 	aStg3Restart.SetStateDir(txStage3Dir)
 	if aStg3Restart.ops.isCorrupted() {
-		t.Fatalf("restarted node after stage-3 rollback should cleanly recover from committed=false .tx, got err=%v", aStg3Restart.ops.corruptErr)
+		t.Fatalf("restarted node after stage-3 rollback should cleanly recover from 0\\n .tx, got err=%v", aStg3Restart.ops.corruptErr)
 	}
 	if pend := aStg3Restart.ops.pendingStopInstanceIDs(); len(pend) != 0 {
 		t.Fatalf("restarted node resurrected uncommitted PendingStopOpID after stage-3 failure: %v", pend)
@@ -2868,6 +2878,104 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	aPreTxRestart.SetStateDir(preTxDir)
 	if prev := aPreTxRestart.ops.completedStop(instPT, opPTStop+".1"); prev != nil {
 		t.Fatalf("restarted node leaked rolled-back pre-dispatch rejection from disk: %+v", prev)
+	}
+
+	// 37) 第三轮 T1-P1-2：同一 Stop 操作 op_R.1 在节点停机成功但回执丢失/超时后，控制面重试 op_R.2（携带同 expectedRunOpID）
+	//     必须经实机状态复核幂等回报 Ok=true 且保留 LastStoppedToken，绝不被自身淘汰的 LastEnsureOpBase 误拒为 STALE_STOP。
+	fRetrySame := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aRetrySame := New(fRetrySame, "test", quiet)
+	chRetrySame := make(chan *tunnelv1.AgentMessage, 16)
+	aRetrySame.SetSender(sink{ch: chRetrySame})
+	instRS := "ins_same_stop_retry"
+	opRSEns := makeULIDOpAt(nowMS, 0xE0)
+	opRSStop := makeULIDOpAt(nowMS+10, 0xE1)
+	fRetrySame.tokens[instRS] = "ctr-rs-1"
+	aRetrySame.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opRSEns + ".1", InstanceId: instRS, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
+	}}})
+	aRetrySame.Wait()
+	for len(chRetrySame) > 0 {
+		<-chRetrySame
+	}
+	aRetrySame.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opRSStop + ".1", InstanceId: instRS, GraceSeconds: 5,
+		ExpectedRunOpId: opRSEns, RequireDurableStopAck: false, FenceSeq: 2,
+	}}})
+	aRetrySame.Wait()
+	if r1 := next(t, chRetrySame).GetResult(); r1 == nil || !r1.GetOk() {
+		t.Fatalf("first stop attempt op.1 = %+v, want Ok=true", r1)
+	}
+	for len(chRetrySame) > 0 {
+		<-chRetrySame
+	}
+	// 控制面超时重试同一操作 op_R.2（携带同一个 ExpectedRunOpId=opRSEns）：
+	aRetrySame.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opRSStop + ".2", InstanceId: instRS, GraceSeconds: 5,
+		ExpectedRunOpId: opRSEns, RequireDurableStopAck: false, FenceSeq: 3,
+	}}})
+	aRetrySame.Wait()
+	if r2 := next(t, chRetrySame).GetResult(); r2 == nil || !r2.GetOk() || r2.GetOperationId() != opRSStop+".2" {
+		t.Fatalf("retried same stop op.2 after op.1 stopped container = %+v, want Ok=true %s.2", r2, opRSStop)
+	}
+	if aRetrySame.ops.instances[instRS].LastStoppedToken != "ctr-rs-1" {
+		t.Fatalf("retried same stop must preserve LastStoppedToken=ctr-rs-1, got %q", aRetrySame.ops.instances[instRS].LastStoppedToken)
+	}
+
+	// 38) 第三轮 T1-P1-3：storedResult 记录每条结果的 FenceSeq，防止迟到的旧 STALE_STOP（fence=22 < 25）
+	//     或旧 STOP_NOT_DISPATCHED（fence=22 < 25）覆写已送达或未送达的更新结果（fence=25，尽管 MaxFenceSeq 仍为 20）。
+	fFenceRes := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
+	aFenceRes := New(fFenceRes, "test", quiet)
+	instFR := "ins_result_fence"
+	opFRA := makeULIDOpAt(nowMS, 0xE2)
+	opFRB := makeULIDOpAt(nowMS+5, 0xE3)
+	opFRS1 := makeULIDOpAt(nowMS+10, 0xE4)
+	opFRS2 := makeULIDOpAt(nowMS+50, 0xE5)
+	fFenceRes.tokens[instFR] = "ctr-fr"
+	aFenceRes.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: opFRB + ".1", InstanceId: instFR, TenantId: "tnt_1", Image: "img:1", FenceSeq: 20,
+	}}})
+	aFenceRes.Wait()
+	aFenceRes.ops.markDelivered(instFR, opFRB+".1")
+	fFenceRes.mu.Lock()
+	fFenceRes.statusErr = errors.New("inspect transient error")
+	fFenceRes.mu.Unlock()
+	// 更新的 Stop opFRS2.1 (fence=25) 预检失败并送达（LastResult=opFRS2.1@25, PendingResult=nil, MaxFenceSeq=20）。
+	aFenceRes.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opFRS2 + ".1", InstanceId: instFR, GraceSeconds: 5,
+		ExpectedRunOpId: opFRB, RequireDurableStopAck: true, FenceSeq: 25,
+	}}})
+	aFenceRes.Wait()
+	aFenceRes.ops.markDelivered(instFR, opFRS2+".1")
+	fFenceRes.mu.Lock()
+	fFenceRes.statusErr = nil
+	fFenceRes.mu.Unlock()
+	// 迟到的旧 Stop opFRS1.1 (fence=22 < 25, expectedRun=opFRA) -> STALE_STOP：绝不能覆写 LastResult(opFRS2.1@25)！
+	aFenceRes.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: opFRS1 + ".1", InstanceId: instFR, GraceSeconds: 5,
+		ExpectedRunOpId: opFRA, RequireDurableStopAck: true, FenceSeq: 22,
+	}}})
+	aFenceRes.Wait()
+	if got := aFenceRes.ops.snapshotReplay(true); len(got) != 1 || got[0].res.GetOperationId() != opFRS2+".1" {
+		t.Fatalf("older STALE_STOP (fence=22) clobbered newer LastResult (fence=25): got=%+v, want %s.1", got, opFRS2)
+	}
+
+	// 39) 第三轮 T1-P2-4：.tx 文件为顶层 JSON "null" 时必须拒收并锁存 corrupted=true，绝不可删除完好的主 WAL。
+	nullTxDir := t.TempDir()
+	aNullTx := New(newFake(), "test", quiet)
+	aNullTx.SetStateDir(nullTxDir)
+	if err := aNullTx.ops.begin("ins_keep_wal", "ensure", makeULIDOpAt(nowMS, 0xE6)+".1", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nullTxDir, opStateFileName+".tx"), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aNullTxReload := New(newFake(), "test", quiet)
+	aNullTxReload.SetStateDir(nullTxDir)
+	if !aNullTxReload.ops.isCorrupted() {
+		t.Fatal("top-level null in .tx must latch corrupted=true")
+	}
+	if _, err := os.Stat(filepath.Join(nullTxDir, opStateFileName)); err != nil {
+		t.Fatalf("intact main WAL was deleted on null .tx: %v", err)
 	}
 }
 

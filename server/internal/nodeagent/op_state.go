@@ -38,9 +38,10 @@ type storedResult struct {
 	Ok          bool   `json:"ok"`
 	ErrorCode   string `json:"error_code,omitempty"`
 	Message     string `json:"message,omitempty"`
+	FenceSeq    uint64 `json:"fence_seq,omitempty"`
 }
 
-func toStoredResult(r *tunnelv1.OperationResult) storedResult {
+func toStoredResult(r *tunnelv1.OperationResult, fenceSeq uint64) storedResult {
 	if r == nil {
 		return storedResult{}
 	}
@@ -49,6 +50,7 @@ func toStoredResult(r *tunnelv1.OperationResult) storedResult {
 		Ok:          r.GetOk(),
 		ErrorCode:   r.GetErrorCode(),
 		Message:     r.GetMessage(),
+		FenceSeq:    fenceSeq,
 	}
 }
 
@@ -181,6 +183,8 @@ type opTracker struct {
 	inFlightStops map[string]string
 	// syncDirFn 在 Rename 后同步父目录，默认使用 syncDirectory；仅测试可注入故障验证落盘失败 fail-closed。
 	syncDirFn func(string) error
+	// commitTxFn 在阶段 3 将 .tx 首字节从 '0' 原子写为 '1' 并 fsync，默认使用 commitTxFlag；仅测试可注入故障。
+	commitTxFn func(string) error
 }
 
 func newOpTracker() *opTracker {
@@ -303,11 +307,11 @@ func (t *opTracker) loadFromDir(dir string) error {
 	return nil
 }
 
-// recoverUncommittedTx 在启动加载 WAL 前检查是否存在未提交的 .tx 回滚备份：
-//   - 若 .tx 不存在或已标记 committed=true，说明上次提交已完成；
-//   - 若 .tx 为 committed=false（或文件损坏无法解码），说明上次 begin() 在调用 Provider 之前中断或恢复失败：
-//     先将主 WAL 还原为 .tx 中的旧状态并立即 syncDir(dir)，确认主 WAL 恢复落盘后再移除 .tx 并再次 syncDir(dir)；
-//     任意步骤失败均返回错误使调用方锁存 corrupted=true，绝不加载未提交的 WAL（D-126）。
+// recoverUncommittedTx 在启动加载 WAL 前检查是否存在未提交的 .tx 回滚备份（支持新格式 "0\n"/"1\n"+JSON 与旧格式纯 JSON）：
+//   - 若 .tx 不存在或已标记提交（前缀 "1\n" 或旧格式 committed=true），说明上次提交已完成；
+//   - 若 .tx 未提交（前缀 "0\n" 或旧格式 committed=false），先将主 WAL 还原为 .tx 中的旧状态并立即 syncDir(dir)，
+//     确认主 WAL 恢复落盘后再移除 .tx 并再次 syncDir(dir)；
+//   - 若 .tx 非 JSON 对象（含 "null"、空文件或截断内容）或任意步骤失败，均返回错误使调用方锁存 corrupted=true，绝不删主 WAL 或加载未提交 WAL（D-126）。
 func (t *opTracker) recoverUncommittedTx(dir, statePath string) error {
 	txPath := statePath + ".tx"
 	txRaw, err := os.ReadFile(txPath) //nolint:gosec // 节点状态目录由服务端配置限定
@@ -317,11 +321,25 @@ func (t *opTracker) recoverUncommittedTx(dir, statePath string) error {
 	if err != nil {
 		return fmt.Errorf("read uncommitted node op tx %s: %w", txPath, err)
 	}
+	var (
+		committedPrefix bool
+		hasFlagPrefix   bool
+		payload         = txRaw
+	)
+	if len(txRaw) >= 2 && (txRaw[0] == '0' || txRaw[0] == '1') && txRaw[1] == '\n' {
+		hasFlagPrefix = true
+		committedPrefix = txRaw[0] == '1'
+		payload = txRaw[2:]
+	}
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return fmt.Errorf("validate uncommitted node op tx %s: top-level JSON value must be an object", txPath)
+	}
 	var bk walTxBackup
-	if err := json.Unmarshal(bytes.TrimSpace(txRaw), &bk); err != nil {
+	if err := json.Unmarshal(trimmed, &bk); err != nil {
 		return fmt.Errorf("decode uncommitted node op tx %s: %w", txPath, err)
 	}
-	if bk.Committed {
+	if (hasFlagPrefix && committedPrefix) || (!hasFlagPrefix && bk.Committed) {
 		return nil
 	}
 	if bk.HadPrev {
@@ -594,12 +612,11 @@ func (t *opTracker) persistLocked() error {
 }
 
 // persistTransactionalLocked 采用两阶段回滚日志（.tx）持久化变更前 WAL（begin / pre-dispatch 拒收，D-126）：
-//  1. 阶段 1：先将 committed=false 与先前 WAL 备份写入 <statePath>.tx 并同步父目录；此阶段失败未改写主 WAL；
-//  2. 阶段 2：写入临时文件 fsync → Rename 覆盖主 WAL → 同步父目录；若同步失败则按“先恢复主 WAL → syncDir → 删除 .tx → syncDir”顺序恢复：
-//     - 恢复与目录同步均成功：先前 WAL 已持久恢复，可安全回滚内存；
-//     - 恢复写或目录同步失败：保留磁盘上 committed=false 的 .tx，锁存 t.corrupted 并返回包装 errUncertainPersist 的错误；
-//  3. 阶段 3：以临时文件 fsync + 原子 Rename 将 .tx 切换为 {"committed":true} 并同步父目录（绝不原地 O_TRUNC 截断，避免崩溃锁死节点）；
-//     若 Rename 后的目录同步失败，先将 .tx 还原为 committed=false（写回失败时零块截断以作废 committed=true 页缓存），再恢复先前 WAL。
+//  1. 阶段 1：以 "0\n"+JSON 格式将先前 WAL 备份原子写入 <statePath>.tx 并同步父目录；此阶段失败未改写主 WAL；
+//  2. 阶段 2：写入临时文件 fsync → Rename 覆盖主 WAL → 同步父目录；若同步失败则按“先恢复主 WAL → syncDir → 删除 .tx → syncDir”顺序恢复；
+//  3. 阶段 3：以 os.O_WRONLY（绝不 O_TRUNC、绝不 Rename 替换 .tx）单字节 WriteAt('1', 0) + f.Sync() 提交：
+//     - 单字节写不撕裂、不毁坏回滚备份 JSON、不改动目录项（无需第 3 次 syncDir）、非 CoW 文件系统不分配新块；
+//     - f.Sync()/Close 失败时原地写回 '0' 并同步，再经 restoreFromTxLocked 恢复先前 WAL，杜绝 ENOSPC 变砖与重启复活未提交 WAL。
 func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) {
 	if t.statePath == "" {
 		return false, nil
@@ -618,10 +635,13 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 	if hadPrev {
 		bk.Prev = json.RawMessage(prevRaw)
 	}
-	txBytes, merr := json.Marshal(bk)
+	txJSON, merr := json.Marshal(bk)
 	if merr != nil {
 		return true, fmt.Errorf("encode node op tx backup: %w", merr)
 	}
+	txBytes := make([]byte, 2+len(txJSON))
+	txBytes[0], txBytes[1] = '0', '\n'
+	copy(txBytes[2:], txJSON)
 	if werr := writeAndRenameWALTemp(txPath+".tmp", txPath, txBytes); werr != nil {
 		return true, fmt.Errorf("write node op tx backup: %w", werr)
 	}
@@ -661,8 +681,8 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 		t.corruptErr = fmt.Errorf("%w: sync dir: %v; restore previous WAL: %v", errUncertainPersist, syncErr, restoreErr)
 		return restoredPath, t.corruptErr
 	}
-	if cerr := writeAndRenameWALTemp(txPath+".commit.tmp", txPath, []byte(`{"committed":true}`)); cerr != nil {
-		// 尚未覆盖 .tx，磁盘上仍是完整的 committed=false 备份，直接按回滚路径恢复先前 WAL。
+	if cerr := t.commitTx(txPath); cerr != nil {
+		// 提交首字节失败（内部已将 '0' 写回且回滚 JSON 备份完整保留），按标准路径恢复先前 WAL。
 		restoredPath, durablyRestored, restoreErr := t.restoreFromTxLocked(dir, txPath, prevRaw, hadPrev)
 		if durablyRestored {
 			return true, fmt.Errorf("commit node op tx (previous WAL durably restored): %w", cerr)
@@ -671,23 +691,41 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 		t.corruptErr = fmt.Errorf("%w: commit tx: %v; restore previous WAL: %v", errUncertainPersist, cerr, restoreErr)
 		return restoredPath, t.corruptErr
 	}
-	if cserr := t.syncDir(dir); cserr != nil {
-		// Rename 已将 {"committed":true} 写入页缓存：先还原 .tx 为 committed=false（失败时零块截断以作废 committed=true），
-		// 再恢复先前 WAL，防止同机重启误读页缓存中的 {"committed":true} 复活未提交 WAL（D-126）。
-		if rerr := writeAndRenameWALTemp(txPath+".revert.tmp", txPath, txBytes); rerr == nil {
-			_ = t.syncDir(dir)
-		} else {
-			_ = os.Truncate(txPath, 0)
-		}
-		restoredPath, durablyRestored, restoreErr := t.restoreFromTxLocked(dir, txPath, prevRaw, hadPrev)
-		if durablyRestored {
-			return true, fmt.Errorf("sync committed node op tx (previous WAL durably restored): %w", cserr)
-		}
-		t.corrupted = true
-		t.corruptErr = fmt.Errorf("%w: sync committed tx: %v; restore previous WAL: %v", errUncertainPersist, cserr, restoreErr)
-		return restoredPath, t.corruptErr
-	}
 	return false, nil
+}
+
+func (t *opTracker) commitTx(txPath string) error {
+	fn := t.commitTxFn
+	if fn == nil {
+		fn = commitTxFlag
+	}
+	return fn(txPath)
+}
+
+func commitTxFlag(txPath string) error {
+	f, err := os.OpenFile(txPath, os.O_WRONLY, 0o600) //nolint:gosec // 节点状态目录由服务端配置限定
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteAt([]byte{'1'}, 0); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_, _ = f.WriteAt([]byte{'0'}, 0)
+		_ = f.Sync()
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		if rf, rerr := os.OpenFile(txPath, os.O_WRONLY, 0o600); rerr == nil { //nolint:gosec // 节点状态目录由服务端配置限定
+			_, _ = rf.WriteAt([]byte{'0'}, 0)
+			_ = rf.Sync()
+			_ = rf.Close()
+		}
+		return err
+	}
+	return nil
 }
 
 func (t *opTracker) restoreFromTxLocked(dir, txPath string, prevRaw []byte, hadPrev bool) (pathRestored, durablyRestored bool, err error) {
@@ -1080,6 +1118,9 @@ func recordCompletedStopLocked(rec *instanceOpRecord, opID string, sr storedResu
 	if tok == "" && rec.LastContainerToken != "" && rec.LastContainerTokenOp != "" && rec.LastContainerTokenOp == rec.LastEnsureOpBase {
 		tok = rec.LastContainerToken
 	}
+	if tok == "" && rec.LastStoppedOpID != "" && opBaseOf(rec.LastStoppedOpID) == opBaseOf(opID) {
+		tok = rec.LastStoppedToken
+	}
 	rec.LastStoppedOpID = opID
 	rec.LastStoppedToken = tok
 	rec.PendingStopOpID = ""
@@ -1214,6 +1255,44 @@ func (t *opTracker) clearInFlightStop(instanceID, opID string) {
 	}
 }
 
+// alreadyCompletedSameStop 报告同一 Stop 操作的更早尝试（例如 op_R.1）是否已在本节点成功停机且其间未经任何 Ensure/Delete，
+// 供控制面因回执丢失/超时重试 op_R.2 时经实机状态复核直接幂等确认，避免被自身淘汰的 LastEnsureOpBase 误拒为 STALE_STOP（D-126）。
+func (t *opTracker) alreadyCompletedSameStop(instanceID, opID, expectedRunOpID string) (prevOpID, prevToken string, ok bool) {
+	if instanceID == "" || opID == "" {
+		return "", "", false
+	}
+	curBase, curAtt, curOK := parseOpAttempt(opID)
+	if !curOK || curBase == "" {
+		return "", "", false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return "", "", false
+	}
+	rec := t.instances[instanceID]
+	if rec == nil || rec.LastStoppedOpID == "" {
+		return "", "", false
+	}
+	prevBase, prevAtt, prevOK := parseOpAttempt(rec.LastStoppedOpID)
+	if !prevOK || prevBase != curBase || curAtt <= prevAtt {
+		return "", "", false
+	}
+	sr, done := rec.CompletedStops[rec.LastStoppedOpID]
+	if !done || !sr.Ok {
+		return "", "", false
+	}
+	if expectedRunOpID != "" {
+		if expectedRunOpID == curBase {
+			return "", "", false
+		}
+		if rec.LastEnsureOpBase != "" && expectedRunOpID != rec.LastEnsureOpBase {
+			return "", "", false
+		}
+	}
+	return rec.LastStoppedOpID, rec.LastStoppedToken, true
+}
+
 func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult, opID string, fenceSeq uint64, sr storedResult, isUndelivered bool) bool {
 	if rec.PendingStopOpID != "" {
 		return false
@@ -1224,19 +1303,36 @@ func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult,
 	if fenceSeq > 0 && rec.MaxFenceSeq > 0 && fenceSeq < rec.MaxFenceSeq {
 		return false
 	}
+	if fenceSeq > 0 && existing.FenceSeq > 0 && fenceSeq < existing.FenceSeq {
+		return false
+	}
 	curBase, curAtt, curOK := parseOpAttempt(opID)
 	exBase, exAtt, exOK := parseOpAttempt(existing.OperationID)
 	if curOK && exOK && curBase == exBase {
+		// 同一操作的失败拒收绝不得覆盖更早尝试已成功的 Ok=true 回执（D-126）。
+		if existing.Ok && !sr.Ok {
+			return false
+		}
 		return curAtt >= exAtt
 	}
 	// 明确属于过旧代次/已淘汰运行的 STALE_STOP 绝不能覆盖未送达的不同操作结果；
-	// 当原结果已送达（PendingResult 为空）时，仅允许严格更新的新操作（更高 fenceSeq，或无 fenceSeq 时 ULID 时间戳严格更晚）登记重放（D-126）。
+	// 当原结果已送达（PendingResult 为空）时，仅允许严格更新的新操作（高于 MaxFenceSeq 与 existing.FenceSeq；
+	// 且若 existing 缺少 FenceSeq 须同时不早于 existing 的 ULID）登记重放（D-126）。
 	if sr.ErrorCode == provider.CodeStaleStop {
 		if isUndelivered {
 			return false
 		}
-		if rec.MaxFenceSeq > 0 {
-			return fenceSeq > rec.MaxFenceSeq
+		highFence := max(rec.MaxFenceSeq, existing.FenceSeq)
+		if highFence > 0 {
+			if fenceSeq <= highFence {
+				return false
+			}
+			if existing.FenceSeq == 0 {
+				if _, pred := predatesReferenceOp(opBaseOf(opID), opBaseOf(existing.OperationID)); pred {
+					return false
+				}
+			}
+			return true
 		}
 		if curU, ok1 := parseOpULID(opBaseOf(opID)); ok1 {
 			if exU, ok2 := parseOpULID(opBaseOf(existing.OperationID)); ok2 {
@@ -1244,6 +1340,9 @@ func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult,
 			}
 		}
 		return false
+	}
+	if fenceSeq > 0 && existing.FenceSeq > 0 && fenceSeq > existing.FenceSeq {
+		return true
 	}
 	if _, pred := predatesReferenceOp(opBaseOf(opID), opBaseOf(existing.OperationID)); pred {
 		return false
@@ -1258,7 +1357,7 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 	if instanceID == "" || opID == "" || res == nil {
 		return nil
 	}
-	sr := toStoredResult(res)
+	sr := toStoredResult(res, fenceSeq)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.corrupted {
@@ -1712,7 +1811,7 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 	}
 	recordMaxAttemptLocked(rec, opID)
 	advanceLastOpBaseLocked(rec, opID, authoritativeNewer)
-	sr := toStoredResult(res)
+	sr := toStoredResult(res, fenceSeq)
 	if opID != "" {
 		lastCopy := sr
 		pendCopy := sr

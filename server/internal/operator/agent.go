@@ -5,6 +5,7 @@ package operator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -83,9 +84,10 @@ type pendingWithdrawal struct {
 const maxTrackedOperatorResults = 4096
 
 type trackedOperatorResult struct {
-	res       *tunnelv1.OperationResult
-	fenceSeq  uint64
-	persisted bool
+	res             *tunnelv1.OperationResult
+	fenceSeq        uint64
+	persisted       bool
+	durableRequired bool
 }
 
 type operatorReplayItem struct {
@@ -104,9 +106,10 @@ type Agent struct {
 	storeMu     sync.Mutex
 	resultStore ResultStore
 
-	mu     sync.Mutex
-	sender Sender
-	locks  map[string]*sync.Mutex
+	mu        sync.Mutex
+	leaderCtx context.Context
+	sender    Sender
+	locks     map[string]*sync.Mutex
 	// ensuring 记录各实例已入队或进行中的启动尝试（attemptID 与取消函数）：停止、删除或同一操作的更新尝试到达时在同一把锁下判断抢占资格，
 	// 既避免等待调度的旧启动阻塞合法停止（D-115），又防止迟到的旧序号 Stop / Delete 误取消更新的启动。
 	ensuring map[string][]*inFlightEnsure
@@ -148,8 +151,12 @@ func New(inst Instances, info func(ctx context.Context) *tunnelv1.NodeInfo, logg
 	}
 }
 
-// SetResultStore 配置并立即加载持久化的未送达 OperationResult（须在连接隧道前调用，D-126）。
+// SetResultStore 配置并立即加载持久化的未送达及最近 durable OperationResult，并绑定选主生命周期 ctx（须在连接隧道前调用，D-126）。
 func (a *Agent) SetResultStore(ctx context.Context, store ResultStore) error {
+	a.mu.Lock()
+	a.leaderCtx = ctx
+	a.mu.Unlock()
+
 	a.storeMu.Lock()
 	defer a.storeMu.Unlock()
 	a.resultStore = store
@@ -160,31 +167,57 @@ func (a *Agent) SetResultStore(ctx context.Context, store ResultStore) error {
 	if err != nil {
 		return err
 	}
-	if len(loaded) == 0 {
-		return nil
-	}
-	ids := make([]string, 0, len(loaded))
-	for id := range loaded {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, id := range ids {
-		st := loaded[id]
-		if id == "" || st.OperationID == "" {
-			continue
+	if len(loaded.Last) > 0 {
+		lastIDs := make([]string, 0, len(loaded.Last))
+		for id := range loaded.Last {
+			lastIDs = append(lastIDs, id)
 		}
-		entry := &trackedOperatorResult{res: st.toProto(), fenceSeq: st.FenceSeq, persisted: true}
-		a.putResultLocked(id, entry, true)
+		sort.Strings(lastIDs)
+		for _, id := range lastIDs {
+			st := loaded.Last[id]
+			if id == "" || st.OperationID == "" {
+				continue
+			}
+			entry := &trackedOperatorResult{res: st.toProto(), fenceSeq: st.FenceSeq, persisted: true, durableRequired: true}
+			a.putResultLocked(id, entry, false)
+		}
+	}
+	if len(loaded.Pending) > 0 {
+		pendIDs := make([]string, 0, len(loaded.Pending))
+		for id := range loaded.Pending {
+			pendIDs = append(pendIDs, id)
+		}
+		sort.Strings(pendIDs)
+		for _, id := range pendIDs {
+			st := loaded.Pending[id]
+			if id == "" || st.OperationID == "" {
+				continue
+			}
+			entry := &trackedOperatorResult{res: st.toProto(), fenceSeq: st.FenceSeq, persisted: true, durableRequired: st.Durable}
+			a.putResultLocked(id, entry, true)
+		}
 	}
 	return nil
 }
 
-// OnConnected 在隧道重连成功后异步重放未送达与最近完成的操作结果（D-126）。
+func (a *Agent) leaderContext() context.Context {
+	a.mu.Lock()
+	lctx := a.leaderCtx
+	a.mu.Unlock()
+	if lctx == nil {
+		return context.Background()
+	}
+	return lctx
+}
+
+// OnConnected 在隧道重连成功后异步重放未送达与最近完成的操作结果（纳入 wg 跟踪并遵循选主生命周期 ctx，D-126）。
 func (a *Agent) OnConnected() {
+	a.wg.Add(1)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer a.wg.Done()
+		ctx, cancel := context.WithTimeout(a.leaderContext(), 15*time.Second)
 		defer cancel()
 		a.ReplayResults(ctx, true)
 	}()
@@ -663,7 +696,7 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
 	needPreSendPersist := requireDurableStopAck && !crBackedStopped && !wasPreempted && a.hasResultStore()
-	recorded, persisted, perr := a.recordResultForReplay(ctx, instanceID, fenceSeq, res, needPreSendPersist, wasPreempted)
+	recorded, persisted, perr := a.recordResultForReplay(a.leaderContext(), instanceID, fenceSeq, res, needPreSendPersist, wasPreempted)
 	if perr != nil && needPreSendPersist {
 		a.logger.Error("persist durable operator stop result failed; downgrading to STATE_PERSIST_ERROR",
 			"operation_id", res.GetOperationId(), "instance_id", instanceID, "error", perr)
@@ -679,7 +712,7 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 			a.markResultDelivered(instanceID, res.GetOperationId())
 		}
 	} else if recorded && !persisted && a.hasResultStore() {
-		a.persistPendingBestEffort(ctx)
+		a.persistPendingBestEffort(a.leaderContext())
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
@@ -732,23 +765,24 @@ func isStrictlyNewerOperatorOp(incomingOpID string, incomingFenceSeq uint64, exi
 	return k8s.IsSupersededSameOperation(existingOpID, incomingOpID)
 }
 
-func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID string, incomingFenceSeq uint64, incoming *tunnelv1.OperationResult, wasPreempted, isUndelivered bool) bool {
+func canReplaceOperatorResult(existing *trackedOperatorResult, incomingOpID string, incomingFenceSeq uint64, incoming *tunnelv1.OperationResult, wasPreempted bool) bool {
 	if existing == nil || existing.res == nil || existing.res.GetOperationId() == "" || existing.res.GetOperationId() == incomingOpID {
 		return true
 	}
 	if k8s.IsSupersededAttempt(incomingOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq) {
 		return false
 	}
-	if opBaseFromAttempt(incomingOpID) != opBaseFromAttempt(existing.res.GetOperationId()) {
-		if wasPreempted {
+	if opBaseFromAttempt(incomingOpID) == opBaseFromAttempt(existing.res.GetOperationId()) {
+		if existing.res.GetOk() && !incoming.GetOk() {
 			return false
 		}
-		if !incoming.GetOk() && (incoming.GetErrorCode() == provider.CodeStaleStop || incoming.GetErrorCode() == "ATTEMPT_SUPERSEDED") {
-			if isUndelivered {
-				return false
-			}
-			return isStrictlyNewerOperatorOp(incomingOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq)
-		}
+		return true
+	}
+	if wasPreempted {
+		return false
+	}
+	if !incoming.GetOk() && (incoming.GetErrorCode() == provider.CodeStaleStop || incoming.GetErrorCode() == "ATTEMPT_SUPERSEDED") {
+		return isStrictlyNewerOperatorOp(incomingOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq)
 	}
 	return true
 }
@@ -760,13 +794,18 @@ func (a *Agent) promoteResultOrderLocked(instanceID string) {
 			return
 		}
 	}
-	if len(a.resultOrder) >= maxTrackedOperatorResults {
+	for len(a.resultOrder) >= maxTrackedOperatorResults {
+		evicted := false
 		for i, id := range a.resultOrder {
 			if _, isPending := a.pendingResults[id]; !isPending {
 				a.resultOrder = append(a.resultOrder[:i], a.resultOrder[i+1:]...)
 				delete(a.lastResults, id)
+				evicted = true
 				break
 			}
+		}
+		if !evicted {
+			break
 		}
 	}
 	a.resultOrder = append(a.resultOrder, instanceID)
@@ -791,35 +830,41 @@ func (a *Agent) recordResultForReplay(ctx context.Context, instanceID string, fe
 		defer a.storeMu.Unlock()
 		if a.resultStore != nil {
 			a.mu.Lock()
-			canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted, true)
+			canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted)
 			if canPend && a.pendingResults[instanceID] == nil {
-				canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false)
+				canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted)
 			}
 			if !canPend {
 				a.mu.Unlock()
 				return false, false, nil
 			}
-			snap := a.snapshotPendingForStoreLocked()
-			snap[instanceID] = toStoredOperatorResult(cp, fenceSeq)
+			candidate := &trackedOperatorResult{res: cp, fenceSeq: fenceSeq, persisted: true, durableRequired: true}
+			snap, includedPending, berr := a.buildBoundedStoreSnapshotLocked(instanceID, candidate)
 			a.mu.Unlock()
+			if berr != nil {
+				return false, false, berr
+			}
 
 			if serr := a.resultStore.Save(ctx, snap); serr != nil {
 				return false, false, serr
 			}
 			a.mu.Lock()
-			entry := &trackedOperatorResult{res: cp, fenceSeq: fenceSeq, persisted: true}
-			a.putResultLocked(instanceID, entry, true)
+			a.putResultLocked(instanceID, candidate, true)
+			drifted := a.reconcileSavedPendingLocked(includedPending, instanceID)
 			a.mu.Unlock()
+			if drifted {
+				a.convergeStoreLocked(ctx)
+			}
 			return true, true, nil
 		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted, true)
+	canPend := canReplaceOperatorResult(a.pendingResults[instanceID], opID, fenceSeq, cp, wasPreempted)
 	if canPend && a.pendingResults[instanceID] == nil {
-		canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false)
+		canPend = canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted)
 	}
-	canLast := canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted, false) &&
+	canLast := canReplaceOperatorResult(a.lastResults[instanceID], opID, fenceSeq, cp, wasPreempted) &&
 		(a.pendingResults[instanceID] == nil || a.pendingResults[instanceID].res.GetOperationId() == opID || canPend)
 	if !canPend && !canLast {
 		return false, false, nil
@@ -835,36 +880,179 @@ func (a *Agent) recordResultForReplay(ctx context.Context, instanceID string, fe
 	return canPend, false, nil
 }
 
-func (a *Agent) snapshotPendingForStoreLocked() map[string]StoredOperatorResult {
-	snap := make(map[string]StoredOperatorResult, len(a.pendingResults))
+// buildBoundedStoreSnapshotLocked 按严格优先级构造不超过 maxResultStorePayloadBytes 的 ConfigMap 快照（D-126）：
+//  1. 优先全量纳入所有 durableRequired 的待送达条目（含待提交 candidate），仅当此核心集合本身超限时返回 ErrResultStoreQuotaExceeded；
+//  2. 再按 MRU 从新到旧纳入 durableRequired 的已送达 lastResults（防半开 TCP 连接丢包 + Pod 重启/选主切换）；
+//  3. 最后按 MRU 从新到旧尽力纳入普通非 durableRequired 待送达条目，防止大面积 Ensure 失败风暴挤垮受保护 Stop 持久化。
+func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *trackedOperatorResult) (ResultSnapshot, map[string]string, error) {
+	snap := ResultSnapshot{
+		Pending: map[string]StoredOperatorResult{},
+		Last:    map[string]StoredOperatorResult{},
+	}
+	includedPending := map[string]string{}
+
+	addPending := func(id string, tr *trackedOperatorResult) {
+		if id == "" || tr == nil || tr.res == nil || tr.res.GetOperationId() == "" {
+			return
+		}
+		snap.Pending[id] = toStoredOperatorResult(tr.res, tr.fenceSeq, tr.durableRequired)
+		includedPending[id] = tr.res.GetOperationId()
+	}
+
+	// 1) 核心必保集：所有 durableRequired 的 pendingResults + 待提交 candidate。
 	for id, pr := range a.pendingResults {
-		if pr != nil && pr.res != nil && pr.res.GetOperationId() != "" {
-			snap[id] = toStoredOperatorResult(pr.res, pr.fenceSeq)
+		if id == candidateID || pr == nil || !pr.durableRequired {
+			continue
+		}
+		addPending(id, pr)
+	}
+	if candidateID != "" && candidate != nil {
+		addPending(candidateID, candidate)
+	}
+	// 用安全估算 epoch 校验编码体积（20 位数字上限），保证最终写入必不超限。
+	const estEpoch = int64(1 << 60)
+	baseRaw, err := marshalResultSnapshot(estEpoch, snap)
+	if err != nil {
+		return ResultSnapshot{}, nil, err
+	}
+	if len(baseRaw) > maxResultStorePayloadBytes {
+		return ResultSnapshot{}, nil, fmt.Errorf("%w: durable pending results %d bytes > %d",
+			ErrResultStoreQuotaExceeded, len(baseRaw), maxResultStorePayloadBytes)
+	}
+	curSize := len(baseRaw)
+
+	// 2) 次优先级：按 MRU 逆序纳入已送达的 durableRequired lastResults（已包含在 Pending 中的跳过）。
+	for i := len(a.resultOrder) - 1; i >= 0; i-- {
+		id := a.resultOrder[i]
+		if _, inPend := snap.Pending[id]; inPend {
+			continue
+		}
+		lr := a.lastResults[id]
+		if lr == nil || lr.res == nil || !lr.durableRequired || lr.res.GetOperationId() == "" {
+			continue
+		}
+		st := toStoredOperatorResult(lr.res, lr.fenceSeq, true)
+		entryRaw, merr := json.Marshal(st)
+		if merr != nil {
+			continue
+		}
+		estDelta := len(id) + len(entryRaw) + 8
+		if curSize+estDelta > maxResultStorePayloadBytes {
+			break
+		}
+		snap.Last[id] = st
+		curSize += estDelta
+	}
+
+	// 3) 最低优先级：按 MRU 逆序尽力纳入非 durableRequired 的普通待送达条目。
+	for i := len(a.resultOrder) - 1; i >= 0; i-- {
+		id := a.resultOrder[i]
+		if _, inPend := snap.Pending[id]; inPend {
+			continue
+		}
+		pr := a.pendingResults[id]
+		if pr == nil || pr.res == nil || pr.durableRequired || pr.res.GetOperationId() == "" {
+			continue
+		}
+		st := toStoredOperatorResult(pr.res, pr.fenceSeq, false)
+		entryRaw, merr := json.Marshal(st)
+		if merr != nil {
+			continue
+		}
+		estDelta := len(id) + len(entryRaw) + 8
+		if curSize+estDelta > maxResultStorePayloadBytes {
+			break
+		}
+		snap.Pending[id] = st
+		includedPending[id] = pr.res.GetOperationId()
+		curSize += estDelta
+	}
+
+	// 精确体积复核：若估算误差导致超出上限，依次裁剪普通 pending 与最旧 Last 直到严格满足预算。
+	for {
+		exact, merr := marshalResultSnapshot(estEpoch, snap)
+		if merr != nil {
+			return ResultSnapshot{}, nil, merr
+		}
+		if len(exact) <= maxResultStorePayloadBytes {
+			break
+		}
+		trimmed := false
+		for i := 0; i < len(a.resultOrder); i++ {
+			id := a.resultOrder[i]
+			if st, ok := snap.Pending[id]; ok && !st.Durable {
+				delete(snap.Pending, id)
+				delete(includedPending, id)
+				trimmed = true
+				break
+			}
+		}
+		if trimmed {
+			continue
+		}
+		for i := 0; i < len(a.resultOrder); i++ {
+			id := a.resultOrder[i]
+			if _, ok := snap.Last[id]; ok {
+				delete(snap.Last, id)
+				trimmed = true
+				break
+			}
+		}
+		if !trimmed {
+			return ResultSnapshot{}, nil, fmt.Errorf("%w: %d bytes > %d",
+				ErrResultStoreQuotaExceeded, len(exact), maxResultStorePayloadBytes)
 		}
 	}
-	return snap
+	return snap, includedPending, nil
+}
+
+// reconcileSavedPendingLocked 在 Save 返回后重新持 a.mu 标记所有已随本次快照落盘的 pending 条目，
+// 并检测在解锁 Save 窗口内是否有条目被并发 markResultDelivered 删除或替换（返回 drifted=true 触发收敛重写，D-126）。
+func (a *Agent) reconcileSavedPendingLocked(includedPending map[string]string, skipDriftID string) bool {
+	drifted := false
+	for id, savedOpID := range includedPending {
+		if id == skipDriftID {
+			continue
+		}
+		cur, ok := a.pendingResults[id]
+		if !ok || cur == nil || cur.res.GetOperationId() != savedOpID {
+			drifted = true
+			continue
+		}
+		cur.persisted = true
+	}
+	return drifted
+}
+
+func (a *Agent) convergeStoreLocked(ctx context.Context) {
+	if a.resultStore == nil {
+		return
+	}
+	for iter := 0; iter < 4; iter++ {
+		a.mu.Lock()
+		snap, includedPending, berr := a.buildBoundedStoreSnapshotLocked("", nil)
+		a.mu.Unlock()
+		if berr != nil {
+			a.logger.Warn("build bounded operator result snapshot failed", "error", berr)
+			return
+		}
+		if err := a.resultStore.Save(ctx, snap); err != nil {
+			a.logger.Warn("persist pending operator results failed", "error", err)
+			return
+		}
+		a.mu.Lock()
+		drifted := a.reconcileSavedPendingLocked(includedPending, "")
+		a.mu.Unlock()
+		if !drifted {
+			return
+		}
+	}
 }
 
 func (a *Agent) persistPendingBestEffort(ctx context.Context) {
 	a.storeMu.Lock()
 	defer a.storeMu.Unlock()
-	if a.resultStore == nil {
-		return
-	}
-	a.mu.Lock()
-	snap := a.snapshotPendingForStoreLocked()
-	a.mu.Unlock()
-	if err := a.resultStore.Save(ctx, snap); err != nil {
-		a.logger.Warn("persist pending operator results failed", "error", err)
-		return
-	}
-	a.mu.Lock()
-	for id, st := range snap {
-		if cur, ok := a.pendingResults[id]; ok && cur != nil && cur.res.GetOperationId() == st.OperationID {
-			cur.persisted = true
-		}
-	}
-	a.mu.Unlock()
+	a.convergeStoreLocked(ctx)
 }
 
 func (a *Agent) markResultDelivered(instanceID, opID string) {
@@ -881,7 +1069,7 @@ func (a *Agent) markResultDelivered(instanceID, opID string) {
 	delete(a.pendingResults, instanceID)
 	a.mu.Unlock()
 	if wasPersisted {
-		a.persistPendingBestEffort(context.Background())
+		a.persistPendingBestEffort(a.leaderContext())
 	}
 }
 
