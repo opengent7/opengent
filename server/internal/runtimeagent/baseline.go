@@ -60,6 +60,17 @@ func buildCapabilityBaseline(
 	if err != nil {
 		return capabilityBaseline{}, err
 	}
+	return buildCapabilityBaselineWithNonce(nonce, runEnv, baseEnv, pkgEnv, modelSubstituted, capEnvKeys, provider, applyFinalize), nil
+}
+
+func buildCapabilityBaselineWithNonce(
+	nonce string,
+	runEnv, baseEnv, pkgEnv map[string]string,
+	modelSubstituted bool,
+	capEnvKeys map[string]struct{},
+	provider *capsync.CodexProvider,
+	applyFinalize bool,
+) capabilityBaseline {
 	b := capabilityBaseline{
 		Nonce:                 nonce,
 		RunEnvHash:            make(map[string]string, len(runEnv)),
@@ -90,7 +101,7 @@ func buildCapabilityBaseline(
 		cp := *provider
 		b.CodexProvider = &cp
 	}
-	return b, nil
+	return b
 }
 
 func (b capabilityBaseline) withCodexProvider(provider *capsync.CodexProvider) capabilityBaseline {

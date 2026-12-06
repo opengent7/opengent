@@ -39,6 +39,10 @@ type Querier interface {
 	ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRolloutParams) (RuntimeRollout, error)
 	// 领取一个等待拉取（或租约已过期）的制品，加租约并计数。
 	ClaimAgentArtifact(ctx context.Context, arg ClaimAgentArtifactParams) (AgentArtifact, error)
+	// 在实例行锁事务内原子声明释放持有者所有权（标记 release_requested_at 并清除非活跃重启绑定），阻止迟到同步提交 OpRestart（D-126）。
+	ClaimCapabilityDrainHolderForRelease(ctx context.Context, arg ClaimCapabilityDrainHolderForReleaseParams) (int64, error)
+	// 在实例行锁事务内原子将排空持有者所有权移交给自动能力重启操作，与 ClaimCapabilityDrainHolderForRelease 互斥（D-126）。
+	ClaimCapabilityDrainHolderForRestart(ctx context.Context, arg ClaimCapabilityDrainHolderForRestartParams) (int64, error)
 	// 派发：排队中的构建进入 preparing 并记录构建机与截止时间；并发派发时后到者得到 no rows。
 	ClaimImageBuild(ctx context.Context, arg ClaimImageBuildParams) (CustomImageBuild, error)
 	// 确定实例沙箱使用的平台入口：已记录时沿用（暂停后恢复、重新拉起同一实例），否则记录给定的入口（目标当前的入口）。
@@ -58,6 +62,8 @@ type Querier interface {
 	ClearDuplicateImageBuildTagsForWinner(ctx context.Context, arg ClearDuplicateImageBuildTagsForWinnerParams) error
 	// 开始恢复归档的实例：不再适用保留期（回收快照保留为普通快照）。
 	ClearInstanceArchive(ctx context.Context, arg ClearInstanceArchiveParams) error
+	// 自动能力重启在停机前因活跃回合或排空未收敛而延期时清空未执行的重启计时，避免消耗 24 小时冷却额度（D-126）。
+	ClearInstanceCapabilityPlatformRestarted(ctx context.Context, arg ClearInstanceCapabilityPlatformRestartedParams) error
 	// 启动类操作完成或能力热同步不再报告需要重启时清空能力重启标记。
 	ClearInstanceCapabilityRestartRequired(ctx context.Context, arg ClearInstanceCapabilityRestartRequiredParams) error
 	// 出站策略重新下发成功后清除警告（没有警告时不改动）。
@@ -234,11 +240,15 @@ type Querier interface {
 	DecideEgressRequest(ctx context.Context, arg DecideEgressRequestParams) (EgressRuleRequest, error)
 	// 超级管理员批准或驳回待确认的申请；不是 pending 时没有行。
 	DecideRelayCertRenewal(ctx context.Context, arg DecideRelayCertRenewalParams) (RelayCertRenewal, error)
+	// 自动能力重启在停机前检测到活跃回合、租约失效或排空未收敛而延期时，解除 restart_op_id 绑定并标记持有者待释放（D-126）。
+	DeferCapabilityRestartDrainHolder(ctx context.Context, arg DeferCapabilityRestartDrainHolderParams) error
 	DeleteAgentArtifactHold(ctx context.Context, sha256 string) error
 	DeleteAgentPlugin(ctx context.Context, arg DeleteAgentPluginParams) (int64, error)
 	DeleteCapabilityAssignment(ctx context.Context, arg DeleteCapabilityAssignmentParams) error
-	// 在 Runtime 确认释放、重启事务提交或实例离开原启动轮次后清除预写的排空持有者记录（D-126）。
+	// 在 Runtime 确认释放、停机前复核通过进入停止阶段或实例离开原启动轮次后清除预写的排空持有者记录（D-126）。
 	DeleteCapabilityDrainHolder(ctx context.Context, arg DeleteCapabilityDrainHolderParams) error
+	// 在自动能力重启完成、停止或失败收尾时清理仍绑定到该操作的排空持有者记录，避免残留阻断迁移回滚（D-126）。
+	DeleteCapabilityDrainHoldersByRestartOp(ctx context.Context, arg DeleteCapabilityDrainHoldersByRestartOpParams) error
 	// 删除条目时一并删除其下发方式与实例开关。
 	DeleteCapabilityReferences(ctx context.Context, arg DeleteCapabilityReferencesParams) error
 	DeleteCustomImage(ctx context.Context, arg DeleteCustomImageParams) (int64, error)
@@ -364,6 +374,10 @@ type Querier interface {
 	GetBrandAsset(ctx context.Context, id string) (BrandAsset, error)
 	GetBreakGlassGrant(ctx context.Context, arg GetBreakGlassGrantParams) (BreakGlassGrant, error)
 	GetBreakGlassGrantForUpdate(ctx context.Context, arg GetBreakGlassGrantForUpdateParams) (BreakGlassGrant, error)
+	// 查询归指定自动能力重启操作所有的排空持有者，供 drainBeforeStop 停机前复核排空门闸与活跃回合（D-126）。
+	GetCapabilityDrainHolderByRestartOp(ctx context.Context, arg GetCapabilityDrainHolderByRestartOpParams) (CapabilityDrainHolder, error)
+	// 锁定单条排空持有者记录供释放任务与重启事务在实例行锁下严格互斥决策（D-126）。
+	GetCapabilityDrainHolderForUpdate(ctx context.Context, arg GetCapabilityDrainHolderForUpdateParams) (CapabilityDrainHolder, error)
 	GetCustomImage(ctx context.Context, arg GetCustomImageParams) (CustomImage, error)
 	GetCustomImageBuild(ctx context.Context, arg GetCustomImageBuildParams) (CustomImageBuild, error)
 	GetCustomImageBuildForUpdate(ctx context.Context, arg GetCustomImageBuildForUpdateParams) (CustomImageBuild, error)
@@ -574,6 +588,8 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	// 防火墙转换可能在重连后重放；审计日志是只追加的 episode 事件去重依据。
 	HasNodeFirewallAuditEvent(ctx context.Context, arg HasNodeFirewallAuditEventParams) (bool, error)
+	// 在实例行锁内校验预写排空持有者是否仍归当前同步任务独占（未被释放任务抢占或删除，D-126）。
+	HasUnclaimedCapabilityDrainHolder(ctx context.Context, arg HasUnclaimedCapabilityDrainHolderParams) (bool, error)
 	// 写入对象存储前登记摘要（第 251 项）：保留期内回收跳过；同时清除回收标记。调用方在同一事务中先取该摘要的咨询锁。
 	HoldAgentArtifactObject(ctx context.Context, arg HoldAgentArtifactObjectParams) error
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
@@ -862,9 +878,9 @@ type Querier interface {
 	// scope: platform 构建调度扫描超时的构建。
 	// 平台作用域的清扫：超过截止时间、取消请求超过宽限期，或构建机长时间没有回报的进行中构建。
 	ListOverdueImageBuilds(ctx context.Context, arg ListOverdueImageBuildsParams) ([]CustomImageBuild, error)
-	// 列出实例待释放或疑似因进程异常滞留的条件排空持有者记录（不会干扰正在执行的其他并发条件排空，D-126）。
+	// 列出实例待释放、疑似因进程异常滞留或对应重启操作已结束的条件排空持有者记录（不会干扰正在执行的其他并发条件排空或排队中的自动重启，D-126）。
 	ListPendingCapabilityDrainHolders(ctx context.Context, arg ListPendingCapabilityDrainHoldersParams) ([]CapabilityDrainHolder, error)
-	// scope: platform 周期与租户级能力对账时扫出待释放或滞留的条件排空持有者（含已停止或已重启实例的孤立记录，D-126）。
+	// scope: platform 周期与租户级能力对账时扫出待释放、滞留或对应重启操作已结束的条件排空持有者（含已停止或已重启实例的孤立记录，D-126）。
 	ListPendingCapabilityDrainHoldersScope(ctx context.Context, arg ListPendingCapabilityDrainHoldersScopeParams) ([]CapabilityDrainHolder, error)
 	ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]TenantInvitation, error)
 	ListPlans(ctx context.Context) ([]Plan, error)
@@ -1109,7 +1125,7 @@ type Querier interface {
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
 	MarkBreakGlassSessionsRevoked(ctx context.Context, arg MarkBreakGlassSessionsRevokedParams) error
-	// 标记条件排空持有者待释放（或在提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
+	// 标记未被重启操作认领的条件排空持有者待释放（或在提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
 	MarkCapabilityDrainHolderReleasing(ctx context.Context, arg MarkCapabilityDrainHolderReleasingParams) error
 	MarkImageBuildFailureNotified(ctx context.Context, arg MarkImageBuildFailureNotifiedParams) (int64, error)
 	// 先标记再删除 manifest：只回收仍未被引用的构建（与清扫之间实例可能刚开始引用它），标记后不会再被实例选中。

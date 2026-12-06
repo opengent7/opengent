@@ -1731,10 +1731,18 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	var barrierOnce sync.Once
 	undrainHeldDone := make(chan struct{})
 	var undrainHeldOnce sync.Once
+	var seenDrainMu sync.Mutex
+	seenDrainHolders := map[string]struct{}{}
 	f.rt.mu.Lock()
 	f.rt.onDrain = func(holder string) {
-		if holder == "" {
-			// 让 OpRestart 的无条件 drainBeforeStop 等待落败 worker 完成 scoped undrain_held，稳定复现最差交错顺序。
+		seenDrainMu.Lock()
+		_, repeated := seenDrainHolders[holder]
+		if holder != "" {
+			seenDrainHolders[holder] = struct{}{}
+		}
+		seenDrainMu.Unlock()
+		if holder == "" || repeated {
+			// 让 OpRestart 的停机前复核排空等待落败 worker 完成 scoped undrain_held，稳定复现最差交错顺序。
 			select {
 			case <-undrainHeldDone:
 			case <-time.After(5 * time.Second):

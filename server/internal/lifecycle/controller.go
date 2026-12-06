@@ -87,6 +87,8 @@ const (
 	ReasonRegistrySecretForbidden = provider.CodeRegistrySecretForbidden
 	// ReasonImagePrepareFailed：沙箱平台为实例镜像准备镜像副本 / snapshot / 模板失败（见 provider.CodeImagePrepareFailed）。
 	ReasonImagePrepareFailed = provider.CodeImagePrepareFailed
+	// ReasonCapabilityRestartDeferred 表示自动能力重启在停机前检测到活跃回合、租约失效或排空未收敛而延期（D-126）。
+	ReasonCapabilityRestartDeferred = "CAPABILITY_RESTART_DEFERRED"
 )
 
 var (
@@ -1760,11 +1762,201 @@ func (c *Controller) agent(inst sqlc.AgentInstance) *runtimeagent.Client {
 const drainCallTimeout = runtimeagent.DrainTimeout + 15*time.Second
 
 // drainBeforeStop 在停止容器前让 T3 排空（需求文档 §5.3.2 第 2 步，M3 R6）：拒绝新的 run，等待在途副作用提交。
-// 尽力而为：Runtime Agent 不可达、排空失败或超时只记录 Warn，随后照常停止，停止不能因此卡住。重复执行是安全的
-// （T3 的排空是幂等的），所以阶段推进前进程退出时重新排空即可。
+// 普通停止/休眠/手动重启尽力而为（Runtime Agent 不可达、排空失败或超时只记录 Warn，随后照常停止）；
+// 平台为清理能力凭据自动发起的 OpRestart 则在停机前重新以原 holder 与 run_op_id 确认 T3 排空门闸有效（续期 15 分钟租约或对
+// og-init 崩溃拉起的新 T3 重新关闸）且无活跃回合，发现新回合或未收敛时原子回退 running、保留重启标记并释放门闸（D-126）。
 func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	if op.Type == OpRestart && op.ActorType == "system" {
+		if handled, n, err := c.drainAutoCapabilityRestartBeforeStop(ctx, op, inst); handled || err != nil {
+			return n, err
+		}
+	}
 	c.drainRuntime(ctx, op, inst)
 	return c.setPhase(ctx, op, phaseStop, 0)
+}
+
+func (c *Controller) drainAutoCapabilityRestartBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, next, error) {
+	var (
+		holderRow sqlc.CapabilityDrainHolder
+		hasHolder bool
+	)
+	if err := c.o.Store.WithScope(ctx, store.Scope{TenantID: op.TenantID}, func(q *sqlc.Queries) error {
+		row, qerr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
+			TenantID:    op.TenantID,
+			RestartOpID: op.ID,
+		})
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return nil
+		}
+		if qerr != nil {
+			return qerr
+		}
+		holderRow = row
+		hasHolder = true
+		return nil
+	}); err != nil {
+		return true, next{}, fmt.Errorf("load capability drain holder for %s: %w", op.ID, err)
+	}
+	if !hasHolder {
+		return false, next{}, nil
+	}
+
+	advanceToStop := func() (bool, next, error) {
+		if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && (curOp.Status == OpStatusSucceeded || curOp.Status == OpStatusFailed)) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if err := q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
+				TenantID: op.TenantID,
+				Holder:   holderRow.Holder,
+			}); err != nil {
+				return err
+			}
+			_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
+				TenantID: op.TenantID, ID: op.ID, Phase: phaseStop, PhaseAttempts: 0,
+			})
+			return err
+		}); err != nil {
+			return true, next{}, fmt.Errorf("advance auto capability restart %s to stop: %w", op.ID, err)
+		}
+		return true, proceed, nil
+	}
+
+	if inst.DesiredState != "running" {
+		c.drainRuntime(ctx, op, inst)
+		return advanceToStop()
+	}
+	if inst.ActualState == "stopped" || inst.ActualState == "missing" {
+		c.o.Logger.InfoContext(ctx, "skip drain: the runtime is not running", "instance_id", inst.ID, "operation_id", op.ID,
+			"actual_state", inst.ActualState)
+		return advanceToStop()
+	}
+
+	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)
+	res, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
+	cancel()
+	var (
+		act    runtimeagent.Activity
+		actErr error
+	)
+	readyToStop := derr == nil && res.RuntimeRunning && res.Settled
+	if readyToStop {
+		act, actErr = c.Activity(ctx, inst)
+		readyToStop = !ActivityInUse(act, actErr)
+	}
+	if readyToStop {
+		c.o.Logger.InfoContext(ctx, "runtime drained", "instance_id", inst.ID, "operation_id", op.ID,
+			"runtime_running", res.RuntimeRunning)
+		return advanceToStop()
+	}
+
+	if derr != nil || !res.RuntimeRunning || !res.Settled {
+		c.o.Logger.WarnContext(ctx, "defer capability auto-restart before stop: runtime drain check failed",
+			"instance_id", inst.ID, "operation_id", op.ID, "error", derr,
+			"runtime_running", res.RuntimeRunning, "settled", res.Settled,
+			"running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
+	} else {
+		c.o.Logger.InfoContext(ctx, "defer capability auto-restart before stop: runtime became active before stop",
+			"instance_id", inst.ID, "operation_id", op.ID,
+			"activity_error", actErr, "active_runs", act.ActiveRuns, "pending_approval", act.PendingApprovalSince != nil)
+	}
+
+	staleRunOp := errors.Is(derr, runtimeagent.ErrStaleRunOp)
+	wantStop := false
+	alreadyFinished := false
+	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		wantStop = false
+		alreadyFinished = false
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			if err := q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
+				TenantID: op.TenantID, Holder: holderRow.Holder,
+			}); err != nil {
+				return err
+			}
+			_, err = q.FinishOperation(ctx, sqlc.FinishOperationParams{
+				TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed, ErrorCode: ReasonInstanceNotFound, ErrorMessage: "the instance no longer exists",
+			})
+			alreadyFinished = true
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (curOp.Status == OpStatusSucceeded || curOp.Status == OpStatusFailed)) {
+			alreadyFinished = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if cur.DesiredState != "running" {
+			wantStop = true
+			return nil
+		}
+		if cur.State == string(domain.StateRestarting) {
+			if cur, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+				TenantID: cur.TenantID, ID: cur.ID, State: string(domain.StateRunning),
+			}); err != nil {
+				return err
+			}
+		}
+		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
+			TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed,
+			ErrorCode:    ReasonCapabilityRestartDeferred,
+			ErrorMessage: "deferred automatic capability restart because the runtime became active or could not be confirmed drained before stop",
+		}); err != nil {
+			return err
+		}
+		if err := q.ClearInstanceCapabilityPlatformRestarted(ctx, sqlc.ClearInstanceCapabilityPlatformRestartedParams{
+			TenantID: cur.TenantID, ID: cur.ID,
+		}); err != nil {
+			return err
+		}
+		if _, err := q.MarkInstanceCapabilityRestartRequired(ctx, sqlc.MarkInstanceCapabilityRestartRequiredParams{
+			TenantID: cur.TenantID, ID: cur.ID,
+		}); err != nil {
+			return err
+		}
+		if err := EmitInstanceWarning(ctx, q, cur, map[string]any{
+			"code":    WarningCapabilityRestartRequired,
+			"message": CapabilityRestartRequiredMessage,
+		}); err != nil {
+			return err
+		}
+		if err := c.notifyInstanceOwner(ctx, q, cur, "capability_restart_required", "instance.capability_restart_required",
+			map[string]any{"Instance": cur.Name}, map[string]any{"instance_id": cur.ID}); err != nil {
+			return err
+		}
+		if staleRunOp {
+			return q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
+				TenantID: cur.TenantID, Holder: holderRow.Holder,
+			})
+		}
+		return q.DeferCapabilityRestartDrainHolder(ctx, sqlc.DeferCapabilityRestartDrainHolderParams{
+			TenantID: cur.TenantID, Holder: holderRow.Holder,
+		})
+	}); err != nil {
+		return true, next{}, fmt.Errorf("defer auto capability restart %s: %w", op.ID, err)
+	}
+	if wantStop {
+		c.drainRuntime(ctx, op, inst)
+		return advanceToStop()
+	}
+	c.clearConfig(op.ID)
+	c.forgetStartupPause(op.ID)
+	if !alreadyFinished && !staleRunOp {
+		_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holderRow.RunOpID, holderRow.Holder, "")
+	}
+	return true, finished, nil
 }
 
 // drainRuntime 尽力排空 T3（见 drainBeforeStop），结果只记录日志。
@@ -2000,6 +2192,13 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if err := q.ClearInstanceCapabilityRestartRequired(ctx, sqlc.ClearInstanceCapabilityRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
 		}
+		if op.Type == OpRestart && op.ActorType == "system" {
+			if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
+				TenantID: op.TenantID, RestartOpID: op.ID,
+			}); err != nil {
+				return err
+			}
+		}
 		switch cur.DesiredState {
 		case "stopped":
 			_, _, err = Begin(ctx, q, tx, c.queue, cur, OpStop, domain.StateStopping, Actor{System: true}, "")
@@ -2084,6 +2283,13 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if err := clearRebuildWarningOnSuccess(ctx, q, op, inst, status); err != nil {
 			return err
 		}
+		if op.Type == OpRestart && op.ActorType == "system" {
+			if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
+				TenantID: op.TenantID, RestartOpID: op.ID,
+			}); err != nil {
+				return err
+			}
+		}
 		if op.Type == OpHibernate && cur.DesiredState == "stopped" {
 			_, _, err := BeginStop(ctx, q, tx, c.queue, cur, Actor{System: true}, "")
 			return err
@@ -2157,6 +2363,13 @@ func (c *Controller) failWith(ctx context.Context, op sqlc.Operation, inst sqlc.
 		}); err != nil {
 			return err
 		}
+		if op.Type == OpRestart && op.ActorType == "system" {
+			if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
+				TenantID: op.TenantID, RestartOpID: op.ID,
+			}); err != nil {
+				return err
+			}
+		}
 		if extra != nil {
 			return extra(q)
 		}
@@ -2174,6 +2387,13 @@ func (c *Controller) finishOp(ctx context.Context, op sqlc.Operation, status, co
 	c.clearConfig(op.ID)
 	c.forgetStartupPause(op.ID)
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if op.Type == OpRestart && op.ActorType == "system" {
+			if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
+				TenantID: op.TenantID, RestartOpID: op.ID,
+			}); err != nil {
+				return err
+			}
+		}
 		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
 			TenantID: op.TenantID, ID: op.ID, Status: status, ErrorCode: code, ErrorMessage: msg,
 		})
@@ -2400,9 +2620,11 @@ func (c *Controller) applyCapabilitySyncResult(
 	}
 	var pendingOpID string
 	var txApplied bool
+	var holderLost bool
 	err = c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		pendingOpID = ""
 		txApplied = false
+		holderLost = false
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -2456,33 +2678,62 @@ func (c *Controller) applyCapabilitySyncResult(
 			return err
 		}
 		if c.queue != nil && allowAutoRestart && !inUse && !cur.Pinned && domain.ModelPlatformRestartAllowed(timePtr(cur.CapabilityPlatformRestartedAt), timeNow()) {
-			op, _, opErr := Begin(ctx, q, tx, c.queue, cur, OpRestart, domain.StateRestarting, Actor{System: true}, "")
-			if opErr == nil {
-				if holder != "" {
-					// 与 OpRestart 在同一事务内删除预写持有者：提交成功即移交重启链路保持门闸，回滚则保留记录供释放。
-					if err := q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: cur.TenantID, Holder: holder}); err != nil {
-						return err
-					}
+			canClaimHolder := holder == ""
+			if holder != "" {
+				var checkErr error
+				canClaimHolder, checkErr = q.HasUnclaimedCapabilityDrainHolder(ctx, sqlc.HasUnclaimedCapabilityDrainHolderParams{
+					TenantID: cur.TenantID,
+					Holder:   holder,
+				})
+				if checkErr != nil {
+					return checkErr
 				}
-				if err := q.RecordInstanceCapabilityPlatformRestart(ctx, sqlc.RecordInstanceCapabilityPlatformRestartParams{TenantID: cur.TenantID, ID: cur.ID}); err != nil {
-					return err
+				if !canClaimHolder {
+					// 超时清扫任务已在实例行锁下抢占或释放了该 holder，排空门闸可能已重新开放；
+					// 绝不沿用先前的空闲采样结果提交 OpRestart，保留重启标记与通知并安全延期（D-126）。
+					holderLost = true
+					c.o.Logger.InfoContext(ctx, "defer capability auto-restart: drain holder was already claimed for release",
+						"instance_id", cur.ID, "tenant_id", cur.TenantID)
 				}
-				if c.o.Audit != nil {
-					if err := c.o.Audit.Record(ctx, q, audit.Entry{
-						TenantID: cur.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle",
-						Action: "restartInstanceForCapabilityChange", ResourceType: "instance", ResourceID: cur.ID,
-						Params: map[string]any{"operation_id": op.ID, "reason": "capability_restart_required"},
-					}); err != nil {
-						return err
-					}
-				}
-				c.o.Logger.InfoContext(ctx, "auto-restarting idle instance to apply capability credential changes",
-					"instance_id", cur.ID, "tenant_id", cur.TenantID, "operation_id", op.ID)
-				pendingOpID = op.ID
-				return nil
 			}
-			if !errors.Is(opErr, domain.ErrOperationInProgress) && !errors.Is(opErr, domain.ErrInvalidState) {
-				return opErr
+			if canClaimHolder {
+				op, _, opErr := Begin(ctx, q, tx, c.queue, cur, OpRestart, domain.StateRestarting, Actor{System: true}, "")
+				if opErr == nil {
+					if holder != "" {
+						// 与 OpRestart 在同一实例行锁事务内原子将排空持有者移交给本次重启操作（供 drainBeforeStop 停机前复核），
+						// 与释放任务的 ClaimCapabilityDrainHolderForRelease 严格互斥；回滚则保留原记录供释放（D-126）。
+						claimed, err := q.ClaimCapabilityDrainHolderForRestart(ctx, sqlc.ClaimCapabilityDrainHolderForRestartParams{
+							TenantID:    cur.TenantID,
+							Holder:      holder,
+							RestartOpID: op.ID,
+						})
+						if err != nil {
+							return err
+						}
+						if claimed != 1 {
+							return fmt.Errorf("claim capability drain holder %s for restart %s: lost ownership", holder, op.ID)
+						}
+					}
+					if err := q.RecordInstanceCapabilityPlatformRestart(ctx, sqlc.RecordInstanceCapabilityPlatformRestartParams{TenantID: cur.TenantID, ID: cur.ID}); err != nil {
+						return err
+					}
+					if c.o.Audit != nil {
+						if err := c.o.Audit.Record(ctx, q, audit.Entry{
+							TenantID: cur.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle",
+							Action: "restartInstanceForCapabilityChange", ResourceType: "instance", ResourceID: cur.ID,
+							Params: map[string]any{"operation_id": op.ID, "reason": "capability_restart_required"},
+						}); err != nil {
+							return err
+						}
+					}
+					c.o.Logger.InfoContext(ctx, "auto-restarting idle instance to apply capability credential changes",
+						"instance_id", cur.ID, "tenant_id", cur.TenantID, "operation_id", op.ID)
+					pendingOpID = op.ID
+					return nil
+				}
+				if !errors.Is(opErr, domain.ErrOperationInProgress) && !errors.Is(opErr, domain.ErrInvalidState) {
+					return opErr
+				}
 			}
 		}
 		if marked == 0 {
@@ -2501,7 +2752,7 @@ func (c *Controller) applyCapabilitySyncResult(
 		applied = txApplied
 		restarted = pendingOpID != ""
 	}
-	if drained && !restarted {
+	if drained && !restarted && !holderLost {
 		if pendingOpID == "" {
 			// 事务未创建重启操作（如并发进入 restarting、版本过期、被固定或已有进行中操作）：仅释放本任务 holder；
 			// 若首次释放投递失败，则保留预写记录并交由可重试任务继续释放（D-126）。
@@ -2727,15 +2978,18 @@ func (c *Controller) reconcilePendingCapabilityDrainHolders(ctx context.Context,
 }
 
 // reconcileCapabilityDrainRelease 持久重试释放指定启动轮次的条件排空持有者（或先通过实例行锁对账未知的重启提交结果），
-// 直到 Runtime 确认释放、原重启操作确认已提交，或实例已退出运行态/进入新的启动轮次后清除预写记录（D-126）。
+// 与重启事务在实例行锁下严格竞争同一条 capability_drain_holders 记录：只有先声明释放所有权的一方才会解除门闸，
+// 已被活跃自动能力重启认领的持有者保留给 drainBeforeStop 停机前复核，直至释放确认、重启完成或实例离开原启动轮次（D-126）。
 func (c *Controller) reconcileCapabilityDrainRelease(ctx context.Context, args CapabilityDrainReleaseArgs) error {
 	var (
 		inst          sqlc.AgentInstance
 		shouldRelease bool
+		runOpID       = args.RunOpID
 	)
 	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	err := c.o.Store.WithScopeTx(qctx, store.Scope{TenantID: args.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		shouldRelease = false
 		cur, err := q.LockInstance(qctx, sqlc.LockInstanceParams{TenantID: args.TenantID, ID: args.InstanceID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
@@ -2743,16 +2997,57 @@ func (c *Controller) reconcileCapabilityDrainRelease(ctx context.Context, args C
 		if err != nil {
 			return err
 		}
-		if cur.State != string(domain.StateRunning) || (!strings.HasPrefix(args.RunOpID, oginit.BootRunPrefix) && runtimeRunOpID(cur) != args.RunOpID) {
+		h, err := q.GetCapabilityDrainHolderForUpdate(qctx, sqlc.GetCapabilityDrainHolderForUpdateParams{
+			TenantID: args.TenantID,
+			Holder:   args.Holder,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if h.RunOpID != "" {
+			runOpID = h.RunOpID
+		}
+		checkOpID := h.RestartOpID
+		if checkOpID == "" {
+			checkOpID = args.RestartOpID
+		}
+		if checkOpID != "" {
+			op, opErr := q.GetOperation(qctx, sqlc.GetOperationParams{TenantID: args.TenantID, ID: checkOpID})
+			if opErr == nil {
+				switch op.Status {
+				case OpStatusPending, OpStatusRunning:
+					if !h.ReleaseRequestedAt.Valid && h.RestartOpID == checkOpID {
+						// 活跃自动能力重启已原子认领该 holder：保留记录供 drainBeforeStop 停机前复核，绝不提前释放或删除。
+						return nil
+					}
+					// commit-unknown 场景中重启操作已确认持久化：保留 Runtime 排空门闸并清理冗余释放记录。
+					return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
+				case OpStatusSucceeded:
+					// 重启操作已成功完成（旧容器已重启）：直接删除残留记录，绝不触碰新 T3。
+					return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
+				}
+			} else if !errors.Is(opErr, pgx.ErrNoRows) {
+				return opErr
+			}
+		}
+		state := domain.InstanceState(cur.State)
+		if (state != domain.StateRunning && state != domain.StateRestarting) ||
+			(!strings.HasPrefix(runOpID, oginit.BootRunPrefix) && runtimeRunOpID(cur) != runOpID) {
 			return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
 		}
-		if args.RestartOpID != "" {
-			if _, err := q.GetOperation(qctx, sqlc.GetOperationParams{TenantID: args.TenantID, ID: args.RestartOpID}); err == nil {
-				// 原重启操作已确认持久化：保留 Runtime 排空门闸，清理预写记录。
-				return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
+		// 在实例行锁下原子声明释放所有权：一旦提交，任何迟到的 applyCapabilitySyncResult 都无法再认领该 holder 提交 OpRestart。
+		claimed, err := q.ClaimCapabilityDrainHolderForRelease(qctx, sqlc.ClaimCapabilityDrainHolderForReleaseParams{
+			TenantID: args.TenantID,
+			Holder:   args.Holder,
+		})
+		if err != nil {
+			return err
+		}
+		if claimed == 0 {
+			return nil
 		}
 		inst = cur
 		shouldRelease = true
@@ -2764,7 +3059,7 @@ func (c *Controller) reconcileCapabilityDrainRelease(ctx context.Context, args C
 	if !shouldRelease {
 		return nil
 	}
-	if err := c.undrainRuntime(ctx, inst, args.RunOpID, args.Holder); err != nil {
+	if err := c.undrainRuntime(ctx, inst, runOpID, args.Holder); err != nil {
 		return err
 	}
 	_ = c.deleteCapabilityDrainHolder(context.WithoutCancel(ctx), args.TenantID, args.Holder)

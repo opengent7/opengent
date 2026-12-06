@@ -382,6 +382,12 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	req.Capabilities = caps
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
+	// 在调用任何外部安装器（OpInstallACP）或更新运行状态前先生成基线随机盐，确保熵源故障时 fail closed 且零副作用（D-126）。
+	baselineNonce, err := newBaselineNonce()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
+		return
+	}
 	// ACP Agent（M6 A2）先安装，只有安装成功的写入 T3 设置；失败不阻止启动。
 	var acpStatuses []ACPAgentStatus
 	req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), req.ACPAgents, req.Env)
@@ -391,14 +397,12 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
-	a.acp.Store(&acpStatuses)
 	// Agent 制品（PRD §9.7）：核对节点挂载的制品，通过的由包装脚本使用；缺失时包装脚本使用镜像中的 CLI。
 	root := a.cfg.AgentPackagesRoot
 	if root == "" {
 		root = DefaultAgentPackagesRoot
 	}
 	pkgEnv, pkgStatuses := checkAgentPackages(root, binaryPlatform(), req.AgentPackages)
-	a.agentPackages.Store(&pkgStatuses)
 	for _, st := range pkgStatuses {
 		if st.State != AgentPackageReady {
 			a.cfg.Logger.Warn("agent package not available; using the CLI in the image", "agent", st.Key, "version", st.Version, "error", st.Error)
@@ -414,11 +418,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
 		return
 	}
-	baseline, err := buildCapabilityBaseline(ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
-		return
-	}
+	baseline := buildCapabilityBaselineWithNonce(baselineNonce, ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
 	rawBaseline, err := json.Marshal(baseline)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode capability baseline"})
@@ -456,6 +456,8 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})
 		return
 	}
+	a.acp.Store(&acpStatuses)
+	a.agentPackages.Store(&pkgStatuses)
 	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.capBaseline = &baseline
 	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""

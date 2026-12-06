@@ -226,3 +226,86 @@ func TestPutConfigInstallsACPAgents(t *testing.T) {
 		})
 	}
 }
+
+// TestPutConfigBaselineEntropyFailureDoesNotInstallACPOrPublishStatus 验证 PUT /v1/config 在基线随机盐熵源失败时
+// 必须在调用 OpInstallACP 与发布新 ACP / Agent 制品状态前 fail closed 返回 500，且在 OpStartRuntime 被拒绝或判定 stale 时
+// 也不得覆写既有 GET /v1/status 报告的已接受状态（D-126 P3 回归）。
+func TestPutConfigBaselineEntropyFailureDoesNotInstallACPOrPublishStatus(t *testing.T) {
+	openai := adapter.ModelProvider{Type: "openai", APIKey: "sk-direct", BaseURL: "https://llm.example.com/v1", Models: []adapter.Model{{Slug: "qwen3-coder-plus"}}}
+	init := &acpInit{results: []oginit.ACPInstallResult{{Key: "qwen-code", Version: "0.25.3", OK: true}}}
+	agent := &Agent{cfg: Config{Init: init, Logger: quiet}}
+	prevACP := []ACPAgentStatus{{Key: "qwen-code", Version: "0.25.2", State: ACPReady}}
+	prevPkgs := []AgentPackageStatus{{Key: "claude-code", Version: "1.0.0", State: AgentPackageReady}}
+	agent.acp.Store(&prevACP)
+	agent.agentPackages.Store(&prevPkgs)
+
+	origRand := baselineRandReader
+	baselineRandReader = errRandReader{err: errors.New("entropy unavailable")}
+	t.Cleanup(func() { baselineRandReader = origRand })
+
+	body, err := json.Marshal(ConfigRequest{
+		ModelProviders: []adapter.ModelProvider{openai},
+		ACPAgents:      []adapter.ACPAgent{qwenAgent()},
+		AgentPackages:  []AgentPackage{{Key: "claude-code", Version: "2.0.0"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	agent.putConfig(rec, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body)))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d body=%s, want 500", rec.Code, rec.Body.String())
+	}
+	if len(init.installs) != 0 {
+		t.Fatalf("OpInstallACP must not run when baseline entropy fails, got %d calls", len(init.installs))
+	}
+	if init.start != nil {
+		t.Fatalf("OpStartRuntime must not run when baseline entropy fails")
+	}
+	statusRec := httptest.NewRecorder()
+	agent.status(statusRec, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("status endpoint = %d body=%s", statusRec.Code, statusRec.Body.String())
+	}
+	var st StatusResponse
+	if err := json.Unmarshal(statusRec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.ACPAgents) != 1 || st.ACPAgents[0].Version != "0.25.2" || st.ACPAgents[0].State != ACPReady {
+		t.Fatalf("GET /v1/status ACP agents mutated on entropy failure: %+v", st.ACPAgents)
+	}
+	if len(st.AgentPackages) != 1 || st.AgentPackages[0].Version != "1.0.0" || st.AgentPackages[0].State != AgentPackageReady {
+		t.Fatalf("GET /v1/status agent packages mutated on entropy failure: %+v", st.AgentPackages)
+	}
+
+	// 恢复熵源，验证 OpStartRuntime 返回 Stale=true 时也不得发布未接受的 ACP / 制品状态。
+	baselineRandReader = origRand
+	staleInit := &staleStartACPInit{acpInit: &acpInit{results: []oginit.ACPInstallResult{{Key: "qwen-code", Version: "0.25.3", OK: true}}}}
+	agent.cfg.Init = staleInit
+	rec2 := httptest.NewRecorder()
+	agent.putConfig(rec2, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body)))
+	if rec2.Code != http.StatusConflict {
+		t.Fatalf("stale start status = %d body=%s, want 409", rec2.Code, rec2.Body.String())
+	}
+	statusRec2 := httptest.NewRecorder()
+	agent.status(statusRec2, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
+	var st2 StatusResponse
+	if err := json.Unmarshal(statusRec2.Body.Bytes(), &st2); err != nil {
+		t.Fatal(err)
+	}
+	if len(st2.ACPAgents) != 1 || st2.ACPAgents[0].Version != "0.25.2" || st2.ACPAgents[0].State != ACPReady {
+		t.Fatalf("GET /v1/status ACP agents mutated on stale OpStartRuntime: %+v", st2.ACPAgents)
+	}
+	if len(st2.AgentPackages) != 1 || st2.AgentPackages[0].Version != "1.0.0" || st2.AgentPackages[0].State != AgentPackageReady {
+		t.Fatalf("GET /v1/status agent packages mutated on stale OpStartRuntime: %+v", st2.AgentPackages)
+	}
+}
+
+type staleStartACPInit struct{ *acpInit }
+
+func (f *staleStartACPInit) Do(ctx context.Context, req oginit.Request) (*oginit.Response, error) {
+	if req.Op == oginit.OpStartRuntime {
+		return &oginit.Response{OK: true, Stale: true}, nil
+	}
+	return f.acpInit.Do(ctx, req)
+}
