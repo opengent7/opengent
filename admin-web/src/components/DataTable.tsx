@@ -7,7 +7,7 @@ import {
   type VisibilityState,
 } from "@tanstack/react-table";
 import { ChevronLeftIcon, ChevronRightIcon, Columns3Icon, type LucideIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -93,6 +93,8 @@ export function DataTable<T>({
   const [visibility, setVisibility] = useState<VisibilityState>(() =>
     Object.fromEntries(defaultHidden.map((id) => [id, false])),
   );
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [hasRightOverflow, setHasRightOverflow] = useState(false);
   // oxlint-disable-next-line react/incompatible-library -- TanStack Table 返回不可记忆的函数，React Compiler 跳过本组件的记忆化是预期行为。
   const table = useReactTable({
     data: data ?? [],
@@ -103,8 +105,29 @@ export function DataTable<T>({
     state: { columnVisibility: visibility },
     onColumnVisibilityChange: setVisibility,
   });
+  const rowCount = table.getRowModel().rows.length;
+  useEffect(() => {
+    const scroller = frameRef.current?.querySelector<HTMLElement>('[data-slot="table-container"]');
+    if (!scroller) {
+      setHasRightOverflow(false);
+      return;
+    }
+    const update = () => {
+      setHasRightOverflow(scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft > 1);
+    };
+    update();
+    scroller.addEventListener("scroll", update, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+    observer?.observe(scroller);
+    const tableEl = scroller.querySelector("table");
+    if (tableEl) observer?.observe(tableEl);
+    return () => {
+      scroller.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, [isPending, error, rowCount, visibility]);
   const hideable = table.getAllLeafColumns().filter((c) => c.columnDef.meta?.label);
-  const showColumnsMenu = hideable.length > 0 && (isPending || table.getRowModel().rows.length > 0);
+  const showColumnsMenu = hideable.length > 0 && (isPending || rowCount > 0);
 
   let body: ReactNode;
   if (isPending) {
@@ -151,6 +174,7 @@ export function DataTable<T>({
                   className={cn(
                     h.column.columnDef.meta?.className,
                     h.column.id === "actions" &&
+                      hasRightOverflow &&
                       "sticky right-0 z-10 bg-muted shadow-[-1px_0_0_var(--border)] in-surface:bg-card",
                   )}
                 >
@@ -169,6 +193,7 @@ export function DataTable<T>({
                   className={cn(
                     cell.column.columnDef.meta?.className,
                     cell.column.id === "actions" &&
+                      hasRightOverflow &&
                       "sticky right-0 z-10 bg-card shadow-[-1px_0_0_var(--border)]",
                   )}
                 >
@@ -211,7 +236,10 @@ export function DataTable<T>({
           ) : null}
         </div>
       ) : null}
-      <div className="overflow-hidden rounded-xl border bg-card in-surface:rounded-none in-surface:border-0 in-surface:bg-transparent">
+      <div
+        ref={frameRef}
+        className="overflow-hidden rounded-xl border bg-card in-surface:rounded-none in-surface:border-0 in-surface:bg-transparent"
+      >
         {body}
       </div>
       {pagination && (pagination.hasPrev || pagination.hasNext) ? (
